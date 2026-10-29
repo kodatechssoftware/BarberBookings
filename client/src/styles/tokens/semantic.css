@@ -1,0 +1,76 @@
+/* Existing surface/brand names stay compatible. Actions are deliberately
+   independent of decorative --primary (especially Beauty's blush palette). */
+:root {
+  color-scheme: dark;
+  --font-sans: var(--font-body);
+  --font-serif: var(--font-display);
+  --action: var(--primary);
+  --action-hover: 43 74% 57%;
+  --action-foreground: var(--primary-foreground);
+  --action-link: var(--primary);
+  --selection: var(--action);
+  --selection-foreground: var(--action-foreground);
+  --focus: var(--action);
+  --control-surface: var(--background);
+  --control-text: var(--foreground);
+  --control-border: 0 0% 45%;
+  --control-placeholder: 0 0% 68%;
+  --control-disabled: 0 0% 64%;
+  --control-disabled-surface: var(--secondary);
+  --surface-hover: var(--secondary);
+  --surface-border: var(--border);
+  --feedback-danger: 0 90% 77%;
+  --feedback-success: 155 55% 68%;
+  --feedback-warning: 40 85% 70%;
+  --feedback-info: 210 80% 75%;
+  --danger-action: 350 65% 42%;
+  --danger-action-hover: 350 65% 35%;
+  --danger-action-foreground: var(--palette-white);
+  --scrim: 0 0% 0% / .8;
+  --shadow-raised: 0 2px 8px hsl(0 0% 0% / .2);
+  --shadow-modal: 0 12px 32px hsl(0 0% 0% / .35);
+  --card-border: var(--surface-border);
+  --popover-border: var(--surface-border);
+  /* Dormant generated wrappers still reference these complete color values. */
+  --primary-border: hsl(var(--action));
+  --secondary-border: hsl(var(--border));
+  --muted-border: hsl(var(--border));
+  --accent-border: hsl(var(--accent));
+  --destructive-border: hsl(var(--danger-action));
+  --button-outline: hsl(var(--control-border));
+  --badge-outline: hsl(var(--border));
+}
+
+:root[data-brand-theme="barber-pole"] {
+  --action: var(--palette-red-action);
+  --action-hover: 350 58% 34%;
+  --action-foreground: var(--palette-white);
+  --action-link: 350 70% 78%;
+  --focus: 350 70% 78%;
+}
+
+:root[data-brand-theme="beauty-clean"] {
+  color-scheme: light;
+  --action: var(--palette-rose-action);
+  --action-hover: 348 43% 41%;
+  --action-foreground: var(--palette-white);
+  --action-link: 348 43% 38%;
+  --selection: var(--palette-rose-strong);
+  --selection-foreground: var(--palette-white);
+  --focus: var(--palette-rose-strong);
+  --control-surface: 40 50% 99%;
+  --control-text: 24 20% 22%;
+  --control-border: 27 20% 60%;
+  --control-placeholder: 24 9% 40%;
+  --control-disabled: 24 8% 40%;
+  --control-disabled-surface: 32 24% 93%;
+  --surface-hover: 348 38% 95%;
+  --surface-border: 27 22% 75%;
+  --feedback-danger: 350 55% 38%;
+  --feedback-success: 155 46% 30%;
+  --feedback-warning: 30 64% 34%;
+  --feedback-info: 210 48% 39%;
+  --scrim: 24 20% 12% / .55;
+  --shadow-raised: 0 .15rem .35rem hsl(24 22% 30% / .05), 0 .9rem 2rem hsl(24 22% 30% / .075);
+  --shadow-modal: 0 .9rem 2rem hsl(24 22% 30% / .14);
+}

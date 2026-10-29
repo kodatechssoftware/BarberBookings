@@ -264,6 +264,13 @@ test.describe("canonical User & Access Management UI", () => {
     await createDialog.getByLabel("Nome").fill("Receção");
     await createDialog.getByLabel("Email").fill("rececao@example.test");
     await expect(createDialog.getByTestId("access-type-professional")).toHaveAttribute("aria-checked", "true");
+    await createDialog.getByTestId("access-type-professional").focus();
+    await page.keyboard.down("ArrowRight");
+    await expect(createDialog.getByTestId("access-type-administrator")).toBeChecked();
+    await page.keyboard.up("ArrowRight");
+    await page.keyboard.down("ArrowLeft");
+    await expect(createDialog.getByTestId("access-type-professional")).toBeChecked();
+    await page.keyboard.up("ArrowLeft");
     await createDialog.getByRole("button", { name: "Enviar convite" }).click();
     await expect(page.getByRole("dialog", { name: "Convite pronto" })).toBeVisible();
     expect(observed.created).toMatchObject({

@@ -23,7 +23,10 @@ test("canonical invite activates once and blocks double-submit before rerender",
   });
 
   await expect.poll(() => acceptRequests).toBe(1);
-  await expect(page.getByRole("button", { name: "A ativar…" })).toBeDisabled();
+  const submitting = page.getByRole("button", { name: "Definir palavra-passe" });
+  await expect(submitting).toBeDisabled();
+  await expect(submitting).toHaveAttribute("aria-busy", "true");
+  await expect(submitting).toContainText("A ativar…");
   await expect(page.getByText("Acesso ativado.")).toBeVisible();
   expect(acceptRequests).toBe(1);
 });

@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from "react";
 import { Loader2, Pencil, Plus, Sparkles } from "lucide-react";
 import type { ExtraDefinitionWithServices, ExtraFinancialRule, ExtraPricingMode } from "@shared/schema";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
@@ -202,7 +202,7 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
               {copy.catalogDescription}
             </p>
           </div>
-          <Button variant="gold" className="w-full gap-2 sm:w-auto" onClick={openCreateDialog}>
+          <Button variant="brand" className="w-full gap-2 sm:w-auto" onClick={openCreateDialog}>
             <Plus className="h-4 w-4" /> Novo {copy.singularLabel}
           </Button>
         </div>
@@ -470,7 +470,7 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
               <Button type="button" variant="outline" onClick={closeDialog} disabled={pendingAction !== null}>
                 Cancelar
               </Button>
-              <Button type="submit" variant="gold" disabled={pendingAction !== null}>
+              <Button type="submit" variant="brand" disabled={pendingAction !== null}>
                 {pendingAction && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
                 {editingExtra ? "Guardar alterações" : `Criar ${copy.singularLabel}`}
               </Button>

@@ -2,7 +2,7 @@ import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Bell, Calendar as CalendarIcon, Loader2, Plus } from "lucide-react";
 import { type AppointmentPaymentMethod, type AppointmentStatus } from "@/hooks/use-appointments";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -214,7 +214,7 @@ export function AppointmentsTab({
         {canCreateManualAppointment && (
           <div className="sm:ml-auto">
             <Button
-              variant="gold"
+              variant="brand"
               className="h-11 min-w-0 gap-2 whitespace-normal px-3"
               onClick={onOpenManualBooking}
             >

@@ -30,7 +30,8 @@ import { apiFetch } from "@/lib/api";
 import { locationHeaders } from "@/lib/location-context";
 import { useToast } from "@/hooks/use-toast";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
+import { RadioCard, RadioCardGroup } from "@/components/ui/radio-card";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -327,32 +328,19 @@ function AccessEditor({
         <p className="mt-1 text-xs text-gray-400">Escolha o perfil funcional. O sistema aplica internamente as permissões seguras desse perfil.</p>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="Tipo de acesso">
-        <button
-          type="button"
-          role="radio"
-          aria-checked={accessType === "professional"}
-          data-testid="access-type-professional"
-          disabled={disabled || Boolean(lastAdministrator)}
-          onClick={selectProfessional}
-          className={`rounded-xl border p-4 text-left transition-colors ${accessType === "professional" ? "border-primary bg-primary/10" : "border-white/10 bg-background/40 hover:border-white/25"} disabled:cursor-not-allowed disabled:opacity-60`}
-        >
-          <span className="flex items-center gap-2 font-semibold text-white"><UserRound className="h-4 w-4 text-primary" /> Professional</span>
-          <span className="mt-2 block text-xs text-gray-400">Acesso operacional à agenda, marcações, clientes e resultados próprios.</span>
-        </button>
-        <button
-          type="button"
-          role="radio"
-          aria-checked={accessType === "administrator"}
-          data-testid="access-type-administrator"
-          disabled={disabled || !canUseAdministrator || Boolean(lastAdministrator)}
-          onClick={selectAdministrator}
-          className={`rounded-xl border p-4 text-left transition-colors ${accessType === "administrator" ? "border-primary bg-primary/10" : "border-white/10 bg-background/40 hover:border-white/25"} disabled:cursor-not-allowed disabled:opacity-60`}
-        >
-          <span className="flex items-center gap-2 font-semibold text-white"><ShieldCheck className="h-4 w-4 text-primary" /> Administrator</span>
-          <span className="mt-2 block text-xs text-gray-400">Acesso administrativo global completo.</span>
-        </button>
-      </div>
+      <RadioCardGroup className="grid gap-3 sm:grid-cols-2" aria-label="Tipo de acesso"
+        value={accessType} onValueChange={(value) => value === "administrator" ? selectAdministrator() : selectProfessional()}>
+        <RadioCard value="professional" data-testid="access-type-professional"
+          disabled={disabled || Boolean(lastAdministrator)}>
+          <span className="flex items-center gap-2 font-semibold"><UserRound aria-hidden="true" className="h-4 w-4 text-action-link" /> Professional</span>
+          <span className="mt-2 block text-sm text-muted-foreground">Acesso operacional à agenda, marcações, clientes e resultados próprios.</span>
+        </RadioCard>
+        <RadioCard value="administrator" data-testid="access-type-administrator"
+          disabled={disabled || !canUseAdministrator || Boolean(lastAdministrator)}>
+          <span className="flex items-center gap-2 font-semibold"><ShieldCheck aria-hidden="true" className="h-4 w-4 text-action-link" /> Administrator</span>
+          <span className="mt-2 block text-sm text-muted-foreground">Acesso administrativo global completo.</span>
+        </RadioCard>
+      </RadioCardGroup>
 
       {accessType === "administrator" ? (
         <section className="rounded-xl border border-primary/30 bg-primary/5 p-4" aria-label="Administrador global">
@@ -527,7 +515,7 @@ function InviteLinkDialog({ result, onClose }: { result: InviteResult | null; on
           <p className="text-xs text-gray-400">Válido até {result ? new Date(result.expiresAt).toLocaleString("pt-PT") : ""}.</p>
         </div>
         <DialogFooter>
-          <Button type="button" variant="gold" onClick={close}>Concluir</Button>
+          <Button type="button" variant="brand" onClick={close}>Concluir</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>
@@ -844,7 +832,7 @@ export function UserAccessManager({
                 Convide pessoas e escolha um perfil simples. As regras de segurança continuam a ser aplicadas automaticamente.
               </p>
             </div>
-            <Button variant="gold" className="w-full gap-2 sm:w-auto" disabled={!canCreateWithAccess} onClick={openCreate}>
+            <Button variant="brand" className="w-full gap-2 sm:w-auto" disabled={!canCreateWithAccess} onClick={openCreate}>
               <Plus className="h-4 w-4" /> Convidar utilizador
             </Button>
           </div>
@@ -993,7 +981,7 @@ export function UserAccessManager({
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" disabled={Boolean(pendingAction)} onClick={() => setCreateOpen(false)}>Cancelar</Button>
-            <Button type="button" variant="gold" disabled={Boolean(pendingAction)} onClick={() => void createUser()}>
+            <Button type="button" variant="brand" disabled={Boolean(pendingAction)} onClick={() => void createUser()}>
               {pendingAction === "create" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Enviar convite
             </Button>
           </DialogFooter>
@@ -1061,7 +1049,7 @@ export function UserAccessManager({
                 />
                 <Button
                   type="button"
-                  variant="gold"
+                  variant="brand"
                   disabled={Boolean(pendingAction) || (!canManageGlobalAccess && manageableLocations.length === 0)}
                   onClick={() => void saveAccess()}
                 >

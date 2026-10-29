@@ -11,21 +11,21 @@ import { useQuery } from "@tanstack/react-query";
 import { format, parseISO, startOfToday, subDays } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Boxes } from "lucide-react";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
+import { ConfirmAction } from "@/components/ui/confirm-action";
+import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
 import { useExtras } from "@/hooks/use-extras";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -1425,41 +1425,6 @@ function getScheduleWeekDays(copy: AdminCopy["schedules"]) {
   }));
 }
 
-function ConfirmAction({
-  children,
-  title,
-  description,
-  confirmLabel = "Confirmar",
-  confirmClassName = "",
-  onConfirm,
-}: {
-  children: React.ReactNode;
-  title: string;
-  description: string;
-  confirmLabel?: string;
-  confirmClassName?: string;
-  onConfirm: () => void | Promise<void>;
-}) {
-  return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>{children}</AlertDialogTrigger>
-      <AlertDialogContent className="border-white/10 bg-card text-white">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription className="text-gray-400">{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel className="border-white/10 bg-background text-white hover:bg-white/10">
-            Voltar
-          </AlertDialogCancel>
-          <AlertDialogAction className={confirmClassName} onClick={() => void onConfirm()}>
-            {confirmLabel}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
 
 function createDefaultAvailabilityForm(): AvailabilityForm {
   return {
@@ -3845,7 +3810,7 @@ export default function Admin() {
                 <Label className="text-white">Palavra-passe</Label>
                 <Input type="password" value={loginData.password} onChange={(e) => setLoginData({...loginData, password: e.target.value})} className="bg-background border-white/10 text-white" autoComplete="current-password" required />
               </div>
-              <Button type="submit" variant="gold" className="w-full" disabled={isLoggingIn}>{isLoggingIn ? "A entrar..." : "Entrar"}</Button>
+              <Button type="submit" variant="brand" className="w-full" disabled={isLoggingIn}>{isLoggingIn ? "A entrar..." : "Entrar"}</Button>
               <p className="text-[10px] text-gray-500 text-center">{adminCopy.auth.passwordInviteHelp}</p>
             </form>
           </CardContent>
@@ -3990,7 +3955,7 @@ export default function Admin() {
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <span className="text-xs text-gray-500">{customerNotes.length}/1200</span>
                       <Button
-                        variant="gold"
+                        variant="brand"
                         size="sm"
                         onClick={handleSaveCustomerNotes}
                         disabled={isSavingCustomerNotes}
@@ -4135,7 +4100,7 @@ export default function Admin() {
                   Cancelar
                 </Button>
                 <Button
-                  variant="gold"
+                  variant="brand"
                   onClick={handleReassignFutureAppointmentsAndRemoveBarber}
                   disabled={
                     isReassigningBarber ||
@@ -4215,7 +4180,7 @@ export default function Admin() {
                   Cancelar
                 </Button>
                 <Button
-                  variant="gold"
+                  variant="brand"
                   onClick={handleReassignAbsenceConflictsAndCreateAbsence}
                   disabled={
                     isReassigningBarber ||
@@ -4586,7 +4551,7 @@ export default function Admin() {
                 setIsAddingBarber(open);
               }}>
                 <DialogTrigger asChild>
-                  <Button variant="gold" className="gap-2">
+                  <Button variant="brand" className="gap-2">
                     <Plus className="w-4 h-4" /> {adminCopy.team.add}
                   </Button>
                 </DialogTrigger>
@@ -4655,7 +4620,7 @@ export default function Admin() {
                       onChange={(compensation) => setBarberFormData({ ...barberFormData, ...compensation })}
                     />
                     <Button 
-                      variant="gold" 
+                      variant="brand"
                       className="w-full" 
                       disabled={isCreatingBarber}
                       onClick={handleAddBarber}
@@ -4682,7 +4647,7 @@ export default function Admin() {
                       title={formatBusinessCopy(adminCopy.team.removeTitle, { name: barber.name })}
                       description={adminCopy.team.removeDescription}
                       confirmLabel={adminCopy.team.removeConfirm}
-                      confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      intent="destructive"
                       onConfirm={async () => {
                         try {
                           await openBarberRemovalFlow(barber);
@@ -4815,7 +4780,7 @@ export default function Admin() {
                               }))}
                             />}
                             <Button
-                              variant="gold"
+                              variant="brand"
                               className="w-full"
                               disabled={savingBarberId === barber.id}
                               onClick={async (event) => {
@@ -4902,7 +4867,7 @@ export default function Admin() {
                         title={formatBusinessCopy(inviteCopy.adminConfirmTitle, { name: barber.name })}
                         description={inviteCopy.adminConfirmDescription}
                         confirmLabel={inviteCopy.adminConfirmAction}
-                        confirmClassName="bg-primary text-primary-foreground hover:bg-primary/90"
+                        intent="primary"
                         onConfirm={async () => { await handleCreateBarberInvite(barber); }}
                       >
                         <Button
@@ -5041,7 +5006,7 @@ export default function Admin() {
                   <Button type="button" variant="outline" disabled={invitingBarberId !== null} onClick={() => setAccessInviteBarber(null)}>Cancelar</Button>
                   <Button
                     type="button"
-                    variant="gold"
+                    variant="brand"
                     disabled={!accessInviteBarber?.email || invitingBarberId !== null}
                     onClick={async () => {
                       if (!accessInviteBarber) return;
@@ -5099,24 +5064,24 @@ export default function Admin() {
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/10 overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                      <thead className="bg-white/5 uppercase text-xs font-bold text-gray-400">
-                        <tr>
-                          <th className="px-6 py-4">Telemóvel</th>
-                          <th className="px-6 py-4">Email</th>
-                          <th className="px-6 py-4">Data do bloqueio</th>
-                          <th className="px-6 py-4 text-right">Ação</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-white/5">
+                  <div className="rounded-panel border border-border">
+                    <Table aria-label="Clientes bloqueados">
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead scope="col">Telemóvel</TableHead>
+                          <TableHead scope="col">Email</TableHead>
+                          <TableHead scope="col">Data do bloqueio</TableHead>
+                          <TableHead scope="col" className="text-right">Ação</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
                         {blacklistEntries?.map((entry: any) => (
-                          <tr key={entry.id} className="hover:bg-white/5">
-                            <td className="px-6 py-4 font-mono whitespace-nowrap">{formatPhoneForDisplay(entry.phone)}</td>
-                            <td className="px-6 py-4">{entry.email || "-"}</td>
-                            <td className="px-6 py-4 text-gray-400">{format(parseISO(entry.createdAt), "dd/MM/yyyy")}</td>
-                            <td className="px-6 py-4 text-right">
-                              <Button variant="ghost" size="sm" className="text-gray-400 hover:text-white" onClick={async () => {
+                          <TableRow key={entry.id}>
+                            <TableCell className="font-mono whitespace-nowrap">{formatPhoneForDisplay(entry.phone)}</TableCell>
+                            <TableCell>{entry.email || "-"}</TableCell>
+                            <TableCell className="text-muted-foreground">{format(parseISO(entry.createdAt), "dd/MM/yyyy")}</TableCell>
+                            <TableCell className="text-right">
+                              <Button variant="ghost" size="sm" className="text-muted-foreground" onClick={async () => {
                                 try {
                                   await apiRequest("DELETE", `/api/admin/blacklist/${entry.id}`);
                                   queryClient.invalidateQueries({ queryKey: ["/api/admin/blacklist"] });
@@ -5126,14 +5091,14 @@ export default function Admin() {
                                   toast({ title: "Erro", description: err.message || "Não foi possível remover o cliente da lista de bloqueio.", variant: "destructive" });
                                 }
                               }}>Remover</Button>
-                            </td>
-                          </tr>
+                            </TableCell>
+                          </TableRow>
                         ))}
                         {(!blacklistEntries || blacklistEntries.length === 0) && (
-                          <tr><td colSpan={4} className="px-6 py-8 text-center text-gray-500 italic">Nenhum cliente bloqueado.</td></tr>
+                          <TableRow><TableCell colSpan={4} className="px-6 py-8 text-center text-muted-foreground italic">Nenhum cliente bloqueado.</TableCell></TableRow>
                         )}
-                      </tbody>
-                    </table>
+                      </TableBody>
+                    </Table>
                   </div>
                 </div>
               </CardContent>
@@ -5163,7 +5128,7 @@ export default function Admin() {
                   setIsAddingService(open);
                 }}>
                 <DialogTrigger asChild>
-                  <Button variant="gold" className="w-full gap-2 sm:w-auto">
+                  <Button variant="brand" className="w-full gap-2 sm:w-auto">
                     <Plus className="w-4 h-4" /> {adminCopy.services.add}
                   </Button>
                 </DialogTrigger>
@@ -5269,7 +5234,7 @@ export default function Admin() {
                       </div>
                     )}
                     <Button 
-                      variant="gold" 
+                      variant="brand"
                       className="w-full" 
                       disabled={isCreatingService}
                       onClick={handleAddService}
@@ -5428,7 +5393,7 @@ export default function Admin() {
                                 duration: service.baseDuration ?? service.duration,
                               })}</p>}
                             </div>}
-                            <Button variant="gold" className="w-full" disabled={savingServiceId === service.id} onClick={async (event) => {
+                            <Button variant="brand" className="w-full" disabled={savingServiceId === service.id} onClick={async (event) => {
                               if (savingServiceIdRef.current !== null) return;
                               savingServiceIdRef.current = service.id;
                               setSavingServiceId(service.id);
@@ -5491,7 +5456,7 @@ export default function Admin() {
                             })
                           : adminCopy.services.removeDescription}
                         confirmLabel={multiLocationConfig?.enabled ? adminCopy.services.removeFromLocationConfirm : adminCopy.services.removeConfirm}
-                        confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                        intent="destructive"
                         onConfirm={async () => {
                           try {
                             await apiRequest("DELETE", `/api/services/${service.id}`);
@@ -5590,7 +5555,7 @@ export default function Admin() {
                   </div>
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <Button
-                      variant="gold"
+                      variant="brand"
                       className="gap-2"
                       disabled={isSavingShopAvailability || shopAvailabilityIssues.length > 0}
                       onClick={handleSaveShopAvailability}
@@ -5736,7 +5701,7 @@ export default function Admin() {
                 </div>
 
                 <Button
-                  variant="gold"
+                  variant="brand"
                   className="w-full gap-2 md:hidden"
                   disabled={isSavingShopAvailability || shopAvailabilityIssues.length > 0}
                   onClick={handleSaveShopAvailability}
@@ -5869,7 +5834,7 @@ export default function Admin() {
                   </div>
                 )}
 
-                <Button variant="gold" className="h-12 min-h-12 w-full gap-2 text-base font-bold" onClick={handleExport} disabled={isExporting}>
+                <Button variant="brand" className="h-12 min-h-12 w-full gap-2 text-base font-bold" onClick={handleExport} disabled={isExporting}>
                   {isExporting ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileDown className="w-5 h-5" />}
                   {adminCopy.reports.generate}
                 </Button>
@@ -5967,7 +5932,7 @@ export default function Admin() {
                       />
                     </div>
 
-                    <Button type="submit" variant="gold" className="mt-0 h-12 min-h-12 w-full gap-2 text-base font-bold xl:mt-auto" disabled={isSavingExpense}>
+                    <Button type="submit" variant="brand" className="mt-0 h-12 min-h-12 w-full gap-2 text-base font-bold xl:mt-auto" disabled={isSavingExpense}>
                       {isSavingExpense ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />}
                       {adminCopy.reports.registerExpense}
                     </Button>

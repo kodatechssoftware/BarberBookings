@@ -5,7 +5,7 @@ import type { ShopLocation } from "@shared/locations";
 import { resolveLocationMapLinks } from "@shared/location-maps";
 import { apiRequest } from "@/lib/queryClient";
 import { queryClient } from "@/lib/queryClient";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -115,7 +115,7 @@ export function LocationsTab({ maxLocations }: { maxLocations: number }) {
           </p>
         </div>
         <Button
-          variant="gold"
+          variant="brand"
           onClick={openCreate}
           disabled={locations.length >= maxLocations}
         >
@@ -247,7 +247,7 @@ export function LocationsTab({ maxLocations }: { maxLocations: number }) {
               </div>
             )}
           </div>
-          <Button variant="gold" className="w-full" onClick={save} disabled={saving || !form.name.trim() || !form.address.trim()}>
+          <Button variant="brand" className="w-full" onClick={save} disabled={saving || !form.name.trim() || !form.address.trim()}>
             {saving ? "A guardar..." : "Guardar localização"}
           </Button>
         </DialogContent>

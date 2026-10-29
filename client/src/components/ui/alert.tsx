@@ -8,9 +8,11 @@ const alertVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-background text-foreground",
-        destructive:
-          "border-destructive/50 text-destructive dark:border-destructive [&>svg]:text-destructive",
+        default: "border-border bg-card text-card-foreground",
+        destructive: "border-feedback-danger/30 bg-feedback-danger/10 text-feedback-danger [&>svg]:text-feedback-danger",
+        success: "border-feedback-success/30 bg-feedback-success/10 text-feedback-success [&>svg]:text-feedback-success",
+        warning: "border-feedback-warning/30 bg-feedback-warning/10 text-feedback-warning [&>svg]:text-feedback-warning",
+        info: "border-feedback-info/30 bg-feedback-info/10 text-feedback-info [&>svg]:text-feedback-info",
       },
     },
     defaultVariants: {
@@ -22,10 +24,10 @@ const alertVariants = cva(
 const Alert = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement> & VariantProps<typeof alertVariants>
->(({ className, variant, ...props }, ref) => (
+>(({ className, variant, role = "note", ...props }, ref) => (
   <div
     ref={ref}
-    role="alert"
+    role={role}
     className={cn(alertVariants({ variant }), className)}
     {...props}
   />

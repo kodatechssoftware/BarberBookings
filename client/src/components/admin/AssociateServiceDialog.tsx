@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Loader2, Plus } from "lucide-react";
 import type { ServiceCatalogueItem } from "@shared/schema";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -164,7 +164,7 @@ export function AssociateServiceDialog({ locationName, onChanged }: Props) {
               )}
             </div>
           )}
-          <Button className="w-full" variant="gold" disabled={!selected || isSaving || isLoading} onClick={submit}>
+          <Button className="w-full" variant="brand" disabled={!selected || isSaving || isLoading} onClick={submit}>
             {isSaving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
             {isSaving ? copy.associatePending : copy.associateAction}
           </Button>

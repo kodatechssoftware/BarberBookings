@@ -1,12 +1,14 @@
 import { useMemo, useRef, useState } from "react";
-import { Boxes, Loader2, Pencil, Plus } from "lucide-react";
+import { Boxes, Pencil, Plus } from "lucide-react";
 import type { InternalCostDefinition } from "@shared/schema";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/ui/field";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useInternalCosts } from "@/hooks/use-internal-costs";
@@ -133,37 +135,37 @@ export function InternalCostsManager({ enabled }: { enabled: boolean }) {
   };
 
   return <>
-    <Card className="border-white/10 bg-card text-white" data-testid="internal-costs-manager">
-      <CardHeader className="border-b border-white/10">
+    <Card data-testid="internal-costs-manager">
+      <CardHeader className="border-b border-border">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="flex items-center gap-2 text-xl"><Boxes className="h-5 w-5 text-primary" /> {copy.title}</CardTitle>
-            <p className="mt-2 max-w-2xl text-sm text-gray-400">{copy.description}</p>
+            <CardTitle asChild className="flex items-center gap-2 text-xl"><h2><Boxes aria-hidden="true" className="h-5 w-5 text-action-link" /> {copy.title}</h2></CardTitle>
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">{copy.description}</p>
           </div>
-          <Button variant="gold" className="w-full gap-2 sm:w-auto" onClick={create}><Plus className="h-4 w-4" /> Novo custo</Button>
+          <Button variant="primary" size="md" className="w-full gap-2 sm:w-auto" onClick={create}><Plus className="h-4 w-4" /> Novo custo</Button>
         </div>
       </CardHeader>
       <CardContent className="pt-6">
-        {isLoading ? <p className="flex justify-center gap-2 py-10 text-sm text-gray-400"><Loader2 className="h-4 w-4 animate-spin" /> A carregar...</p>
-          : isError ? <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm"><p>Não foi possível carregar os custos e consumos.</p><Button size="sm" variant="outline" className="mt-3" onClick={() => void refetch()}>Tentar novamente</Button></div>
-          : costs.length === 0 ? <div className="rounded-lg border border-dashed border-white/15 p-8 text-center text-sm text-gray-400">Ainda não existem custos ou consumos internos nesta localização.</div>
-          : <div className="space-y-3">{costs.map((cost) => <div key={cost.id} className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${cost.isActive ? "border-white/10 bg-background/50" : "border-white/5 opacity-70"}`}>
-            <div><div className="flex items-center gap-2"><h3 className="font-semibold">{cost.name}</h3><Badge variant={cost.isActive ? "default" : "outline"}>{cost.isActive ? "Ativo" : "Inativo"}</Badge></div><p className="mt-1 text-sm text-gray-300">{euroFormatter.format(cost.defaultUnitCostCents / 100)} / {cost.unitLabel}</p>{cost.description && <p className="mt-1 text-sm text-gray-400">{cost.description}</p>}</div>
+        {isLoading ? <p className="flex justify-center gap-2 py-10 text-sm text-muted-foreground"><Spinner label="A carregar custos" size="sm" /> A carregar...</p>
+          : isError ? <Alert variant="destructive" role="alert"><p>Não foi possível carregar os custos e consumos.</p><Button size="sm" variant="outline" className="mt-3" onClick={() => void refetch()}>Tentar novamente</Button></Alert>
+          : costs.length === 0 ? <div className="rounded-lg border border-dashed border-border p-8 text-center text-sm text-muted-foreground">Ainda não existem custos ou consumos internos nesta localização.</div>
+          : <div className="space-y-3">{costs.map((cost) => <div key={cost.id} className={`flex flex-col gap-3 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${cost.isActive ? "border-border bg-background" : "border-border bg-muted"}`}>
+            <div><div className="flex items-center gap-2"><h3 className="font-semibold">{cost.name}</h3><Badge variant={cost.isActive ? "success" : "outline"}>{cost.isActive ? "Ativo" : "Inativo"}</Badge></div><p className="mt-1 text-sm text-foreground">{euroFormatter.format(cost.defaultUnitCostCents / 100)} / {cost.unitLabel}</p>{cost.description && <p className="mt-1 text-sm text-muted-foreground">{cost.description}</p>}</div>
             <div className="flex items-center gap-3"><Button size="sm" variant="outline" onClick={() => edit(cost)} disabled={pending}><Pencil className="mr-1 h-3.5 w-3.5" />Editar</Button><Switch checked={cost.isActive} onCheckedChange={(value) => void toggle(cost, value)} disabled={pending} aria-label={`${cost.isActive ? "Desativar" : "Ativar"} ${cost.name}`} /></div>
           </div>)}</div>}
       </CardContent>
     </Card>
 
     <Dialog open={open} onOpenChange={(value) => { if (!value) close(); }}>
-      <DialogContent mobileViewportAware className="w-[calc(100vw-1rem)] max-w-lg overflow-y-auto border-white/10 bg-card text-white">
-        <DialogHeader><DialogTitle>{editing ? "Editar custo/consumo" : "Novo custo/consumo"}</DialogTitle><DialogDescription className="text-gray-400">Este valor é interno e não entra no total da cliente.</DialogDescription></DialogHeader>
+      <DialogContent mobileViewportAware size="md" scroll="content" closeLabel="Fechar">
+        <DialogHeader><DialogTitle>{editing ? "Editar custo/consumo" : "Novo custo/consumo"}</DialogTitle><DialogDescription className="text-muted-foreground">Este valor é interno e não entra no total da cliente.</DialogDescription></DialogHeader>
         <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-          <div className="space-y-2"><Label htmlFor="cost-name">Nome</Label><Input id="cost-name" value={form.name} maxLength={100} onChange={(event) => setForm((value) => ({ ...value, name: event.target.value }))} required /></div>
-          <div className="space-y-2"><Label htmlFor="cost-description">Descrição</Label><Textarea id="cost-description" value={form.description} maxLength={500} onChange={(event) => setForm((value) => ({ ...value, description: event.target.value }))} /></div>
-          <div className="grid gap-4 sm:grid-cols-2"><div className="space-y-2"><Label htmlFor="cost-value">Custo unitário (€)</Label><Input id="cost-value" inputMode="decimal" value={form.amountEuros} onChange={(event) => setForm((value) => ({ ...value, amountEuros: normalizeMoneyInput(event.target.value, value.amountEuros) }))} onBlur={() => setForm((value) => ({ ...value, amountEuros: formatMoneyInputOnBlur(value.amountEuros, { minCents: 0, maxCents: 1_000_000 }) }))} required /></div><div className="space-y-2"><Label htmlFor="cost-unit">Unidade</Label><Input id="cost-unit" value={form.unitLabel} maxLength={40} onChange={(event) => setForm((value) => ({ ...value, unitLabel: event.target.value }))} required /></div></div>
-          <div className="space-y-2"><Label htmlFor="cost-order">Ordem</Label><Input id="cost-order" type="number" min={0} step={1} value={form.sortOrder} onChange={(event) => setForm((value) => ({ ...value, sortOrder: event.target.value }))} required /></div>
-          {error && <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm">{error}</p>}
-          <DialogFooter><Button type="button" variant="outline" onClick={close} disabled={pending}>Cancelar</Button><Button type="submit" variant="gold" disabled={pending}>{pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}{editing ? "Guardar" : "Criar"}</Button></DialogFooter>
+          <Field id="cost-name" label="Nome"><Input controlSize="md" id="cost-name" value={form.name} maxLength={100} onChange={(event) => setForm((value) => ({ ...value, name: event.target.value }))} required /></Field>
+          <Field id="cost-description" label="Descrição"><Textarea id="cost-description" value={form.description} maxLength={500} onChange={(event) => setForm((value) => ({ ...value, description: event.target.value }))} /></Field>
+          <div className="grid gap-4 sm:grid-cols-2"><Field id="cost-value" label="Custo unitário (€)"><Input controlSize="md" id="cost-value" inputMode="decimal" value={form.amountEuros} onChange={(event) => setForm((value) => ({ ...value, amountEuros: normalizeMoneyInput(event.target.value, value.amountEuros) }))} onBlur={() => setForm((value) => ({ ...value, amountEuros: formatMoneyInputOnBlur(value.amountEuros, { minCents: 0, maxCents: 1_000_000 }) }))} required /></Field><Field id="cost-unit" label="Unidade"><Input controlSize="md" id="cost-unit" value={form.unitLabel} maxLength={40} onChange={(event) => setForm((value) => ({ ...value, unitLabel: event.target.value }))} required /></Field></div>
+          <Field id="cost-order" label="Ordem"><Input controlSize="md" id="cost-order" type="number" min={0} step={1} value={form.sortOrder} onChange={(event) => setForm((value) => ({ ...value, sortOrder: event.target.value }))} required /></Field>
+          {error && <Alert variant="destructive" role="alert">{error}</Alert>}
+          <DialogFooter><Button type="button" variant="outline" onClick={close} disabled={pending}>Cancelar</Button><Button type="submit" variant="primary" size="md" loading={pending}>{editing ? "Guardar" : "Criar"}</Button></DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

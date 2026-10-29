@@ -30,6 +30,9 @@ function contrastRatio(foreground: Rgb, background: Rgb) {
 }
 
 async function expectReadable(locator: Locator, minimum = 4.5) {
+  // Selection/theme colors transition. Assert the settled state, not an
+  // arbitrary intermediate animation frame immediately after navigation.
+  await expect.poll(async () => {
   const colours = await locator.evaluate((element) => {
     const style = getComputedStyle(element);
     return {
@@ -40,10 +43,8 @@ async function expectReadable(locator: Locator, minimum = 4.5) {
   });
   expect(parseRgb(colours.backgroundColor).a).toBeGreaterThan(0);
   const ratio = contrastRatio(parseRgb(colours.color), parseRgb(colours.backgroundColor));
-  expect(
-    ratio,
-    `${colours.className}: ${colours.color} on ${colours.backgroundColor}`,
-  ).toBeGreaterThanOrEqual(minimum);
+  return ratio;
+  }).toBeGreaterThanOrEqual(minimum);
 }
 
 async function expectKeyboardFocus(locator: Locator) {
@@ -73,6 +74,12 @@ test.describe("Beauty public visual state contract", () => {
     await expect(page.locator("html")).toHaveAttribute("data-brand-theme", "beauty-clean");
     await expect(page.locator(".booking-shell")).toBeVisible();
     await expect(page.locator(".booking-calendar-card")).toBeVisible();
+
+    // Recipe classes must not override DayPicker's navigation positioning.
+    const previousMonth = page.getByRole("button", { name: "Go to previous month" });
+    const nextMonth = page.getByRole("button", { name: "Go to next month" });
+    await expect(previousMonth).toHaveCSS("position", "absolute");
+    await expect(nextMonth).toHaveCSS("position", "absolute");
 
     const selectedDay = page.locator(".booking-calendar-day[aria-selected='true']");
     await expect(selectedDay).toHaveCount(1);

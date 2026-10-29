@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, startOfToday } from "date-fns";
 import { History, Loader2, Pause, Play, Square, Trash2 } from "lucide-react";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
@@ -318,7 +318,7 @@ export function RecurringExpensesManager() {
             </div>
             <div className="space-y-2"><Label>Notas</Label><Textarea aria-label="Notas da série" value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></div>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button><Button variant="gold" onClick={saveVersion} disabled={pendingSeriesId !== null}>{editing?.hasOccurrences ? "Guardar alteração futura" : "Guardar alterações"}</Button></DialogFooter>
+          <DialogFooter><Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button><Button variant="brand" onClick={saveVersion} disabled={pendingSeriesId !== null}>{editing?.hasOccurrences ? "Guardar alteração futura" : "Guardar alterações"}</Button></DialogFooter>
         </DialogContent>
       </Dialog>
 
@@ -352,7 +352,7 @@ export function RecurringExpensesManager() {
           <DialogFooter>
             <Button variant="outline" onClick={() => setStateAction(null)}>Cancelar</Button>
             <Button
-              variant={stateAction?.action === "end" ? "outline" : "gold"}
+              variant={stateAction?.action === "end" ? "outline" : "brand"}
               className={stateAction?.action === "end" ? "border-red-500/30 text-red-300" : undefined}
               disabled={pendingSeriesId !== null || !stateDates.effectiveFrom}
               onClick={() => stateAction && changeState(stateAction.item, stateAction.action, stateDates)}
@@ -446,7 +446,7 @@ export function RecurringExpenseOccurrenceDialog({
           <div className="space-y-2"><Label>Valor</Label><Input aria-label="Valor da ocorrência" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} /></div>
           <div className="space-y-2"><Label>Notas</Label><Textarea aria-label="Notas da ocorrência" value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
         </div>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancelar</Button><Button variant="gold" onClick={save} disabled={pending}>{pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Guardar</Button></DialogFooter>
+        <DialogFooter><Button variant="outline" onClick={onClose}>Cancelar</Button><Button variant="brand" onClick={save} disabled={pending}>{pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Guardar</Button></DialogFooter>
       </DialogContent>
     </Dialog>
   );

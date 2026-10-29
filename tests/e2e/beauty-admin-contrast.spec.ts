@@ -274,7 +274,10 @@ test.describe("Beauty Admin contrast", () => {
       await expect(categoriesDialog).toBeVisible();
       const categoryInput = categoriesDialog.getByLabel("Nome da nova categoria");
       expect((await contrastRatio(categoryInput, categoryInput)).ratio).toBeGreaterThanOrEqual(7);
+      await expect(categoryInput).toBeFocused();
+      await categoriesDialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
       await page.keyboard.press("Escape");
+      await expect(categoriesDialog).toBeHidden();
 
       await page.getByRole("tab", { name: "Complementos / Extras", exact: true }).click();
       await page.getByRole("button", { name: "Novo Complemento / Extra", exact: true }).click();

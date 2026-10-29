@@ -3,7 +3,7 @@ import { Link, useLocation } from "wouter";
 import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
 import { type AppointmentRecord, useCreateAppointment, usePublicAppointments } from "@/hooks/use-appointments";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { ChevronLeft, Check, Calendar as CalendarIcon, Clock, User, Loader2, MapPin } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { eachDayOfInterval, endOfMonth, endOfWeek, format, parseISO, startOfMonth, startOfToday, startOfWeek } from "date-fns";
@@ -880,7 +880,7 @@ export default function Booking() {
           
           <div className="space-y-4">
             <Link href="/">
-              <Button variant="gold" className="w-full">{copy.navigation.returnHome}</Button>
+              <Button variant="brand" className="w-full">{copy.navigation.returnHome}</Button>
             </Link>
           </div>
         </div>
@@ -1376,7 +1376,7 @@ export default function Booking() {
           <div className="mx-auto flex w-full max-w-5xl justify-end">
             {currentStepKey !== "customer" ? (
               <Button 
-                variant="gold" 
+                variant="brand"
                 onClick={handleNext}
                 className="w-full disabled:opacity-40 sm:w-auto sm:min-w-32"
                 disabled={
@@ -1389,7 +1389,7 @@ export default function Booking() {
               </Button>
             ) : (
               <Button 
-                variant="gold" 
+                variant="brand"
                 onClick={handleSubmit}
                 disabled={createAppointment.isPending}
                 className="w-full disabled:opacity-40 sm:w-32"

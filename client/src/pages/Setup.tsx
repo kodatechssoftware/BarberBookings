@@ -1,10 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { AlertCircle, CheckCircle2, Loader2, ShieldCheck } from "lucide-react";
+import { AlertCircle, CheckCircle2, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/ui/field";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
 import { apiFetch } from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
 import { useBusinessBranding } from "@/business/use-business-branding";
@@ -97,7 +99,7 @@ export default function Setup() {
           <img src={shopBranding.logoUrl} alt={shopBranding.name} className="mb-2 h-20 w-20 rounded-full object-cover" />
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-5 w-5 text-primary" aria-hidden="true" />
-            <CardTitle>Configuração inicial</CardTitle>
+            <CardTitle asChild><h1>Configuração inicial</h1></CardTitle>
           </div>
           <CardDescription>
             Crie o primeiro administrador desta instalação. Este passo só pode ser concluído uma vez.
@@ -106,7 +108,7 @@ export default function Setup() {
         <CardContent>
           {loading ? (
             <div className="flex items-center justify-center gap-2 py-8" role="status">
-              <Loader2 className="h-5 w-5 animate-spin" aria-hidden="true" />
+              <Spinner />
               A verificar a instalação…
             </div>
           ) : unavailable ? (
@@ -123,42 +125,31 @@ export default function Setup() {
             </div>
           ) : status ? (
             <form className="space-y-4" onSubmit={submit} aria-busy={submitting}>
-              <div className="space-y-2">
-                <Label htmlFor="setup-name">Nome</Label>
-                <Input id="setup-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required maxLength={120} autoComplete="name" disabled={submitting} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="setup-email">Email</Label>
-                <Input id="setup-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={160} autoComplete="email" disabled={submitting} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="setup-password">Palavra-passe</Label>
-                <Input id="setup-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} maxLength={200} autoComplete="new-password" disabled={submitting} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="setup-password-confirm">Confirmar palavra-passe</Label>
-                <Input id="setup-password-confirm" type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required minLength={8} maxLength={200} autoComplete="new-password" disabled={submitting} />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="setup-token">Token de configuração</Label>
-                <Input id="setup-token" type="password" value={token} onChange={(event) => setToken(event.target.value)} required maxLength={512} autoComplete="off" disabled={submitting} />
-              </div>
+              <Field id="setup-name" label="Nome">
+                <Input controlSize="md" id="setup-name" value={displayName} onChange={(event) => setDisplayName(event.target.value)} required maxLength={120} autoComplete="name" disabled={submitting} /></Field>
+              <Field id="setup-email" label="Email">
+                <Input controlSize="md" id="setup-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} required maxLength={160} autoComplete="email" disabled={submitting} /></Field>
+              <Field id="setup-password" label="Palavra-passe">
+                <Input controlSize="md" id="setup-password" type="password" value={password} onChange={(event) => setPassword(event.target.value)} required minLength={8} maxLength={200} autoComplete="new-password" disabled={submitting} /></Field>
+              <Field id="setup-password-confirm" label="Confirmar palavra-passe">
+                <Input controlSize="md" id="setup-password-confirm" type="password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} required minLength={8} maxLength={200} autoComplete="new-password" disabled={submitting} /></Field>
+              <Field id="setup-token" label="Token de configuração">
+                <Input controlSize="md" id="setup-token" type="password" value={token} onChange={(event) => setToken(event.target.value)} required maxLength={512} autoComplete="off" disabled={submitting} /></Field>
               {error ? (
-                <div className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">
+                <Alert variant="destructive" role="alert">
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                   <span>{error}</span>
-                </div>
+                </Alert>
               ) : null}
-              <Button className="w-full" type="submit" disabled={submitting}>
-                {submitting ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" /> : null}
+              <Button className="w-full" type="submit" size="md" loading={submitting}>
                 Criar primeiro administrador
               </Button>
             </form>
           ) : (
-            <div className="flex gap-2 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm text-destructive" role="alert">
+            <Alert variant="destructive" role="alert">
               <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
               <span>{error || "Configuração inicial indisponível."}</span>
-            </div>
+            </Alert>
           )}
         </CardContent>
       </Card>

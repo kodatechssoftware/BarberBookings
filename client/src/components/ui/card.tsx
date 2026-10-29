@@ -1,15 +1,19 @@
 import * as React from "react"
+import { Slot } from "@radix-ui/react-slot"
 
 import { cn } from "@/lib/utils"
 
 const Card = React.forwardRef<
   HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className, ...props }, ref) => (
+  React.HTMLAttributes<HTMLDivElement> & { variant?: "panel" | "inset" | "raised"; density?: "compact" | "comfortable" }
+>(({ className, variant = "raised", density = "comfortable", ...props }, ref) => (
   <div
     ref={ref}
+    data-density={density}
     className={cn(
-      "shadcn-card rounded-xl border bg-card border-card-border text-card-foreground shadow-sm",
+      "ui-card rounded-panel border border-card-border text-card-foreground",
+      variant === "inset" ? "bg-muted" : "bg-card",
+      variant === "raised" && "shadow-raised",
       className
     )}
     {...props}
@@ -23,7 +27,7 @@ const CardHeader = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex flex-col space-y-1.5 p-6", className)}
+    className={cn("ui-card-header flex flex-col space-y-1.5", className)}
     {...props}
   />
 ));
@@ -31,17 +35,18 @@ CardHeader.displayName = "CardHeader"
 
 const CardTitle = React.forwardRef<
   HTMLDivElement,
-  React.HTMLAttributes<HTMLDivElement>
->(({ className, ...props }, ref) => (
-  <div
+  React.HTMLAttributes<HTMLDivElement> & { asChild?: boolean }
+>(({ className, asChild, ...props }, ref) => {
+  const Comp = asChild ? Slot : "div"
+  return <Comp
     ref={ref}
     className={cn(
-      "text-2xl font-semibold leading-none tracking-tight",
+      "font-body text-2xl font-semibold leading-none tracking-tight",
       className
     )}
     {...props}
   />
-))
+})
 CardTitle.displayName = "CardTitle"
 
 const CardDescription = React.forwardRef<
@@ -60,7 +65,7 @@ const CardContent = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
-  <div ref={ref} className={cn("p-6 pt-0", className)} {...props} />
+  <div ref={ref} className={cn("ui-card-content", className)} {...props} />
 ))
 CardContent.displayName = "CardContent"
 
@@ -70,7 +75,7 @@ const CardFooter = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex items-center p-6 pt-0", className)}
+    className={cn("ui-card-footer flex items-center", className)}
     {...props}
   />
 ))

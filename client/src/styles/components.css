@@ -1,0 +1,36 @@
+/* Scoped behavior shared by the kit. Utilities may still position components. */
+@layer components {
+  .ui-button, .ui-control, .ui-choice, .ui-check, .ui-radio, .ui-switch {
+    transition-duration: var(--motion-fast);
+  }
+  .ui-button:focus-visible, .ui-control:focus-visible, .ui-choice:focus-visible,
+  .ui-check:focus-visible, .ui-radio:focus-visible, .ui-switch:focus-visible {
+    outline: 2px solid hsl(var(--focus));
+    outline-offset: 2px;
+  }
+  .ui-button[aria-disabled="true"] { cursor: not-allowed; opacity: .5; }
+  .ui-button-brand { box-shadow: var(--shadow-raised); }
+  .ui-control::placeholder, .ui-control[data-placeholder] { color: hsl(var(--control-placeholder)); opacity: 1; }
+  .ui-control:disabled, .ui-control[data-disabled] {
+    cursor: not-allowed;
+    color: hsl(var(--control-disabled));
+    background: hsl(var(--control-disabled-surface));
+    opacity: 1;
+  }
+  .ui-control[aria-invalid="true"] { border-color: hsl(var(--feedback-danger)); }
+  .ui-field-label { color: hsl(var(--control-text)); line-height: var(--leading-sm); }
+  .ui-check[data-state="indeterminate"] .ui-check-mark,
+  .ui-check[data-state="checked"] .ui-check-mixed { display: none; }
+  .ui-card { --card-content-padding: var(--card-padding); }
+  .ui-card[data-density="compact"] { --card-content-padding: var(--space-4); }
+  .ui-card-header, .ui-card-content, .ui-card-footer { padding: var(--card-content-padding); }
+  .ui-card-content, .ui-card-footer { padding-top: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ui-spinner, [data-ui="skeleton"], .ui-button, .ui-control,
+  [data-ui="dialog"], [data-ui="alert-dialog"], [data-ui="select-content"], [data-ui="popover"], [data-ui="toast"] {
+    animation: none;
+    transition: none;
+  }
+}

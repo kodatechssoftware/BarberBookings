@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
 import { AlertTriangle, CheckCircle, ChevronDown, Pencil, Phone, Plus, User, XCircle } from "lucide-react";
@@ -11,18 +11,17 @@ import {
 import { useExtras } from "@/hooks/use-extras";
 import { useInternalCosts } from "@/hooks/use-internal-costs";
 import { useToast } from "@/hooks/use-toast";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
+import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
-  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -59,7 +58,7 @@ import {
   rebaseAvailabilityWindows,
   shiftWindowClockMinute,
 } from "@/lib/availability-window-time";
-import { MutationPendingOverlay } from "@/components/ui/mutation-pending-overlay";
+import { BrandedPendingOverlay } from "@/components/BrandedPendingOverlay";
 import {
   isClockTimeAligned,
   type BookingSlotIntervalMinutes,
@@ -1073,7 +1072,7 @@ function EditAppointmentDialog({
           )}
           <Button
             data-testid="edit-appointment-save"
-            variant="gold"
+            variant="brand"
             className="w-full"
             disabled={isSaving || !hasCompatibleService || availableBarbers.length === 0}
             onClick={handleSave}
@@ -1081,7 +1080,7 @@ function EditAppointmentDialog({
             {isSaving ? "A guardar..." : "Guardar alterações"}
           </Button>
         </div>
-        <MutationPendingOverlay active={isSaving} label="A guardar marcação..." logoUrl={locationLogoUrl} />
+        <BrandedPendingOverlay active={isSaving} label="A guardar marcação..." logoUrl={locationLogoUrl} />
       </DialogContent>
     </Dialog>
   );
@@ -1113,41 +1112,6 @@ function getStatusTimingMessage(appointment: AdminAppointment, status: Appointme
   return "";
 }
 
-function ConfirmAction({
-  children,
-  title,
-  description,
-  confirmLabel = "Confirmar",
-  confirmClassName = "",
-  onConfirm,
-}: {
-  children: ReactNode;
-  title: string;
-  description: string;
-  confirmLabel?: string;
-  confirmClassName?: string;
-  onConfirm: () => void | Promise<void>;
-}) {
-  return (
-    <AlertDialog>
-      <AlertDialogTrigger asChild>{children}</AlertDialogTrigger>
-      <AlertDialogContent className="border-white/10 bg-card text-white">
-        <AlertDialogHeader>
-          <AlertDialogTitle>{title}</AlertDialogTitle>
-          <AlertDialogDescription className="text-gray-400">{description}</AlertDialogDescription>
-        </AlertDialogHeader>
-        <AlertDialogFooter>
-          <AlertDialogCancel className="border-white/10 bg-background text-white hover:bg-white/10">
-            Voltar
-          </AlertDialogCancel>
-          <AlertDialogAction className={confirmClassName} onClick={() => void onConfirm()}>
-            {confirmLabel}
-          </AlertDialogAction>
-        </AlertDialogFooter>
-      </AlertDialogContent>
-    </AlertDialog>
-  );
-}
 
 export function AppointmentDetailsDialog({
   appointment,
@@ -1584,7 +1548,7 @@ export function AppointmentDetailsDialog({
                   {canManageCustomerNotes && (
                     <Button
                       type="button"
-                      variant="gold"
+                      variant="brand"
                       size="sm"
                       onClick={handleSaveCustomerNotes}
                       disabled={isLoadingCustomerNotes || isSavingCustomerNotes || isAppointmentMutationPending}
@@ -1657,7 +1621,7 @@ export function AppointmentDetailsDialog({
                       title="Bloquear cliente?"
                       description={`${appointment.customerName} (${contactLinks.displayPhone || appointment.customerPhone}) deixa de conseguir fazer marcações online.`}
                       confirmLabel="Bloquear"
-                      confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                      intent="destructive"
                       onConfirm={handleBlockCustomer}
                     >
                       <Button data-testid="appointment-action-block-customer" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-9 text-xs text-destructive hover:text-red-300">
@@ -1683,7 +1647,7 @@ export function AppointmentDetailsDialog({
             )}
           </div>
         </div>
-        <MutationPendingOverlay
+        <BrandedPendingOverlay
           active={isAppointmentMutationPending && !isPaymentDialogOpen}
           logoUrl={locationLogoUrl}
           label={pendingAction?.status === "no_show"
@@ -1902,7 +1866,7 @@ export function AppointmentDetailsDialog({
                 </AlertDialogCancel>
                 <Button
                   type="button"
-                  variant="gold"
+                  variant="brand"
                   onClick={handleConfirmBeautyCompletion}
                   disabled={!completionPaymentMethod || Boolean(incompleteCompletionExtra) || isAppointmentMutationPending}
                   data-testid="beauty-completion-confirm"
@@ -1931,7 +1895,7 @@ export function AppointmentDetailsDialog({
               </AlertDialogFooter>
             </>
           )}
-          <MutationPendingOverlay
+          <BrandedPendingOverlay
             active={isAppointmentMutationPending}
             label={isBeautyCompletion ? "A concluir marcação..." : "A processar pagamento..."}
             logoUrl={locationLogoUrl}

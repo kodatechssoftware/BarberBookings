@@ -1,0 +1,111 @@
+/* Existing business palettes. Runtime branding sets data-brand-theme on html. */
+:root {
+  /* HSL Color System */
+  /* Background: Almost Black */
+  --background: 0 0% 8%;
+  /* Foreground: Off-white */
+  --foreground: 45 20% 96%;
+
+  /* Primary: Gold */
+  --primary: var(--palette-gold);
+  --primary-foreground: 0 0% 10%;
+
+  /* Secondary: Dark Grey */
+  --secondary: 0 0% 15%;
+  --secondary-foreground: 45 20% 96%;
+
+  /* Muted: Lighter Grey */
+  --muted: 0 0% 20%;
+  --muted-foreground: 0 0% 60%;
+
+  /* Accent: Slightly brighter gold/yellow for emphasis */
+  --accent: 43 74% 55%;
+  --accent-foreground: 0 0% 10%;
+
+  /* Destructive: Deep Red */
+  --destructive: 0 84% 60%;
+  --destructive-foreground: 0 0% 98%;
+
+  /* Borders & Inputs */
+  --border: 0 0% 20%;
+  --input: 0 0% 20%;
+  --ring: 43 74% 49%;
+
+  --brand-gradient-from: 43 74% 55%;
+  --brand-gradient-to: 43 67% 43%;
+  --brand-highlight: 45 82% 68%;
+  --brand-red: 0 84% 60%;
+
+  /* Cards */
+  --card: 0 0% 12%;
+  --card-foreground: 45 20% 96%;
+
+  /* Portalled menus must remain opaque above dialogs. */
+  --popover: 0 0% 12%;
+  --popover-foreground: 45 20% 96%;
+
+  /* Radius */
+  --radius: 0.5rem;
+
+  /* Fonts */
+}
+
+:root[data-brand-theme="barber-pole"] {
+  --background: 0 0% 6%;
+  --foreground: 0 0% 97%;
+  --primary: 350 56% 54%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 0 0% 14%;
+  --secondary-foreground: 0 0% 97%;
+  --muted: 0 0% 20%;
+  --muted-foreground: 0 0% 66%;
+  --accent: 350 52% 45%;
+  --accent-foreground: 0 0% 100%;
+  --destructive: 350 56% 54%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 0 0% 22%;
+  --input: 0 0% 22%;
+  --ring: 350 56% 54%;
+  --card: 0 0% 11%;
+  --card-foreground: 0 0% 97%;
+  --popover: 0 0% 11%;
+  --popover-foreground: 0 0% 97%;
+  --brand-gradient-from: 350 58% 44%;
+  --brand-gradient-to: 350 66% 31%;
+  --brand-highlight: 350 56% 62%;
+  --brand-red: 350 58% 40%;
+}
+
+:root[data-brand-theme="beauty-clean"] {
+  --background: 35 38% 97%;
+  --foreground: 25 14% 29%;
+  --primary: var(--palette-rose);
+  --primary-foreground: 0 0% 100%;
+  --secondary: 32 31% 92%;
+  --secondary-foreground: 25 14% 29%;
+  --muted: 31 22% 90%;
+  /* 46% narrowly missed 4.5:1 on the panel surface after removing repairs. */
+  --muted-foreground: 25 10% 42%;
+  --accent: 42 43% 67%;
+  --accent-foreground: 25 20% 22%;
+  --destructive: 355 70% 58%;
+  --destructive-foreground: 0 0% 100%;
+  --border: 31 22% 83%;
+  --input: 31 22% 83%;
+  --ring: 42 43% 67%;
+  --card: 40 43% 99%;
+  --card-foreground: 25 14% 29%;
+  --popover: 40 43% 99%;
+  --popover-foreground: 25 14% 29%;
+  --brand-gradient-from: 350 47% 72%;
+  --brand-gradient-to: 342 39% 62%;
+  --brand-highlight: 42 47% 70%;
+  --brand-red: 348 42% 58%;
+  --admin-form-foreground: 24 20% 22%;
+  --admin-form-label: 24 18% 25%;
+  --admin-form-helper: 24 10% 38%;
+  --admin-form-placeholder: 24 9% 45%;
+  --admin-form-disabled: 24 8% 40%;
+  --admin-form-disabled-background: 32 24% 93%;
+  --radius: 1.125rem;
+}

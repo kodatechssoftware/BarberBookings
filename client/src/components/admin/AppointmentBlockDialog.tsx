@@ -11,8 +11,8 @@ import {
   rebaseAvailabilityWindows,
   shiftWindowClockMinute,
 } from "@/lib/availability-window-time";
-import { MutationPendingOverlay } from "@/components/ui/mutation-pending-overlay";
-import { Button } from "@/components/ui/button-custom";
+import { BrandedPendingOverlay } from "@/components/BrandedPendingOverlay";
+import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -610,7 +610,7 @@ export function AppointmentBlockDialog({
                     <Button
                       key={time}
                       type="button"
-                      variant={blockData.times.includes(time) ? "gold" : "outline"}
+                      variant={blockData.times.includes(time) ? "brand" : "outline"}
                       size="sm"
                       className="h-11 rounded-lg text-xs disabled:!border-border disabled:!bg-muted disabled:!bg-none disabled:!text-muted-foreground disabled:!opacity-100 disabled:!shadow-none sm:h-10"
                       disabled={!isAvailable || isLoadingLocationData || hasLocationDataError}
@@ -694,7 +694,7 @@ export function AppointmentBlockDialog({
                 <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-background/40 p-1">
                   <Button
                     type="button"
-                    variant={blockData.serviceMode === "existing" ? "gold" : "ghost"}
+                    variant={blockData.serviceMode === "existing" ? "brand" : "ghost"}
                     className="h-10 text-xs"
                     onClick={() => onBlockDataChange({
                       ...blockData,
@@ -705,7 +705,7 @@ export function AppointmentBlockDialog({
                   </Button>
                   <Button
                     type="button"
-                    variant={blockData.serviceMode === "custom" ? "gold" : "ghost"}
+                    variant={blockData.serviceMode === "custom" ? "brand" : "ghost"}
                     className="h-10 text-xs"
                     onClick={() => onBlockDataChange({
                       ...blockData,
@@ -1150,7 +1150,7 @@ export function AppointmentBlockDialog({
           <Button
             data-testid="appointment-block-submit"
             type="button"
-            variant="gold"
+            variant="brand"
             className="h-12 w-full rounded-xl text-base font-bold"
             disabled={
               isSubmitting ||
@@ -1180,7 +1180,7 @@ export function AppointmentBlockDialog({
               : blockData.isManualBooking ? "Criar marcação" : "Guardar ausência"}
           </Button>
         </div>
-        <MutationPendingOverlay
+        <BrandedPendingOverlay
           active={isSubmitting}
           label={blockData.isManualBooking ? "A criar marcação..." : "A guardar ausência..."}
           logoUrl={locationLogoUrl}

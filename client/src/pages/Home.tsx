@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Clock, MapPin } from "lucide-react";
 import { Link } from "wouter";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { periodsForShop } from "@/lib/availability";
 import { preloadAdminPage, preloadBookingPage } from "@/lib/page-preloads";
@@ -284,7 +284,7 @@ export default function Home() {
             <div className="home-hero-actions mt-8 flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
               <Button
                 asChild
-                variant="gold"
+                variant="brand"
                 size="lg"
                 className="home-primary-cta h-12 w-full px-8 text-base sm:w-auto"
                 onFocus={warmBookingFlow}

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -831,7 +831,7 @@ export function WeeklyAgenda({
                     </Button>
                   )}
                   {canCreateManualAppointment && (
-                    <Button type="button" variant="gold" className="h-10 gap-2" onClick={() => onManualBooking(selectedDay)}>
+                    <Button type="button" variant="brand" className="h-10 gap-2" onClick={() => onManualBooking(selectedDay)}>
                       <Plus className="h-4 w-4" /> Marcação manual
                     </Button>
                   )}

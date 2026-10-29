@@ -13,6 +13,7 @@ import {
 import { applyShopBrandingToDocument } from "@/lib/branding";
 import { BusinessConfigProvider } from "@/business/BusinessConfigProvider";
 import { useBusinessBranding } from "@/business/use-business-branding";
+import { Spinner } from "@/components/ui/spinner";
 
 const Home = lazy(() => import("@/pages/Home"));
 const Booking = lazy(preloadBookingPage);
@@ -23,11 +24,12 @@ const BarberInvite = lazy(() => import("@/pages/BarberInvite"));
 const UserInvite = lazy(() => import("@/pages/UserInvite"));
 const Setup = lazy(() => import("@/pages/Setup"));
 const NotFound = lazy(() => import("@/pages/not-found"));
+const UiKit = import.meta.env.DEV ? lazy(() => import("@/pages/UiKit")) : null;
 
 function PageLoader() {
   return (
     <div className="min-h-screen bg-background text-foreground flex items-center justify-center">
-      <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+      <Spinner size="lg" label="A carregar…" />
     </div>
   );
 }
@@ -36,6 +38,7 @@ function Router() {
   return (
     <Suspense fallback={<PageLoader />}>
       <Switch>
+        {UiKit && <Route path="/__ui">{() => <UiKit />}</Route>}
         <Route path="/">{() => <Home />}</Route>
         <Route path="/book">{() => <Booking />}</Route>
         <Route path="/booking">{() => <Booking />}</Route>

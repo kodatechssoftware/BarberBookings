@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { ChevronDown, ChevronUp, Loader2, Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import type { ServiceCategoryWithCount } from "@shared/routes";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
@@ -315,7 +315,7 @@ export function ServiceCategoriesManager({ categories, isLoading, isError }: Pro
                     </Button>
                     <Button
                       type="submit"
-                      variant="gold"
+                      variant="brand"
                       disabled={
                         !editingName.trim()
                         || editingName.trim() === category.name

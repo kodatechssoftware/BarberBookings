@@ -1,0 +1,14 @@
+:root {
+  --control-height-sm: 2.25rem;
+  --control-height-md: 2.75rem;
+  --control-height-lg: 3rem;
+  /* Temporary dimensions for existing callers; see docs/ui-kit.md. */
+  --control-height-compat: 2.5rem;
+  --control-radius: var(--radius-md);
+  --control-padding: var(--space-3);
+  --button-padding: var(--space-4);
+  --card-radius: var(--radius-xl);
+  --card-padding: var(--space-6);
+  --dialog-radius: var(--radius-2xl);
+  --field-gap: var(--space-2);
+}

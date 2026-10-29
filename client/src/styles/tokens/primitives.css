@@ -1,0 +1,48 @@
+/* Foundational scales. Color properties contain HSL channels, not hsl(). */
+:root {
+  --palette-white: 0 0% 100%;
+  --palette-ink: 0 0% 10%;
+  --palette-gold: 43 74% 49%;
+  --palette-rose: 348 42% 68%;
+  --palette-rose-action: 348 43% 48%;
+  --palette-rose-strong: 348 46% 35%;
+  --palette-red-action: 350 58% 40%;
+  --font-body: 'DM Sans', sans-serif;
+  --font-display: 'Playfair Display', serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-weight-regular: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --text-xs: .75rem;
+  --text-sm: .875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+  --text-4xl: 2.25rem;
+  --leading-xs: 1rem;
+  --leading-sm: 1.25rem;
+  --leading-base: 1.5rem;
+  --leading-heading: 1.2;
+  --tracking-heading: -.025em;
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+  --radius-sm: .1875rem;
+  --radius-md: .375rem;
+  --radius-lg: .5625rem;
+  --radius-xl: .75rem;
+  --radius-2xl: 1rem;
+  --radius-pill: 9999px;
+  --motion-fast: 150ms;
+  --motion-overlay: 200ms;
+  --layer-overlay: 50;
+  --layer-pending: 80;
+  --layer-popup: 100;
+  --layer-toast: 110;
+}

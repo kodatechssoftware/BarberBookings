@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Link, useRoute } from "wouter";
 import { useAppointmentByToken, useCancelAppointment } from "@/hooks/use-appointments";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import {
   AlertTriangle,
   CalendarClock,
@@ -60,7 +60,7 @@ function StatusScreen({
         <h2 className="mb-3 font-display text-2xl font-bold leading-tight text-white">{title}</h2>
         <p className="mb-6 text-sm leading-6 text-gray-300">{description}</p>
         <Link href="/">
-          <Button variant="gold" className="flex h-11 w-full items-center justify-center gap-2">
+          <Button variant="brand" className="flex h-11 w-full items-center justify-center gap-2">
             <Home className="h-4 w-4" aria-hidden="true" /> {returnHomeLabel}
           </Button>
         </Link>

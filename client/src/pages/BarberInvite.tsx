@@ -1,11 +1,12 @@
 import { useRef, useState } from "react";
 import { useLocation, useRoute } from "wouter";
 import { useQuery } from "@tanstack/react-query";
-import { CheckCircle, Loader2, XCircle } from "lucide-react";
-import { Button } from "@/components/ui/button-custom";
+import { CheckCircle, XCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/ui/field";
+import { Spinner } from "@/components/ui/spinner";
 import { useToast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/api";
 import { useBusinessCopy } from "@/business/use-business-copy";
@@ -72,17 +73,17 @@ export default function BarberInvite() {
   };
 
   if (isLoading) {
-    return <div role="status" aria-label={copy.loadingAria} className="min-h-screen bg-background flex items-center justify-center"><Loader2 aria-hidden="true" className="w-8 h-8 animate-spin text-primary" /></div>;
+    return <div role="status" aria-label={copy.loadingAria} className="min-h-screen bg-background flex items-center justify-center"><Spinner size="lg" /></div>;
   }
 
   if (isError || !invite) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4 text-center text-white">
-        <Card className="max-w-md w-full bg-card border-white/10">
+      <div className="min-h-screen bg-background flex items-center justify-center p-4 text-center text-foreground">
+        <Card className="max-w-md w-full">
           <CardContent className="pt-8">
-            <XCircle className="w-14 h-14 text-red-400 mx-auto mb-4" />
+            <XCircle className="w-14 h-14 text-feedback-danger mx-auto mb-4" />
             <h1 className="text-2xl font-display font-bold mb-2">{isError ? copy.loadError : copy.invalidTitle}</h1>
-            <p className="text-sm text-gray-400">{isError ? copy.loadErrorDescription : copy.invalidDescription}</p>
+            <p className="text-sm text-muted-foreground">{isError ? copy.loadErrorDescription : copy.invalidDescription}</p>
           </CardContent>
         </Card>
       </div>
@@ -90,55 +91,51 @@ export default function BarberInvite() {
   }
 
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center p-4 text-white">
-      <Card className="max-w-md w-full bg-card border-white/10">
+    <div className="min-h-screen bg-background flex items-center justify-center p-4 text-foreground">
+      <Card className="max-w-md w-full">
         <CardHeader>
           <CardTitle role="heading" aria-level={1} className="text-2xl font-display font-bold text-center text-primary">
             {copy.createAccessTitle}
           </CardTitle>
-          <p className="text-center text-sm text-gray-400">
+          <p className="text-center text-sm text-muted-foreground">
             {formatBusinessCopy(copy.invitationFor, {
               name: invite.barberName,
               email: invite.barberEmail ? ` (${invite.barberEmail})` : "",
             })}
           </p>
-          <p className="text-center text-xs leading-5 text-gray-500">{copy.accessScopeDescription}</p>
+          <p className="text-center text-xs leading-5 text-muted-foreground">{copy.accessScopeDescription}</p>
         </CardHeader>
         <CardContent>
           {success ? (
             <div className="py-8 text-center">
-              <CheckCircle className="w-16 h-16 text-green-400 mx-auto mb-4" />
+              <CheckCircle className="w-16 h-16 text-feedback-success mx-auto mb-4" />
               <p className="font-bold">{copy.passwordSaved}</p>
-              <p className="text-sm text-gray-400">{copy.openingPanel}</p>
+              <p className="text-sm text-muted-foreground">{copy.openingPanel}</p>
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="invite-password">{copy.newPasswordLabel}</Label>
-                <Input
+              <Field id="invite-password" label={copy.newPasswordLabel}>
+                <Input controlSize="md"
                   id="invite-password"
                   type="password"
                   value={password}
                   onChange={(event) => setPassword(event.target.value)}
-                  className="bg-background border-white/10 text-white"
                   minLength={8}
                   required
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="invite-password-confirmation">{copy.confirmPasswordLabel}</Label>
-                <Input
+              </Field>
+              <Field id="invite-password-confirmation" label={copy.confirmPasswordLabel}>
+                <Input controlSize="md"
                   id="invite-password-confirmation"
                   type="password"
                   value={confirmPassword}
                   onChange={(event) => setConfirmPassword(event.target.value)}
-                  className="bg-background border-white/10 text-white"
                   minLength={8}
                   required
                 />
-              </div>
-              <Button type="submit" variant="gold" className="w-full" disabled={isSubmitting}>
-                {isSubmitting ? copy.saving : copy.save}
+              </Field>
+              <Button type="submit" variant="primary" size="md" className="w-full" loading={isSubmitting} loadingLabel={copy.saving}>
+                {copy.save}
               </Button>
             </form>
           )}

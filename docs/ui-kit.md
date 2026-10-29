@@ -1,0 +1,213 @@
+# UI Kit: architecture, usage and migration tracker
+
+Implementation started: 2026-10-28. Last validation: 2026-10-29. Baseline: [UI audit](ui-kit-audit.md).
+
+This is a working foundation and a validated migration tranche, **not a claim that every feature composition has been migrated**. The shared control implementations are canonical; existing feature-level overrides and several audited compositions remain. The tracker below is the removal plan for those exceptions.
+
+## Architecture
+
+Keep React 18, Tailwind 3, CVA and the existing Radix primitives. No dependencies were added or upgraded. UI code remains under `client/src/components/ui`; there is no second UI Kit directory, universal barrel, theme provider dependency or form-library migration. Routes remain lazy. The development showcase at **`/__ui`** is guarded by `import.meta.env.DEV`; its page module is absent from the production JavaScript build.
+
+```text
+client/src/
+  design-system/breakpoints.ts       # Static Tailwind + JS media-query values
+  styles/
+    tokens/primitives.css            # Palette anchors, fonts, dimensions, motion, layers
+    themes/brands.css                # Existing business palette combinations
+    tokens/semantic.css              # Actions, controls, feedback, focus, surface roles
+    tokens/components.css            # Control heights/padding, card/dialog/field roles
+    components.css                   # Scoped state and reduced-motion rules
+  index.css                         # Imports, existing base styles and remaining repairs
+  components/ui/                    # Canonical primitives; direct module imports
+  components/BrandedPendingOverlay.tsx # Application branding adapter
+  components/admin/                 # Business workflows and compositions
+  pages/UiKit.tsx                    # Interactive development documentation
+```
+
+The existing `BusinessConfigProvider` and branding resolver still decide the business identity. Tokens live on `html`, so Radix portals inherit the same palette as their triggers. Supported combinations remain classic-gold/dark, beauty-clean/light and barber-pole/dark demo. Native inputs receive the matching `color-scheme`. No untested Beauty dark theme is exposed.
+
+## Token hierarchy and customization
+
+Color custom properties contain **HSL channels**, e.g. `348 43% 48%`. Consume them through semantic Tailwind utilities or `hsl(var(--action))`. Do not put `#hex` or a complete `hsl(...)` value into a channel token. The legacy `*-border` properties used by some generated wrappers are explicitly documented full-color compatibility aliases in `semantic.css`.
+
+| Layer | Main configuration | Consumer guidance |
+| --- | --- | --- |
+| Primitive | `--palette-*`, `--font-body`, `--font-display`, `--font-mono`, `--font-weight-*`, `--text-*`, `--leading-*`, `--space-*`, `--radius-*`, `--motion-*`, `--layer-*` | Configure foundations here; components ordinarily consume a semantic role |
+| Existing theme roles | `--background`, `--foreground`, `--card`, `--popover`, `--primary`, `--secondary`, `--muted`, `--border` and foreground companions | Existing brand/surface consumers keep their meanings; `primary` remains decorative |
+| Semantic | `--action`, `--action-hover`, `--action-foreground`, `--action-link`, `--selection`, `--selection-foreground`, `--focus`, `--control-*`, `--feedback-*`, `--danger-action*`, `--surface-hover`, `--surface-border`, `--scrim`, `--shadow-*` | Use `bg-action text-action-foreground`, `text-feedback-danger`, etc. for supported controls |
+| Component | `--control-height-{sm,md,lg}`, `--control-height-compat`, `--control-radius`, `--control-padding`, `--button-padding`, `--card-radius`, `--card-padding`, `--dialog-radius`, `--field-gap` | Only real component boundaries are configurable; no option for each CSS declaration |
+
+Beauty's blush brand color does not provide sufficient contrast for white button text. Its secondary text was darkened centrally after the migrated helper measured 4.497:1 on a panel. Its primary action uses the darker rose already identified in the audit; destructive actions use a separate tested pair. Brand buttons retain a rounded, elevated emphasis while using readable action colors. Do not globally redefine `--primary` to change actions: that also changes existing decorations and professional/booking presentation.
+
+To change the operational palette, edit the appropriate theme block in `semantic.css`. For a runtime customization, set the same properties on `document.documentElement.style` and restore them when the customization ends. For example, a **light** palette adjustment:
+
+```css
+:root[data-brand-theme="beauty-clean"] {
+  --action: 215 70% 38%;
+  --action-hover: 215 70% 30%;
+  --action-foreground: 0 0% 100%;
+  --action-link: 215 70% 32%;
+  --selection: 215 70% 30%;
+  --selection-foreground: 0 0% 100%;
+  --focus: 215 70% 30%;
+}
+```
+
+Configure each foreground/background pair together and check hover, focus, disabled and selected states. The showcase's temporary customization demonstrates action fill, control radius and body font changes, including a portalled Select. It does not persist business configuration or introduce a production theme selector.
+
+Typography keeps Playfair display headings and DM Sans body/operational controls. The font import now includes the actually used DM Sans 600 weight. Tailwind's supported font-size, weight, family and tracking utilities map to the centralized variables. Existing marketing display sizes and unreviewed heading rules remain exceptions. If replacing a font, update the font import/asset and its family token together.
+
+Preferred spacing is the existing 4px family. Common 4/8/12/16/24/32px utilities now use `--space-1/2/3/4/6/8`; other valid Tailwind values remain available for actual layout needs. Change these carefully: they affect margins, gaps and dimensions throughout existing screens. Agenda pixels-per-minute, collision offsets, photo geometry, business intervals and price parsing are not tokens.
+
+Radius roles separate controls (6px), cards (12px), dialogs (16px) and brand emphasis (pill). Adjust `--radius-md/xl/2xl` centrally or the component role for a narrower change. `--radius` in the original palette is a compatibility value, not the new control configuration point. `lib/utils.ts` registers the custom radius names with Tailwind Merge so variants and explicit radius utilities resolve predictably. Register any future custom radius role there as well as in Tailwind. Elevation uses `--shadow-raised` and `--shadow-modal`, with focus kept separate. Motion uses 150ms control feedback and the existing overlay animations; supported kit components disable nonessential motion under `prefers-reduced-motion`.
+
+Breakpoints remain static in `design-system/breakpoints.ts` (640/768/1024/1280/1536). Tailwind and `useIsMobile` share them. Normal media queries cannot read inherited CSS variables. Existing specialized CSS media queries remain literal and need review if changing breakpoint values.
+
+## Supported component APIs
+
+Import each component from its module. Native props, controlled values, events and forwarded refs remain available. `className` is for positioning, width and composition; use supported variants for fill, focus and control size. Legacy callers still override appearance in some places; that is migration debt, not the recommended API.
+
+| Component / module | Contract and important behavior |
+| --- | --- |
+| `Button`, `IconButton` / `button` | Variants `primary`, `secondary`, `outline`, `ghost`, `destructive`, `brand`, `link`. Sizes `sm`=36px, `md`=44px, `lg`=48px. Legacy omitted/`default`=40px and `icon`=40px remain until sizing is reviewed per consumer. `loading`, `loadingLabel`, native disabled and `asChild`; stable accessible name and retained label geometry while busy. Use a short busy label that fits the button. Disabled slotted links lose navigation and block child/parent activation handlers. `IconButton` requires `label` and accepts sm/md/lg. **Set `type="button"` for non-submit actions inside forms**; native implicit-submit semantics were deliberately preserved. |
+| `Input`, `Textarea` | Native value/change/blur/type/required/readOnly/ref contracts. Input `controlSize="sm\|md\|lg"`, default sm=36px for compatibility; explicit md on migrated forms. Native numeric `size` is not repurposed. Both accept `invalid` and `aria-invalid`; textarea retains native rows/resizing and 80px minimum. |
+| `Field` / `field` | One labelable control as its child; `label`, optional `id`, `help`, `error`, `required`, layout class. Generates a stable ID, connects label/help/error, preserves existing described-by IDs and invalid state, and uses the child's explicit ID if supplied. Error timing belongs to the feature. Does not require React Hook Form. Put it around `SelectTrigger`, not `Select.Root`. Use native fieldset/legend for multi-control groups. |
+| `Select*` | Existing Radix composition preserved. Trigger supports `controlSize` and `invalid`. Popup stays opaque, scrollable, portalled and sized to its trigger, with Radix's available-height variables. Options, string IDs, sentinels and business selection rules remain external. |
+| `Checkbox`, `RadioGroup/RadioGroupItem`, `Switch` | Retain Radix value/event and form participation contracts. Semantic checked colors/focus. Checkbox now distinguishes a mixed state with a minus glyph. Bind a Label by ID or supply an accessible name. |
+| `RadioCardGroup`, `RadioCard` | Radix single-choice group with arrow-key navigation. Card requires `value`; supports disabled and existing Radix props. Children must be phrasing content, without nested actions. Group needs a name. Permission decisions stay in UserAccessManager. |
+| `Card*` | `variant="panel\|inset\|raised"` (default raised), `density="compact\|comfortable"` (default comfortable). Slots share centralized padding. `CardTitle asChild` lets the feature choose a real heading level independently of appearance. No implicit click behavior. |
+| `Badge` | Existing `default`, `secondary`, `destructive`, `outline`, plus `success`, `warning`, `danger`, `info` variants. It is descriptive, not an action. Domain state-to-label/tone mapping stays outside the kit. |
+| `Alert*` | `variant="default\|destructive\|success\|warning\|info"`. Default role is `note`; explicitly use `role="alert"` for actionable errors or `role="status"` for polite results. Existing feature error messages and validation timing are retained. |
+| `Spinner`, `Skeleton` | Spinner sm/md/lg; supplying `label` creates a named status, omitting it makes the spinner decorative. Keep one announcement boundary per operation. Skeleton is decorative; features supply geometry. |
+| `Dialog*` | Content `size="sm\|md\|lg\|xl"`, optional `scroll="content\|body"`, `mobileViewportAware`, `closeLabel`. Content scrolling uses one scroll region; body scrolling uses `DialogBody` between Header and Footer. The existing visualViewport/safe-area/focused-field extension is preserved. Default close label remains `Close` for existing contracts; migrated screens supply `Fechar`. Radix focus, portal and dismissal hooks remain available. |
+| `ConfirmAction` | Replaces the two identical Admin/details helpers. Title, description, confirm/cancel labels, `intent="primary\|destructive"`, one trigger child and `onConfirm`. **Closes immediately**, as before. The caller handles async mutation guards and error reporting. Do not use it for a workflow that must remain open on save failure; use a controlled Dialog for that contract. |
+| `AlertDialog*`, `Popover*`, `Tooltip*` | Keep distinct Radix behavior. Surfaces/layers are tokenized; they are not interchangeable. Existing application compositions still own popup modality, focus and bounded-date/time logic. |
+| `PendingOverlay` | `active`, required `label`, optional `delayMs` (180), `visual`, layout class. Pure delayed status presentation. The owner must immediately lock submission/dismissal; the overlay is not a business mutex or focus trap. `BrandedPendingOverlay` supplies the existing logo resolution, fallback and initial outside `ui`. |
+| `Table*` | Semantic HTML slots with shared surface/border/row styling and a horizontal scroll container. Supply header scope, accessible name/caption, records and actions. No implicit sorting, filtering, pagination or whole-row click behavior. |
+| `Toast*`, `Toaster` | Existing Radix toast/hook contract, queue and timing unchanged. Tokenized surface/layer, readable danger palette and named dismiss button. Keep the application-level Toaster; do not add one per screen. |
+
+Example form:
+
+```tsx
+<Field id="customer-name" label="Nome" help="Como prefere ser tratada?" error={nameError} required>
+  <Input controlSize="md" value={name} onChange={e => setName(e.target.value)} />
+</Field>
+<Button type="submit" size="md" loading={saving} loadingLabel="A guardar…">
+  Guardar cliente
+</Button>
+```
+
+Example selector and dialog:
+
+```tsx
+<Select value={locationId} onValueChange={setLocationId}>
+  <Field label="Localização">
+    <SelectTrigger controlSize="md"><SelectValue placeholder="Escolha" /></SelectTrigger>
+  </Field>
+  <SelectContent>{locations.map(location => <SelectItem key={location.id} value={String(location.id)}>{location.name}</SelectItem>)}</SelectContent>
+</Select>
+
+<Dialog open={open} onOpenChange={next => { if (!saving) setOpen(next); }}>
+  <DialogContent size="lg" scroll="body" mobileViewportAware closeLabel="Fechar">
+    <DialogHeader><DialogTitle>Editar</DialogTitle><DialogDescription>Atualize os dados.</DialogDescription></DialogHeader>
+    <DialogBody>{/* fields */}</DialogBody>
+    <DialogFooter>{/* cancel/save actions */}</DialogFooter>
+  </DialogContent>
+</Dialog>
+```
+
+For a field inside a nested overlay, preserve the original Radix focus hooks. For a pending mutation, disable relevant controls and guard event handlers in the feature even if the button/overlay is disabled. The internal-cost example retains its synchronous ref guard, exact-cent parser and retry context.
+
+## Migration tracker
+
+Statuses distinguish adopting the shared primitive from finishing every feature's visual composition.
+
+| Audit family | Implemented | Remaining / exit condition |
+| --- | --- | --- |
+| Foundations | Existing brand palettes moved into one theme file; layered token files imported once; Tailwind maps common typography, spacing, radii and semantic colors; portal inheritance and static breakpoints | Remove remaining literal roles in legacy feature repairs as their callers migrate; no new unreviewed theme combinations |
+| Competing Buttons | All 21 `button-custom` importers now use `button`; old file and both obsolete brand CSS recipes deleted. 48 Button variant attributes/conditional branches migrated from gold to brand; obsolete variant aliases removed. Calendar/AlertDialog/internal wrappers share the same recipe | Replace local height/color overrides screen by screen; migrate omitted/default 40px sizing and old icon-only buttons to explicit sizes/IconButton |
+| Fields | One control recipe for Input/Textarea/Select; 14 Field compositions across Setup, UserInvite, BarberInvite and InternalCostsManager; error panels/loading APIs adopted | Admin login, catalogue, recurring expenses, Extras and appointment forms still contain manual Label/help/error composition; preserve validation timing during adoption |
+| Choice controls | Shared checkbox/radio/switch tokens; mixed checkbox presentation; UserAccessManager radio cards migrated with capability restrictions retained | Booking service/professional click-only cards remain a high-priority accessibility migration; public location/payment actions have different contracts and must remain distinct |
+| Cards and feedback | Card variants/density; semantic Badge/Alert; named route Spinner; migrated auth/internal-cost colors; Toast dismissal name | Custom status maps, result/empty states and most feature skeleton/spinner markup remain; do not claim those compositions are consolidated |
+| Dialogs | Shared sizes/surfaces/scroll API and larger named close target; existing viewport tracking preserved; InternalCostsManager adopts explicit content scrolling | Appointment dialogs continue their current inner/outer scroll classes. Move each to explicit body/content layout only after touch/soft-keyboard checks |
+| Confirmation | Two duplicate ConfirmAction functions removed in favor of one intent-based shared component; immediate-close behavior retained | `window.confirm` in recurring expenses and richer payment/completion dialogs remain separate; async close-on-success requires an explicit future workflow contract |
+| Pending state | Both appointment consumers use BrandedPendingOverlay; pure UI primitive has no business imports; old business-coupled UI module deleted | Retain caller mutation locks and current delay; no further adapter needed for these two consumers |
+| Tables | Admin blacklist uses Table parts, semantic headers/name and existing removal behavior; local table recipe removed | Appointment whole-row record lists are deliberately not converted into tables; no speculative pagination abstraction |
+| Navigation / layouts | Existing Radix Tabs, app routes and overflow behavior retained; shared Button consumers consolidated | Tabs/FilterBar/ActionGroup/AuthLayout/PublicFlowLayout need their own adoption tranche; no new sidebar |
+| Calendar / rich fields / scheduling | Calendar buttons share canonical recipe; Select/Popover/Input consumers inherit tokens; existing time/phone/money algorithms retained | Calendar class maps, time-slot visuals, bounded picker, phone composition and schedule-row chrome remain specialized. Agenda geometry is a justified permanent exception |
+| Showcase / docs | `__ui`, this guide and linked audit status; real theme, portal, validation and interaction examples | Add states alongside each future adoption; do not list a dormant generated wrapper as supported simply because its file exists |
+
+### CSS coexistence and removal rules
+
+`index.css` still contains the legacy Admin/public/Home repair selectors; **do not delete them wholesale**. Removing 100+ lines from this file by moving palettes is organization, not proof that all duplication is gone. Genuine removals include the second Button recipe, unused `.brand-primary-button`/`.brand-default-button` rules, `.shadcn-card` repair rules, duplicate ConfirmAction markup and blacklist table chrome.
+
+Canonical fields opt out of the old generic input/textarea/combobox repairs via `.ui-control`; Select popup/items opt out via stable `data-ui` attributes. Canonical cards/dialogs use semantic surfaces directly. Utility-color translation rules still apply to unconverted feature children, including controls whose callers supply legacy colors. Therefore a root theme change is reliable for the migrated APIs/screens, but some unconverted overrides intentionally retain their legacy colors.
+
+Remaining selector scopes and retirement gates:
+
+- **Admin**: `.text-white`/gray/border/background substring repairs, generic labels/native controls, tabs and raw button chrome. Consumers include Admin, WeeklyAgenda, AppointmentsTab, Extras/Recurring/Locations managers and appointment dialogs. Remove each family only after those callers use semantic roles. Internal-cost children now use semantic classes; they do not justify deleting rules needed by sibling features.
+- **Public booking/self-service**: calendar/date/slot/phone state maps and text translations remain. They encode availability/selection combinations and are protected by existing browser checks. Migrate shared presentation only; compare selected/eligible values before deleting maps.
+- **Home**: keep hero, image, logo, layout and brand art direction. Separate useful marketing styles from legacy text-color translations before removing the latter.
+- **Dormant wrappers**: chart/sidebar tokens, remaining generated elevation hooks and optional wrappers/dependencies are not supported by this tranche. Reassess reachability before removal; do not adopt unused Recharts/RHF/Sidebar modules just to complete a catalog.
+
+Remaining layout-local values (agenda geometry, popover available-height variables, phone prefix width, marketing image sizes and dialog visual viewport measurements) are legitimate. Runtime CSS variables do not make business or measured geometry into design tokens.
+
+## Validation and maintenance
+
+Use the isolated memory-store [UI Kit Playwright configuration](../playwright.ui-kit.config.ts). It explicitly selects legacy auth for the existing seed, disables outbound integrations and retains canonical UI mocks where those tests require them. Do not run these mutations against a shared database.
+
+```bash
+npm run check
+npm run build
+npx playwright test --config=playwright.ui-kit.config.ts tests/e2e/ui-kit.spec.ts
+npx tsx --test tests/unit/money-input.test.ts tests/unit/appointment-time-options.test.ts tests/unit/international-phone-numbers.test.ts
+```
+
+The browser contracts cover named controls, mixed checkbox state, radio arrows, Field help/error IDs, stable busy labels, disabled anchor navigation, theme/radius changes including portals, nested dialog Escape/focus restoration, confirmation cancel/confirm, toast dismissal, delayed pending status, exact-cent internal-cost create/edit/error recovery and blacklist removal. Showcase checks include all three themes at 1440, 390 and 320px. Real screenshots are generated in `test-results`; they are manually inspected artifacts, not pixel-diff baselines.
+
+Existing bootstrap/invitation/access, Beauty public/admin contrast, appointment-time and finance checks are also used. The initial broad form test exposed a pre-existing race around closing the category dialog; the test now waits for autofocus and entry-animation completion, then verifies dismissal explicitly. Immediate Escape during entry was not repaired in the underlying Radix interaction and remains an edge case to revisit. The public color test polls for the settled contrast after CSS transitions. No contrast threshold was reduced. Radio keyboard tests hold the arrow until Radix's asynchronous focus step has selected the option, then release it.
+
+Manual before/after inspection caught two additional regressions before completion: relative positioning in the shared Button recipe overrode DayPicker's arrow positions, and the default Tailwind Merge configuration did not recognize the new radius roles. Positioning now belongs to the rendered Button, while the recipe remains usable by DayPicker. Radius roles are registered centrally. Browser assertions now protect the calendar positioning and primary/brand radius distinction.
+
+### Validation record
+
+| Check | Result |
+| --- | --- |
+| `npm run check` | Passed |
+| `npm run build` | Client and server passed; no showcase JavaScript chunk/text in the production output |
+| Combined UI Kit/Beauty/auth/appointment-time/finance suite below | 24 passed, 1 expected Barber-only skip under the Beauty configuration |
+| Four selected Barber booking/payment smoke tests | 4 passed; real booking/cancellation, slow-payment duplicate guards, error/retry recovery, manual creation/edit guards |
+| Two legacy invitation presentation tests | 2 passed; Barber accessible password labels and Beauty wording/route compatibility |
+| Money, appointment-time and international-phone unit suites | 15 passed |
+| `git diff --check` and local documentation links | Passed |
+
+Reproduce the combined browser suite:
+
+```bash
+npx playwright test --config=playwright.ui-kit.config.ts \
+  tests/e2e/ui-kit.spec.ts \
+  tests/e2e/auth-bootstrap-ui.spec.ts \
+  tests/e2e/auth-user-invite-ui.spec.ts \
+  tests/e2e/auth-user-access-ui.spec.ts \
+  tests/e2e/appointment-time-selector.spec.ts \
+  tests/e2e/beauty-financial-clarity.spec.ts \
+  tests/e2e/beauty-admin-contrast.spec.ts \
+  tests/e2e/beauty-booking-visual-states.spec.ts
+```
+
+For the selected default-config Barber smoke tests, explicitly pin `AUTH_RUNTIME_MODE=legacy`, `APP_ENV=development`, `BUSINESS_VERTICAL=barber`, `BUSINESS_THEME=classic-gold`, empty `BUSINESS_BRANDING_PROFILE`, `VITE_SHOP_LOGO_URL=/images/logo.jpg`, and both `APPOINTMENT_NOTIFICATION_EVENTS_ENABLED=false` and `NOTIFICATION_OUTBOX_WORKER_ENABLED=false`. Otherwise local `.env` branding/auth can change the fixture. The existing Playwright configuration provides synthetic memory storage and disables sending integrations. Select the four tests whose titles start with `completes a real customer booking and cancellation`, `blocks double-submit and competing appointment actions`, `unlocks payment controls`, and `manual creation and appointment editing each submit`.
+
+The two invitation checks use the same pinned environment with `npx playwright test tests/e2e/business-public-cycle-copy.spec.ts --grep 'public invite keeps|public invite uses'`.
+
+Rendered inspection includes Beauty booking before/after, the migrated internal-cost dialog, blacklist, and the three-theme showcase. This does **not** claim full visual regression coverage, screen-reader conformance, real mobile soft-keyboard testing or review of every route/permission combination. Keep those checks in the next adoption tranche, especially for appointment dialogs and clickable booking cards.
+
+Contribution rules:
+
+1. Prefer an existing component and semantic role. A new variant needs an actual consumer and state contract; do not add speculative wrappers.
+2. Keep business hooks, schema, currency/phone parsing, permission rules and mutations outside `components/ui`.
+3. Add the new state to `__ui`; validate keyboard, naming, focus, contrast, three themes and narrow width. Use role/name test locators rather than generated class strings.
+4. Preserve refs, native props, controlled values, submit type and callback contracts. Do not replace a payment action with a radio setting or an interactive record list with a passive table.
+5. Keep legacy imports deleted. Do not reintroduce `button-custom`, an independent button recipe or utility-substring theme fixes for new components.
+6. Remove old selectors only after an import/selector search and affected-screen validation. Keep one-off geometry local; do not create a token for every distinct number.
+
+The next safe tranche is Booking's keyboard-operable choices, followed by remaining catalogue fields and scoped navigation/filter/feedback compositions. Appointment scrolling, calendar states and schedule rows follow their existing domain regression fixtures. A wholesale Admin/Booking rewrite is not required.

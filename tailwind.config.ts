@@ -1,16 +1,67 @@
 import type { Config } from "tailwindcss";
+import { screens } from "./client/src/design-system/breakpoints";
 
 export default {
   darkMode: ["class"],
   content: ["./client/index.html", "./client/src/**/*.{js,jsx,ts,tsx}"],
   theme: {
+    screens,
     extend: {
       borderRadius: {
-        lg: ".5625rem", /* 9px */
-        md: ".375rem", /* 6px */
-        sm: ".1875rem", /* 3px */
+        lg: "var(--radius-lg)",
+        md: "var(--radius-md)",
+        sm: "var(--radius-sm)",
+        xl: "var(--radius-xl)",
+        "2xl": "var(--radius-2xl)",
+        control: "var(--control-radius)",
+        panel: "var(--card-radius)",
+        dialog: "var(--dialog-radius)",
+      },
+      spacing: {
+        1: "var(--space-1)", 2: "var(--space-2)", 3: "var(--space-3)",
+        4: "var(--space-4)", 6: "var(--space-6)", 8: "var(--space-8)",
+      },
+      fontSize: {
+        xs: ["var(--text-xs)", "var(--leading-xs)"],
+        sm: ["var(--text-sm)", "var(--leading-sm)"],
+        base: ["var(--text-base)", "var(--leading-base)"],
+        lg: ["var(--text-lg)", "1.75rem"],
+        xl: ["var(--text-xl)", "1.75rem"],
+        "2xl": ["var(--text-2xl)", "2rem"],
+        "3xl": ["var(--text-3xl)", "2.25rem"],
+        "4xl": ["var(--text-4xl)", "2.5rem"],
+      },
+      fontWeight: {
+        normal: "var(--font-weight-regular)", medium: "var(--font-weight-medium)",
+        semibold: "var(--font-weight-semibold)", bold: "var(--font-weight-bold)",
+      },
+      letterSpacing: { tight: "var(--tracking-heading)" },
+      transitionDuration: { fast: "var(--motion-fast)", overlay: "var(--motion-overlay)" },
+      boxShadow: {
+        raised: "var(--shadow-raised)",
+        modal: "var(--shadow-modal)",
       },
       colors: {
+        action: {
+          DEFAULT: "hsl(var(--action) / <alpha-value>)",
+          hover: "hsl(var(--action-hover) / <alpha-value>)",
+          foreground: "hsl(var(--action-foreground) / <alpha-value>)",
+          link: "hsl(var(--action-link) / <alpha-value>)",
+        },
+        selected: { DEFAULT: "hsl(var(--selection) / <alpha-value>)", foreground: "hsl(var(--selection-foreground) / <alpha-value>)" },
+        control: {
+          DEFAULT: "hsl(var(--control-surface) / <alpha-value>)",
+          foreground: "hsl(var(--control-text) / <alpha-value>)",
+          border: "hsl(var(--control-border) / <alpha-value>)",
+        },
+        "surface-hover": "hsl(var(--surface-hover) / <alpha-value>)",
+        danger: { DEFAULT: "hsl(var(--danger-action) / <alpha-value>)", hover: "hsl(var(--danger-action-hover) / <alpha-value>)", foreground: "hsl(var(--danger-action-foreground) / <alpha-value>)" },
+        feedback: {
+          danger: "hsl(var(--feedback-danger) / <alpha-value>)",
+          success: "hsl(var(--feedback-success) / <alpha-value>)",
+          warning: "hsl(var(--feedback-warning) / <alpha-value>)",
+          info: "hsl(var(--feedback-info) / <alpha-value>)",
+        },
         // Flat / base colors (regular buttons)
         background: "hsl(var(--background) / <alpha-value>)",
         foreground: "hsl(var(--foreground) / <alpha-value>)",

@@ -1,6 +1,7 @@
 import * as React from "react"
+import { breakpoints } from "@/design-system/breakpoints"
 
-const MOBILE_BREAKPOINT = 768
+const MOBILE_BREAKPOINT = breakpoints.md
 
 export function useIsMobile() {
   const [isMobile, setIsMobile] = React.useState<boolean | undefined>(undefined)

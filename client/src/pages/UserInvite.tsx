@@ -1,10 +1,12 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { useLocation } from "wouter";
-import { CheckCircle, Loader2, XCircle } from "lucide-react";
-import { Button } from "@/components/ui/button-custom";
+import { CheckCircle, XCircle } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/ui/field";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
 import { apiFetch } from "@/lib/api";
 import { queryClient } from "@/lib/queryClient";
 
@@ -120,7 +122,7 @@ export default function UserInvite() {
   if (checking) {
     return (
       <main className="min-h-screen bg-background flex items-center justify-center text-foreground" role="status">
-        <Loader2 className="h-8 w-8 animate-spin text-primary" aria-hidden="true" />
+        <Spinner size="lg" />
         <span className="sr-only">A validar convite…</span>
       </main>
     );
@@ -129,9 +131,9 @@ export default function UserInvite() {
   if (inviteState !== "valid") {
     return (
       <main className="min-h-screen bg-background flex items-center justify-center p-4 text-center text-foreground">
-        <Card className="w-full max-w-md border-white/10 bg-card">
+        <Card className="w-full max-w-md">
           <CardContent className="pt-8">
-            <XCircle className="mx-auto mb-4 h-14 w-14 text-red-400" aria-hidden="true" />
+            <XCircle className="mx-auto mb-4 h-14 w-14 text-feedback-danger" aria-hidden="true" />
             <h1 className="mb-2 text-2xl font-display font-bold">Convite indisponível</h1>
             <p className="text-sm text-muted-foreground">{error || inviteStateCopy[inviteState]}</p>
           </CardContent>
@@ -142,7 +144,7 @@ export default function UserInvite() {
 
   return (
     <main className="min-h-screen bg-background flex items-center justify-center p-4 text-foreground">
-      <Card className="w-full max-w-md border-white/10 bg-card">
+      <Card className="w-full max-w-md">
         <CardHeader>
           <h1 className="text-center text-2xl font-display font-bold text-primary">
             Criar acesso
@@ -154,15 +156,14 @@ export default function UserInvite() {
         <CardContent>
           {success ? (
             <div className="py-8 text-center" role="status">
-              <CheckCircle className="mx-auto mb-4 h-16 w-16 text-green-400" aria-hidden="true" />
+              <CheckCircle className="mx-auto mb-4 h-16 w-16 text-feedback-success" aria-hidden="true" />
               <p className="font-bold">Acesso ativado.</p>
               <p className="text-sm text-muted-foreground">A abrir o painel…</p>
             </div>
           ) : (
             <form className="space-y-4" onSubmit={submit} aria-busy={submitting}>
-              <div className="space-y-2">
-                <Label htmlFor="canonical-invite-password">Nova palavra-passe</Label>
-                <Input
+              <Field id="canonical-invite-password" label="Nova palavra-passe">
+                <Input controlSize="md"
                   id="canonical-invite-password"
                   type="password"
                   value={password}
@@ -173,10 +174,9 @@ export default function UserInvite() {
                   autoComplete="new-password"
                   disabled={submitting}
                 />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="canonical-invite-confirm-password">Confirmar palavra-passe</Label>
-                <Input
+              </Field>
+              <Field id="canonical-invite-confirm-password" label="Confirmar palavra-passe">
+                <Input controlSize="md"
                   id="canonical-invite-confirm-password"
                   type="password"
                   value={confirmPassword}
@@ -187,11 +187,10 @@ export default function UserInvite() {
                   autoComplete="new-password"
                   disabled={submitting}
                 />
-              </div>
-              {error ? <p className="rounded-md border border-red-400/30 bg-red-500/10 p-3 text-sm text-red-100" role="alert">{error}</p> : null}
-              <Button type="submit" variant="gold" className="w-full" disabled={submitting}>
-                {submitting ? <Loader2 className="mr-2 h-4 w-4 animate-spin" aria-hidden="true" /> : null}
-                {submitting ? "A ativar…" : "Definir palavra-passe"}
+              </Field>
+              {error ? <Alert variant="destructive" role="alert">{error}</Alert> : null}
+              <Button type="submit" variant="primary" size="md" className="w-full" loading={submitting} loadingLabel="A ativar…">
+                Definir palavra-passe
               </Button>
             </form>
           )}

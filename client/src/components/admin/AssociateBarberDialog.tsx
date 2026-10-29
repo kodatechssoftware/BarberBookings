@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useActiveLocationId } from "@/lib/location-context";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
@@ -52,7 +52,7 @@ export function AssociateBarberDialog() {
           <SelectTrigger aria-label={copy.associateAria}><SelectValue placeholder={copy.associatePlaceholder} /></SelectTrigger>
           <SelectContent>{barbers.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}</SelectContent>
         </Select>}
-      <Button variant="gold" disabled={!barberId || saving} onClick={associate}>{saving ? copy.associatePending : copy.associateAction}</Button>
+      <Button variant="brand" disabled={!barberId || saving} onClick={associate}>{saving ? copy.associatePending : copy.associateAction}</Button>
     </DialogContent>
   </Dialog>;
 }

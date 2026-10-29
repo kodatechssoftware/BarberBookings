@@ -4,7 +4,7 @@ import { format, parseISO, startOfToday } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Calendar as CalendarIcon, Check, Clock, Loader2, XCircle } from "lucide-react";
 import { motion } from "framer-motion";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Calendar } from "@/components/ui/calendar";
 import { cn } from "@/lib/utils";
 import { preloadCancellationPage } from "@/lib/page-preloads";
@@ -154,7 +154,7 @@ export default function Reschedule() {
           <XCircle className="w-16 h-16 text-red-500 mx-auto mb-4" />
           <h1 className="text-3xl font-display mb-4">{appointmentLoadError ? copy.common.genericErrorTitle : copy.reschedule.notFoundTitle}</h1>
           <p className="text-gray-400 mb-6">{appointmentLoadError ? copy.reschedule.submitErrorFallback : copy.reschedule.notFoundDescription}</p>
-          <Link href="/"><Button variant="gold">{copy.common.returnHome}</Button></Link>
+          <Link href="/"><Button variant="brand">{copy.common.returnHome}</Button></Link>
         </div>
       </div>
     );
@@ -176,7 +176,7 @@ export default function Reschedule() {
           />
           <div className="flex flex-col justify-center gap-3 sm:flex-row">
             <Link href={`/cancel/${token}`}><Button variant="outline">{copy.reschedule.cancelAppointment}</Button></Link>
-            <Link href="/"><Button variant="gold">{copy.common.returnHome}</Button></Link>
+            <Link href="/"><Button variant="brand">{copy.common.returnHome}</Button></Link>
           </div>
         </div>
       </div>
@@ -199,7 +199,7 @@ export default function Reschedule() {
               {formatPublicDateTime(rescheduledStart, appointment.locationTimeZone, "long")}
             </p>
           )}
-          <Link href="/"><Button variant="gold">{copy.common.returnHome}</Button></Link>
+          <Link href="/"><Button variant="brand">{copy.common.returnHome}</Button></Link>
         </div>
       </div>
     );
@@ -297,7 +297,7 @@ export default function Reschedule() {
         </div>
 
         <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
-          <Button variant="gold" disabled={!selectedTime || !selectedDate || !isPublicDateAllowed(selectedDate) || rescheduleAppointment.isPending} onClick={handleSubmit}>
+          <Button variant="brand" disabled={!selectedTime || !selectedDate || !isPublicDateAllowed(selectedDate) || rescheduleAppointment.isPending} onClick={handleSubmit}>
             {rescheduleAppointment.isPending ? copy.reschedule.submitting : copy.reschedule.confirm}
           </Button>
           <Link

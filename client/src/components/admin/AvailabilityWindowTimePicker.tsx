@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Clock3 } from "lucide-react";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { clampWindowTimeToHour, getWindowTimeOptions } from "@/lib/availability-window-time";
 import { cn } from "@/lib/utils";

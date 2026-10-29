@@ -6,7 +6,7 @@ import { locationHeaders } from "@/lib/location-context";
 import { queryClient } from "@/lib/queryClient";
 import { periodsForShop, type AvailabilityRow, type ShopAvailabilityRow } from "@/lib/availability";
 import { useToast } from "@/hooks/use-toast";
-import { Button } from "@/components/ui/button-custom";
+import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -153,7 +153,7 @@ function ScheduleForm({ barber, location, rows, shopRows, onSaved }: Props & {
         </> : <p className="text-xs text-gray-400">{copy.notWorkingAtLocation}</p>}
       </section>)}
       <div className="flex flex-col gap-2 sm:flex-row">
-        <Button type="submit" variant="gold" className="flex-1">{save.isPending ? copy.saving : copy.saveLocationSchedule}</Button>
+        <Button type="submit" variant="brand" className="flex-1">{save.isPending ? copy.saving : copy.saveLocationSchedule}</Button>
         <Button type="button" variant="outline" onClick={() => submitSchedule([])}>{copy.useEstablishmentSchedule}</Button>
       </div>
     </fieldset>
