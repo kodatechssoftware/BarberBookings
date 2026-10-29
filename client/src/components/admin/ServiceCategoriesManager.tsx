@@ -1,23 +1,17 @@
 import { useRef, useState } from "react";
-import { ChevronDown, ChevronUp, Loader2, Pencil, Plus, Tags, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronUp, Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import type { ServiceCategoryWithCount } from "@shared/routes";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import {
-  AlertDialog,
-  AlertDialogAction,
-  AlertDialogCancel,
-  AlertDialogContent,
-  AlertDialogDescription,
-  AlertDialogFooter,
-  AlertDialogHeader,
-  AlertDialogTitle,
-  AlertDialogTrigger,
-} from "@/components/ui/alert-dialog";
-import {
   Dialog,
   DialogContent,
+  DialogBody,
   DialogDescription,
   DialogFooter,
   DialogHeader,
@@ -126,213 +120,200 @@ export function ServiceCategoriesManager({ categories, isLoading, isError }: Pro
           {copy.manage}
         </Button>
       </DialogTrigger>
-      <DialogContent className="grid max-h-[85vh] w-[calc(100%-2rem)] max-w-3xl grid-rows-[auto_minmax(0,1fr)] overflow-hidden border-white/10 bg-card text-white">
+      <DialogContent size="lg" scroll="body" className="max-h-[85vh]">
         <DialogHeader>
           <DialogTitle>{copy.title}</DialogTitle>
-          <DialogDescription className="text-gray-400">
+          <DialogDescription>
             {copy.description}
           </DialogDescription>
         </DialogHeader>
 
-        <div className="min-h-0 overflow-y-auto p-1" data-testid="service-categories-manager">
+        <DialogBody data-testid="service-categories-manager">
           {isLoading && (
-            <div className="mb-3 flex items-center gap-2 text-sm text-gray-400">
-              <Loader2 className="h-4 w-4 animate-spin text-primary" aria-label={copy.loadingAria} />
+            <div role="status" aria-label={copy.loadingAria} className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+              <Spinner size="sm" />
               {copy.loading}
             </div>
           )}
 
           {isError ? (
-            <p className="text-sm text-red-300">{copy.loadError}</p>
+            <Alert variant="destructive" role="alert">{copy.loadError}</Alert>
           ) : (
             <>
-              <div className="flex flex-col gap-2 sm:flex-row">
-            <Input
-              value={newName}
-              onChange={(event) => setNewName(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") {
-                  event.preventDefault();
-                  void createCategory();
-                }
-              }}
-              maxLength={80}
-              placeholder={copy.newPlaceholder}
-              className="border-white/10 bg-background text-white"
-              aria-label={copy.newNameAria}
-            />
-            <Button
-              variant="outline"
-              className="gap-2"
-              disabled={!newName.trim() || pendingAction !== null || isLoading || isError}
-              onClick={() => void createCategory()}
-            >
-              {pendingAction === "create" ? <Loader2 className="h-4 w-4 animate-spin" /> : <Plus className="h-4 w-4" />}
-              {copy.create}
-            </Button>
-          </div>
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+                <Field label={copy.newNameAria} className="min-w-0 flex-1">
+                  <Input
+                    controlSize="md"
+                    value={newName}
+                    onChange={(event) => setNewName(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void createCategory();
+                      }
+                    }}
+                    maxLength={80}
+                    placeholder={copy.newPlaceholder}
+                  />
+                </Field>
+                <Button
+                  variant="outline"
+                  size="md"
+                  loading={pendingAction === "create"}
+                  className="gap-2"
+                  disabled={!newName.trim() || pendingAction !== null || isLoading || isError}
+                  onClick={() => void createCategory()}
+                >
+                  <Plus aria-hidden="true" className="h-4 w-4" />
+                  {copy.create}
+                </Button>
+              </div>
 
               {categories.length > 0 ? (
                 <div className="mt-4 space-y-2">
-              {categories.map((category, index) => (
-                <div
-                  key={category.id}
-                  className="flex flex-col gap-3 rounded-lg border border-white/10 bg-background/50 p-3 lg:flex-row lg:items-center"
-                  data-testid={`service-category-${category.id}`}
-                >
-                  <div className="min-w-0 flex-1">
-                    <span className="block font-medium text-white">{category.name}</span>
-                    <span className="text-xs text-gray-400">{formatBusinessCopy(copy.serviceCount, {
-                      count: category.serviceCount,
-                      label: category.serviceCount === 1 ? copy.serviceCountSingular : copy.serviceCountPlural,
-                    })}</span>
-                  </div>
+                  {categories.map((category, index) => (
+                    <div
+                      key={category.id}
+                      className="flex flex-col gap-3 rounded-panel border border-border bg-background p-3 lg:flex-row lg:items-center"
+                      data-testid={`service-category-${category.id}`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <span className="block font-medium text-foreground">{category.name}</span>
+                        <span className="text-xs text-muted-foreground">{formatBusinessCopy(copy.serviceCount, {
+                          count: category.serviceCount,
+                          label: category.serviceCount === 1 ? copy.serviceCountSingular : copy.serviceCountPlural,
+                        })}</span>
+                      </div>
 
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8 gap-2"
-                      disabled={pendingAction !== null}
-                      onClick={() => {
-                        setEditingId(category.id);
-                        setEditingName(category.name);
-                      }}
-                      aria-label={formatBusinessCopy(copy.editAria, { name: category.name })}
-                    >
-                      <Pencil className="h-3.5 w-3.5" />
-                      {copy.edit}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      className="h-8 w-8"
-                      disabled={index === 0 || pendingAction !== null}
-                      onClick={() => void moveCategory(index, -1)}
-                      title={copy.moveUp}
-                      aria-label={formatBusinessCopy(copy.moveUpAria, { name: category.name })}
-                    >
-                      <ChevronUp className="h-4 w-4" />
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="icon"
-                      className="h-8 w-8"
-                      disabled={index === categories.length - 1 || pendingAction !== null}
-                      onClick={() => void moveCategory(index, 1)}
-                      title={copy.moveDown}
-                      aria-label={formatBusinessCopy(copy.moveDownAria, { name: category.name })}
-                    >
-                      <ChevronDown className="h-4 w-4" />
-                    </Button>
-                    <label className="flex items-center gap-2 text-xs text-gray-300">
-                      <Switch
-                        checked={category.isActive}
-                        disabled={pendingAction !== null}
-                        aria-label={formatBusinessCopy(
-                          category.isActive ? copy.deactivateAria : copy.activateAria,
-                          { name: category.name },
-                        )}
-                        onCheckedChange={(isActive) => void runAction(`toggle-${category.id}`, async () => {
-                          await apiRequest("PATCH", `/api/service-categories/${category.id}`, { isActive });
-                        }, isActive ? copy.activated : copy.deactivated)}
-                      />
-                      {category.isActive ? copy.active : copy.inactive}
-                    </label>
-                    <AlertDialog>
-                      <AlertDialogTrigger asChild>
-                        <Button variant="ghost" size="icon" className="h-8 w-8 text-red-400 hover:text-red-300" aria-label={formatBusinessCopy(copy.deleteAria, { name: category.name })}>
-                          <Trash2 className="h-4 w-4" />
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="gap-2"
+                          disabled={pendingAction !== null}
+                          onClick={() => {
+                            setEditingId(category.id);
+                            setEditingName(category.name);
+                          }}
+                          aria-label={formatBusinessCopy(copy.editAria, { name: category.name })}
+                        >
+                          <Pencil className="h-3.5 w-3.5" />
+                          {copy.edit}
                         </Button>
-                      </AlertDialogTrigger>
-                      <AlertDialogContent className="border-white/10 bg-card text-white">
-                        <AlertDialogHeader>
-                          <AlertDialogTitle>{formatBusinessCopy(copy.deleteTitle, { name: category.name })}</AlertDialogTitle>
-                          <AlertDialogDescription className="text-gray-400">
-                            {copy.deleteDescription}
-                          </AlertDialogDescription>
-                        </AlertDialogHeader>
-                        <AlertDialogFooter>
-                          <AlertDialogCancel className="border-white/10 bg-background text-white hover:bg-white/10">{adminCopy.common.cancel}</AlertDialogCancel>
-                          <AlertDialogAction
-                            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                            onClick={() => void runAction(`delete-${category.id}`, async () => {
-                              await apiRequest("DELETE", `/api/service-categories/${category.id}`);
-                            }, copy.deleted)}
-                          >
-                            {copy.deleteAction}
-                          </AlertDialogAction>
-                        </AlertDialogFooter>
-                      </AlertDialogContent>
-                    </AlertDialog>
-                  </div>
-                </div>
-              ))}
+                        <IconButton
+                          variant="outline"
+                          size="sm"
+                          disabled={index === 0 || pendingAction !== null}
+                          onClick={() => void moveCategory(index, -1)}
+                          title={copy.moveUp}
+                          label={formatBusinessCopy(copy.moveUpAria, { name: category.name })}
+                        >
+                          <ChevronUp className="h-4 w-4" />
+                        </IconButton>
+                        <IconButton
+                          variant="outline"
+                          size="sm"
+                          disabled={index === categories.length - 1 || pendingAction !== null}
+                          onClick={() => void moveCategory(index, 1)}
+                          title={copy.moveDown}
+                          label={formatBusinessCopy(copy.moveDownAria, { name: category.name })}
+                        >
+                          <ChevronDown className="h-4 w-4" />
+                        </IconButton>
+                        <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                          <Switch
+                            checked={category.isActive}
+                            disabled={pendingAction !== null}
+                            aria-label={formatBusinessCopy(
+                              category.isActive ? copy.deactivateAria : copy.activateAria,
+                              { name: category.name },
+                            )}
+                            onCheckedChange={(isActive) => void runAction(`toggle-${category.id}`, async () => {
+                              await apiRequest("PATCH", `/api/service-categories/${category.id}`, { isActive });
+                            }, isActive ? copy.activated : copy.deactivated)}
+                          />
+                          {category.isActive ? copy.active : copy.inactive}
+                        </label>
+                        <ConfirmAction
+                          title={formatBusinessCopy(copy.deleteTitle, { name: category.name })}
+                          description={copy.deleteDescription}
+                          cancelLabel={adminCopy.common.cancel}
+                          confirmLabel={copy.deleteAction}
+                          intent="destructive"
+                          onConfirm={() => runAction(`delete-${category.id}`, async () => {
+                            await apiRequest("DELETE", `/api/service-categories/${category.id}`);
+                          }, copy.deleted)}
+                        >
+                          <IconButton variant="ghost" size="sm" className="text-feedback-danger" label={formatBusinessCopy(copy.deleteAria, { name: category.name })}>
+                            <Trash2 className="h-4 w-4" />
+                          </IconButton>
+                        </ConfirmAction>
+                      </div>
+                    </div>
+                  ))}
                 </div>
               ) : (
-                !isLoading && <p className="mt-4 text-sm text-gray-400">{copy.empty}</p>
+                !isLoading && <p className="mt-4 text-sm text-muted-foreground">{copy.empty}</p>
               )}
 
               {categories.map((category) => (
-            <Dialog
-              key={`edit-${category.id}`}
-              open={editingId === category.id}
-              onOpenChange={(open) => {
-                if (!open) closeEditDialog();
-              }}
-            >
-              <DialogContent className="max-w-md border-white/10 bg-card text-white">
-                <DialogHeader>
-                  <DialogTitle>{copy.editTitle}</DialogTitle>
-                  <DialogDescription className="sr-only">
-                    {copy.editDescription}
-                  </DialogDescription>
-                </DialogHeader>
-                <form
-                  className="space-y-4"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void saveName(category);
+                <Dialog
+                  key={`edit-${category.id}`}
+                  open={editingId === category.id}
+                  onOpenChange={(open) => {
+                    if (!open) closeEditDialog();
                   }}
                 >
-                  <div className="space-y-2">
-                    <label htmlFor={`service-category-name-${category.id}`} className="text-sm font-medium text-white">
-                      {copy.nameLabel}
-                    </label>
-                    <Input
-                      id={`service-category-name-${category.id}`}
-                      value={editingName}
-                      onChange={(event) => setEditingName(event.target.value)}
-                      maxLength={80}
-                      required
-                      autoFocus
-                      className="border-white/10 bg-background text-white"
-                    />
-                  </div>
-                  <DialogFooter>
-                    <Button type="button" variant="outline" onClick={closeEditDialog}>
-                      {adminCopy.common.cancel}
-                    </Button>
-                    <Button
-                      type="submit"
-                      variant="brand"
-                      disabled={
-                        !editingName.trim()
-                        || editingName.trim() === category.name
-                        || pendingAction !== null
-                      }
+                  <DialogContent size="sm">
+                    <DialogHeader>
+                      <DialogTitle>{copy.editTitle}</DialogTitle>
+                      <DialogDescription className="sr-only">
+                        {copy.editDescription}
+                      </DialogDescription>
+                    </DialogHeader>
+                    <form
+                      className="space-y-4"
+                      onSubmit={(event) => {
+                        event.preventDefault();
+                        void saveName(category);
+                      }}
                     >
-                      {pendingAction === `rename-${category.id}` && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                      {copy.save}
-                    </Button>
-                  </DialogFooter>
-                </form>
-              </DialogContent>
-            </Dialog>
+                      <Field label={copy.nameLabel}>
+                        <Input
+                          controlSize="md"
+                          id={`service-category-name-${category.id}`}
+                          value={editingName}
+                          onChange={(event) => setEditingName(event.target.value)}
+                          maxLength={80}
+                          required
+                          autoFocus
+                        />
+                      </Field>
+                      <DialogFooter>
+                        <Button type="button" variant="outline" size="md" onClick={closeEditDialog}>
+                          {adminCopy.common.cancel}
+                        </Button>
+                        <Button
+                          type="submit"
+                          variant="primary"
+                          size="md"
+                          loading={pendingAction === `rename-${category.id}`}
+                          disabled={
+                            !editingName.trim()
+                            || editingName.trim() === category.name
+                            || pendingAction !== null
+                          }
+                        >
+                          {copy.save}
+                        </Button>
+                      </DialogFooter>
+                    </form>
+                  </DialogContent>
+                </Dialog>
               ))}
             </>
           )}
-        </div>
+        </DialogBody>
       </DialogContent>
     </Dialog>
   );

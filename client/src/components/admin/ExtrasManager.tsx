@@ -1,5 +1,5 @@
 import { useMemo, useRef, useState } from "react";
-import { Loader2, Pencil, Plus, Sparkles } from "lucide-react";
+import { Pencil, Plus, Sparkles } from "lucide-react";
 import type { ExtraDefinitionWithServices, ExtraFinancialRule, ExtraPricingMode } from "@shared/schema";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,8 +14,10 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Field } from "@/components/ui/field";
+import { Alert } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
+import { RadioCardGroup, RadioCard, RadioCardIndicator } from "@/components/ui/radio-card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { useExtras } from "@/hooks/use-extras";
@@ -191,18 +193,18 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
   };
 
   return (
-    <Card className="border-white/10 bg-card text-white" data-testid="extras-manager">
-      <CardHeader className="border-b border-white/10">
+    <Card data-testid="extras-manager">
+      <CardHeader className="border-b border-border">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <CardTitle className="flex items-center gap-2 text-xl">
-              <Sparkles className="h-5 w-5 text-primary" /> {copy.catalogTitle}
+            <CardTitle asChild className="text-xl">
+              <h2 className="flex items-center gap-2"><Sparkles aria-hidden="true" className="h-5 w-5 text-action" /> {copy.catalogTitle}</h2>
             </CardTitle>
-            <p className="mt-2 max-w-2xl text-sm text-gray-400">
+            <p className="mt-2 max-w-2xl text-sm text-muted-foreground">
               {copy.catalogDescription}
             </p>
           </div>
-          <Button variant="brand" className="w-full gap-2 sm:w-auto" onClick={openCreateDialog}>
+          <Button variant="primary" size="md" className="w-full gap-2 sm:w-auto" onClick={openCreateDialog}>
             <Plus className="h-4 w-4" /> Novo {copy.singularLabel}
           </Button>
         </div>
@@ -210,18 +212,18 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
 
       <CardContent className="pt-6">
         {isLoading ? (
-          <div className="flex items-center justify-center gap-2 py-10 text-sm text-gray-400">
-            <Loader2 className="h-4 w-4 animate-spin text-primary" /> A carregar {copy.pluralLabel}...
+          <div role="status" className="flex items-center justify-center gap-2 py-10 text-sm text-muted-foreground">
+            <Spinner size="sm" /> A carregar {copy.pluralLabel}...
           </div>
         ) : isError ? (
-          <div role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-4 text-sm text-red-100">
+          <Alert variant="destructive" role="alert">
             <p>Não foi possível carregar {copy.pluralLabel} desta localização.</p>
             <Button variant="outline" size="sm" className="mt-3" onClick={() => void refetch()}>
               Tentar novamente
             </Button>
-          </div>
+          </Alert>
         ) : extras.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-white/15 p-8 text-center text-sm text-gray-400">
+          <div className="rounded-panel border border-dashed border-border p-8 text-center text-sm text-muted-foreground">
             Ainda não existem {copy.pluralLabel} nesta localização.
           </div>
         ) : (
@@ -230,24 +232,17 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
               <div
                 key={extra.id}
                 data-testid={`extra-card-${extra.id}`}
-                className={`flex flex-col gap-4 rounded-xl border p-4 sm:flex-row sm:items-center sm:justify-between ${
-                  extra.isActive
-                    ? "border-white/10 bg-background/50"
-                    : "border-white/5 bg-background/20 opacity-70"
-                }`}
+                className="flex flex-col gap-4 rounded-panel border border-border bg-background p-4 sm:flex-row sm:items-center sm:justify-between"
               >
                 <div className="min-w-0 space-y-2">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className="break-words font-semibold text-white">{extra.name}</h3>
-                    <Badge
-                      variant={extra.isActive ? "default" : "outline"}
-                      className={extra.isActive ? "" : "border-gray-500 text-gray-300"}
-                    >
+                    <h3 className="break-words font-semibold text-foreground">{extra.name}</h3>
+                    <Badge variant={extra.isActive ? "success" : "outline"}>
                       {extra.isActive ? "Ativo" : "Inativo"}
                     </Badge>
                   </div>
-                  <div className="flex flex-col gap-1 text-sm text-gray-300 sm:flex-row sm:flex-wrap sm:gap-x-4">
-                    <span className="font-semibold text-primary">
+                  <div className="flex flex-col gap-1 text-sm text-muted-foreground sm:flex-row sm:flex-wrap sm:gap-x-4">
+                    <span className="font-semibold text-action">
                       {extra.pricingMode === "fixed"
                         ? euroFormatter.format(extra.amountCents! / 100)
                         : "Valor definido na marcação"}
@@ -256,10 +251,10 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
                     <span data-testid={`extra-financial-rule-${extra.id}`}>
                       {financialRuleLabels[extra.financialRule]}
                     </span>
-                    <span className="text-gray-500">Ordem: {extra.sortOrder}</span>
+                    <span>Ordem: {extra.sortOrder}</span>
                     <span>{extra.serviceIds.length === 0 ? "Todos os serviços" : `${extra.serviceIds.length} serviço(s)`}</span>
                   </div>
-                  {extra.description && <p className="text-sm text-gray-400">{extra.description}</p>}
+                  {extra.description && <p className="text-sm text-muted-foreground">{extra.description}</p>}
                 </div>
 
                 <div className="flex w-full flex-wrap items-center gap-3 sm:w-auto sm:flex-nowrap sm:justify-end">
@@ -273,7 +268,7 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
                   >
                     <Pencil className="h-3.5 w-3.5" /> Editar
                   </Button>
-                  <label className="flex min-h-9 items-center gap-2 text-xs text-gray-300">
+                  <label className="flex min-h-9 items-center gap-2 text-xs text-muted-foreground">
                     <Switch
                       checked={extra.isActive}
                       disabled={pendingAction !== null}
@@ -281,7 +276,7 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
                       onCheckedChange={(isActive) => void toggleExtra(extra, isActive)}
                     />
                     {pendingAction === `toggle-${extra.id}`
-                      ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ? <Spinner size="sm" />
                       : extra.isActive ? "Ativo" : "Inativo"}
                   </label>
                 </div>
@@ -296,11 +291,12 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
       }}>
         <DialogContent
           mobileViewportAware
-          className="w-[calc(100vw-1rem)] max-w-lg overflow-y-auto border-white/10 bg-card text-white"
+          size="md"
+          scroll="content"
         >
           <DialogHeader>
             <DialogTitle>{editingExtra ? `Editar ${copy.singularLabel}` : `Novo ${copy.singularLabel}`}</DialogTitle>
-            <DialogDescription className="text-gray-400">
+            <DialogDescription>
               O {copy.singularLabel} fica disponível apenas na localização ativa. A ordem mais baixa aparece primeiro.
             </DialogDescription>
           </DialogHeader>
@@ -312,33 +308,31 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
               void saveExtra();
             }}
           >
-            <div className="space-y-2">
-              <Label htmlFor="extra-name">Nome</Label>
+            <Field label="Nome">
               <Input
+                controlSize="md"
                 id="extra-name"
                 value={form.name}
                 onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))}
                 maxLength={100}
                 required
                 autoFocus
-                className="border-white/10 bg-background text-white"
               />
-            </div>
+            </Field>
 
-            <div className="space-y-2">
-              <Label htmlFor="extra-description">Descrição (opcional)</Label>
+            <Field label="Descrição (opcional)">
               <Textarea
                 id="extra-description"
                 value={form.description}
                 onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))}
                 maxLength={500}
-                className="border-white/10 bg-background text-white"
               />
-            </div>
+            </Field>
 
-            <div className="space-y-3">
-              <Label>Tipo de valor</Label>
-              <RadioGroup
+            <fieldset className="space-y-3">
+              <legend id="extra-pricing-label" className="text-sm font-medium">Tipo de valor</legend>
+              <RadioCardGroup
+                aria-labelledby="extra-pricing-label"
                 value={form.pricingMode}
                 onValueChange={(pricingMode: ExtraPricingMode) => setForm((current) => ({
                   ...current,
@@ -347,22 +341,20 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
                 }))}
                 className="grid gap-3 sm:grid-cols-2"
               >
-                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-white/10 bg-background px-3 py-2">
-                  <RadioGroupItem value="fixed" id="extra-pricing-fixed" />
-                  <span>Fixo</span>
-                </label>
-                <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-lg border border-white/10 bg-background px-3 py-2">
-                  <RadioGroupItem value="variable" id="extra-pricing-variable" />
-                  <span>Variável por marcação</span>
-                </label>
-              </RadioGroup>
-            </div>
+                <RadioCard value="fixed" id="extra-pricing-fixed" className="flex items-center justify-between gap-2 text-sm">
+                  <span>Fixo</span><span className="flex h-7 w-7 shrink-0"><RadioCardIndicator /></span>
+                </RadioCard>
+                <RadioCard value="variable" id="extra-pricing-variable" className="flex items-center justify-between gap-2 text-sm">
+                  <span>Variável por marcação</span><span className="flex h-7 w-7 shrink-0"><RadioCardIndicator /></span>
+                </RadioCard>
+              </RadioCardGroup>
+            </fieldset>
 
             <div className="grid gap-4 sm:grid-cols-2">
               {form.pricingMode === "fixed" ? (
-                <div className="space-y-2">
-                  <Label htmlFor="extra-amount">Valor (€)</Label>
+                <Field label="Valor (€)">
                   <Input
+                    controlSize="md"
                     id="extra-amount"
                     inputMode="decimal"
                     value={form.amountEuros}
@@ -379,17 +371,16 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
                     }))}
                     placeholder="Ex.: 5,00"
                     required
-                    className="border-white/10 bg-background text-white"
                   />
-                </div>
+                </Field>
               ) : (
-                <div className="flex min-h-12 items-center rounded-lg border border-white/10 bg-background/50 px-3 text-sm text-gray-300">
+                <div className="flex min-h-12 items-center rounded-panel border border-border bg-muted px-3 text-sm text-muted-foreground">
                   Valor definido na marcação
                 </div>
               )}
-              <div className="space-y-2">
-                <Label htmlFor="extra-sort-order">Ordem</Label>
+              <Field label="Ordem">
                 <Input
+                  controlSize="md"
                   id="extra-sort-order"
                   type="number"
                   min={0}
@@ -397,40 +388,36 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
                   value={form.sortOrder}
                   onChange={(event) => setForm((current) => ({ ...current, sortOrder: event.target.value }))}
                   required
-                  className="border-white/10 bg-background text-white"
                 />
-              </div>
+              </Field>
             </div>
 
-            <div className="space-y-2">
-              <Label htmlFor="extra-financial-rule">Regra financeira</Label>
-              <Select
-                value={form.financialRule}
-                onValueChange={(financialRule: ExtraFinancialRule) => {
-                  setForm((current) => ({ ...current, financialRule }));
-                }}
-              >
-                <SelectTrigger id="extra-financial-rule" className="border-white/10 bg-background text-white">
+            <Select
+              value={form.financialRule}
+              onValueChange={(financialRule: ExtraFinancialRule) => {
+                setForm((current) => ({ ...current, financialRule }));
+              }}
+            >
+              <Field label="Regra financeira">
+                <SelectTrigger id="extra-financial-rule" controlSize="md">
                   <SelectValue />
                 </SelectTrigger>
-                <SelectContent>
-                  {(Object.entries(financialRuleLabels) as Array<[ExtraFinancialRule, string]>).map(([value, label]) => (
-                    <SelectItem key={value} value={value}>{label}</SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
+              </Field>
+              <SelectContent>
+                {(Object.entries(financialRuleLabels) as Array<[ExtraFinancialRule, string]>).map(([value, label]) => (
+                  <SelectItem key={value} value={value}>{label}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-            <div className="space-y-3 rounded-lg border border-white/10 p-3">
-              <div>
-                <Label>Serviços aplicáveis</Label>
-                <p className="mt-1 text-xs text-gray-400">Sem seleção, o {copy.singularLabel} aplica-se a todos os serviços.</p>
-              </div>
+            <fieldset aria-describedby="extra-services-help" className="space-y-3 rounded-panel border border-border p-3">
+              <legend className="text-sm font-medium">Serviços aplicáveis</legend>
+              <p id="extra-services-help" className="text-xs text-muted-foreground">Sem seleção, o {copy.singularLabel} aplica-se a todos os serviços.</p>
               <div className="grid gap-2 sm:grid-cols-2">
                 {services.map((service) => {
                   const checked = form.serviceIds.includes(service.id);
                   return (
-                    <label key={service.id} className="flex min-h-10 items-center gap-2 rounded-md border border-white/10 px-3 text-sm">
+                    <label key={service.id} className="flex min-h-10 items-center gap-2 rounded-control border border-border px-3 text-sm">
                       <Switch
                         checked={checked}
                         aria-label={`Aplicar ${form.name || copy.singularLabel} a ${service.name}`}
@@ -446,32 +433,31 @@ export function ExtrasManager({ enabled }: { enabled: boolean }) {
                   );
                 })}
               </div>
-            </div>
+            </fieldset>
 
-            <label className="flex items-start gap-3 rounded-lg border border-white/10 p-3 text-sm">
+            <label className="flex items-start gap-3 rounded-panel border border-border p-3 text-sm">
               <Switch
                 checked={form.isPubliclyBookable}
                 aria-label={`Marcar ${copy.singularLabel} como elegível para futura seleção online`}
                 onCheckedChange={(isPubliclyBookable) => setForm((current) => ({ ...current, isPubliclyBookable }))}
               />
               <span>
-                <strong className="block text-white">Elegível para futura seleção online</strong>
-                <span className="text-gray-400">A marcação pública de {copy.pluralLabel} continua desativada nesta fase.</span>
+                <strong className="block text-foreground">Elegível para futura seleção online</strong>
+                <span className="text-muted-foreground">A marcação pública de {copy.pluralLabel} continua desativada nesta fase.</span>
               </span>
             </label>
 
             {formError && (
-              <p role="alert" className="rounded-lg border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-100">
+              <Alert role="alert" variant="destructive">
                 {formError}
-              </p>
+              </Alert>
             )}
 
-            <DialogFooter className="gap-2 sm:gap-0">
-              <Button type="button" variant="outline" onClick={closeDialog} disabled={pendingAction !== null}>
+            <DialogFooter>
+              <Button type="button" variant="outline" size="md" onClick={closeDialog} disabled={pendingAction !== null}>
                 Cancelar
               </Button>
-              <Button type="submit" variant="brand" disabled={pendingAction !== null}>
-                {pendingAction && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+              <Button type="submit" variant="primary" size="md" loading={pendingAction !== null}>
                 {editingExtra ? "Guardar alterações" : `Criar ${copy.singularLabel}`}
               </Button>
             </DialogFooter>

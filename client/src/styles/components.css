@@ -1,6 +1,8 @@
 /* Scoped behavior shared by the kit. Utilities may still position components. */
 @layer components {
   .ui-button, .ui-control, .ui-choice, .ui-check, .ui-radio, .ui-switch {
+    /* Do not animate focus-ring geometry or control/layout dimensions. */
+    transition-property: color, background-color, border-color, box-shadow;
     transition-duration: var(--motion-fast);
   }
   .ui-button:focus-visible, .ui-control:focus-visible, .ui-choice:focus-visible,

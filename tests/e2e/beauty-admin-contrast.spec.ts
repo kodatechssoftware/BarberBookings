@@ -201,7 +201,7 @@ test.describe("Beauty Admin contrast", () => {
     expect(agendaBackground).not.toBe("rgb(255, 253, 251)");
   });
 
-  test("keeps Beauty form labels, helpers, placeholders and disabled controls legible", async ({ page }) => {
+  test("keeps Beauty form labels, helpers, placeholders and disabled controls legible", async ({ page }, testInfo) => {
     const runtimeConfigResponse = await page.request.get("/api/runtime-config");
     expect(runtimeConfigResponse.ok(), await runtimeConfigResponse.text()).toBe(true);
     const runtimeConfig = await runtimeConfigResponse.json();
@@ -276,12 +276,14 @@ test.describe("Beauty Admin contrast", () => {
       expect((await contrastRatio(categoryInput, categoryInput)).ratio).toBeGreaterThanOrEqual(7);
       await expect(categoryInput).toBeFocused();
       await categoriesDialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
+      await page.screenshot({ path: testInfo.outputPath(`beauty-categories-${viewport.width}.png`), animations: "disabled" });
       await page.keyboard.press("Escape");
       await expect(categoriesDialog).toBeHidden();
 
       await page.getByRole("tab", { name: "Complementos / Extras", exact: true }).click();
       await page.getByRole("button", { name: "Novo Complemento / Extra", exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: "Novo Complemento / Extra" }));
+      await page.screenshot({ path: testInfo.outputPath(`beauty-extras-${viewport.width}.png`), animations: "disabled" });
       await page.keyboard.press("Escape");
 
       await page.getByRole("tab", { name: "Consumos por Serviço", exact: true }).click();

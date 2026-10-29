@@ -34,12 +34,16 @@ async function focusedInputStyle(input: Locator) {
       borderColor: style.borderColor,
       borderRadius: style.borderRadius,
       boxShadow: style.boxShadow,
+      outlineStyle: style.outlineStyle,
+      outlineWidth: style.outlineWidth,
+      outlineOffset: style.outlineOffset,
+      outlineColor: style.outlineColor,
     };
   });
 }
 
 test.describe("service categories", () => {
-  test("category name inputs preserve the complete Admin focus ring", async ({ page }) => {
+  test("category name inputs share a visible, unclipped focus ring", async ({ page }, testInfo) => {
     test.setTimeout(60_000);
     await loginAdmin(page);
     const createdResponse = await page.request.post("/api/service-categories", {
@@ -51,16 +55,13 @@ test.describe("service categories", () => {
     try {
       await page.getByRole("tab", { name: /Servi/ }).click();
 
-      await page.getByRole("button", { name: /Adicionar Servi/, exact: true }).click();
-      const serviceDialog = page.getByRole("dialog", { name: /Novo Servi/ });
-      const referenceStyle = await focusedInputStyle(serviceDialog.locator("input").first());
-      await serviceDialog.getByRole("button", { name: "Close" }).click();
-
       await page.getByRole("button", { name: "Gerir categorias", exact: true }).click();
       const categoriesDialog = page.getByRole("dialog", { name: "Gerir categorias" });
       const manager = categoriesDialog.getByTestId("service-categories-manager");
       const newCategoryInput = categoriesDialog.getByLabel("Nome da nova categoria");
-      expect(await focusedInputStyle(newCategoryInput)).toEqual(referenceStyle);
+      const referenceStyle = await focusedInputStyle(newCategoryInput);
+      expect(referenceStyle).toMatchObject({ outlineStyle: "solid", outlineWidth: "2px", outlineOffset: "2px" });
+      expect(referenceStyle.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
 
       const assertRingFitsScrollableArea = async () => {
         const [managerBox, inputBox] = await Promise.all([manager.boundingBox(), newCategoryInput.boundingBox()]);
@@ -85,6 +86,7 @@ test.describe("service categories", () => {
       expect(dialogBox).not.toBeNull();
       expect(dialogBox!.x).toBeGreaterThanOrEqual(0);
       expect(dialogBox!.x + dialogBox!.width).toBeLessThanOrEqual(390);
+      await page.screenshot({ path: testInfo.outputPath("categories-focus-mobile.png") });
     } finally {
       await page.request.delete(`/api/service-categories/${category.id}`);
     }
@@ -113,11 +115,16 @@ test.describe("service categories", () => {
 
     const [barber] = await (await request.get("/api/barbers")).json();
     expect(barber?.id).toBeTruthy();
+    // Other catalogue tests can create services not assigned to this professional.
+    const bookableServices = legacyServices.filter((service: any) => barber.serviceIds.includes(service.id));
     await page.goto(`/book?barberId=${barber.id}`);
     await expect(page.getByRole("heading", { name: "Selecione o Serviço" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Outros serviços", exact: true })).toHaveCount(0);
-    expect(await page.getByRole("heading", { level: 3 }).allTextContents())
-      .toEqual(legacyServices.map((service: any) => service.name));
+    const serviceChoices = page.getByRole("radio");
+    await expect(serviceChoices).toHaveCount(bookableServices.length);
+    for (const [index, service] of bookableServices.entries()) {
+      await expect(serviceChoices.nth(index)).toHaveAccessibleName(service.name);
+    }
 
     await loginAdmin(page);
     await page.getByRole("tab", { name: "Serviços" }).click();

@@ -1,6 +1,6 @@
 # UI Kit Audit and Design System Architecture
 
-> **Implementation status — 2026-10-29:** The foundation, canonical controls and initial feature migrations are implemented, followed by keyboard-operable Booking service/professional choices. See the [UI Kit guide and migration tracker](ui-kit.md) for supported APIs, validation and remaining exceptions. This audit retains its original source-baseline findings; line anchors may have moved. The application-wide migration is not yet complete.
+> **Implementation status — 2026-10-29:** The foundation, canonical controls and initial feature migrations are implemented, followed by keyboard-operable Booking service/professional choices and category/extras catalogue forms. See the [UI Kit guide and migration tracker](ui-kit.md) for supported APIs, validation and remaining exceptions. This audit retains its original source-baseline findings; line anchors may have moved. The application-wide migration is not yet complete. Development continues separately on `feat/centralized-ui-kit`; the original `beauty-development` demo worktree is preserved.
 
 **Date:** 27 October 2026 · **Source baseline:** `8cdd20c`, plus the current working tree · **Original baseline status:** analysis and proposal; no application implementation at that point.
 

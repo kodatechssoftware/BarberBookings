@@ -320,7 +320,7 @@ test.describe.serial("Admin Extras catalogue", () => {
     expect(finalDeactivate.status(), await finalDeactivate.text()).toBe(200);
   });
 
-  test("keeps the catalogue usable and explicit on desktop and mobile", async ({ page }) => {
+  test("keeps the catalogue usable and explicit on desktop and mobile", async ({ page }, testInfo) => {
     test.setTimeout(90_000);
     expect(apiExtraId).toBeGreaterThan(0);
     await loginAdmin(page);
@@ -367,7 +367,7 @@ test.describe.serial("Admin Extras catalogue", () => {
     await dialog.getByLabel("Ordem").fill("4");
     await dialog.getByLabel("Regra financeira").click();
     await expectOpaqueSelectContent(page);
-    await page.screenshot({ path: "test-results/admin-extras-select-edit-desktop.png" });
+    await page.screenshot({ path: testInfo.outputPath("admin-extras-select-edit-desktop.png") });
     await page.getByRole("option", { name: "100% para o barbeiro", exact: true }).click();
     await dialog.getByRole("button", { name: "Guardar alterações" }).click();
     await expect(dialog).toHaveCount(0);
@@ -378,7 +378,7 @@ test.describe.serial("Admin Extras catalogue", () => {
     await expect(existingCard.getByText("Valor fixo", { exact: true })).toBeVisible();
     await expect(existingCard.getByText("100% para o barbeiro", { exact: true })).toBeVisible();
     await expect(existingCard.getByText("Ordem: 4", { exact: true })).toBeVisible();
-    await manager.screenshot({ path: "test-results/admin-extras-desktop.png" });
+    await manager.screenshot({ path: testInfo.outputPath("admin-extras-desktop.png") });
 
     await manager.getByRole("button", { name: "Novo Extra" }).click();
     dialog = page.getByRole("dialog", { name: "Novo Extra" });
@@ -400,7 +400,7 @@ test.describe.serial("Admin Extras catalogue", () => {
     await createAmountInput.fill("3,50");
     await dialog.getByLabel("Regra financeira").click();
     await expectOpaqueSelectContent(page);
-    await page.screenshot({ path: "test-results/admin-extras-select-create-desktop.png" });
+    await page.screenshot({ path: testInfo.outputPath("admin-extras-select-create-desktop.png") });
     await page.getByRole("option", { name: "Segue a regra de compensação do barbeiro", exact: true }).click();
     await dialog.getByRole("button", { name: "Criar Extra" }).click();
     await expect(dialog).toHaveCount(0);
@@ -438,7 +438,7 @@ test.describe.serial("Admin Extras catalogue", () => {
     await expect(variableExtraCard.getByRole("button", { name: "Editar Deslocação variável UI Extras QA" })).toBeVisible();
     await uiExtraCard.getByRole("switch", { name: "Desativar Toalha quente UI Extras QA" }).click();
     await expect(uiExtraCard.getByText("Inativo", { exact: true }).first()).toBeVisible();
-    await manager.screenshot({ path: "test-results/admin-extras-mobile.png" });
+    await manager.screenshot({ path: testInfo.outputPath("admin-extras-mobile.png") });
 
     await uiExtraCard.getByRole("button", { name: "Editar Toalha quente UI Extras QA" }).click();
     dialog = page.getByRole("dialog", { name: "Editar Extra" });
@@ -447,7 +447,7 @@ test.describe.serial("Admin Extras catalogue", () => {
     await dialog.getByLabel("Regra financeira").click();
     await expectOpaqueSelectContent(page);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
-    await page.screenshot({ path: "test-results/admin-extras-select-edit-mobile.png" });
+    await page.screenshot({ path: testInfo.outputPath("admin-extras-select-edit-mobile.png") });
     await page.keyboard.press("Escape");
     await expect(page.getByRole("listbox")).toHaveCount(0);
     await page.keyboard.press("Escape");
@@ -466,5 +466,63 @@ test.describe.serial("Admin Extras catalogue", () => {
       financialRule: "barber",
       isActive: true,
     });
+  });
+
+  test("pricing keyboard choices and failed saves preserve the extra form", async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await loginAdmin(page);
+    await page.getByRole("button", { name: "Fechar notificação" }).click();
+    await page.getByRole("tab", { name: "Extras", exact: true }).click();
+    await page.getByRole("button", { name: "Novo Extra" }).click();
+    const dialog = page.getByRole("dialog", { name: "Novo Extra" });
+    await dialog.getByLabel("Nome", { exact: true }).fill("Extra teclado e recuperação QA");
+    await dialog.getByLabel("Descrição (opcional)").fill("Manter o contexto após falha");
+    await dialog.getByLabel("Valor (€)").fill("4,50");
+
+    const pricing = dialog.getByRole("radiogroup", { name: "Tipo de valor" });
+    await pricing.getByRole("radio", { name: "Fixo", exact: true }).focus();
+    await page.keyboard.down("ArrowRight");
+    await expect(pricing.getByRole("radio", { name: "Variável por marcação" })).toBeChecked();
+    await page.keyboard.up("ArrowRight");
+    await expect(dialog.getByLabel("Valor (€)")).toHaveCount(0);
+    await page.keyboard.down("ArrowLeft");
+    await expect(pricing.getByRole("radio", { name: "Fixo", exact: true })).toBeChecked();
+    await page.keyboard.up("ArrowLeft");
+    await expect(dialog.getByLabel("Valor (€)")).toHaveValue("");
+    await page.screenshot({ path: testInfo.outputPath("extras-pricing-mobile.png"), animations: "disabled" });
+
+    const requests: Record<string, unknown>[] = [];
+    await page.route((url) => url.pathname === "/api/admin/extras", async (route) => {
+      if (route.request().method() !== "POST") return route.continue();
+      requests.push(route.request().postDataJSON());
+      if (requests.length === 1) {
+        return route.fulfill({ status: 503, json: { message: "Falha temporária de teste. Tente novamente." } });
+      }
+      return route.continue();
+    });
+    const submit = dialog.getByRole("button", { name: "Criar Extra", exact: true });
+    await dialog.getByLabel("Valor (€)").fill("0");
+    await submit.click();
+    await expect(dialog.getByRole("alert")).toContainText("Indique um valor superior a zero");
+    expect(requests).toHaveLength(0);
+
+    await dialog.getByLabel("Valor (€)").fill("4,50");
+    const [service] = await (await page.request.get("/api/services?includeHidden=true")).json();
+    await dialog.getByRole("switch", { name: `Aplicar Extra teclado e recuperação QA a ${service.name}`, exact: true }).click();
+    await dialog.getByRole("switch", { name: "Marcar Extra como elegível para futura seleção online" }).click();
+    await submit.click();
+    await expect(dialog.getByRole("alert")).toContainText("Falha temporária de teste");
+    await expect(submit).toBeEnabled();
+    await expect(dialog.getByLabel("Nome", { exact: true })).toHaveValue("Extra teclado e recuperação QA");
+    await expect(dialog.getByLabel("Descrição (opcional)")).toHaveValue("Manter o contexto após falha");
+    await expect(dialog.getByLabel("Valor (€)")).toHaveValue("4,50");
+    await expect(dialog.getByRole("switch", { name: `Aplicar Extra teclado e recuperação QA a ${service.name}`, exact: true })).toBeChecked();
+    expect(requests[0]).toMatchObject({ pricingMode: "fixed", amountCents: 450, serviceIds: [service.id], isPubliclyBookable: true });
+    await page.screenshot({ path: testInfo.outputPath("extras-retry-mobile.png"), animations: "disabled" });
+    await submit.click();
+    await expect(dialog).toHaveCount(0);
+    expect(requests).toHaveLength(2);
+    expect(requests[1]).toEqual(requests[0]);
+    await expect(page.getByTestId("extras-manager").getByRole("heading", { name: "Extra teclado e recuperação QA" })).toBeVisible();
   });
 });
