@@ -4,8 +4,9 @@ import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/
 import { useServices } from "@/hooks/use-services";
 import { type AppointmentRecord, useCreateAppointment, usePublicAppointments } from "@/hooks/use-appointments";
 import { Button } from "@/components/ui/button";
+import { RadioCard, RadioCardGroup, RadioCardIndicator } from "@/components/ui/radio-card";
 import { ChevronLeft, Check, Calendar as CalendarIcon, Clock, User, Loader2, MapPin } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { eachDayOfInterval, endOfMonth, endOfWeek, format, parseISO, startOfMonth, startOfToday, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Calendar } from "@/components/ui/calendar";
@@ -58,6 +59,8 @@ type BookingPreference = {
     phone: string;
   };
 };
+
+const MotionRadioCard = motion.create(RadioCard);
 
 const lastBookingStorageKey = "baptista:lastBooking";
 const MAX_NAME_LENGTH = 80;
@@ -297,6 +300,7 @@ const StepIndicator = ({
 };
 
 export default function Booking() {
+  const prefersReducedMotion = useReducedMotion();
   const businessConfig = useBusinessConfig();
   const shopBranding = useBusinessBranding();
   const ServiceIcon = useBusinessServiceIcon();
@@ -429,41 +433,45 @@ export default function Booking() {
     [availableServices],
   );
   const hasVisibleServiceCategories = availableServiceGroups.some((group) => group.label !== null);
+  const selectService = (value: string) => {
+    setSelectedServiceId(Number(value));
+    if (isServiceFirst) setSelectedBarberId(null);
+    setSelectedDate(undefined);
+    setSelectedTime(null);
+  };
   const renderServiceCard = (service: ServiceCatalogueItem) => (
-    <div
+    <RadioCard
       key={service.id}
+      value={String(service.id)}
+      aria-labelledby={`booking-service-${service.id}-name`}
+      aria-describedby={`booking-service-${service.id}-details booking-service-${service.id}-price`}
       onClick={() => {
-        setSelectedServiceId(service.id);
-        if (isServiceFirst) setSelectedBarberId(null);
-        setSelectedDate(undefined);
-        setSelectedTime(null);
+        // Re-selecting a service has always cleared the dependent choices too.
+        if (selectedServiceId === service.id) selectService(String(service.id));
       }}
-      className={cn(
-        "flex min-h-[112px] items-stretch justify-between p-4 md:p-6 rounded-xl border bg-card cursor-pointer transition-all duration-200",
-        selectedServiceId === service.id
-          ? "border-primary bg-primary/5"
-          : "border-white/5 hover:border-white/20 hover:bg-white/5"
-      )}
+      className="flex min-h-[112px] items-stretch justify-between md:p-6"
     >
-      <div className="flex min-w-0 flex-1 items-start gap-3 md:gap-4">
-        <div className={cn(
+      <span className="flex min-w-0 flex-1 items-start gap-3 md:gap-4">
+        <span aria-hidden="true" className={cn(
           "w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center border shrink-0",
-          selectedServiceId === service.id ? "border-primary text-primary" : "border-white/20 text-gray-400"
+          selectedServiceId === service.id ? "border-action text-action-link" : "border-control-border text-muted-foreground"
         )}>
-          <ServiceIcon className="w-4 h-4 md:w-5 md:h-5" />
-        </div>
-        <div className="flex min-h-full min-w-0 flex-col justify-between">
-          <h3 className="font-bold text-sm md:text-lg text-white leading-tight">{service.name}</h3>
-          <p className="mt-1 text-xs md:text-sm text-gray-400 line-clamp-2">{service.description}</p>
-          <p className="mt-3 text-[10px] md:text-xs text-gray-500">{service.duration} min</p>
-        </div>
-      </div>
-      <div className="self-center text-right pl-2">
-        <span className="block text-base md:text-xl font-bold text-primary font-display whitespace-nowrap">
+          {selectedServiceId === service.id ? <Check className="w-4 h-4 md:w-5 md:h-5" /> : <ServiceIcon className="w-4 h-4 md:w-5 md:h-5" />}
+        </span>
+        <span className="flex min-h-full min-w-0 flex-col justify-between">
+          <span id={`booking-service-${service.id}-name`} className="font-bold text-sm md:text-lg leading-tight">{service.name}</span>
+          <span id={`booking-service-${service.id}-details`}>
+            <span className="mt-1 text-xs md:text-sm text-muted-foreground line-clamp-2">{service.description}</span>
+            <span className="mt-3 block text-[10px] md:text-xs text-muted-foreground">{service.duration} min</span>
+          </span>
+        </span>
+      </span>
+      <span className="self-center text-right pl-2">
+        <span id={`booking-service-${service.id}-price`} className="block text-base md:text-xl font-bold text-action-link font-display whitespace-nowrap">
           {(service.price / 100).toFixed(2)}€
         </span>
-      </div>
-    </div>
+      </span>
+    </RadioCard>
   );
 
   const bookingWindowStart = useMemo(
@@ -964,47 +972,32 @@ export default function Booking() {
                     {copy.professional.empty}
                   </BookingEmptyState>
                 ) : (
-                  <div className={cn(
-                    "mx-auto grid w-full grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5",
-                    selectableBarbers.length === 1 && "max-w-2xl",
-                    selectableBarbers.length === 2 && "md:max-w-4xl md:grid-cols-3",
-                    selectableBarbers.length >= 3 && "md:grid-cols-3 lg:grid-cols-4",
-                  )}>
-                    <motion.div 
-                      whileHover={{ scale: 1.02 }}
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => setSelectedBarberId(0)}
-                      className={cn(
-                        "min-h-44 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 flex flex-col justify-center items-center text-center p-4 md:min-h-0 md:p-6",
-                        selectedBarberId === 0 
-                          ? "brand-selection-glow border-primary bg-primary/5"
-                          : "border-white/5 hover:border-primary/50"
-                      )}
+                  <RadioCardGroup
+                    aria-label={copy.professional.heading}
+                    value={selectedBarberId === null ? "" : String(selectedBarberId)}
+                    onValueChange={value => setSelectedBarberId(Number(value))}
+                    className={cn(
+                      "mx-auto grid w-full grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5",
+                      selectableBarbers.length === 1 && "max-w-2xl",
+                      selectableBarbers.length === 2 && "md:max-w-4xl md:grid-cols-3",
+                      selectableBarbers.length >= 3 && "md:grid-cols-3 lg:grid-cols-4",
+                    )}
+                  >
+                    <MotionRadioCard
+                      value="0"
+                      aria-labelledby="booking-professional-any-name"
+                      aria-describedby="booking-professional-any-details"
+                      whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+                      whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
+                      className="group relative flex min-h-44 flex-col items-center justify-center text-center md:min-h-0 md:p-6"
                     >
-                      <div className={cn(
-                        "w-12 h-12 md:w-16 md:h-16 rounded-full bg-white/5 flex items-center justify-center mb-2 md:mb-3 transition-all duration-300 group-hover:bg-primary/10",
-                        selectedBarberId === 0 && "bg-primary/20 text-primary"
-                      )}>
-                        <User className={cn(
-                          "w-6 h-6 md:w-8 md:h-8 transition-colors duration-300",
-                          selectedBarberId === 0 ? "text-primary" : "text-gray-500 group-hover:text-primary"
-                        )} />
-                      </div>
-                      <h3 className={cn(
-                        "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
-                        selectedBarberId === 0 ? "text-primary" : "text-white group-hover:text-primary"
-                      )}>{copy.professional.noPreference}</h3>
-                      <p className="text-[10px] md:text-sm text-gray-500">{copy.professional.anyAvailable}</p>
-                      {selectedBarberId === 0 && (
-                        <motion.div 
-                          initial={{ scale: 0, opacity: 0 }}
-                          animate={{ scale: 1, opacity: 1 }}
-                          className="absolute top-3 right-3 bg-primary text-background rounded-full p-1.5 shadow-lg"
-                        >
-                          <Check className="w-4 h-4 font-bold" />
-                        </motion.div>
-                      )}
-                    </motion.div>
+                      <span aria-hidden="true" className="mb-2 flex h-12 w-12 items-center justify-center rounded-full bg-action/10 text-action-link md:mb-3 md:h-16 md:w-16">
+                        <User className="w-6 h-6 md:w-8 md:h-8" />
+                      </span>
+                      <span id="booking-professional-any-name" className="font-bold text-sm md:text-lg leading-tight">{copy.professional.noPreference}</span>
+                      <span id="booking-professional-any-details" className="text-[10px] md:text-sm text-muted-foreground">{copy.professional.anyAvailable}</span>
+                      <RadioCardIndicator className="absolute top-3 right-3" />
+                    </MotionRadioCard>
 
                     {selectableBarbers.map((barber) => {
                       const avatarSrc = getProfessionalAvatar(
@@ -1014,24 +1007,22 @@ export default function Booking() {
                       );
                       const fallbackAvatarSrc = getProfessionalAvatar({ ...barber, avatar: null }, shopBranding);
                       return (
-                        <motion.div 
+                        <MotionRadioCard
                           key={barber.id}
-                          whileHover={{ scale: 1.02 }}
-                          whileTap={{ scale: 0.98 }}
-                          onClick={() => setSelectedBarberId(barber.id)}
-                          className={cn(
-                            "cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300",
-                            selectedBarberId === barber.id 
-                              ? "brand-selection-glow border-primary"
-                              : "border-white/5 hover:border-primary/50"
-                          )}
+                          value={String(barber.id)}
+                          variant="media"
+                          aria-labelledby={`booking-professional-${barber.id}-name`}
+                          aria-describedby={`booking-professional-${barber.id}-details`}
+                          whileHover={prefersReducedMotion ? undefined : { scale: 1.02 }}
+                          whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
+                          className="group relative"
                         >
-                          <div className="aspect-[4/3] sm:aspect-[4/5] lg:aspect-[4/3] bg-muted relative overflow-hidden">
+                          <span className="block aspect-[4/3] sm:aspect-[4/5] lg:aspect-[4/3] bg-muted relative overflow-hidden">
                              <img 
                                src={avatarSrc}
                                alt={barber.name} 
                                className={cn(
-                                 "w-full h-full object-cover transition-all duration-700 ease-in-out",
+                                 "w-full h-full object-cover transition-all duration-700 ease-in-out motion-reduce:transition-none motion-reduce:transform-none",
                                  selectedBarberId === barber.id ? "scale-110 grayscale-0" : "grayscale group-hover:grayscale-0 group-hover:scale-105"
                                )}
                                onError={(e) => {
@@ -1042,30 +1033,15 @@ export default function Booking() {
                                  }
                                }}
                              />
-                           <div className={cn(
-                             "absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-60 transition-opacity duration-300",
-                             selectedBarberId === barber.id ? "opacity-90" : "group-hover:opacity-80"
-                           )} />
-                           {selectedBarberId === barber.id && (
-                             <motion.div 
-                               initial={{ scale: 0, opacity: 0 }}
-                               animate={{ scale: 1, opacity: 1 }}
-                               className="absolute top-3 right-3 bg-primary text-background rounded-full p-1.5 shadow-lg z-10"
-                             >
-                               <Check className="w-4 h-4 font-bold" />
-                             </motion.div>
-                           )}
-                        </div>
-                        <div className="p-3 md:p-4 relative bg-card">
-                          <h3 className={cn(
-                            "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
-                            selectedBarberId === barber.id ? "text-primary" : "text-white group-hover:text-primary"
-                          )}>{barber.name}</h3>
-                          <p className="text-[10px] md:text-sm text-gray-400">{barber.specialty}</p>
-                        </div>
-                      </motion.div>
+                            <RadioCardIndicator className="absolute top-3 right-3" />
+                          </span>
+                          <span className="relative block p-3 md:p-4">
+                            <span id={`booking-professional-${barber.id}-name`} className="block font-bold text-sm md:text-lg leading-tight">{barber.name}</span>
+                            <span id={`booking-professional-${barber.id}-details`} className="block text-[10px] md:text-sm text-muted-foreground">{barber.specialty}</span>
+                          </span>
+                        </MotionRadioCard>
                     )})}
-                  </div>
+                  </RadioCardGroup>
                 )}
               </BookingStepContent>
             )}
@@ -1090,14 +1066,18 @@ export default function Booking() {
                       : copy.service.emptyProfessional}
                   </BookingEmptyState>
                 ) : (
-                  <div className={hasVisibleServiceCategories
-                    ? "space-y-7"
-                    : "grid grid-cols-1 gap-4 lg:grid-cols-3"}
+                  <RadioCardGroup
+                    aria-label={copy.service.heading}
+                    value={selectedServiceId === null ? "" : String(selectedServiceId)}
+                    onValueChange={selectService}
+                    className={hasVisibleServiceCategories
+                      ? "gap-7"
+                      : "grid grid-cols-1 gap-4 lg:grid-cols-3"}
                   >
                     {hasVisibleServiceCategories
                       ? availableServiceGroups.map((group) => (
                           <section key={group.key}>
-                            <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-gray-300 md:text-sm">
+                            <h3 className="mb-3 text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground md:text-sm">
                               {group.label}
                             </h3>
                             <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
@@ -1106,7 +1086,7 @@ export default function Booking() {
                           </section>
                         ))
                       : availableServices.map(renderServiceCard)}
-                  </div>
+                  </RadioCardGroup>
                 )}
               </BookingStepContent>
             )}

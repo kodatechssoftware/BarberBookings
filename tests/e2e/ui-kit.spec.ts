@@ -106,6 +106,9 @@ for (const theme of ["beauty-clean", "classic-gold", "barber-pole"]) {
     await expect(page.getByRole("button", { name: "Ação na região" })).toBeDisabled();
     await page.getByRole("switch", { name: "Simular operação pendente" }).click();
     await expect(page.getByRole("status", { name: "A processar exemplo…" })).toBeHidden();
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await expect(primary).toHaveCSS("transition-duration", "0s");
+    await expect(page.getByRole("status").filter({ hasText: "A carregar exemplo" }).locator("svg")).toHaveCSS("animation-name", "none");
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await page.evaluate(() => window.scrollTo(0, 0));

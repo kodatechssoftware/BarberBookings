@@ -512,16 +512,22 @@ test.describe.serial("Beauty service-first and operational service buffers", () 
       expect(await minutes.evaluate((list) => list.scrollTop)).toBe(
         await minutes.evaluate((list) => list.scrollHeight - list.clientHeight),
       );
-      const [endHour, endMinute] = initialEnd.split(":").map(Number);
+      // The appointment time changed above; enforce the shifted window's bound.
+      const [endHour, endMinute] = shiftClock(initialEnd).split(":").map(Number);
       const latestStartTotal = endHour * 60 + endMinute - 1;
       const latestStartHour = String(Math.floor(latestStartTotal / 60)).padStart(2, "0");
       const latestStartMinute = String(latestStartTotal % 60).padStart(2, "0");
+      await hours.getByRole("button", { name: `${latestStartHour} horas` }).click();
       await minutes.getByRole("button", { name: `${latestStartMinute} minutos` }).click();
       await expect(startPicker).toContainText(`${latestStartHour}:${latestStartMinute}`);
       await startPicker.click();
       await expect(hours.getByRole("button", { name: `${latestStartHour} horas` })).toBeVisible();
       await expect(minutes.getByRole("button", { name: `${String(Number(latestStartMinute) + 1).padStart(2, "0")} minutos` })).toHaveCount(0);
+      const picker = page.getByRole("dialog", { name: "Selecionar hora de início" });
+      await picker.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
       await page.keyboard.press("Escape");
+      await expect(picker).toBeHidden();
+      await expect(dialog).toBeVisible();
       await section.getByRole("button", { name: "Adicionar janela" }).click();
       await expect(section.getByRole("button", { name: /^Início: / })).toHaveCount(2);
       await expect(section.getByRole("button", { name: /^Fim: / })).toHaveCount(2);

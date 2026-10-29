@@ -27,10 +27,13 @@
   .ui-card-content, .ui-card-footer { padding-top: 0; }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .ui-spinner, [data-ui="skeleton"], .ui-button, .ui-control,
-  [data-ui="dialog"], [data-ui="alert-dialog"], [data-ui="select-content"], [data-ui="popover"], [data-ui="toast"] {
-    animation: none;
-    transition: none;
+/* Emit after generated animation/transition utilities so this preference wins. */
+@layer utilities {
+  @media (prefers-reduced-motion: reduce) {
+    .ui-spinner, [data-ui="skeleton"], .ui-button, .ui-control, .ui-choice,
+    [data-ui="dialog"], [data-ui="alert-dialog"], [data-ui="select-content"], [data-ui="popover"], [data-ui="toast"] {
+      animation: none;
+      transition: none;
+    }
   }
 }

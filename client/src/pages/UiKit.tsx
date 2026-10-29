@@ -14,7 +14,7 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
-import { RadioCardGroup, RadioCard } from "@/components/ui/radio-card";
+import { RadioCardGroup, RadioCard, RadioCardIndicator } from "@/components/ui/radio-card";
 import { Dialog, DialogTrigger, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogBody, DialogFooter, DialogClose } from "@/components/ui/dialog";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
 import { Tooltip, TooltipTrigger, TooltipContent } from "@/components/ui/tooltip";
@@ -92,6 +92,13 @@ export default function UiKit() {
       <RadioCardGroup defaultValue="compact" aria-label="Apresentação" className="grid gap-3 sm:grid-cols-2">
         <RadioCard value="compact"><span className="block font-semibold">Compacta</span><span className="block text-sm text-muted-foreground">Para informação operacional.</span></RadioCard>
         <RadioCard value="comfortable"><span className="block font-semibold">Confortável</span><span className="block text-sm text-muted-foreground">Mais espaço para leitura.</span></RadioCard>
+      </RadioCardGroup>
+      <RadioCardGroup defaultValue="first" aria-label="Cartões com imagem" className="grid-cols-1 sm:grid-cols-2">
+        {["first", "second"].map((value, index) => <RadioCard key={value} value={value} variant="media" className="relative">
+          <span aria-hidden="true" className="block h-20 bg-muted" />
+          <span className="block p-4 font-medium">Exemplo com imagem {index + 1}</span>
+          <RadioCardIndicator className="absolute right-3 top-3" />
+        </RadioCard>)}
       </RadioCardGroup>
       <div className="flex flex-wrap gap-3">
         <Dialog><DialogTrigger asChild><Button type="button" size="md">Abrir diálogo</Button></DialogTrigger>
