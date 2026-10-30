@@ -1766,7 +1766,14 @@ test("[multi-location] o mesmo serviço usa preço e duração efetivos por loja
   await expect(editDialog.getByText("Nesta loja", { exact: true })).toBeVisible();
   await expect(editDialog.locator(`#edit-service-price-${service.id}`)).toHaveValue("18");
   await expect(editDialog.locator(`#edit-service-dur-${service.id}`)).toHaveValue("45");
-  await page.keyboard.press("Escape");
+  await expect(editDialog.getByLabel("Preço nesta loja (€)", { exact: true })).toHaveAccessibleDescription("Valor base global: 15.00 €");
+  const [serviceEditRequest] = await Promise.all([
+    page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname === `/api/services/${service.id}`),
+    editDialog.getByRole("button", { name: "Guardar", exact: true }).click(),
+  ]);
+  expect(serviceEditRequest.postDataJSON()).toMatchObject({ priceOverride: 1800, durationOverride: 45 });
+  expect(serviceEditRequest.postDataJSON()).not.toHaveProperty("price");
+  expect(serviceEditRequest.postDataJSON()).not.toHaveProperty("duration");
   await expect(editDialog).not.toBeVisible();
 
   const catalogueA = await (await request.get("/api/services?includeHidden=true", { headers: headersA })).json();
@@ -1894,7 +1901,7 @@ test("[multi-location] o mesmo serviço usa preço e duração efetivos por loja
     await page.getByRole("button", { name: shop.name }).click();
     await page.getByText(barber.name, { exact: true }).click();
     await page.getByRole("button", { name: "Seguinte", exact: true }).click();
-    const serviceCard = page.getByText(serviceName, { exact: true }).locator("xpath=ancestor::div[contains(@class,'items-stretch')]");
+    const serviceCard = page.getByRole("radio", { name: serviceName, exact: true });
     await expect(serviceCard).toContainText(expectedDuration);
     await expect(serviceCard).toContainText(expectedPrice);
   }

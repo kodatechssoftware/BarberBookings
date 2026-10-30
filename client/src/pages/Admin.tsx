@@ -29,6 +29,8 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
 import { InternationalPhoneInput } from "@/components/InternationalPhoneInput";
 import { Textarea } from "@/components/ui/textarea";
@@ -1036,9 +1038,6 @@ const emptyServiceFormData: ServiceFormData = {
   bufferAfterMinutes: 0,
   categoryId: null,
 };
-
-const serviceCategorySelectContentClassName = "z-[100] border-white/10 bg-card text-white shadow-2xl";
-const serviceCategorySelectItemClassName = "focus:bg-primary/15 focus:text-white data-[state=checked]:bg-primary/10 data-[state=checked]:text-primary";
 
 function getAgendaLabelPayload(value?: string | null) {
   const trimmed = (value || "").trim();
@@ -5109,7 +5108,7 @@ export default function Admin() {
 
           <TabsContent value="services" className="outline-none">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-              <h2 className="text-xl font-bold text-white">{adminCopy.services.heading}</h2>
+              <h2 className="text-xl font-bold text-foreground">{adminCopy.services.heading}</h2>
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
                 {canManageCatalogGlobal && (
                   <ServiceCategoriesManager
@@ -5129,118 +5128,110 @@ export default function Admin() {
                   setIsAddingService(open);
                 }}>
                 <DialogTrigger asChild>
-                  <Button variant="brand" className="w-full gap-2 sm:w-auto">
+                  <Button variant="primary" size="md" className="w-full gap-2 sm:w-auto">
                     <Plus className="w-4 h-4" /> {adminCopy.services.add}
                   </Button>
                 </DialogTrigger>
-                <DialogContent className="bg-card border-white/10 text-white">
+                <DialogContent size="md" scroll="content" mobileViewportAware aria-describedby={undefined}>
                   <DialogHeader>
                     <DialogTitle>{adminCopy.services.createTitle}</DialogTitle>
                   </DialogHeader>
                   <div className="space-y-4 pt-4">
-                    <div>
-                      <Label>{adminCopy.services.nameRequiredLabel}</Label>
+                    <Field label={adminCopy.services.nameRequiredLabel}>
                       <Input 
+                        controlSize="md"
                         value={serviceFormData.name} 
                         onChange={e => setServiceFormData({...serviceFormData, name: e.target.value})} 
-                        className="bg-background border-white/10 text-white" 
                         required
                       />
-                    </div>
-                    <div>
-                      <Label>{adminCopy.services.descriptionLabel}</Label>
+                    </Field>
+                    <Field label={adminCopy.services.descriptionLabel}>
                       <Input 
+                        controlSize="md"
                         value={serviceFormData.description} 
                         onChange={e => setServiceFormData({...serviceFormData, description: e.target.value})} 
-                        className="bg-background border-white/10 text-white" 
                       />
-                    </div>
-                    <div>
-                      <Label>{adminCopy.services.agendaLabel}</Label>
+                    </Field>
+                    <Field label={adminCopy.services.agendaLabel}>
                       <Input
+                        controlSize="md"
                         value={serviceFormData.agendaLabel}
                         onChange={e => setServiceFormData({...serviceFormData, agendaLabel: e.target.value})}
-                        className="bg-background border-white/10 text-white"
                         maxLength={40}
                       />
-                    </div>
-                    <div>
-                      <Label>{adminCopy.services.priceRequiredLabel}</Label>
+                    </Field>
+                    <Field label={adminCopy.services.priceRequiredLabel}>
                       <Input 
+                        controlSize="md"
                         type="number" 
                         step="0.01" 
                         value={serviceFormData.price / 100} 
                         onChange={e => setServiceFormData({...serviceFormData, price: Math.round(Number(e.target.value) * 100)})} 
-                        className="bg-background border-white/10 text-white" 
                         required
                       />
-                    </div>
-                    <div>
-                      <Label>{adminCopy.services.durationRequiredLabel}</Label>
+                    </Field>
+                    <Field label={adminCopy.services.durationRequiredLabel}>
                       <Input 
+                        controlSize="md"
                         type="number" 
                         value={serviceFormData.duration} 
                         onChange={e => setServiceFormData({...serviceFormData, duration: Number(e.target.value)})} 
-                        className="bg-background border-white/10 text-white" 
                         required
                       />
-                    </div>
+                    </Field>
                     {businessConfig.features.preparationBuffers && (
                       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <div>
-                          <Label>{adminCopy.services.bufferBeforeLabel}</Label>
+                        <Field label={adminCopy.services.bufferBeforeLabel}>
                           <Input
+                            controlSize="md"
+                            aria-describedby="create-service-buffers-help"
                             type="number"
                             min={0}
                             max={720}
                             value={serviceFormData.bufferBeforeMinutes}
                             onChange={e => setServiceFormData({ ...serviceFormData, bufferBeforeMinutes: Number(e.target.value) })}
-                            className="bg-background border-white/10 text-white"
                           />
-                        </div>
-                        <div>
-                          <Label>{adminCopy.services.bufferAfterLabel}</Label>
+                        </Field>
+                        <Field label={adminCopy.services.bufferAfterLabel}>
                           <Input
+                            controlSize="md"
+                            aria-describedby="create-service-buffers-help"
                             type="number"
                             min={0}
                             max={720}
                             value={serviceFormData.bufferAfterMinutes}
                             onChange={e => setServiceFormData({ ...serviceFormData, bufferAfterMinutes: Number(e.target.value) })}
-                            className="bg-background border-white/10 text-white"
                           />
-                        </div>
-                        <p className="text-xs text-gray-400 sm:col-span-2">{adminCopy.services.buffersHelp}</p>
+                        </Field>
+                        <p id="create-service-buffers-help" className="text-xs text-muted-foreground sm:col-span-2">{adminCopy.services.buffersHelp}</p>
                       </div>
                     )}
                     {serviceCategories.some((category) => category.isActive) && (
-                      <div>
-                        <Label>{adminCopy.services.categoryLabel}</Label>
-                        <Select
-                          value={serviceFormData.categoryId === null ? "none" : String(serviceFormData.categoryId)}
-                          onValueChange={(value) => setServiceFormData({
-                            ...serviceFormData,
-                            categoryId: value === "none" ? null : Number(value),
-                          })}
-                        >
-                          <SelectTrigger className="border-white/10 bg-background text-white" aria-label={adminCopy.services.categoryLabel}>
-                            <SelectValue placeholder={adminCopy.services.noCategory} />
-                          </SelectTrigger>
-                          <SelectContent className={serviceCategorySelectContentClassName}>
-                            <SelectItem className={serviceCategorySelectItemClassName} value="none">{adminCopy.services.noCategory}</SelectItem>
-                            {serviceCategories.filter((category) => category.isActive).map((category) => (
-                              <SelectItem className={serviceCategorySelectItemClassName} key={category.id} value={String(category.id)}>{category.name}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </div>
+                      <Select
+                        value={serviceFormData.categoryId === null ? "none" : String(serviceFormData.categoryId)}
+                        onValueChange={(value) => setServiceFormData({
+                          ...serviceFormData,
+                          categoryId: value === "none" ? null : Number(value),
+                        })}
+                      >
+                        <Field label={adminCopy.services.categoryLabel}>
+                          <SelectTrigger controlSize="md"><SelectValue placeholder={adminCopy.services.noCategory} /></SelectTrigger>
+                        </Field>
+                        <SelectContent>
+                          <SelectItem value="none">{adminCopy.services.noCategory}</SelectItem>
+                          {serviceCategories.filter((category) => category.isActive).map((category) => (
+                            <SelectItem key={category.id} value={String(category.id)}>{category.name}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     )}
                     <Button 
-                      variant="brand"
+                      variant="primary"
+                      size="md"
                       className="w-full" 
-                      disabled={isCreatingService}
+                      loading={isCreatingService}
                       onClick={handleAddService}
                     >
-                      {isCreatingService ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                       {adminCopy.services.create}
                     </Button>
                   </div>
@@ -5258,42 +5249,37 @@ export default function Admin() {
                   && !isBarbersError
                   && !hasBookableBarber;
                 return (
-                <Card key={service.id} data-testid={`admin-service-card-${service.id}`} className="bg-card border-white/10 text-white">
+                <Card key={service.id} data-testid={`admin-service-card-${service.id}`}>
                   <CardHeader className="flex flex-row items-start justify-between gap-3">
                     <div className="min-w-0">
-                      <CardTitle className="text-lg font-bold">{service.name}</CardTitle>
+                      <CardTitle asChild className="text-lg"><h3>{service.name}</h3></CardTitle>
                       {assignedCategory && (
-                        <span className={cn(
-                          "mt-2 inline-flex rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
-                          assignedCategory.isActive
-                            ? "border-primary/30 bg-primary/10 text-primary"
-                            : "border-white/10 bg-white/5 text-gray-400",
-                        )}>
+                        <Badge variant={assignedCategory.isActive ? "secondary" : "outline"} className="mt-2 max-w-full whitespace-normal break-words">
                           {assignedCategory.name}{assignedCategory.isActive ? "" : ` · ${adminCopy.services.inactiveCategorySuffix}`}
-                        </span>
+                        </Badge>
                       )}
                     </div>
-                    <span className="shrink-0 text-primary font-bold">{(service.price / 100).toFixed(2)}€</span>
+                    <span className="shrink-0 text-action font-bold">{(service.price / 100).toFixed(2)}€</span>
                   </CardHeader>
                   <CardContent>
-                    <div className="mb-4 space-y-1 text-sm text-gray-400">
+                    <div className="mb-4 space-y-1 text-sm text-muted-foreground">
                       <p>{service.duration} min</p>
                       {businessConfig.features.preparationBuffers
                         && Boolean((service.bufferBeforeMinutes ?? 0) || (service.bufferAfterMinutes ?? 0)) && (
-                        <p className="text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.buffersSummary, {
+                        <p className="text-xs text-muted-foreground">{formatBusinessCopy(adminCopy.services.buffersSummary, {
                           before: service.bufferBeforeMinutes ?? 0,
                           after: service.bufferAfterMinutes ?? 0,
                         })}</p>
                       )}
-                      <p className="text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.agendaDisplayLabel, {
+                      <p className="text-xs text-muted-foreground">{formatBusinessCopy(adminCopy.services.agendaDisplayLabel, {
                         label: service.agendaLabel || adminCopy.services.automaticAgendaLabel,
                       })}</p>
                     </div>
                     {showMissingBarberWarning && (
-                      <div className="mb-4 flex gap-2 rounded-md border border-amber-500/30 bg-amber-500/10 p-3 text-xs leading-relaxed text-amber-200" role="status">
+                      <Alert variant="warning" className="mb-4 flex gap-2" role="status">
                         <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
                         <span>{adminCopy.services.professionalAssociationHelp}</span>
-                      </div>
+                      </Alert>
                     )}
                     <div className="flex flex-wrap gap-2">
                       <Dialog open={editingServiceId === service.id} onOpenChange={(open) => {
@@ -5307,94 +5293,86 @@ export default function Admin() {
                         }
                       }}>
                         <DialogTrigger asChild>
-                          <Button variant="outline" size="sm" className="flex-1 h-8 text-xs">{adminCopy.common.edit}</Button>
+                          <Button variant="outline" size="sm" className="flex-1">{adminCopy.common.edit}</Button>
                         </DialogTrigger>
-                        <DialogContent className="bg-card border-white/10 text-white">
+                        <DialogContent size="md" scroll="content" mobileViewportAware aria-describedby={undefined}>
                           <DialogHeader><DialogTitle>{adminCopy.services.edit}</DialogTitle></DialogHeader>
                           <div className="space-y-4 pt-4" data-edit-service-form>
                             {canManageCatalogGlobal && multiLocationConfig?.enabled && (
-                              <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-100">
+                              <Alert variant="warning">
                                 <p className="font-semibold">{adminCopy.services.globalDataHeading}</p>
-                                <p className="mt-1 text-xs leading-relaxed text-amber-100/80">
+                                <p className="mt-1 text-xs leading-relaxed">
                                   {adminCopy.services.globalSharedHelp}
                                 </p>
-                              </div>
+                              </Alert>
                             )}
-                            {canManageCatalogGlobal && <div><Label>{adminCopy.services.nameLabel}</Label><Input defaultValue={service.name} id={`edit-service-name-${service.id}`} className="bg-background border-white/10" /></div>}
-                            {canManageCatalogGlobal && <div><Label>{adminCopy.services.descriptionLabel}</Label><Textarea defaultValue={service.description || ""} id={`edit-service-desc-${service.id}`} className="bg-background border-white/10" /></div>}
-                            {canManageCatalogGlobal && <div>
-                              <Label>{adminCopy.services.agendaLabel}</Label>
+                            {canManageCatalogGlobal && <Field label={adminCopy.services.nameLabel}><Input controlSize="md" defaultValue={service.name} id={`edit-service-name-${service.id}`} /></Field>}
+                            {canManageCatalogGlobal && <Field label={adminCopy.services.descriptionLabel}><Textarea defaultValue={service.description || ""} id={`edit-service-desc-${service.id}`} /></Field>}
+                            {canManageCatalogGlobal && <Field label={adminCopy.services.agendaLabel}>
                               <Input
+                                controlSize="md"
                                 defaultValue={service.agendaLabel || ""}
                                 id={`edit-service-agenda-label-${service.id}`}
-                                className="bg-background border-white/10"
                                 maxLength={40}
                               />
-                            </div>}
+                            </Field>}
                             {canManageCatalogGlobal && serviceCategories.length > 0 && (
-                              <div>
-                                <Label>{adminCopy.services.categoryLabel}</Label>
-                                <Select
-                                  value={(serviceCategoryDrafts[service.id] ?? null) === null ? "none" : String(serviceCategoryDrafts[service.id])}
-                                  onValueChange={(value) => setServiceCategoryDrafts((current) => ({
-                                    ...current,
-                                    [service.id]: value === "none" ? null : Number(value),
-                                  }))}
-                                >
-                                  <SelectTrigger className="border-white/10 bg-background text-white" aria-label={adminCopy.services.categoryLabel}>
-                                    <SelectValue placeholder={adminCopy.services.noCategory} />
-                                  </SelectTrigger>
-                                  <SelectContent className={serviceCategorySelectContentClassName}>
-                                    <SelectItem className={serviceCategorySelectItemClassName} value="none">{adminCopy.services.noCategory}</SelectItem>
-                                    {serviceCategories
-                                      .filter((category) => category.isActive || category.id === service.categoryId)
-                                      .map((category) => (
-                                        <SelectItem className={serviceCategorySelectItemClassName} key={category.id} value={String(category.id)}>
-                                          {category.name}{category.isActive ? "" : ` (${adminCopy.services.inactiveCategorySuffix})`}
-                                        </SelectItem>
-                                      ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
+                              <Select
+                                value={(serviceCategoryDrafts[service.id] ?? null) === null ? "none" : String(serviceCategoryDrafts[service.id])}
+                                onValueChange={(value) => setServiceCategoryDrafts((current) => ({
+                                  ...current,
+                                  [service.id]: value === "none" ? null : Number(value),
+                                }))}
+                              >
+                                <Field label={adminCopy.services.categoryLabel}>
+                                  <SelectTrigger controlSize="md"><SelectValue placeholder={adminCopy.services.noCategory} /></SelectTrigger>
+                                </Field>
+                                <SelectContent>
+                                  <SelectItem value="none">{adminCopy.services.noCategory}</SelectItem>
+                                  {serviceCategories
+                                    .filter((category) => category.isActive || category.id === service.categoryId)
+                                    .map((category) => (
+                                      <SelectItem key={category.id} value={String(category.id)}>
+                                        {category.name}{category.isActive ? "" : ` (${adminCopy.services.inactiveCategorySuffix})`}
+                                      </SelectItem>
+                                    ))}
+                                </SelectContent>
+                              </Select>
                             )}
                             {canManageCatalogLocation && multiLocationConfig?.enabled && (
-                              <div className="border-t border-white/10 pt-4">
-                                <p className="font-semibold text-white">{adminCopy.services.localSectionHeading}</p>
-                                <p className="mt-1 text-xs text-gray-400">
+                              <div className="border-t border-border pt-4">
+                                <p className="font-semibold text-foreground">{adminCopy.services.localSectionHeading}</p>
+                                <p className="mt-1 text-xs text-muted-foreground">
                                   {formatBusinessCopy(adminCopy.services.localTermsDescription, {
                                     location: activeLocation?.name || adminCopy.services.localSectionHeading.toLocaleLowerCase("pt-PT"),
                                   })}
                                 </p>
                               </div>
                             )}
-                            {canManageCatalogLocation && <div>
-                              <Label htmlFor={`edit-service-price-${service.id}`}>{multiLocationConfig?.enabled ? adminCopy.services.localPriceLabel : adminCopy.services.priceLabel}</Label>
-                              <Input type="number" step="0.01" defaultValue={service.price / 100} id={`edit-service-price-${service.id}`} className="bg-background border-white/10" />
-                              {multiLocationConfig?.enabled && <p className="mt-1 text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.basePriceLabel, {
+                            {canManageCatalogLocation && <Field label={multiLocationConfig?.enabled ? adminCopy.services.localPriceLabel : adminCopy.services.priceLabel}
+                              help={multiLocationConfig?.enabled ? formatBusinessCopy(adminCopy.services.basePriceLabel, {
                                 price: ((service.basePrice ?? service.price) / 100).toFixed(2),
-                              })}</p>}
-                            </div>}
+                              }) : undefined}>
+                              <Input controlSize="md" type="number" step="0.01" defaultValue={service.price / 100} id={`edit-service-price-${service.id}`} />
+                            </Field>}
                             {canManageCatalogLocation && businessConfig.features.preparationBuffers && (
                               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                                <div>
-                                  <Label htmlFor={`edit-service-buffer-before-${service.id}`}>{adminCopy.services.bufferBeforeLabel}</Label>
-                                  <Input type="number" min={0} max={720} defaultValue={service.bufferBeforeMinutes ?? 0} id={`edit-service-buffer-before-${service.id}`} className="bg-background border-white/10" />
-                                </div>
-                                <div>
-                                  <Label htmlFor={`edit-service-buffer-after-${service.id}`}>{adminCopy.services.bufferAfterLabel}</Label>
-                                  <Input type="number" min={0} max={720} defaultValue={service.bufferAfterMinutes ?? 0} id={`edit-service-buffer-after-${service.id}`} className="bg-background border-white/10" />
-                                </div>
-                                <p className="text-xs text-gray-400 sm:col-span-2">{adminCopy.services.buffersHelp}</p>
+                                <Field label={adminCopy.services.bufferBeforeLabel}>
+                                  <Input controlSize="md" type="number" min={0} max={720} defaultValue={service.bufferBeforeMinutes ?? 0} id={`edit-service-buffer-before-${service.id}`} aria-describedby={`edit-service-buffers-help-${service.id}`} />
+                                </Field>
+                                <Field label={adminCopy.services.bufferAfterLabel}>
+                                  <Input controlSize="md" type="number" min={0} max={720} defaultValue={service.bufferAfterMinutes ?? 0} id={`edit-service-buffer-after-${service.id}`} aria-describedby={`edit-service-buffers-help-${service.id}`} />
+                                </Field>
+                                <p id={`edit-service-buffers-help-${service.id}`} className="text-xs text-muted-foreground sm:col-span-2">{adminCopy.services.buffersHelp}</p>
                               </div>
                             )}
-                            {canManageCatalogLocation && <div>
-                              <Label htmlFor={`edit-service-dur-${service.id}`}>{multiLocationConfig?.enabled ? adminCopy.services.localDurationLabel : adminCopy.services.durationLabel}</Label>
-                              <Input type="number" defaultValue={service.duration} id={`edit-service-dur-${service.id}`} className="bg-background border-white/10" />
-                              {multiLocationConfig?.enabled && <p className="mt-1 text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.baseDurationLabel, {
+                            {canManageCatalogLocation && <Field label={multiLocationConfig?.enabled ? adminCopy.services.localDurationLabel : adminCopy.services.durationLabel}
+                              help={multiLocationConfig?.enabled ? formatBusinessCopy(adminCopy.services.baseDurationLabel, {
                                 duration: service.baseDuration ?? service.duration,
-                              })}</p>}
-                            </div>}
-                            <Button variant="brand" className="w-full" disabled={savingServiceId === service.id} onClick={async (event) => {
+                              }) : undefined}>
+                              <Input controlSize="md" type="number" defaultValue={service.duration} id={`edit-service-dur-${service.id}`} />
+                            </Field>}
+                            <Button variant="primary" size="md" className="w-full" loading={savingServiceId === service.id} loadingLabel={adminCopy.services.saving} onClick={async (event) => {
                               if (savingServiceIdRef.current !== null) return;
                               savingServiceIdRef.current = service.id;
                               setSavingServiceId(service.id);
@@ -5441,8 +5419,7 @@ export default function Admin() {
                                 setSavingServiceId(null);
                               }
                             }}>
-                              {savingServiceId === service.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                              {savingServiceId === service.id ? adminCopy.services.saving : adminCopy.services.save}
+                              {adminCopy.services.save}
                             </Button>
                           </div>
                         </DialogContent>
@@ -5471,14 +5448,14 @@ export default function Admin() {
                           }
                         }}
                       >
-                        <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-400">
+                        <Button variant="ghost" size="sm" className="text-feedback-danger">
                           {multiLocationConfig?.enabled ? adminCopy.services.removeFromLocationShort : adminCopy.services.removeConfirm}
                         </Button>
                       </ConfirmAction>}
                       {canManageCatalogLocation && <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10px] text-gray-400 border-white/5"
+                        className="text-muted-foreground"
                         onClick={async () => {
                           try {
                             await apiRequest("PATCH", `/api/services/${service.id}`, multiLocationConfig?.enabled
