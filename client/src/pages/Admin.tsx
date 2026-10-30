@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { useState, useEffect, useMemo, useRef, useId } from "react";
 import { Link } from "wouter";
 import {
   type AppointmentPaymentMethod,
@@ -11,13 +11,13 @@ import { useQuery } from "@tanstack/react-query";
 import { format, parseISO, startOfToday, subDays } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Boxes } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
 import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
 import { useExtras } from "@/hooks/use-extras";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogCancel,
@@ -908,18 +908,19 @@ function BarberPhotoPicker({
   const copy = adminCopy.team;
 
   return (
-    <div className="space-y-2">
-      <Label>{copy.photoLabel}</Label>
-      <div className="flex items-center gap-3 rounded-lg border border-white/10 bg-background/60 p-3">
+    <fieldset className="min-w-0 space-y-2">
+      <legend className="text-sm font-medium text-foreground">{copy.photoLabel}</legend>
+      <div className="flex items-center gap-3 rounded-panel border border-border bg-muted p-3">
         <img
           src={value || fallbackSrc}
           alt=""
-          className="h-20 w-20 shrink-0 rounded-md object-cover"
+          className="h-20 w-20 shrink-0 rounded-control object-cover"
         />
         <div className="flex min-w-0 flex-1 flex-wrap gap-2">
           <Input
             ref={inputRef}
             id={inputId}
+            aria-label={copy.photoLabel}
             type="file"
             accept="image/jpeg,image/png,image/webp"
             className="hidden"
@@ -933,25 +934,26 @@ function BarberPhotoPicker({
             variant="outline"
             size="sm"
             className="gap-2"
+            aria-describedby={`${inputId}-help`}
             onClick={() => inputRef.current?.click()}
           >
-            <Upload className="h-4 w-4" /> {copy.uploadPhoto}
+            <Upload aria-hidden="true" className="h-4 w-4" /> {copy.uploadPhoto}
           </Button>
           {value && (
             <Button
               type="button"
-              variant="ghost"
+              variant="outline"
               size="sm"
-              className="gap-2 text-red-400 hover:text-red-300"
+              className="gap-2"
               onClick={onRemove}
             >
-              <Trash2 className="h-4 w-4" /> {copy.removePhoto}
+              <Trash2 aria-hidden="true" className="h-4 w-4" /> {copy.removePhoto}
             </Button>
           )}
-          <p className="w-full text-xs text-gray-400">{copy.photoHelp}</p>
+          <p id={`${inputId}-help`} className="w-full text-sm text-muted-foreground">{copy.photoHelp}</p>
         </div>
       </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -1212,30 +1214,29 @@ function BarberServicesPicker({
 }) {
   const copy = useBusinessCopy().admin.team;
   const allServices = services || [];
+  const helpId = useId();
 
   if (allServices.length === 0) {
     return (
-      <div className="rounded-lg border border-dashed border-white/10 px-3 py-3 text-sm text-gray-500">
+      <div className="rounded-panel border border-dashed border-border px-3 py-3 text-sm text-muted-foreground">
         {copy.serviceAssignmentEmpty}
       </div>
     );
   }
 
   return (
-    <div className="space-y-2">
-      <div>
-        <Label>{copy.servicesPerformedLabel}</Label>
-        <p className="text-xs text-gray-500">{copy.serviceSelectionHelp}</p>
-      </div>
-      <div className="grid gap-2 rounded-lg border border-white/10 bg-background/50 p-3 sm:grid-cols-2">
+    <fieldset className="min-w-0 space-y-2" aria-describedby={helpId}>
+      <legend className="text-sm font-medium text-foreground">{copy.servicesPerformedLabel}</legend>
+      <p id={helpId} className="text-sm text-muted-foreground">{copy.serviceSelectionHelp}</p>
+      <div className="grid gap-2 rounded-panel border border-border bg-muted p-3 sm:grid-cols-2">
         {allServices.map((service) => {
           const checked = selectedServiceIds.includes(service.id);
           return (
             <label
               key={service.id}
               className={cn(
-                "flex cursor-pointer items-start gap-2 rounded-md border border-white/10 bg-white/[0.03] p-2 text-sm text-white transition-colors hover:bg-white/[0.06]",
-                checked && "border-primary/40 bg-primary/10",
+                "flex cursor-pointer items-start gap-2 rounded-control border border-control-border bg-card p-2 text-sm text-foreground transition-colors hover:bg-accent",
+                checked && "border-selection bg-selection/10",
               )}
             >
               <Checkbox
@@ -1249,14 +1250,14 @@ function BarberServicesPicker({
                 className="mt-0.5"
               />
               <span className="min-w-0">
-                <span className="block truncate font-medium">{service.name}</span>
-                {service.isVisible === false && <span className="block text-[11px] text-gray-500">{copy.hiddenOnSite}</span>}
+                <span className="block break-words font-medium">{service.name}</span>
+                {service.isVisible === false && <span className="block text-xs text-muted-foreground">{copy.hiddenOnSite}</span>}
               </span>
             </label>
           );
         })}
       </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -1271,90 +1272,42 @@ function BarberCompensationFields({
   const setValue = (patch: Partial<BarberCompensationFormData>) => onChange({ ...value, ...patch });
 
   return (
-    <div className="space-y-3 rounded-lg border border-white/10 bg-background/50 p-3">
-      <div>
-        <Label>{copy.modelLabel}</Label>
-        <p className="text-xs text-gray-500">
-          {copy.effectiveFromNowHelp}
-        </p>
-      </div>
-      <Select
-        value={value.compensationModel}
-        onValueChange={(selected) => setValue({ compensationModel: selected as CompensationModel })}
-      >
-        <SelectTrigger className="border-white/10 bg-background text-white">
-          <SelectValue placeholder={copy.modelPlaceholder} />
-        </SelectTrigger>
-        <SelectContent className="border-white/10 bg-card text-white">
-          <SelectItem value="none">{copy.noneModel}</SelectItem>
-          <SelectItem value="commission">{copy.commissionModel}</SelectItem>
-          <SelectItem value="chair_rent">{copy.workspaceRentModel}</SelectItem>
-        </SelectContent>
-      </Select>
-
-      <div className="rounded-md border border-white/10 bg-white/[0.03] p-3 text-xs leading-relaxed text-gray-400">
-        {value.compensationModel === "commission" ? (
-          <span>
-            {copy.commissionHelp}
-          </span>
-        ) : value.compensationModel === "chair_rent" ? (
-          <span>
-            {copy.workspaceRentHelp}
-          </span>
-        ) : (
-          <span>
-            {copy.noneHelp}
-          </span>
+    <Card variant="inset" density="compact">
+      <CardHeader className="space-y-3">
+        <Select value={value.compensationModel} onValueChange={(selected) => setValue({ compensationModel: selected as CompensationModel })}>
+          <Field label={copy.modelLabel} help={<>{copy.effectiveFromNowHelp}<br />{value.compensationModel === "commission" ? copy.commissionHelp : value.compensationModel === "chair_rent" ? copy.workspaceRentHelp : copy.noneHelp}</>}>
+            <SelectTrigger controlSize="md"><SelectValue placeholder={copy.modelPlaceholder} /></SelectTrigger>
+          </Field>
+          <SelectContent>
+            <SelectItem value="none">{copy.noneModel}</SelectItem>
+            <SelectItem value="commission">{copy.commissionModel}</SelectItem>
+            <SelectItem value="chair_rent">{copy.workspaceRentModel}</SelectItem>
+          </SelectContent>
+        </Select>
+        {value.compensationModel === "commission" && (
+          <Field label={copy.professionalPercentLabel}>
+            <Input controlSize="md" type="number" min="0" max="100" step="1" inputMode="decimal" value={value.commissionPercent} onChange={(event) => setValue({ commissionPercent: event.target.value })} />
+          </Field>
         )}
-      </div>
-
-      {value.compensationModel === "commission" ? (
-        <div className="space-y-2">
-          <Label>{copy.professionalPercentLabel}</Label>
-          <Input
-            type="number"
-            min="0"
-            max="100"
-            step="1"
-            inputMode="decimal"
-            value={value.commissionPercent}
-            onChange={(event) => setValue({ commissionPercent: event.target.value })}
-            className="border-white/10 bg-background text-white"
-          />
-        </div>
-      ) : null}
-
-      {value.compensationModel === "chair_rent" ? (
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-2">
-            <Label>{copy.workspaceRentAmountLabel}</Label>
-            <Input
-              inputMode="decimal"
-              value={value.chairRentAmount}
-              onChange={(event) => setValue({ chairRentAmount: event.target.value })}
-              className="border-white/10 bg-background text-white"
-              placeholder={copy.amountPlaceholder}
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>{copy.periodicityLabel}</Label>
-            <Select
-              value={value.chairRentPeriod}
-              onValueChange={(selected) => setValue({ chairRentPeriod: selected as ChairRentPeriod })}
-            >
-              <SelectTrigger className="border-white/10 bg-background text-white">
-                <SelectValue placeholder={copy.periodPlaceholder} />
-              </SelectTrigger>
-              <SelectContent className="border-white/10 bg-card text-white">
+        {value.compensationModel === "chair_rent" && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={copy.workspaceRentAmountLabel}>
+              <Input controlSize="md" inputMode="decimal" value={value.chairRentAmount} onChange={(event) => setValue({ chairRentAmount: event.target.value })} placeholder={copy.amountPlaceholder} />
+            </Field>
+            <Select value={value.chairRentPeriod} onValueChange={(selected) => setValue({ chairRentPeriod: selected as ChairRentPeriod })}>
+              <Field label={copy.periodicityLabel}>
+                <SelectTrigger controlSize="md"><SelectValue placeholder={copy.periodPlaceholder} /></SelectTrigger>
+              </Field>
+              <SelectContent>
                 <SelectItem value="day">{copy.periodDayOption}</SelectItem>
                 <SelectItem value="week">{copy.periodWeekOption}</SelectItem>
                 <SelectItem value="month">{copy.periodMonthOption}</SelectItem>
               </SelectContent>
             </Select>
           </div>
-        </div>
-      ) : null}
-    </div>
+        )}
+      </CardHeader>
+    </Card>
   );
 }
 
@@ -1371,31 +1324,26 @@ function BarberColorField({
   const copy = useBusinessCopy().admin.team;
 
   return (
-    <div className="space-y-2">
-      <Label>{copy.agendaColorLabel}</Label>
-      <div className="flex flex-wrap items-center gap-2 rounded-lg border border-white/10 bg-background/50 p-3">
+    <fieldset className="min-w-0 space-y-2">
+      <legend className="text-sm font-medium text-foreground">{copy.agendaColorLabel}</legend>
+      <div className="flex flex-wrap items-center gap-2 rounded-panel border border-border bg-muted p-3">
         {palette.map((color) => (
-          <button
+          <IconButton
             key={color}
             type="button"
-            aria-label={formatBusinessCopy(copy.chooseColorAria, { color })}
-            className={cn(
-              "h-8 w-8 rounded-full border-2 transition-transform hover:scale-105",
-              selectedColor === color ? "border-white" : "border-white/15",
-            )}
-            style={{ backgroundColor: color }}
+            size="sm"
+            variant={selectedColor === color ? "primary" : "outline"}
+            label={formatBusinessCopy(copy.chooseColorAria, { color })}
+            aria-pressed={selectedColor === color}
             onClick={() => onChange(color)}
-          />
+          >
+            <span className="h-5 w-5 rounded-full" style={{ backgroundColor: color }} />
+          </IconButton>
         ))}
-        <Input
-          type="color"
-          value={selectedColor}
-          onChange={(event) => onChange(normalizeProfessionalColor(event.target.value, defaultColor))}
-          className="h-8 w-12 cursor-pointer border-white/10 bg-transparent p-1"
-        />
-        <span className="text-xs text-gray-400">{selectedColor}</span>
+        <Input type="color" controlSize="md" aria-label={copy.agendaColorLabel} value={selectedColor} onChange={(event) => onChange(normalizeProfessionalColor(event.target.value, defaultColor))} className="w-16 cursor-pointer p-1" />
+        <span className="text-sm text-muted-foreground">{selectedColor}</span>
       </div>
-    </div>
+    </fieldset>
   );
 }
 
@@ -4551,50 +4499,46 @@ export default function Admin() {
                 setIsAddingBarber(open);
               }}>
                 <DialogTrigger asChild>
-                  <Button variant="brand" className="gap-2">
+                  <Button variant="brand" size="md" className="gap-2">
                     <Plus className="w-4 h-4" /> {adminCopy.team.add}
                   </Button>
                 </DialogTrigger>
-                <DialogContent className="bg-card border-white/10 text-white w-[95vw] max-h-[90vh] overflow-y-auto">
+                <DialogContent size="md" scroll="content" mobileViewportAware aria-describedby={undefined}>
                   <DialogHeader>
                     <DialogTitle>{adminCopy.team.addMemberTitle}</DialogTitle>
                   </DialogHeader>
-                  <div className="space-y-4 pt-4">
-                    <div>
-                      <Label>{adminCopy.team.nameRequiredLabel}</Label>
+                  <DialogBody className="space-y-4">
+                    <Field label={adminCopy.team.nameRequiredLabel}>
                       <Input 
                         value={barberFormData.name} 
                         onChange={e => setBarberFormData({...barberFormData, name: e.target.value})} 
-                        className="bg-background border-white/10 text-white" 
+                        controlSize="md"
                         required
                       />
-                    </div>
-                    <div>
-                      <Label>{adminCopy.team.specialtyRequiredLabel}</Label>
+                    </Field>
+                    <Field label={adminCopy.team.specialtyRequiredLabel}>
                       <Input 
                         value={barberFormData.specialty} 
                         onChange={e => setBarberFormData({...barberFormData, specialty: e.target.value})} 
-                        className="bg-background border-white/10 text-white" 
+                        controlSize="md"
                         required
                       />
-                    </div>
-                    <div>
-                      <Label>{adminCopy.team.emailLoginLabel}</Label>
+                    </Field>
+                    <Field label={adminCopy.team.emailLoginLabel}>
                       <Input 
                         type="email"
                         value={barberFormData.email} 
                         onChange={e => setBarberFormData({...barberFormData, email: e.target.value})} 
-                        className="bg-background border-white/10 text-white" 
+                        controlSize="md"
                       />
-                    </div>
-                    <div>
-                      <Label>{adminCopy.team.bioLabel}</Label>
+                    </Field>
+                    <Field label={adminCopy.team.bioLabel}>
                       <Input 
                         value={barberFormData.bio} 
                         onChange={e => setBarberFormData({...barberFormData, bio: e.target.value})} 
-                        className="bg-background border-white/10 text-white" 
+                        controlSize="md"
                       />
-                    </div>
+                    </Field>
                     <BarberColorField
                       value={barberFormData.color}
                       onChange={(color) => setBarberFormData({ ...barberFormData, color })}
@@ -4620,15 +4564,15 @@ export default function Admin() {
                       onChange={(compensation) => setBarberFormData({ ...barberFormData, ...compensation })}
                     />
                     <Button 
-                      variant="brand"
-                      className="w-full" 
-                      disabled={isCreatingBarber}
+                      size="md"
+                      className="w-full"
+                      loading={isCreatingBarber}
+                      loadingLabel={adminCopy.common.saving}
                       onClick={handleAddBarber}
                     >
-                      {isCreatingBarber ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
                       {adminCopy.team.create}
                     </Button>
-                  </div>
+                  </DialogBody>
                 </DialogContent>
               </Dialog>}
               </div>
@@ -4639,10 +4583,11 @@ export default function Admin() {
                   key={barber.id}
                   data-testid="team-barber-card"
                   data-barber-id={barber.id}
-                  className="bg-card border-white/10 overflow-hidden text-white"
+                  variant="panel"
+                  className="overflow-hidden"
                 >
                   <div className="aspect-square bg-muted relative">
-                    <img src={getProfessionalAvatar(barber, resolvedShopBranding)} className="w-full h-full object-cover" />
+                    <img src={getProfessionalAvatar(barber, resolvedShopBranding)} alt="" className="w-full h-full object-cover" />
                     {(multiLocationConfig?.enabled ? canAssignTeamLocation : canManageTeamGlobal) && <ConfirmAction
                       title={formatBusinessCopy(adminCopy.team.removeTitle, { name: barber.name })}
                       description={adminCopy.team.removeDescription}
@@ -4656,42 +4601,42 @@ export default function Admin() {
                         }
                       }}
                     >
-                      <Button
+                      <IconButton
                         variant="destructive"
-                        size="icon"
-                        className="absolute top-2 right-2 h-8 w-8"
-                        aria-label={formatBusinessCopy(adminCopy.team.removeAria, { name: barber.name })}
+                        size="sm"
+                        className="absolute top-2 right-2"
+                        label={formatBusinessCopy(adminCopy.team.removeAria, { name: barber.name })}
                       >
                         <XCircle className="w-4 h-4" />
-                      </Button>
+                      </IconButton>
                     </ConfirmAction>}
                   </div>
                   <CardContent className="p-4">
                     <div className="mb-1 flex items-center gap-2">
                       <span className="h-3 w-3 rounded-full" style={{ backgroundColor: normalizeBarberColor(barber.color) }} />
-                      <h3 className="font-bold text-lg">{barber.name}</h3>
+                      <h3 className="font-semibold text-lg">{barber.name}</h3>
                     </div>
-                    <p className="text-sm text-primary mb-2">{barber.specialty}</p>
+                    <p className="text-sm text-foreground mb-2">{barber.specialty}</p>
                     {multiLocationConfig?.enabled && (barber.locationCount ?? 0) > 1 && (
-                      <p className="mb-3 text-xs text-gray-400">{adminCopy.team.sharedAcrossLocations}</p>
+                      <p className="mb-3 text-xs text-muted-foreground">{adminCopy.team.sharedAcrossLocations}</p>
                     )}
-                    <p className="mb-3 line-clamp-2 text-xs text-gray-400">
+                    <p className="mb-3 line-clamp-2 text-xs text-muted-foreground">
                       {formatBarberServicesSummary(barber, services, adminCopy.team)}
                     </p>
-                    {canSeeCompensation && <p className="mb-3 rounded-md border border-white/10 bg-white/[0.03] px-2 py-1 text-xs text-gray-400">
+                    {canSeeCompensation && <p className="mb-3 rounded-control border border-border bg-muted px-2 py-1 text-sm text-muted-foreground">
                       {getCompensationSummary(barber, adminCopy.compensation)}
                     </p>}
                     {usesCanonicalAuth && canManageUsers && (
-                      <div className="mb-3 flex flex-col gap-2 rounded-lg border border-white/10 bg-background/40 p-3 text-xs min-[420px]:flex-row min-[420px]:items-center min-[420px]:justify-between">
-                        <span className="text-gray-300">
-                          Acesso ao painel: <strong className={barber.userId ? "text-emerald-300" : "text-gray-100"}>{barber.userId ? "Sim" : "Não"}</strong>
+                      <div className="mb-3 flex flex-col gap-2 rounded-panel border border-border bg-muted p-3 text-xs min-[420px]:flex-row min-[420px]:items-center min-[420px]:justify-between">
+                        <span className="text-muted-foreground">
+                          Acesso ao painel: <strong className={barber.userId ? "text-feedback-success" : "text-foreground"}>{barber.userId ? "Sim" : "Não"}</strong>
                         </span>
                         {barber.userId ? (
-                          <Button type="button" variant="ghost" size="sm" className="h-7 justify-start px-2 text-[11px] min-[420px]:justify-center" onClick={() => setActiveTab("users")}>
+                          <Button type="button" variant="ghost" size="sm" className="justify-start min-[420px]:justify-center" onClick={() => setActiveTab("users")}>
                             Gerir acesso
                           </Button>
                         ) : (
-                          <Button type="button" variant="outline" size="sm" className="h-7 justify-start px-2 text-[11px] min-[420px]:justify-center" onClick={() => setAccessInviteBarber(barber)}>
+                          <Button type="button" variant="outline" size="sm" className="justify-start min-[420px]:justify-center" onClick={() => setAccessInviteBarber(barber)}>
                             Dar acesso
                           </Button>
                         )}
@@ -4711,42 +4656,33 @@ export default function Admin() {
                         setEditingBarberId(open ? barber.id : null);
                       }}>
                         <DialogTrigger asChild>
-                          <Button variant="outline" size="sm" className="flex-1 h-8 text-xs">{adminCopy.common.edit}</Button>
+                          <Button variant="outline" size="sm" className="flex-1">{adminCopy.common.edit}</Button>
                         </DialogTrigger>
-                        <DialogContent className="bg-card border-white/10 text-white w-[95vw] max-h-[90vh] overflow-y-auto">
+                        <DialogContent size="md" scroll="content" mobileViewportAware aria-describedby={undefined}>
                           <DialogHeader><DialogTitle>{adminCopy.team.edit}</DialogTitle></DialogHeader>
-                          <div className="space-y-4 pt-4" data-edit-barber-form>
-                            {canManageTeamGlobal && <div><Label>{adminCopy.team.nameLabel}</Label><Input defaultValue={barber.name} id={`edit-barber-name-${barber.id}`} className="bg-background border-white/10" /></div>}
-                            {canManageTeamGlobal && <div><Label>{adminCopy.team.specialtyLabel}</Label><Input defaultValue={barber.specialty} id={`edit-barber-spec-${barber.id}`} className="bg-background border-white/10" /></div>}
-                            {canManageTeamGlobal && <div className="space-y-2">
-                              <Label htmlFor={`edit-barber-bio-${barber.id}`}>{adminCopy.team.bioLabel}</Label>
+                          <DialogBody className="space-y-4" data-edit-barber-form>
+                            {canManageTeamGlobal && <Field label={adminCopy.team.nameLabel}><Input defaultValue={barber.name} id={`edit-barber-name-${barber.id}`} controlSize="md" /></Field>}
+                            {canManageTeamGlobal && <Field label={adminCopy.team.specialtyLabel}><Input defaultValue={barber.specialty} id={`edit-barber-spec-${barber.id}`} controlSize="md" /></Field>}
+                            {canManageTeamGlobal && <Field label={adminCopy.team.bioLabel} help={adminCopy.team.publicPresentationHelp}>
                               <Textarea
                                 defaultValue={barber.bio || ""}
                                 id={`edit-barber-bio-${barber.id}`}
-                                className="min-h-24 bg-background border-white/10"
+                                className="min-h-24"
                                 maxLength={1000}
                               />
-                              <p className="text-xs leading-relaxed text-gray-400">
-                                {adminCopy.team.publicPresentationHelp}
-                              </p>
-                            </div>}
-                            {canManageTeamGlobal && canManageUsers && <div className="space-y-2">
-                              <Label htmlFor={`edit-barber-email-${barber.id}`}>{adminCopy.team.emailAccessLabel}</Label>
+                            </Field>}
+                            {canManageTeamGlobal && canManageUsers && <Field label={adminCopy.team.emailAccessLabel} help={adminCopy.team.emailChangeHelp}>
                               <Input
                                 type="email"
                                 defaultValue={barber.email || ""}
                                 id={`edit-barber-email-${barber.id}`}
-                                className="bg-background border-white/10"
+                                controlSize="md"
                                 autoComplete="off"
                               />
-                              <p className="text-xs leading-relaxed text-gray-400">
-                                {adminCopy.team.emailChangeHelp}
-                              </p>
-                            </div>}
-                            {canManageTeamGlobal && <div className="space-y-2">
-                              <Label>{adminCopy.team.agendaColorLabel}</Label>
-                              <Input type="color" defaultValue={normalizeBarberColor(barber.color)} id={`edit-barber-color-${barber.id}`} className="h-10 w-20 bg-background border-white/10 p-1" />
-                            </div>}
+                            </Field>}
+                            {canManageTeamGlobal && <Field label={adminCopy.team.agendaColorLabel}>
+                              <Input type="color" controlSize="md" defaultValue={normalizeBarberColor(barber.color)} id={`edit-barber-color-${barber.id}`} className="w-20 cursor-pointer p-1" />
+                            </Field>}
                             {canManageTeamGlobal && <BarberPhotoPicker
                               inputId={`edit-barber-photo-${barber.id}`}
                               value={getEditedBarberAvatar(barberAvatarDrafts, barber)}
@@ -4780,9 +4716,10 @@ export default function Admin() {
                               }))}
                             />}
                             <Button
-                              variant="brand"
+                              size="md"
                               className="w-full"
-                              disabled={savingBarberId === barber.id}
+                              loading={savingBarberId === barber.id}
+                              loadingLabel={adminCopy.common.saving}
                               onClick={async (event) => {
                                 if (savingBarberIdRef.current !== null) return;
                                 savingBarberIdRef.current = barber.id;
@@ -4857,10 +4794,9 @@ export default function Admin() {
                                 }
                               }}
                             >
-                              {savingBarberId === barber.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                              {savingBarberId === barber.id ? adminCopy.common.saving : adminCopy.common.save}
+                              {adminCopy.common.save}
                             </Button>
-                          </div>
+                          </DialogBody>
                         </DialogContent>
                       </Dialog>}
                       {!usesCanonicalAuth && canManageUsers && <ConfirmAction
