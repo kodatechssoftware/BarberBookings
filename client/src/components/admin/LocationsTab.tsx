@@ -6,10 +6,12 @@ import { resolveLocationMapLinks } from "@shared/location-maps";
 import { apiRequest } from "@/lib/queryClient";
 import { queryClient } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
+import { Field } from "@/components/ui/field";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { useToast } from "@/hooks/use-toast";
 import { useBusinessCopy } from "@/business/use-business-copy";
@@ -109,57 +111,60 @@ export function LocationsTab({ maxLocations }: { maxLocations: number }) {
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h2 className="text-xl font-bold text-white">Localizações</h2>
-          <p className="mt-1 max-w-2xl text-sm text-gray-400">
-            {copy.description}
-          </p>
+          <h2 className="text-xl font-bold text-foreground">Localizações</h2>
+          <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{copy.description}</p>
         </div>
-        <Button
-          variant="brand"
-          onClick={openCreate}
-          disabled={locations.length >= maxLocations}
-        >
-          <Plus className="mr-2 h-4 w-4" /> Nova localização
+        <Button variant="brand" size="md" onClick={openCreate} disabled={locations.length >= maxLocations}>
+          <Plus aria-hidden="true" className="mr-2 h-4 w-4" /> Nova localização
         </Button>
       </div>
 
-      <div className="rounded-lg border border-white/10 bg-white/[0.02] px-4 py-3 text-sm text-gray-400">
-        {locations.length} de {maxLocations} localizações utilizadas neste plano.
-      </div>
+      <Card variant="inset" density="compact">
+        <CardHeader className="text-sm text-muted-foreground">
+          {locations.length} de {maxLocations} localizações utilizadas neste plano.
+        </CardHeader>
+      </Card>
 
       {isLoading ? (
-        <div className="h-36 animate-pulse rounded-xl border border-white/10 bg-card" />
+        <div role="status">
+          <span className="sr-only">A carregar localizações...</span>
+          <Skeleton className="h-36 rounded-panel" />
+        </div>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {locations.map((location) => (
-            <Card key={location.id} className="border-white/10 bg-card text-white">
-              <CardContent className="p-5">
+            <Card key={location.id} variant="panel">
+              <CardHeader>
                 <div className="flex items-start justify-between gap-4">
                   <div className="flex min-w-0 items-start gap-3">
-                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary">
-                      <Building2 className="h-5 w-5" />
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-control bg-muted text-muted-foreground">
+                      <Building2 aria-hidden="true" className="h-5 w-5" />
                     </span>
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h3 className="font-bold">{location.name}</h3>
-                        {location.isDefault && <span className="rounded-full bg-primary/10 px-2 py-0.5 text-xs text-primary">Principal</span>}
-                        <span className={`rounded-full px-2 py-0.5 text-xs ${location.isActive ? "bg-emerald-500/10 text-emerald-300" : "bg-white/5 text-gray-400"}`}>
+                        <CardTitle asChild className="break-words text-base leading-snug"><h3>{location.name}</h3></CardTitle>
+                        {location.isDefault && <Badge variant="info">Principal</Badge>}
+                        <Badge variant={location.isActive ? "success" : "secondary"}>
                           {location.isActive ? "Visível" : "Rascunho"}
-                        </span>
+                        </Badge>
                       </div>
-                      <p className="mt-2 text-sm leading-relaxed text-gray-400">{location.address}</p>
+                      <p className="mt-2 break-words text-sm leading-relaxed text-muted-foreground">{location.address}</p>
                     </div>
                   </div>
                   <Button variant="outline" size="sm" aria-label={`Editar ${location.name}`} onClick={() => openEdit(location)}>
-                    <Pencil className="mr-2 h-4 w-4" /> Editar
+                    <Pencil aria-hidden="true" className="mr-2 h-4 w-4" /> Editar
                   </Button>
                 </div>
-                {(location.mapUrl || location.address.trim()) && (
-                  <a href={resolveLocationMapLinks(location).mapUrl} target="_blank" rel="noreferrer" className="mt-4 inline-flex items-center text-sm text-primary hover:underline">
-                    <MapPin className="mr-1.5 h-4 w-4" /> Ver mapa <ExternalLink className="ml-1.5 h-3.5 w-3.5" />
-                  </a>
-                )}
-              </CardContent>
+              </CardHeader>
+              {(location.mapUrl || location.address.trim()) && (
+                <CardContent>
+                  <Button asChild variant="link" size="sm">
+                    <a href={resolveLocationMapLinks(location).mapUrl} target="_blank" rel="noreferrer">
+                      <MapPin aria-hidden="true" className="mr-1.5 h-4 w-4" /> Ver mapa <ExternalLink aria-hidden="true" className="ml-1.5 h-3.5 w-3.5" />
+                    </a>
+                  </Button>
+                </CardContent>
+              )}
             </Card>
           ))}
         </div>
@@ -169,87 +174,61 @@ export function LocationsTab({ maxLocations }: { maxLocations: number }) {
         if (!nextOpen && savingRef.current) return;
         setOpen(nextOpen);
       }}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto border-white/10 bg-card text-white sm:max-w-2xl">
+        <DialogContent size="lg" scroll="content" mobileViewportAware aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle>{editing ? "Editar localização" : "Nova localização"}</DialogTitle>
           </DialogHeader>
-          <div className="grid gap-4 py-2 sm:grid-cols-2">
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="location-name">Nome da localização</Label>
-              <Input id="location-name" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder={copy.namePlaceholder} maxLength={120} />
-            </div>
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="location-address">Morada completa</Label>
-              <Input id="location-address" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Rua, número, código postal e localidade" maxLength={300} />
-              <p className="text-xs leading-relaxed text-gray-400">
-                {hasCustomMapLinks
-                  ? "Esta localização usa ligações personalizadas. Para usar apenas a morada, reponha o mapa automático nas opções avançadas."
-                  : "O mapa e a ligação para o Google Maps são gerados automaticamente a partir desta morada. Confirme a localização no mapa depois de guardar."}
-              </p>
-            </div>
-            <div className="space-y-2 sm:col-span-2">
-              <Label htmlFor="location-logo-url">Logótipo da localização</Label>
-              <Input
-                id="location-logo-url"
-                value={form.logoUrl}
-                onChange={(event) => setForm({ ...form, logoUrl: event.target.value })}
-                placeholder="Opcional — usa o logótipo principal quando vazio"
-                maxLength={1000}
-              />
-              <p className="text-xs leading-relaxed text-gray-400">
-                Utilize um caminho local iniciado por / ou um endereço HTTP(S).
-              </p>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="location-phone">Telefone</Label>
-              <Input id="location-phone" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="Opcional" maxLength={40} />
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="location-email">Email</Label>
-              <Input id="location-email" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="Opcional" maxLength={120} />
-            </div>
-            <details className="min-w-0 rounded-lg border border-white/10 p-4 sm:col-span-2">
-              <summary className="cursor-pointer text-sm font-medium text-gray-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-                Opções avançadas do mapa{hasCustomMapLinks ? " — ligações personalizadas" : " (opcional)"}
-              </summary>
-              <div className="mt-4 space-y-4">
-                <p className="text-xs leading-relaxed text-gray-400">
-                  Só precisa destas ligações se o Google Maps não localizar corretamente a entrada.
-                  Cada campo vazio usa automaticamente a morada.
-                </p>
-                <div className="space-y-2">
-                  <Label htmlFor="location-map-url">Link do Google Maps</Label>
-                  <Input id="location-map-url" value={form.mapUrl} onChange={(event) => setForm({ ...form, mapUrl: event.target.value })} placeholder="Opcional — gerado a partir da morada" maxLength={1000} />
+          <DialogBody className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Nome da localização" className="sm:col-span-2">
+                <Input id="location-name" controlSize="md" value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} placeholder={copy.namePlaceholder} maxLength={120} />
+              </Field>
+              <Field label="Morada completa" className="sm:col-span-2" help={hasCustomMapLinks
+                ? "Esta localização usa ligações personalizadas. Para usar apenas a morada, reponha o mapa automático nas opções avançadas."
+                : "O mapa e a ligação para o Google Maps são gerados automaticamente a partir desta morada. Confirme a localização no mapa depois de guardar."}>
+                <Input id="location-address" controlSize="md" value={form.address} onChange={(event) => setForm({ ...form, address: event.target.value })} placeholder="Rua, número, código postal e localidade" maxLength={300} />
+              </Field>
+              <Field label="Logótipo da localização" className="sm:col-span-2" help="Utilize um caminho local iniciado por / ou um endereço HTTP(S).">
+                <Input id="location-logo-url" controlSize="md" value={form.logoUrl} onChange={(event) => setForm({ ...form, logoUrl: event.target.value })} placeholder="Opcional — usa o logótipo principal quando vazio" maxLength={1000} />
+              </Field>
+              <Field label="Telefone">
+                <Input id="location-phone" controlSize="md" value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} placeholder="Opcional" maxLength={40} />
+              </Field>
+              <Field label="Email">
+                <Input id="location-email" controlSize="md" type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} placeholder="Opcional" maxLength={120} />
+              </Field>
+              <details className="min-w-0 rounded-panel border border-border p-4 sm:col-span-2">
+                <summary className="cursor-pointer text-sm font-medium text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus">
+                  Opções avançadas do mapa{hasCustomMapLinks ? " — ligações personalizadas" : " (opcional)"}
+                </summary>
+                <div className="mt-4 space-y-4">
+                  <p className="text-sm leading-relaxed text-muted-foreground">
+                    Só precisa destas ligações se o Google Maps não localizar corretamente a entrada.
+                    Cada campo vazio usa automaticamente a morada.
+                  </p>
+                  <Field label="Link do Google Maps">
+                    <Input id="location-map-url" controlSize="md" value={form.mapUrl} onChange={(event) => setForm({ ...form, mapUrl: event.target.value })} placeholder="Opcional — gerado a partir da morada" maxLength={1000} />
+                  </Field>
+                  <Field label="Link de incorporação do mapa" help="No Google Maps, utilize Partilhar → Incorporar um mapa e copie apenas o endereço de «src».">
+                    <Input id="location-map-embed" controlSize="md" value={form.mapEmbedUrl} onChange={(event) => setForm({ ...form, mapEmbedUrl: event.target.value })} placeholder="Opcional — https://www.google.com/maps/embed?..." maxLength={1000} />
+                  </Field>
+                  {hasCustomMapLinks && (
+                    <Button type="button" variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => setForm({ ...form, mapUrl: "", mapEmbedUrl: "" })}>
+                      Usar apenas a morada
+                    </Button>
+                  )}
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="location-map-embed">Link de incorporação do mapa</Label>
-                  <Input id="location-map-embed" value={form.mapEmbedUrl} onChange={(event) => setForm({ ...form, mapEmbedUrl: event.target.value })} placeholder="Opcional — https://www.google.com/maps/embed?..." maxLength={1000} />
-                  <p className="text-xs leading-relaxed text-gray-500">No Google Maps, utilize Partilhar → Incorporar um mapa e copie apenas o endereço de «src».</p>
-                </div>
-                {hasCustomMapLinks && (
-                  <Button type="button" variant="outline" size="sm" className="w-full sm:w-auto" onClick={() => setForm({ ...form, mapUrl: "", mapEmbedUrl: "" })}>
-                    Usar apenas a morada
-                  </Button>
-                )}
-              </div>
-            </details>
-            {editing && (
-              <div className="flex items-center justify-between rounded-lg border border-white/10 p-4 sm:col-span-2">
-                <div>
-                  <p className="font-semibold">Visível no site</p>
-                  <p className="text-xs text-gray-400">Mostra esta localização publicamente na secção de moradas.</p>
-                </div>
-                <Switch
-                  checked={form.isActive}
-                  disabled={editing.isDefault}
-                  onCheckedChange={(checked) => setForm({ ...form, isActive: checked })}
-                />
-              </div>
-            )}
-          </div>
-          <Button variant="brand" className="w-full" onClick={save} disabled={saving || !form.name.trim() || !form.address.trim()}>
-            {saving ? "A guardar..." : "Guardar localização"}
-          </Button>
+              </details>
+              {editing && (
+                <Field label="Visível no site" className="grid-cols-[1fr_auto] items-center rounded-panel border border-border p-4 sm:col-span-2 [&>p]:col-span-2" help="Mostra esta localização publicamente na secção de moradas.">
+                  <Switch checked={form.isActive} disabled={editing.isDefault} onCheckedChange={(checked) => setForm({ ...form, isActive: checked })} />
+                </Field>
+              )}
+            </div>
+            <Button size="md" className="w-full" onClick={save} loading={saving} loadingLabel="A guardar..." disabled={!form.name.trim() || !form.address.trim()}>
+              Guardar localização
+            </Button>
+          </DialogBody>
         </DialogContent>
       </Dialog>
     </div>

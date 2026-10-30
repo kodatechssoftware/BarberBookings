@@ -5,7 +5,7 @@ const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: "./tests/e2e",
-  testMatch: "multi-location.spec.ts",
+  testMatch: ["multi-location.spec.ts", "ui-kit-locations.spec.ts"],
   timeout: 30_000,
   expect: { timeout: 7_500 },
   fullyParallel: false,

@@ -3,7 +3,10 @@ import { useQuery } from "@tanstack/react-query";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useActiveLocationId } from "@/lib/location-context";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogTrigger } from "@/components/ui/dialog";
+import { Field } from "@/components/ui/field";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Spinner } from "@/components/ui/spinner";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { useBusinessCopy } from "@/business/use-business-copy";
@@ -41,18 +44,23 @@ export function AssociateBarberDialog() {
     if (!nextOpen && savingRef.current) return;
     setOpen(nextOpen);
   }}>
-    <DialogTrigger asChild><Button variant="outline">{copy.associateTrigger}</Button></DialogTrigger>
-    <DialogContent className="w-[95vw] max-w-lg border-white/10 bg-card text-white">
+    <DialogTrigger asChild><Button variant="outline" size="md">{copy.associateTrigger}</Button></DialogTrigger>
+    <DialogContent size="md" scroll="content" mobileViewportAware>
       <DialogHeader><DialogTitle>{copy.associateTitle}</DialogTitle>
         <DialogDescription>{copy.associateDescription}</DialogDescription>
       </DialogHeader>
-      {isLoading ? <p>{copy.associateLoading}</p> : isError ? <p>{copy.associateLoadError}</p> : barbers.length === 0 ?
-        <p className="text-sm text-gray-400">{copy.associateEmpty}</p> :
-        <Select value={barberId} onValueChange={setBarberId}>
-          <SelectTrigger aria-label={copy.associateAria}><SelectValue placeholder={copy.associatePlaceholder} /></SelectTrigger>
-          <SelectContent>{barbers.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}</SelectContent>
-        </Select>}
-      <Button variant="brand" disabled={!barberId || saving} onClick={associate}>{saving ? copy.associatePending : copy.associateAction}</Button>
+      <DialogBody className="space-y-4">
+        {isLoading ? <div role="status" className="flex items-center gap-2 text-sm text-muted-foreground"><Spinner size="sm" />{copy.associateLoading}</div> : isError ?
+          <Alert variant="destructive" role="alert"><AlertDescription>{copy.associateLoadError}</AlertDescription></Alert> : barbers.length === 0 ?
+          <p className="text-sm text-muted-foreground">{copy.associateEmpty}</p> :
+          <Select value={barberId} onValueChange={setBarberId}>
+            <Field label={copy.associateAria}>
+              <SelectTrigger controlSize="md"><SelectValue placeholder={copy.associatePlaceholder} /></SelectTrigger>
+            </Field>
+            <SelectContent>{barbers.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}</SelectContent>
+          </Select>}
+        <Button size="md" className="w-full" disabled={!barberId} loading={saving} loadingLabel={copy.associatePending} onClick={associate}>{copy.associateAction}</Button>
+      </DialogBody>
     </DialogContent>
   </Dialog>;
 }
