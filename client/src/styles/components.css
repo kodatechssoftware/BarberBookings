@@ -1,15 +1,31 @@
 /* Scoped behavior shared by the kit. Utilities may still position components. */
 @layer components {
-  .ui-button, .ui-control, .ui-choice, .ui-check, .ui-radio, .ui-switch {
+  .ui-button, .ui-control, .ui-choice, .ui-check, .ui-radio, .ui-switch, .ui-tab, .ui-segment {
     /* Do not animate focus-ring geometry or control/layout dimensions. */
     transition-property: color, background-color, border-color, box-shadow;
     transition-duration: var(--motion-fast);
   }
   .ui-button:focus-visible, .ui-control:focus-visible, .ui-choice:focus-visible,
-  .ui-check:focus-visible, .ui-radio:focus-visible, .ui-switch:focus-visible {
+  .ui-check:focus-visible, .ui-radio:focus-visible, .ui-switch:focus-visible,
+  .ui-tab:focus-visible, .ui-tab-panel:focus-visible, .ui-segment:focus-visible {
     outline: 2px solid hsl(var(--focus));
     outline-offset: 2px;
   }
+  .ui-tabs-list[data-overflow="scroll"] {
+    display: flex;
+    min-width: 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    overscroll-behavior-x: contain;
+    overscroll-behavior-y: auto;
+    touch-action: auto;
+    scroll-padding: var(--space-2);
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--control-border)) transparent;
+    /* Space for the 2px outline + 2px offset inside the scroll clip. */
+    padding: var(--space-2);
+  }
+  .ui-tab { scroll-margin: var(--space-1); }
   .ui-button[aria-disabled="true"] { cursor: not-allowed; opacity: .5; }
   .ui-button-brand { box-shadow: var(--shadow-raised); }
   .ui-control::placeholder, .ui-control[data-placeholder] { color: hsl(var(--control-placeholder)); opacity: 1; }
@@ -32,7 +48,7 @@
 /* Emit after generated animation/transition utilities so this preference wins. */
 @layer utilities {
   @media (prefers-reduced-motion: reduce) {
-    .ui-spinner, [data-ui="skeleton"], .ui-button, .ui-control, .ui-choice,
+    .ui-spinner, [data-ui="skeleton"], .ui-button, .ui-control, .ui-choice, .ui-tab, .ui-segment,
     [data-ui="dialog"], [data-ui="alert-dialog"], [data-ui="select-content"], [data-ui="popover"], [data-ui="toast"] {
       animation: none;
       transition: none;

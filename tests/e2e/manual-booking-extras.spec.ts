@@ -898,7 +898,7 @@ test.describe.serial("manual booking Extras", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAdminPage(page);
     await page.getByRole("tab", { name: /Marca/ }).click();
-    await page.getByRole("button", { name: /Pr.ximas/ }).click();
+    await page.getByRole("radio", { name: "Próximas", exact: true }).click();
     const appointmentButton = page.getByRole("button", {
       name: new RegExp(`Abrir detalhes da marca..o de ${customerName}`),
     }).first();

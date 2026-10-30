@@ -60,10 +60,45 @@ for (const theme of ["beauty-clean", "classic-gold", "barber-pole"]) {
     await expect(page.getByRole("radio", { name: "Segunda opção" })).toBeChecked();
     await page.keyboard.up("ArrowDown");
 
+    const navigation = page.getByRole("tablist", { name: "Navegação de exemplo" });
+    const summaryTab = navigation.getByRole("tab", { name: "Resumo", exact: true });
+    const detailTab = navigation.getByRole("tab", { name: "Detalhes do exemplo", exact: true });
+    await summaryTab.focus();
+    await page.keyboard.down("ArrowRight");
+    await expect(detailTab).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.up("ArrowRight");
+    await expect(page.getByRole("tabpanel", { name: "Detalhes do exemplo" })).toHaveText("Painel de detalhes");
+    await expect(navigation.getByRole("tab", { name: "Relatórios indisponíveis" })).toBeDisabled();
+    await expect(detailTab).toHaveCSS("outline-width", "2px");
+    await expect(detailTab).toHaveCSS("outline-offset", "2px");
+    await expectContrast(detailTab);
+    await page.keyboard.down("ArrowRight");
+    await expect(summaryTab).toHaveAttribute("aria-selected", "true");
+    await page.keyboard.up("ArrowRight");
+    const segment = page.getByRole("radiogroup", { name: "Período de exemplo" });
+    await segment.getByRole("radio", { name: "Dia", exact: true }).focus();
+    await page.keyboard.down("ArrowRight");
+    const upcoming = segment.getByRole("radio", { name: "Próximas", exact: true });
+    await expect(upcoming).toBeChecked();
+    await page.keyboard.up("ArrowRight");
+    await expectContrast(upcoming);
+    await upcoming.click();
+    await expect(upcoming).toBeChecked();
+    await expect(segment.getByRole("radio", { name: "Indisponível", exact: true })).toBeDisabled();
+
     const originalColor = await primary.evaluate(element => getComputedStyle(element).backgroundColor);
     await page.getByRole("switch", { name: "Personalizar ação, fonte e raio" }).click();
     await expect(primary).not.toHaveCSS("background-color", originalColor);
     await expect(name).toHaveCSS("border-radius", "16px");
+    await expect(upcoming).toHaveCSS("border-radius", "16px");
+    await expect.poll(async () => {
+      const colors = await Promise.all([
+        primary.evaluate(element => getComputedStyle(element).backgroundColor),
+        upcoming.evaluate(element => getComputedStyle(element).backgroundColor),
+        summaryTab.evaluate(element => getComputedStyle(element).borderColor),
+      ]);
+      return new Set(colors).size;
+    }).toBe(1);
     await language.click();
     await expect(page.getByRole("listbox")).toHaveCSS("border-radius", "16px");
     await page.keyboard.press("Escape");
@@ -108,6 +143,8 @@ for (const theme of ["beauty-clean", "classic-gold", "barber-pole"]) {
     await expect(page.getByRole("status", { name: "A processar exemplo…" })).toBeHidden();
     await page.emulateMedia({ reducedMotion: "reduce" });
     await expect(primary).toHaveCSS("transition-duration", "0s");
+    await expect(summaryTab).toHaveCSS("transition-duration", "0s");
+    await expect(upcoming).toHaveCSS("transition-duration", "0s");
     await expect(page.getByRole("status").filter({ hasText: "A carregar exemplo" }).locator("svg")).toHaveCSS("animation-name", "none");
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });

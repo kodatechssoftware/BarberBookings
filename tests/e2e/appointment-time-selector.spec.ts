@@ -109,7 +109,7 @@ test("Admin time selector preserves an off-grid current time and offers only the
       .getByRole("button", { name: "Close" }).click();
 
     await page.getByRole("tab", { name: /Marca/ }).click();
-    await page.getByRole("button", { name: /Pr.ximas/ }).click();
+    await page.getByRole("radio", { name: "Próximas", exact: true }).click();
 
     let { detailsDialog, editDialog } = await openAppointmentEditor(page, alignedCustomer);
     let timeSelect = editDialog.getByRole("combobox", { name: "Hora" });

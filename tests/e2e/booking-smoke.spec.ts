@@ -1715,7 +1715,7 @@ test.describe("admin navigation", () => {
       await page.setViewportSize({ width: 1440, height: 900 });
       await loginAdmin(page);
       await page.getByRole("tab", { name: /Marca/ }).click();
-      await page.getByRole("button", { name: /Pr.ximas/ }).click();
+      await page.getByRole("radio", { name: "Próximas", exact: true }).click();
       await page.getByRole("button", { name: new RegExp(`Abrir detalhes da marca..o de ${customerName}`) }).click();
 
       const detailsDialog = page.getByRole("dialog", { name: /Detalhes da marca/ });
@@ -1788,7 +1788,7 @@ test.describe("admin navigation", () => {
 
     await loginAdmin(page);
     await page.getByRole("tab", { name: "Marcações" }).click();
-    await page.getByRole("button", { name: "Próximas" }).click();
+    await page.getByRole("radio", { name: "Próximas", exact: true }).click();
 
     await expect(page.getByText("Lista de marcações")).not.toBeVisible();
     await expect(page.getByText("Desconhecido")).not.toBeVisible();
@@ -3186,13 +3186,14 @@ test.describe("agenda interaction", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginAdmin(page);
 
-    const adminTabs = page.locator(".admin-tabs-horizontal-scroll");
+    const adminTabs = page.getByRole("tablist", { name: "Secções de administração" });
     await expect(adminTabs).toBeVisible();
     await expect(adminTabs).toHaveCSS("overflow-x", "auto");
     await expect(adminTabs).toHaveCSS("overflow-y", "hidden");
     await expect(adminTabs).toHaveCSS("overscroll-behavior-y", "auto");
     await expect(adminTabs).toHaveCSS("touch-action", "auto");
-    await expect(adminTabs).toHaveCSS("height", "48px");
+    await expect(adminTabs.getByRole("tab").first()).toHaveCSS("height", "44px");
+    await expect(adminTabs).toHaveCSS("scrollbar-width", "thin");
   });
 
   test("keeps horizontal agenda panning without trapping the page scroll", async ({ page }) => {
@@ -7214,12 +7215,12 @@ test.describe("booking rules", () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByText("Exportar Relatório Excel")).toBeVisible();
       await expect(page.getByText(barber.name, { exact: true })).toBeVisible();
-      await expect(page.locator(".admin-tabs-horizontal-scroll")).toHaveCSS("overflow-x", "auto");
+      await expect(page.getByRole("tablist", { name: "Secções de administração" })).toHaveCSS("overflow-x", "auto");
       await expectNoHorizontalOverflow(page);
 
       await page.getByRole("tab", { name: "Marcações" }).click();
       await expect(page.getByRole("button", { name: "Manual", exact: true })).toHaveCount(0);
-      await page.getByRole("button", { name: "Próximas" }).click();
+      await page.getByRole("radio", { name: "Próximas", exact: true }).click();
       await page.getByRole("button", { name: new RegExp(`Abrir detalhes da marcação de ${customerName}`) }).click();
       const detailsDialog = page.getByRole("dialog");
       await expect(detailsDialog.getByRole("button", { name: "Feita" })).toBeVisible();

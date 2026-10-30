@@ -252,7 +252,7 @@ test.describe("Beauty Admin contrast", () => {
       await page.keyboard.press("Escape");
 
       await page.getByRole("tab", { name: /Marca/ }).click();
-      await page.getByRole("button", { name: /Pr.*ximas/ }).click();
+      await page.getByRole("radio", { name: "Próximas", exact: true }).click();
       await page.getByRole("button", { name: new RegExp(`Abrir detalhes da marca.*o de ${appointmentName}`) }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Detalhes da marca/i }));
       await page.keyboard.press("Escape");

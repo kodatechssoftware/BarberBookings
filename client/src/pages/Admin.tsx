@@ -417,8 +417,6 @@ function formatAuditTimestamp(value: string) {
   return format(date, "dd/MM HH:mm", { locale: pt });
 }
 
-const adminTabTriggerClass = "h-10 shrink-0 gap-2 whitespace-nowrap px-3 text-white data-[state=active]:text-primary";
-
 function AuditLogPanel({
   logs,
   isLoading,
@@ -1236,7 +1234,7 @@ function BarberServicesPicker({
               key={service.id}
               className={cn(
                 "flex cursor-pointer items-start gap-2 rounded-control border border-control-border bg-card p-2 text-sm text-foreground transition-colors hover:bg-accent",
-                checked && "border-selection bg-selection/10",
+                checked && "border-selected bg-selected/10",
               )}
             >
               <Checkbox
@@ -4332,29 +4330,29 @@ export default function Admin() {
         />
 
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <div className="sticky top-2 z-30 w-full max-w-full overflow-hidden rounded-xl md:static">
-          <TabsList className="admin-tabs-horizontal-scroll scrollbar-none w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:shadow-none">
-            <TabsTrigger value="dashboard" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>
-            <TabsTrigger value="appointments" className={adminTabTriggerClass}><Clock className="w-4 h-4" /> Marcações</TabsTrigger>
-            {canOpenTeamManagement && <TabsTrigger value="barbers" className={adminTabTriggerClass}><Users className="w-4 h-4" /> {adminCopy.team.tabLabel}</TabsTrigger>}
-            {canOpenCatalogManagement && <TabsTrigger value="services" className={adminTabTriggerClass}><ServiceIcon className="w-4 h-4" /> {adminCopy.services.tabLabel}</TabsTrigger>}
-            {canManageExtras && <TabsTrigger value="extras" className={adminTabTriggerClass}><Sparkles className="w-4 h-4" /> {adminCopy.extras.tabLabel}</TabsTrigger>}
-            {canManageExpenses && <TabsTrigger value="internal-costs" className={adminTabTriggerClass}><Boxes className="w-4 h-4" /> {adminCopy.internalCosts.tabLabel}</TabsTrigger>}
-            {canManageShopHours && <TabsTrigger value="settings" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> {adminCopy.schedules.tabLabel}</TabsTrigger>}
+          <div className="sticky top-2 z-[var(--layer-sticky)] w-full max-w-full md:static">
+          <TabsList overflow="scroll" aria-label="Secções de administração">
+            <TabsTrigger value="dashboard"><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>
+            <TabsTrigger value="appointments"><Clock className="w-4 h-4" /> Marcações</TabsTrigger>
+            {canOpenTeamManagement && <TabsTrigger value="barbers"><Users className="w-4 h-4" /> {adminCopy.team.tabLabel}</TabsTrigger>}
+            {canOpenCatalogManagement && <TabsTrigger value="services"><ServiceIcon className="w-4 h-4" /> {adminCopy.services.tabLabel}</TabsTrigger>}
+            {canManageExtras && <TabsTrigger value="extras"><Sparkles className="w-4 h-4" /> {adminCopy.extras.tabLabel}</TabsTrigger>}
+            {canManageExpenses && <TabsTrigger value="internal-costs"><Boxes className="w-4 h-4" /> {adminCopy.internalCosts.tabLabel}</TabsTrigger>}
+            {canManageShopHours && <TabsTrigger value="settings"><CalendarIcon className="w-4 h-4" /> {adminCopy.schedules.tabLabel}</TabsTrigger>}
             {canManageLocations && multiLocationConfig?.enabled && (
-              <TabsTrigger value="locations" className={adminTabTriggerClass}><MapPin className="w-4 h-4" /> Localizações</TabsTrigger>
+              <TabsTrigger value="locations"><MapPin className="w-4 h-4" /> Localizações</TabsTrigger>
             )}
             {usesCanonicalAuth && canManageUsers && (
-              <TabsTrigger value="users" className={adminTabTriggerClass}><Users className="w-4 h-4" /> Utilizadores</TabsTrigger>
+              <TabsTrigger value="users"><Users className="w-4 h-4" /> Utilizadores</TabsTrigger>
             )}
-            {canBlockCustomers && <TabsTrigger value="blacklist" className={adminTabTriggerClass}><User className="w-4 h-4 text-red-400" /> Bloqueados</TabsTrigger>}
+            {canBlockCustomers && <TabsTrigger value="blacklist"><User className="w-4 h-4" /> Bloqueados</TabsTrigger>}
             {canUseOwnOrTeamReports && (
-              <TabsTrigger value="reports" className={adminTabTriggerClass}><FileDown className="w-4 h-4" /> {adminCopy.reports.tabLabel}</TabsTrigger>
+              <TabsTrigger value="reports"><FileDown className="w-4 h-4" /> {adminCopy.reports.tabLabel}</TabsTrigger>
             )}
           </TabsList>
           </div>
 
-          <TabsContent value="dashboard" className="space-y-6 outline-none">
+          <TabsContent value="dashboard" className="space-y-6">
             <TodayOverviewPanel
               summary={todaySummary}
               getBarberName={getBarberName}
@@ -4440,7 +4438,7 @@ export default function Admin() {
             )}
           </TabsContent>
 
-          <TabsContent value="appointments" className="space-y-6 outline-none">
+          <TabsContent value="appointments" className="space-y-6">
             <AppointmentsTab
               user={user}
               barbers={activeBarbers}
@@ -4467,7 +4465,7 @@ export default function Admin() {
             />
           </TabsContent>
 
-          <TabsContent value="barbers" className="outline-none">
+          <TabsContent value="barbers">
             <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-xl font-bold text-white">{adminCopy.team.heading}</h2>
@@ -4957,7 +4955,7 @@ export default function Admin() {
             </Dialog>
           </TabsContent>
 
-          <TabsContent value="blacklist" className="outline-none">
+          <TabsContent value="blacklist">
             <Card className="bg-card border-white/10 text-white">
               <CardHeader>
                 <CardTitle className="flex items-center gap-2 text-red-400">
@@ -5042,7 +5040,7 @@ export default function Admin() {
 
           </TabsContent>
 
-          <TabsContent value="services" className="outline-none">
+          <TabsContent value="services">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
               <h2 className="text-xl font-bold text-foreground">{adminCopy.services.heading}</h2>
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -5444,18 +5442,18 @@ export default function Admin() {
           </TabsContent>
 
           {canManageExtras && (
-            <TabsContent value="extras" className="outline-none">
+            <TabsContent value="extras">
               <ExtrasManager enabled={activeTab === "extras"} />
             </TabsContent>
           )}
 
           {canManageExpenses && (
-            <TabsContent value="internal-costs" className="outline-none">
+            <TabsContent value="internal-costs">
               <InternalCostsManager enabled={activeTab === "internal-costs"} />
             </TabsContent>
           )}
 
-          <TabsContent value="settings" className="outline-none">
+          <TabsContent value="settings">
             <Card className="bg-card border-white/10 text-white">
               <CardHeader className="border-b border-white/10 pb-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -5628,13 +5626,13 @@ export default function Admin() {
           </TabsContent>
 
           {canManageLocations && multiLocationConfig?.enabled && (
-            <TabsContent value="locations" className="outline-none">
+            <TabsContent value="locations">
               <LocationsTab maxLocations={multiLocationConfig.maxLocations} />
             </TabsContent>
           )}
 
           {usesCanonicalAuth && canManageUsers && user?.userId && user.access && (
-            <TabsContent value="users" className="outline-none">
+            <TabsContent value="users">
               <UserAccessManager
                 enabled={activeTab === "users"}
                 currentUserId={user.userId}
@@ -5654,7 +5652,7 @@ export default function Admin() {
             </TabsContent>
           )}
 
-          <TabsContent value="reports" className="outline-none space-y-6">
+          <TabsContent value="reports" className="space-y-6">
             <div
               className={cn(
                 "grid grid-cols-1 gap-6",

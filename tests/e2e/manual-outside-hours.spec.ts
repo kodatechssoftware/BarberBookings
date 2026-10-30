@@ -876,7 +876,7 @@ test.describe.serial("manual outside-hours appointment terms", () => {
     await page.locator('input[type="password"]').fill(adminPassword);
     await page.getByRole("button", { name: "Entrar" }).click();
     await page.getByRole("tab", { name: "Marcações" }).click();
-    await page.getByRole("button", { name: "Próximas" }).click();
+    await page.getByRole("radio", { name: "Próximas", exact: true }).click();
     const appointmentRow = page.getByRole("button", { name: new RegExp(customer) });
     await expect(appointmentRow).toBeVisible();
     await expect(appointmentRow).toContainText("Produção editorial personalizada");
@@ -904,7 +904,7 @@ test.describe.serial("manual outside-hours appointment terms", () => {
 
     await loginAdminPage(page);
     await page.getByRole("tab", { name: "Marcações" }).click();
-    await page.getByRole("button", { name: "Próximas" }).click();
+    await page.getByRole("radio", { name: "Próximas", exact: true }).click();
     const appointmentRow = page.getByRole("button", { name: new RegExp(customer) });
     await expect(appointmentRow).toBeVisible();
     await appointmentRow.click();

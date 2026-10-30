@@ -41,6 +41,7 @@
   --radius-pill: 9999px;
   --motion-fast: 150ms;
   --motion-overlay: 200ms;
+  --layer-sticky: 30;
   --layer-overlay: 50;
   --layer-pending: 80;
   --layer-popup: 100;

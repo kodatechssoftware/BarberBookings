@@ -12,6 +12,9 @@ import { Alert } from "@/components/ui/alert";
 import { Checkbox } from "@/components/ui/checkbox";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Spinner } from "@/components/ui/spinner";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RadioCardGroup, RadioCard, RadioCardIndicator } from "@/components/ui/radio-card";
@@ -88,6 +91,24 @@ export default function UiKit() {
         <div className="flex items-center gap-3"><Spinner label="A carregar exemplo" /><Skeleton className="h-5 w-40" /></div>
       </CardContent></Card>
     </div>
+    <Card><CardHeader><CardTitle asChild><h2>Navegação e filtros</h2></CardTitle><CardDescription>Separadores mostram painéis; a escolha de vista mantém sempre uma opção selecionada.</CardDescription></CardHeader><CardContent className="space-y-6">
+      <Tabs defaultValue="summary">
+        <TabsList overflow="scroll" aria-label="Navegação de exemplo">
+          <TabsTrigger value="summary">Resumo</TabsTrigger>
+          <TabsTrigger value="details">Detalhes do exemplo</TabsTrigger>
+          <TabsTrigger value="disabled" disabled>Relatórios indisponíveis</TabsTrigger>
+        </TabsList>
+        <TabsContent value="summary">Painel de resumo</TabsContent>
+        <TabsContent value="details">Painel de detalhes</TabsContent>
+      </Tabs>
+      <FilterBar label="Filtros de exemplo">
+        <SegmentedControl defaultValue="day" aria-label="Período de exemplo" className="flex-wrap">
+          <SegmentedControlItem value="day">Dia</SegmentedControlItem>
+          <SegmentedControlItem value="upcoming">Próximas</SegmentedControlItem>
+          <SegmentedControlItem value="disabled" disabled>Indisponível</SegmentedControlItem>
+        </SegmentedControl>
+      </FilterBar>
+    </CardContent></Card>
     <Card><CardHeader><CardTitle asChild><h2>Diálogos e composições</h2></CardTitle></CardHeader><CardContent className="space-y-6">
       <RadioCardGroup defaultValue="compact" aria-label="Apresentação" className="grid gap-3 sm:grid-cols-2">
         <RadioCard value="compact"><span className="block font-semibold">Compacta</span><span className="block text-sm text-muted-foreground">Para informação operacional.</span></RadioCard>

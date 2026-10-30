@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Field } from "@/components/ui/field";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { Button, IconButton } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -803,35 +805,35 @@ export function WeeklyAgenda({
 
   return (
     <>
-      <Card className="border-white/10 bg-card text-white" data-testid="weekly-agenda">
+      <Card variant="raised" data-testid="weekly-agenda">
         <CardHeader className="gap-4">
           <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
             <div>
-              <p className="text-xs uppercase tracking-widest text-primary">Agenda principal</p>
+              <p className="text-xs uppercase tracking-widest text-action-link">Agenda principal</p>
               <CardTitle className="mt-1 text-xl font-bold">Agenda semanal</CardTitle>
-              <p className="mt-1 text-sm text-gray-400">{weekLabel}</p>
+              <p className="mt-1 text-sm text-muted-foreground">{weekLabel}</p>
             </div>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
               <div className="grid grid-cols-[44px_1fr_44px] gap-2 sm:flex">
-                <Button type="button" variant="outline" size="icon" className="h-10 border-white/10" onClick={handlePreviousWeek} aria-label="Semana anterior">
+                <IconButton type="button" variant="outline" size="md" onClick={handlePreviousWeek} label="Semana anterior">
                   <ChevronLeft className="h-4 w-4" />
-                </Button>
-                <Button type="button" variant="outline" className="h-10 border-white/10" onClick={handleToday}>
+                </IconButton>
+                <Button type="button" variant="outline" size="md" onClick={handleToday}>
                   Hoje
                 </Button>
-                <Button type="button" variant="outline" size="icon" className="h-10 border-white/10" onClick={handleNextWeek} aria-label="Semana seguinte">
+                <IconButton type="button" variant="outline" size="md" onClick={handleNextWeek} label="Semana seguinte">
                   <ChevronRight className="h-4 w-4" />
-                </Button>
+                </IconButton>
               </div>
               {(canCreateManualAppointment || canBlockTime) && (
                 <div className="grid grid-cols-2 gap-2 sm:flex">
                   {canBlockTime && (
-                    <Button type="button" variant="outline" className="h-10 gap-2 border-white/10" onClick={() => onException()}>
+                    <Button type="button" variant="outline" size="md" onClick={() => onException()}>
                       <AlertTriangle className="h-4 w-4" /> Ausência
                     </Button>
                   )}
                   {canCreateManualAppointment && (
-                    <Button type="button" variant="brand" className="h-10 gap-2" onClick={() => onManualBooking(selectedDay)}>
+                    <Button type="button" variant="brand" size="md" onClick={() => onManualBooking(selectedDay)}>
                       <Plus className="h-4 w-4" /> Marcação manual
                     </Button>
                   )}
@@ -840,13 +842,13 @@ export function WeeklyAgenda({
             </div>
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-2 lg:max-w-xl">
+          <FilterBar label="Filtros da agenda" surface="plain" className="sm:grid sm:grid-cols-2 lg:max-w-xl">
             {canFilterBarbers ? (
               <Select value={selectedBarberFilter} onValueChange={onBarberFilterChange}>
-                <SelectTrigger aria-label={agendaCopy.professional.filterPlaceholder} className="h-10 border-white/10 bg-background/60 text-white">
-                  <SelectValue placeholder={agendaCopy.professional.filterPlaceholder} />
-                </SelectTrigger>
-                <SelectContent className="border-white/10 bg-card text-white">
+                <Field label={agendaCopy.professional.filterPlaceholder}>
+                  <SelectTrigger controlSize="md"><SelectValue placeholder={agendaCopy.professional.filterPlaceholder} /></SelectTrigger>
+                </Field>
+                <SelectContent>
                   <SelectItem value="all">{agendaCopy.professional.allFilter}</SelectItem>
                   {barbers?.map((barber) => (
                     <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>
@@ -854,21 +856,21 @@ export function WeeklyAgenda({
                 </SelectContent>
               </Select>
             ) : (
-              <div className="flex h-10 items-center rounded-md border border-white/10 bg-background/60 px-3 text-sm font-semibold text-primary">
+              <div className="flex min-h-[var(--control-height-md)] items-center text-sm font-semibold text-foreground">
                 {barbers?.[0]?.name || agendaCopy.professional.fallbackName}
               </div>
             )}
             <Select value={selectedStatusFilter} onValueChange={(value) => onStatusFilterChange(value as AppointmentStatusFilter)}>
-              <SelectTrigger className="h-10 border-white/10 bg-background/60 text-white">
-                <SelectValue placeholder="Filtrar estado" />
-              </SelectTrigger>
-              <SelectContent className="border-white/10 bg-card text-white">
+              <Field label="Estado">
+                <SelectTrigger controlSize="md"><SelectValue placeholder="Filtrar estado" /></SelectTrigger>
+              </Field>
+              <SelectContent>
                 {appointmentStatusFilterOptions.map((option) => (
                   <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>
                 ))}
               </SelectContent>
             </Select>
-          </div>
+          </FilterBar>
 
           {visibleBarbers.length > 0 && (
             <div className="flex min-w-0 flex-wrap gap-2">

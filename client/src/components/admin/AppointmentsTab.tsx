@@ -2,6 +2,9 @@ import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Bell, Calendar as CalendarIcon, Loader2, Plus } from "lucide-react";
 import { type AppointmentPaymentMethod, type AppointmentStatus } from "@/hooks/use-appointments";
+import { Field } from "@/components/ui/field";
+import { FilterBar } from "@/components/ui/filter-bar";
+import { SegmentedControl, SegmentedControlItem } from "@/components/ui/segmented-control";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Calendar } from "@/components/ui/calendar";
@@ -135,94 +138,65 @@ export function AppointmentsTab({
 
   return (
     <>
-      <div className="grid gap-3 rounded-2xl border border-white/10 bg-card/80 p-3 shadow-lg shadow-black/10 backdrop-blur sm:flex sm:flex-wrap sm:items-center sm:rounded-xl">
+      <FilterBar label="Filtros das marcações">
         {canFilterProfessionals ? (
           <Select value={selectedBarberFilter} onValueChange={onSelectedBarberFilterChange}>
-            <SelectTrigger aria-label={agendaCopy.professional.filterPlaceholder} className="h-11 w-full border-white/10 bg-background/60 text-white sm:w-[180px]">
-              <SelectValue placeholder={agendaCopy.professional.filterPlaceholder} />
-            </SelectTrigger>
-            <SelectContent className="bg-card border-white/10 text-white">
+            <Field label={agendaCopy.professional.filterPlaceholder} className="min-w-0 sm:w-[180px]">
+              <SelectTrigger controlSize="md"><SelectValue placeholder={agendaCopy.professional.filterPlaceholder} /></SelectTrigger>
+            </Field>
+            <SelectContent>
               <SelectItem value="all">{agendaCopy.professional.allFilter}</SelectItem>
-              {barbers?.map((barber) => (
-                <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>
-              ))}
+              {barbers?.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}
             </SelectContent>
           </Select>
         ) : (
-          <div className="flex h-11 items-center rounded-md border border-white/10 bg-background/60 px-4 text-sm font-bold text-primary">
-            {user.name}
-          </div>
+          <p className="flex min-h-[var(--control-height-md)] items-center text-sm font-semibold text-foreground">{user.name}</p>
         )}
 
-        <div role="group" aria-label="Vista das marcações" className="grid h-11 w-full grid-cols-2 gap-1 rounded-md border border-white/10 bg-background/60 p-1 sm:w-[196px]">
-          <Button
-            type="button"
-            variant="ghost"
-            aria-pressed={appointmentViewMode === "day"}
-            className={cn("h-full min-h-0 min-w-0 rounded-md px-2 text-xs font-semibold", appointmentViewMode === "day" ? "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground" : "text-foreground/80 hover:bg-accent/30 hover:text-foreground")}
-            onClick={() => onAppointmentViewModeChange("day")}
-          >
-            Dia
-          </Button>
-          <Button
-            type="button"
-            variant="ghost"
-            aria-pressed={appointmentViewMode === "upcoming"}
-            className={cn("h-full min-h-0 min-w-0 rounded-md px-2 text-xs font-semibold", appointmentViewMode === "upcoming" ? "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground" : "text-foreground/80 hover:bg-accent/30 hover:text-foreground")}
-            onClick={() => onAppointmentViewModeChange("upcoming")}
-          >
-            Próximas
-          </Button>
-        </div>
+        <fieldset className="min-w-0 space-y-2">
+          <legend className="text-sm font-medium text-foreground">Vista das marcações</legend>
+          <SegmentedControl aria-label="Vista das marcações" value={appointmentViewMode} onValueChange={(value) => onAppointmentViewModeChange(value as AppointmentViewMode)} className="w-full sm:w-auto">
+            <SegmentedControlItem value="day">Dia</SegmentedControlItem>
+            <SegmentedControlItem value="upcoming">Próximas</SegmentedControlItem>
+          </SegmentedControl>
+        </fieldset>
 
         {appointmentViewMode === "day" ? (
           <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="outline" className="h-11 justify-start gap-2 border-white/10 text-white sm:min-w-[172px]">
-                <CalendarIcon className="h-4 w-4" /> {format(selectedDateFilter, "dd 'de' MMMM", { locale: pt })}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0 bg-card border-white/10" align="end">
-              <Calendar
-                mode="single"
-                selected={selectedDateFilter}
-                onSelect={(date) => date && onSelectedDateFilterChange(date)}
-                locale={pt}
-                initialFocus
-              />
+            <Field label="Data" className="min-w-0 sm:min-w-[172px]">
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="md" className="justify-start" aria-label={`Data: ${format(selectedDateFilter, "dd 'de' MMMM", { locale: pt })}`}>
+                  <CalendarIcon aria-hidden="true" className="h-4 w-4" /> {format(selectedDateFilter, "dd 'de' MMMM", { locale: pt })}
+                </Button>
+              </PopoverTrigger>
+            </Field>
+            <PopoverContent className="w-auto p-0" align="end">
+              <Calendar mode="single" selected={selectedDateFilter} onSelect={(date) => date && onSelectedDateFilterChange(date)} locale={pt} initialFocus />
             </PopoverContent>
           </Popover>
         ) : (
-          <Button variant="outline" className="pointer-events-none h-11 justify-start gap-2 border-white/10 text-white/80 sm:min-w-[172px]">
-            <CalendarIcon className="h-4 w-4" /> Hoje em diante
-          </Button>
+          <p className="flex min-h-[var(--control-height-md)] items-center gap-2 text-sm text-muted-foreground sm:min-w-[172px]">
+            <CalendarIcon aria-hidden="true" className="h-4 w-4" /> Hoje em diante
+          </p>
         )}
 
         <Select value={selectedStatusFilter} onValueChange={(value) => onSelectedStatusFilterChange(value as AppointmentStatusFilter)}>
-          <SelectTrigger className="h-11 w-full border-white/10 bg-background/60 text-white sm:w-[210px]">
-            <SelectValue placeholder="Filtrar por estado" />
-          </SelectTrigger>
-          <SelectContent className="bg-card border-white/10 text-white">
-            {appointmentStatusFilterOptions.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
+          <Field label="Estado" className="min-w-0 sm:w-[210px]">
+            <SelectTrigger controlSize="md"><SelectValue placeholder="Filtrar por estado" /></SelectTrigger>
+          </Field>
+          <SelectContent>
+            {appointmentStatusFilterOptions.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}
           </SelectContent>
         </Select>
 
         {canCreateManualAppointment && (
           <div className="sm:ml-auto">
-            <Button
-              variant="brand"
-              className="h-11 min-w-0 gap-2 whitespace-normal px-3"
-              onClick={onOpenManualBooking}
-            >
-              <Plus className="h-4 w-4" /> Manual
+            <Button variant="brand" size="md" className="w-full sm:w-auto" onClick={onOpenManualBooking}>
+              <Plus aria-hidden="true" className="h-4 w-4" /> Manual
             </Button>
           </div>
         )}
-      </div>
+      </FilterBar>
 
       {appointmentViewMode === "day" && (
         <AppointmentDaySummary summary={dayAppointmentSummary} />

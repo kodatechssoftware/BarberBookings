@@ -110,24 +110,6 @@
     touch-action: auto;
     -webkit-overflow-scrolling: touch;
   }
-
-  .admin-tabs-horizontal-scroll {
-    display: flex;
-    box-sizing: border-box;
-    height: 3rem;
-    min-height: 3rem;
-    max-height: 3rem;
-    width: 100%;
-    max-width: 100%;
-    min-width: 0;
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-    overscroll-behavior-y: auto;
-    scrollbar-gutter: stable;
-    touch-action: auto;
-    -webkit-overflow-scrolling: touch;
-  }
 }
 
 /* Brand utilities: classic gold in production, Powerhouse red in demo. */
@@ -370,23 +352,6 @@
   box-shadow: 0 0 0 3px hsl(var(--primary) / 0.22);
 }
 
-:root[data-brand-theme="beauty-clean"] .admin-shell [role="tablist"] {
-  border-color: hsl(27 22% 72% / 0.9);
-  background-color: hsl(33 29% 90% / 0.96);
-  box-shadow: 0 0.55rem 1.4rem hsl(24 22% 30% / 0.07);
-}
-
-:root[data-brand-theme="beauty-clean"] .admin-shell [role="tab"] {
-  color: hsl(24 10% 38%);
-}
-
-:root[data-brand-theme="beauty-clean"] .admin-shell [role="tab"][data-state="active"] {
-  border: 1px solid hsl(348 36% 72% / 0.75);
-  background-color: hsl(40 50% 99%);
-  color: hsl(348 43% 44%);
-  box-shadow: 0 0.2rem 0.55rem hsl(24 22% 30% / 0.1);
-}
-
 :root[data-brand-theme="beauty-clean"] .admin-shell button[class*="border-white"]:not([class*="bg-primary"]),
 :root[data-brand-theme="beauty-clean"][data-admin-surface="true"] [role="dialog"] button[class*="border-white"]:not([class*="bg-primary"]) {
   background-color: hsl(40 45% 98%);
@@ -597,12 +562,6 @@
 :root[data-brand-theme="beauty-clean"] .booking-phone-country-option {
   background-color: hsl(40 50% 99%);
   color: hsl(24 18% 23%);
-}
-
-@media (max-width: 639px) {
-  :root[data-brand-theme="beauty-clean"] .admin-shell [role="tablist"] {
-    box-shadow: 0 0.35rem 1rem hsl(24 22% 30% / 0.09);
-  }
 }
 
 .brand-selection-glow {

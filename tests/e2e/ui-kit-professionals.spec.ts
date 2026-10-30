@@ -45,6 +45,10 @@ test("professional fields preserve compensation, service and photo drafts across
     await group.getByRole("checkbox", { name: services[0].name, exact: true }).focus();
     await page.keyboard.press("Space");
     await expect(group.getByRole("checkbox", { name: services[0].name, exact: true })).not.toBeChecked();
+    await expect.poll(async () => {
+      const surfaces = await Promise.all([services[0], services[1]].map(service => group.getByRole("checkbox", { name: service.name, exact: true }).locator("..").evaluate(element => getComputedStyle(element).backgroundColor)));
+      return surfaces[0] !== surfaces[1];
+    }).toBe(true);
     // A synthetic PNG exercises the existing file conversion and explicit removal contract.
     await create.locator('input[type="file"]').setInputFiles({
       name: "kit.png", mimeType: "image/png",
