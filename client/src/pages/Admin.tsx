@@ -28,6 +28,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
+import { Field } from "@/components/ui/field";
 import { Label } from "@/components/ui/label";
 import { InternationalPhoneInput } from "@/components/InternationalPhoneInput";
 import { Textarea } from "@/components/ui/textarea";
@@ -5843,97 +5844,80 @@ export default function Admin() {
 
             {canManageExpenses && (
             <>
-              <Card className="bg-card border-white/10 xl:col-start-1 xl:row-span-2 xl:row-start-1 xl:flex xl:h-full xl:flex-col">
+              <Card data-testid="expense-entry-form" className="xl:col-start-1 xl:row-span-2 xl:row-start-1 xl:flex xl:h-full xl:flex-col">
                 <CardHeader>
-                  <CardTitle className="text-xl font-display font-bold text-primary">{adminCopy.reports.expensesTitle}</CardTitle>
-                  <p className="text-gray-400 text-sm">{adminCopy.reports.expensesDescription}</p>
+                  <CardTitle asChild className="text-xl"><h2>{adminCopy.reports.expensesTitle}</h2></CardTitle>
+                  <p className="text-muted-foreground text-sm">{adminCopy.reports.expensesDescription}</p>
                 </CardHeader>
                 <CardContent className="xl:flex xl:flex-1 xl:flex-col">
                   <form className="flex flex-1 flex-col gap-4" onSubmit={handleAddExpense}>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label className="text-white">Categoria</Label>
-                        <Select value={expenseForm.category} onValueChange={(value) => setExpenseForm({...expenseForm, category: value as BusinessExpenseCategory})}>
-                          <SelectTrigger className="border-white/10 bg-background text-white h-11">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent className="bg-card border-white/10 text-white">
-                            {businessExpenseCategories.map((category) => (
-                              <SelectItem key={category.value} value={category.value}>{category.label}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-gray-500">
-                          {businessExpenseCategories.find((category) => category.value === expenseForm.category)?.help}
-                        </p>
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="text-white">Data</Label>
-                        <Popover>
+                      <Select value={expenseForm.category} onValueChange={(value) => setExpenseForm({...expenseForm, category: value as BusinessExpenseCategory})}>
+                        <Field label="Categoria" help={businessExpenseCategories.find((category) => category.value === expenseForm.category)?.help}>
+                          <SelectTrigger controlSize="md"><SelectValue /></SelectTrigger>
+                        </Field>
+                        <SelectContent>
+                          {businessExpenseCategories.map((category) => (
+                            <SelectItem key={category.value} value={category.value}>{category.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Popover>
+                        <Field label="Data">
                           <PopoverTrigger asChild>
-                            <Button variant="outline" className="w-full justify-start border-white/10 bg-background text-white h-11">
-                              <CalendarIcon className="mr-2 h-4 w-4" />
+                            <Button type="button" variant="outline" size="md" className="w-full justify-start" aria-label={`Data: ${format(expenseForm.expenseDate, "dd/MM/yyyy")}`}>
+                              <CalendarIcon aria-hidden="true" className="mr-2 h-4 w-4" />
                               {format(expenseForm.expenseDate, "dd/MM/yyyy")}
                             </Button>
                           </PopoverTrigger>
-                          <PopoverContent className="w-auto p-0 bg-card border-white/10">
-                            <Calendar mode="single" selected={expenseForm.expenseDate} onSelect={(d) => d && setExpenseForm({...expenseForm, expenseDate: d})} locale={pt} initialFocus />
-                          </PopoverContent>
-                        </Popover>
-                      </div>
+                        </Field>
+                        <PopoverContent className="w-auto p-0">
+                          <Calendar mode="single" selected={expenseForm.expenseDate} onSelect={(d) => d && setExpenseForm({...expenseForm, expenseDate: d})} locale={pt} initialFocus />
+                        </PopoverContent>
+                      </Popover>
                     </div>
 
-                    <div className="space-y-2">
-                      <Label className="text-white">Descrição</Label>
+                    <Field label="Descrição">
                       <Input
+                        controlSize="md"
                         value={expenseForm.description}
                         onChange={(event) => setExpenseForm({...expenseForm, description: event.target.value})}
-                        className="border-white/10 bg-background text-white h-11"
                         placeholder={adminCopy.reports.expenseDescriptionPlaceholder}
                       />
-                    </div>
+                    </Field>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label className="text-white">Valor</Label>
+                      <Field label="Valor">
                         <Input
+                          controlSize="md"
                           value={expenseForm.amount}
                           onChange={(event) => setExpenseForm({...expenseForm, amount: event.target.value})}
-                          className="border-white/10 bg-background text-white h-11"
                           inputMode="decimal"
                           placeholder="Ex.: 125,50"
                         />
-                      </div>
-                      <div className="space-y-2">
-                        <Label className="text-white">Recorrência</Label>
-                        <Select value={expenseForm.recurrence} onValueChange={(value) => setExpenseForm({...expenseForm, recurrence: value as BusinessExpenseRecurrence})}>
-                          <SelectTrigger className="border-white/10 bg-background text-white h-11">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent className="bg-card border-white/10 text-white">
-                            {businessExpenseRecurrences.map((recurrence) => (
-                              <SelectItem key={recurrence.value} value={recurrence.value}>{recurrence.label}</SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <p className="text-xs text-gray-500">
-                          {adminCopy.reports.expenseRecurrenceHelp}
-                        </p>
-                      </div>
+                      </Field>
+                      <Select value={expenseForm.recurrence} onValueChange={(value) => setExpenseForm({...expenseForm, recurrence: value as BusinessExpenseRecurrence})}>
+                        <Field label="Recorrência" help={adminCopy.reports.expenseRecurrenceHelp}>
+                          <SelectTrigger controlSize="md"><SelectValue /></SelectTrigger>
+                        </Field>
+                        <SelectContent>
+                          {businessExpenseRecurrences.map((recurrence) => (
+                            <SelectItem key={recurrence.value} value={recurrence.value}>{recurrence.label}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
                     </div>
 
-                    <div className="space-y-2">
-                      <Label className="text-white">Notas</Label>
+                    <Field label="Notas">
                       <Textarea
                         value={expenseForm.notes}
                         onChange={(event) => setExpenseForm({...expenseForm, notes: event.target.value})}
-                        className="min-h-[76px] border-white/10 bg-background text-white"
                         placeholder={adminCopy.reports.expenseNotesPlaceholder}
                       />
-                    </div>
+                    </Field>
 
-                    <Button type="submit" variant="brand" className="mt-0 h-12 min-h-12 w-full gap-2 text-base font-bold xl:mt-auto" disabled={isSavingExpense}>
-                      {isSavingExpense ? <Loader2 className="w-5 h-5 animate-spin" /> : <Plus className="w-5 h-5" />}
+                    <Button type="submit" variant="primary" size="lg" className="w-full gap-2 xl:mt-auto" loading={isSavingExpense}>
+                      <Plus aria-hidden="true" className="w-5 h-5" />
                       {adminCopy.reports.registerExpense}
                     </Button>
                   </form>

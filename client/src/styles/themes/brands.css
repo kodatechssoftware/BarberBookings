@@ -84,8 +84,8 @@
   --secondary: 32 31% 92%;
   --secondary-foreground: 25 14% 29%;
   --muted: 31 22% 90%;
-  /* 46% narrowly missed 4.5:1 on the panel surface after removing repairs. */
-  --muted-foreground: 25 10% 42%;
+  /* Secondary text must also clear 4.5:1 on the darker inset/muted surface. */
+  --muted-foreground: 25 10% 40%;
   --accent: 42 43% 67%;
   --accent-foreground: 25 20% 22%;
   --destructive: 355 70% 58%;

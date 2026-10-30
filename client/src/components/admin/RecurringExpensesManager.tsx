@@ -1,12 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, startOfToday } from "date-fns";
-import { History, Loader2, Pause, Play, Square, Trash2 } from "lucide-react";
+import { History, Pause, Play, Square, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Alert } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { ConfirmAction } from "@/components/ui/confirm-action";
+import { Field } from "@/components/ui/field";
+import { Spinner } from "@/components/ui/spinner";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
@@ -67,6 +71,7 @@ export type RecurringExpenseOccurrence = {
 };
 
 const statusLabels = { active: "Ativa", paused: "Pausada", ended: "Terminada" } as const;
+const statusVariants = { active: "success", paused: "warning", ended: "secondary" } as const;
 const recurrenceLabels = { weekly: "Semanal", monthly: "Mensal" } as const;
 const categoryLabels: Array<{ value: Category; label: string }> = [
   { value: "rent", label: "Renda" },
@@ -102,7 +107,7 @@ export function RecurringExpensesManager() {
     notes: "",
   });
   const queryKey = ["/api/admin/expense-series", { locationId: activeLocationId }];
-  const { data: series = [], isLoading } = useQuery<Series[]>({ queryKey });
+  const { data: series = [], isLoading, isError, refetch } = useQuery<Series[]>({ queryKey });
   const visible = useMemo(
     () => filter === "all" ? series : series.filter((item) => item.status === filter),
     [filter, series],
@@ -168,7 +173,6 @@ export function RecurringExpensesManager() {
 
   const deleteSeries = async (item: Series) => {
     if (pendingRef.current) return;
-    if (!window.confirm("Apagar esta série sem histórico? Esta ação não pode ser anulada.")) return;
     pendingRef.current = true;
     setPendingSeriesId(item.id);
     try {
@@ -219,17 +223,17 @@ export function RecurringExpensesManager() {
   };
 
   return (
-    <Card data-testid="recurring-expenses-manager" className="bg-card border-white/10 xl:col-span-2">
+    <Card data-testid="recurring-expenses-manager" className="xl:col-span-2">
       <CardHeader className="gap-3 md:flex-row md:items-center md:justify-between">
         <div>
-          <CardTitle className="text-xl font-display font-bold text-primary">Despesas recorrentes</CardTitle>
-          <p className="mt-1 text-sm text-gray-400">Gira séries semanais e mensais sem alterar o histórico já registado.</p>
+          <CardTitle asChild className="text-xl"><h2>Despesas recorrentes</h2></CardTitle>
+          <p className="mt-1 text-sm text-muted-foreground">Gira séries semanais e mensais sem alterar o histórico já registado.</p>
         </div>
         <Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
-          <SelectTrigger aria-label="Filtrar séries por estado" className="h-11 w-full border-white/10 bg-background text-white md:w-44">
+          <SelectTrigger aria-label="Filtrar séries por estado" controlSize="md" className="w-full md:w-44">
             <SelectValue />
           </SelectTrigger>
-          <SelectContent className="bg-card text-white">
+          <SelectContent>
             <SelectItem value="all">Todos os estados</SelectItem>
             <SelectItem value="active">Ativas</SelectItem>
             <SelectItem value="paused">Pausadas</SelectItem>
@@ -239,30 +243,35 @@ export function RecurringExpensesManager() {
       </CardHeader>
       <CardContent>
         {isLoading ? (
-          <div className="flex justify-center py-8 text-gray-400"><Loader2 className="mr-2 h-4 w-4 animate-spin" />A carregar séries...</div>
+          <div role="status" className="flex items-center justify-center gap-2 py-8 text-muted-foreground"><Spinner size="sm" />A carregar séries...</div>
+        ) : isError ? (
+          <Alert variant="destructive" role="alert">
+            <p>Não foi possível carregar as séries desta localização.</p>
+            <Button variant="outline" size="sm" className="mt-3" onClick={() => void refetch()}>Tentar novamente</Button>
+          </Alert>
         ) : visible.length === 0 ? (
-          <div className="rounded-lg border border-dashed border-white/15 py-8 text-center text-gray-400">Ainda não existem séries neste estado.</div>
+          <div className="rounded-panel border border-dashed border-border py-8 text-center text-muted-foreground">Ainda não existem séries neste estado.</div>
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             {visible.map((item) => (
-              <div key={item.id} className="rounded-xl border border-white/15 bg-background/75 p-4" data-testid={`recurring-expense-series-${item.id}`}>
+              <Card key={item.id} variant="inset" className="p-4" data-testid={`recurring-expense-series-${item.id}`}>
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <p className="font-semibold text-white">{item.currentVersion.description}</p>
-                    <p className="text-sm text-gray-300">{euros(item.currentVersion.amountCents)} · {recurrenceLabels[item.currentVersion.recurrence]}</p>
+                    <p className="font-semibold text-foreground">{item.currentVersion.description}</p>
+                    <p className="text-sm text-muted-foreground">{euros(item.currentVersion.amountCents)} · {recurrenceLabels[item.currentVersion.recurrence]}</p>
                   </div>
-                  <span className="rounded-full border border-primary/30 bg-primary/10 px-2.5 py-1 text-xs font-semibold text-primary">{statusLabels[item.status]}</span>
+                  <Badge variant={statusVariants[item.status]}>{statusLabels[item.status]}</Badge>
                 </div>
-                <p className="mt-2 text-xs text-gray-400">
+                <p className="mt-2 text-xs text-muted-foreground">
                   Desde {item.anchorDate}
                   {item.nextOccurrenceDate ? ` · próxima: ${item.nextOccurrenceDate}` : ""}
                   {item.endedOn ? ` · ${item.endedOn > item.locationToday ? "termina" : "terminada"} em ${item.endedOn}` : ""}
                 </p>
-                <details className="mt-3 text-sm text-gray-300">
-                  <summary className="flex cursor-pointer items-center gap-2 text-primary"><History className="h-4 w-4" />Ver histórico</summary>
-                  <div className="mt-2 space-y-3 pl-6 text-xs text-gray-400">
+                <details className="mt-3 text-sm text-muted-foreground">
+                  <summary className="flex cursor-pointer items-center gap-2 text-action-link"><History aria-hidden="true" className="h-4 w-4" />Ver histórico</summary>
+                  <div className="mt-2 space-y-3 pl-6 text-xs text-muted-foreground">
                     <div className="space-y-1">
-                      <p className="font-semibold text-gray-300">Ocorrências</p>
+                      <p className="font-semibold text-foreground">Ocorrências</p>
                       {item.occurrences.length === 0
                         ? <p>Ainda não existem ocorrências até hoje.</p>
                         : item.occurrences.map((occurrence) => (
@@ -273,7 +282,7 @@ export function RecurringExpensesManager() {
                         ))}
                     </div>
                     <div className="space-y-1">
-                      <p className="font-semibold text-gray-300">Alterações da série</p>
+                      <p className="font-semibold text-foreground">Alterações da série</p>
                       {item.versions.map((version) => <p key={version.id}>{version.effectiveFrom} · {euros(version.amountCents)} · {recurrenceLabels[version.recurrence]} · registado em {new Date(version.createdAt).toLocaleString("pt-PT")}</p>)}
                       {item.pauses.map((pause) => <p key={`pause-${pause.id}`}>Pausa: {pause.pausedFrom} → {pause.resumedOn ?? "em curso"} · registada em {new Date(pause.createdAt).toLocaleString("pt-PT")}</p>)}
                     </div>
@@ -283,25 +292,27 @@ export function RecurringExpensesManager() {
                   {!item.hasOccurrences ? (
                     <>
                       <Button size="sm" variant="outline" onClick={() => openEdit(item)}>Editar</Button>
-                      <Button size="sm" variant="outline" className="border-red-500/30 text-red-300" onClick={() => deleteSeries(item)} disabled={pendingSeriesId !== null}><Trash2 className="mr-1 h-4 w-4" />Apagar</Button>
+                      <ConfirmAction title="Apagar esta série sem histórico?" description="Esta ação não pode ser anulada." confirmLabel="Apagar série" cancelLabel="Cancelar" intent="destructive" onConfirm={() => deleteSeries(item)}>
+                        <Button size="sm" variant="outline" className="text-feedback-danger" disabled={pendingSeriesId !== null}><Trash2 aria-hidden="true" className="mr-1 h-4 w-4" />Apagar</Button>
+                      </ConfirmAction>
                     </>
                   ) : (
                     <>
                       {item.status !== "ended" && <Button size="sm" variant="outline" onClick={() => openEdit(item)}>Editar futuro</Button>}
                       {item.status === "active" && <Button size="sm" variant="outline" onClick={() => openStateAction(item, "pause")} disabled={pendingSeriesId !== null}><Pause className="mr-1 h-4 w-4" />Pausar</Button>}
-                      {item.status === "paused" && <Button size="sm" variant="outline" onClick={() => changeState(item, "resume", { effectiveFrom: item.locationToday })} disabled={pendingSeriesId !== null}><Play className="mr-1 h-4 w-4" />Retomar</Button>}
-                      {item.status !== "ended" && <Button size="sm" variant="outline" className="border-red-500/30 text-red-300" onClick={() => openStateAction(item, "end")} disabled={pendingSeriesId !== null}><Square className="mr-1 h-4 w-4" />{item.endedOn ? "Alterar término" : "Terminar"}</Button>}
+                      {item.status === "paused" && <Button size="sm" variant="outline" onClick={() => changeState(item, "resume", { effectiveFrom: item.locationToday })} disabled={pendingSeriesId !== null} loading={pendingSeriesId === item.id}><Play className="mr-1 h-4 w-4" />Retomar</Button>}
+                      {item.status !== "ended" && <Button size="sm" variant="outline" className="text-feedback-danger" onClick={() => openStateAction(item, "end")} disabled={pendingSeriesId !== null}><Square className="mr-1 h-4 w-4" />{item.endedOn ? "Alterar término" : "Terminar"}</Button>}
                     </>
                   )}
                 </div>
-              </div>
+              </Card>
             ))}
           </div>
         )}
       </CardContent>
 
       <Dialog open={Boolean(editing)} onOpenChange={(open) => !open && setEditing(null)}>
-        <DialogContent mobileViewportAware className="max-w-lg bg-card text-white">
+        <DialogContent mobileViewportAware size="md" scroll="content">
           <DialogHeader>
             <DialogTitle>{editing?.hasOccurrences ? "Alterar esta e as ocorrências seguintes" : "Editar série recorrente"}</DialogTitle>
             <DialogDescription>{editing?.hasOccurrences
@@ -309,21 +320,32 @@ export function RecurringExpensesManager() {
               : "Esta série ainda não teve impacto financeiro e pode ser editada livremente."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
-            <div className="space-y-2"><Label>{editing?.hasOccurrences ? "Aplicar a partir de" : "Data de início"}</Label><Input aria-label={editing?.hasOccurrences ? "Data de efeito da série" : "Data de início da série"} type="date" min={editing?.hasOccurrences ? [editing.minimumFutureEffectiveFrom, editing.versions.at(-1)?.effectiveFrom ?? ""].sort().at(-1) : undefined} value={draft.effectiveFrom} onChange={(event) => setDraft({ ...draft, effectiveFrom: event.target.value })} /></div>
-            <div className="space-y-2"><Label>Descrição</Label><Input aria-label="Descrição da série" value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></div>
-            <div className="space-y-2"><Label>Categoria</Label><Select value={draft.category} onValueChange={(value) => setDraft({ ...draft, category: value as Category })}><SelectTrigger aria-label="Categoria da série"><SelectValue /></SelectTrigger><SelectContent>{categoryLabels.map((category) => <SelectItem key={category.value} value={category.value}>{category.label}</SelectItem>)}</SelectContent></Select></div>
+            <Field label={editing?.hasOccurrences ? "Data de efeito da série" : "Data de início da série"}>
+              <Input controlSize="md" type="date" min={editing?.hasOccurrences ? [editing.minimumFutureEffectiveFrom, editing.versions.at(-1)?.effectiveFrom ?? ""].sort().at(-1) : undefined} value={draft.effectiveFrom} onChange={(event) => setDraft({ ...draft, effectiveFrom: event.target.value })} />
+            </Field>
+            <Field label="Descrição da série"><Input controlSize="md" value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></Field>
+            <Select value={draft.category} onValueChange={(value) => setDraft({ ...draft, category: value as Category })}>
+              <Field label="Categoria da série"><SelectTrigger controlSize="md"><SelectValue /></SelectTrigger></Field>
+              <SelectContent>{categoryLabels.map((category) => <SelectItem key={category.value} value={category.value}>{category.label}</SelectItem>)}</SelectContent>
+            </Select>
             <div className="grid gap-4 sm:grid-cols-2">
-              <div className="space-y-2"><Label>Valor</Label><Input aria-label="Valor da série" inputMode="decimal" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} /></div>
-              <div className="space-y-2"><Label>Periodicidade</Label><Select value={draft.recurrence} onValueChange={(value) => setDraft({ ...draft, recurrence: value as Frequency })}><SelectTrigger aria-label="Periodicidade da série"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="weekly">Semanal</SelectItem><SelectItem value="monthly">Mensal</SelectItem></SelectContent></Select></div>
+              <Field label="Valor da série"><Input controlSize="md" inputMode="decimal" value={draft.amount} onChange={(event) => setDraft({ ...draft, amount: event.target.value })} /></Field>
+              <Select value={draft.recurrence} onValueChange={(value) => setDraft({ ...draft, recurrence: value as Frequency })}>
+                <Field label="Periodicidade da série"><SelectTrigger controlSize="md"><SelectValue /></SelectTrigger></Field>
+                <SelectContent><SelectItem value="weekly">Semanal</SelectItem><SelectItem value="monthly">Mensal</SelectItem></SelectContent>
+              </Select>
             </div>
-            <div className="space-y-2"><Label>Notas</Label><Textarea aria-label="Notas da série" value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></div>
+            <Field label="Notas da série"><Textarea value={draft.notes} onChange={(event) => setDraft({ ...draft, notes: event.target.value })} /></Field>
           </div>
-          <DialogFooter><Button variant="outline" onClick={() => setEditing(null)}>Cancelar</Button><Button variant="brand" onClick={saveVersion} disabled={pendingSeriesId !== null}>{editing?.hasOccurrences ? "Guardar alteração futura" : "Guardar alterações"}</Button></DialogFooter>
+          <DialogFooter>
+            <Button variant="outline" size="md" onClick={() => setEditing(null)}>Cancelar</Button>
+            <Button variant="primary" size="md" onClick={saveVersion} disabled={pendingSeriesId !== null} loading={pendingSeriesId === editing?.id}>{editing?.hasOccurrences ? "Guardar alteração futura" : "Guardar alterações"}</Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 
       <Dialog open={Boolean(stateAction)} onOpenChange={(open) => !open && setStateAction(null)}>
-        <DialogContent mobileViewportAware className="max-w-md bg-card text-white">
+        <DialogContent mobileViewportAware size="sm" scroll="content">
           <DialogHeader>
             <DialogTitle>{stateAction?.action === "pause" ? "Pausar recorrência" : "Terminar recorrência"}</DialogTitle>
             <DialogDescription>{stateAction?.action === "pause"
@@ -331,29 +353,27 @@ export function RecurringExpensesManager() {
               : "Não serão geradas ocorrências a partir da data escolhida. O histórico permanece consultável."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
-            <div className="space-y-2">
-              <Label>{stateAction?.action === "pause" ? "Início da pausa" : "Terminar a partir de"}</Label>
+            <Field label={stateAction?.action === "pause" ? "Data de início da pausa" : "Data de término da série"}>
               <Input
-                aria-label={stateAction?.action === "pause" ? "Data de início da pausa" : "Data de término da série"}
+                controlSize="md"
                 type="date"
                 min={stateAction?.item.minimumFutureEffectiveFrom}
                 value={stateDates.effectiveFrom}
                 onChange={(event) => setStateDates({ ...stateDates, effectiveFrom: event.target.value })}
               />
-            </div>
+            </Field>
             {stateAction?.action === "pause" && (
-              <div className="space-y-2">
-                <Label>Retomar em <span className="text-gray-400">(opcional)</span></Label>
-                <Input aria-label="Data de retoma da série" type="date" min={stateDates.effectiveFrom} value={stateDates.resumeOn} onChange={(event) => setStateDates({ ...stateDates, resumeOn: event.target.value })} />
-                <p className="text-xs text-gray-400">Sem data de retoma, a série fica pausada até usar “Retomar”.</p>
-              </div>
+              <Field label="Data de retoma da série (opcional)" help="Sem data de retoma, a série fica pausada até usar “Retomar”.">
+                <Input controlSize="md" type="date" min={stateDates.effectiveFrom} value={stateDates.resumeOn} onChange={(event) => setStateDates({ ...stateDates, resumeOn: event.target.value })} />
+              </Field>
             )}
           </div>
           <DialogFooter>
-            <Button variant="outline" onClick={() => setStateAction(null)}>Cancelar</Button>
+            <Button variant="outline" size="md" onClick={() => setStateAction(null)}>Cancelar</Button>
             <Button
-              variant={stateAction?.action === "end" ? "outline" : "brand"}
-              className={stateAction?.action === "end" ? "border-red-500/30 text-red-300" : undefined}
+              variant={stateAction?.action === "end" ? "destructive" : "primary"}
+              size="md"
+              loading={pendingSeriesId === stateAction?.item.id}
               disabled={pendingSeriesId !== null || !stateDates.effectiveFrom}
               onClick={() => stateAction && changeState(stateAction.item, stateAction.action, stateDates)}
             >{stateAction?.action === "pause" ? "Confirmar pausa" : "Confirmar término"}</Button>
@@ -424,29 +444,33 @@ export function RecurringExpenseOccurrenceDialog({
 
   return (
     <Dialog open={Boolean(occurrence)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent mobileViewportAware className="max-w-lg bg-card text-white">
+      <DialogContent mobileViewportAware size="md" scroll="content">
         <DialogHeader>
           <DialogTitle>Editar despesa recorrente</DialogTitle>
           <DialogDescription>Escolha se a alteração afeta apenas esta ocorrência ou também as seguintes.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4 py-2">
-          <div className="space-y-2">
-            <Label>Âmbito</Label>
-            <Select value={scope} onValueChange={(value) => setScope(value as typeof scope)}>
-              <SelectTrigger aria-label="Âmbito da alteração"><SelectValue /></SelectTrigger>
-              <SelectContent>
-                <SelectItem value="only">Apenas esta ocorrência</SelectItem>
-                <SelectItem value="following" disabled={Boolean(occurrence && occurrence.scheduledDate <= today)}>Esta e as seguintes</SelectItem>
-              </SelectContent>
-            </Select>
-            {occurrence && occurrence.scheduledDate <= today && <p className="text-xs text-gray-400">Uma ocorrência já aplicável só pode ser corrigida individualmente. Alterações à série exigem uma data futura.</p>}
-          </div>
-          <div className="space-y-2"><Label>Descrição</Label><Input aria-label="Descrição da ocorrência" value={description} onChange={(event) => setDescription(event.target.value)} /></div>
-          <div className="space-y-2"><Label>Categoria</Label><Select value={category} onValueChange={(value) => setCategory(value as Category)}><SelectTrigger aria-label="Categoria da ocorrência"><SelectValue /></SelectTrigger><SelectContent>{categoryLabels.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent></Select></div>
-          <div className="space-y-2"><Label>Valor</Label><Input aria-label="Valor da ocorrência" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} /></div>
-          <div className="space-y-2"><Label>Notas</Label><Textarea aria-label="Notas da ocorrência" value={notes} onChange={(event) => setNotes(event.target.value)} /></div>
+          <Select value={scope} onValueChange={(value) => setScope(value as typeof scope)}>
+            <Field label="Âmbito da alteração" help={occurrence && occurrence.scheduledDate <= today ? "Uma ocorrência já aplicável só pode ser corrigida individualmente. Alterações à série exigem uma data futura." : undefined}>
+              <SelectTrigger controlSize="md"><SelectValue /></SelectTrigger>
+            </Field>
+            <SelectContent>
+              <SelectItem value="only">Apenas esta ocorrência</SelectItem>
+              <SelectItem value="following" disabled={Boolean(occurrence && occurrence.scheduledDate <= today)}>Esta e as seguintes</SelectItem>
+            </SelectContent>
+          </Select>
+          <Field label="Descrição da ocorrência"><Input controlSize="md" value={description} onChange={(event) => setDescription(event.target.value)} /></Field>
+          <Select value={category} onValueChange={(value) => setCategory(value as Category)}>
+            <Field label="Categoria da ocorrência"><SelectTrigger controlSize="md"><SelectValue /></SelectTrigger></Field>
+            <SelectContent>{categoryLabels.map((item) => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+          </Select>
+          <Field label="Valor da ocorrência"><Input controlSize="md" inputMode="decimal" value={amount} onChange={(event) => setAmount(event.target.value)} /></Field>
+          <Field label="Notas da ocorrência"><Textarea value={notes} onChange={(event) => setNotes(event.target.value)} /></Field>
         </div>
-        <DialogFooter><Button variant="outline" onClick={onClose}>Cancelar</Button><Button variant="brand" onClick={save} disabled={pending}>{pending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Guardar</Button></DialogFooter>
+        <DialogFooter>
+          <Button variant="outline" size="md" onClick={onClose}>Cancelar</Button>
+          <Button variant="primary" size="md" onClick={save} loading={pending}>Guardar</Button>
+        </DialogFooter>
       </DialogContent>
     </Dialog>
   );

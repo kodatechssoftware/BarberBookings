@@ -18,12 +18,16 @@ async function mockReports(page: Page) {
   await page.route("**/api/admin/export/barbers?**", (route) => route.fulfill({ json: { active: [], historical: [] } }));
 }
 
-test("Beauty manages recurring series and scoped occurrence edits on mobile and desktop", async ({ page }) => {
+test("Beauty manages recurring series and scoped occurrence edits on mobile and desktop", async ({ page }, testInfo) => {
   test.setTimeout(60_000);
   await page.setViewportSize({ width: 390, height: 844 });
   await mockReports(page);
   let seriesState: "active" | "paused" | "ended" = "active";
   let draftSeriesVisible = true;
+  let failSeriesLoad = true;
+  let failOccurrenceSave = true;
+  let releaseOccurrenceSave!: () => void;
+  const occurrenceSaveGate = new Promise<void>((resolve) => { releaseOccurrenceSave = resolve; });
   const mutationBodies: Array<{ method: string; url: string; body: any }> = [];
   const locationDate = new Date();
   const locationToday = locationDate.toISOString().slice(0, 10);
@@ -58,6 +62,11 @@ test("Beauty manages recurring series and scoped occurrence edits on mobile and 
       url: route.request().url(),
       body: route.request().postDataJSON(),
     });
+    if (failOccurrenceSave) {
+      failOccurrenceSave = false;
+      await occurrenceSaveGate;
+      return route.fulfill({ status: 503, json: { message: "Falha temporária ao guardar ocorrência." } });
+    }
     await route.fulfill({ status: 200, json: { ok: true } });
   });
   await page.route("**/api/admin/expense-series**", async (route) => {
@@ -65,11 +74,12 @@ test("Beauty manages recurring series and scoped occurrence edits on mobile and 
     if (request.method() !== "GET") {
       const body = request.postData() ? request.postDataJSON() : null;
       mutationBodies.push({ method: request.method(), url: request.url(), body });
-      if (request.url().endsWith("/state")) seriesState = body.action === "pause" ? "paused" : "active";
+      if (request.url().endsWith("/state")) seriesState = body.action === "pause" ? "paused" : body.action === "end" ? "ended" : "active";
       if (request.method() === "DELETE" && request.url().endsWith("/10")) draftSeriesVisible = false;
       await route.fulfill({ status: 200, json: { ok: true } });
       return;
     }
+    if (failSeriesLoad) return route.fulfill({ status: 503, json: { message: "Catálogo temporariamente indisponível." } });
     await route.fulfill({ json: [{
       id: 9,
       locationId: 1,
@@ -106,12 +116,18 @@ test("Beauty manages recurring series and scoped occurrence edits on mobile and 
   await loginAdmin(page);
   await page.goto("/admin");
   await page.getByRole("tab", { name: "Relatórios", exact: true }).click();
-  await expect(page.getByTestId("recurring-expenses-manager")).toBeVisible();
+  const manager = page.getByTestId("recurring-expenses-manager");
+  await expect(manager.getByRole("alert")).toContainText("Não foi possível carregar as séries");
+  failSeriesLoad = false;
+  await manager.getByRole("button", { name: "Tentar novamente" }).click();
   await expect(page.getByTestId("recurring-expense-series-9")).toContainText("Renda do espaço");
   await expect(page.getByTestId("recurring-expense-series-9").getByText("Ativa", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Pausar" }).click();
   const pauseDialog = page.getByRole("dialog", { name: "Pausar recorrência" });
   await expect(pauseDialog.getByLabel("Data de início da pausa")).toHaveValue(minimumFutureEffectiveFrom);
+  await expect(pauseDialog.getByLabel("Data de início da pausa")).toHaveAttribute("min", minimumFutureEffectiveFrom);
+  await expect(pauseDialog.getByLabel("Data de retoma da série")).toHaveAccessibleDescription(/Sem data de retoma/);
+  await page.screenshot({ path: testInfo.outputPath("recurring-pause-mobile.png"), animations: "disabled" });
   await pauseDialog.getByRole("button", { name: "Confirmar pausa" }).click();
   await expect.poll(() => mutationBodies.some((entry) => entry.url.endsWith("/api/admin/expense-series/9/state")
     && entry.body.action === "pause"
@@ -121,15 +137,31 @@ test("Beauty manages recurring series and scoped occurrence edits on mobile and 
   await page.getByRole("button", { name: "Editar ocorrência Renda do espaço" }).click();
   const dialog = page.getByRole("dialog", { name: "Editar despesa recorrente" });
   await expect(dialog.getByLabel("Âmbito da alteração")).toContainText("Apenas esta ocorrência");
+  await expect(dialog.getByLabel("Âmbito da alteração")).toHaveAccessibleDescription(/corrigida individualmente/);
   await dialog.getByLabel("Âmbito da alteração").click();
   await expect(page.getByRole("option", { name: "Esta e as seguintes" })).toHaveAttribute("data-disabled");
   await page.keyboard.press("Escape");
   await dialog.getByLabel("Valor da ocorrência").fill("475,00");
-  await dialog.getByRole("button", { name: "Guardar" }).click();
+  const saveOccurrence = dialog.getByRole("button", { name: "Guardar", exact: true });
+  await saveOccurrence.evaluate((button) => { (button as HTMLButtonElement).click(); (button as HTMLButtonElement).click(); });
+  await expect(saveOccurrence).toBeDisabled();
+  await expect(saveOccurrence).toHaveAttribute("aria-busy", "true");
+  releaseOccurrenceSave();
+  await expect(page.getByText("Falha temporária ao guardar ocorrência.", { exact: true })).toBeVisible();
+  await expect(dialog.getByLabel("Valor da ocorrência")).toHaveValue("475,00");
+  await expect(saveOccurrence).toBeEnabled();
+  expect(mutationBodies.filter((entry) => entry.url.endsWith("/occurrence"))).toHaveLength(1);
+  await page.screenshot({ path: testInfo.outputPath("recurring-occurrence-mobile.png"), animations: "disabled" });
+  await saveOccurrence.click();
+  await expect(dialog).toHaveCount(0);
+  const occurrenceMutations = mutationBodies.filter((entry) => entry.url.endsWith("/occurrence"));
+  expect(occurrenceMutations).toHaveLength(2);
+  expect(occurrenceMutations[1].body).toEqual(occurrenceMutations[0].body);
   await expect.poll(() => mutationBodies.some((entry) => entry.url.endsWith("/api/admin/expenses/71/occurrence") && entry.body.amountCents === 47500)).toBe(true);
 
   await page.getByTestId("recurring-expense-series-9").getByRole("button", { name: "Editar futuro" }).click();
   const futureDialog = page.getByRole("dialog", { name: "Alterar esta e as ocorrências seguintes" });
+  await expect(futureDialog.getByLabel("Data de efeito da série")).toHaveAttribute("min", minimumFutureEffectiveFrom);
   await futureDialog.getByLabel("Data de efeito da série").fill(futureEffectiveDate);
   await futureDialog.getByLabel("Valor da série").fill("500,00");
   await futureDialog.getByRole("button", { name: "Guardar alteração futura" }).click();
@@ -144,17 +176,57 @@ test("Beauty manages recurring series and scoped occurrence edits on mobile and 
   const draftDialog = page.getByRole("dialog", { name: "Editar série recorrente" });
   await expect(draftDialog).toContainText("ainda não teve impacto financeiro");
   await draftDialog.getByRole("button", { name: "Cancelar" }).click();
-  page.once("dialog", (confirmation) => confirmation.accept());
   await draftCard.getByRole("button", { name: "Apagar", exact: true }).click();
+  const confirmation = page.getByRole("alertdialog", { name: "Apagar esta série sem histórico?" });
+  await expect(confirmation.getByRole("button", { name: "Cancelar", exact: true })).toBeFocused();
+  await confirmation.getByRole("button", { name: "Cancelar", exact: true }).click();
+  expect(mutationBodies.some((entry) => entry.method === "DELETE")).toBe(false);
+  await expect(draftCard.getByRole("button", { name: "Apagar", exact: true })).toBeFocused();
+  await draftCard.getByRole("button", { name: "Apagar", exact: true }).click();
+  await confirmation.getByRole("button", { name: "Apagar série", exact: true }).click();
   await expect.poll(() => mutationBodies.some((entry) => entry.method === "DELETE" && entry.url.endsWith("/api/admin/expense-series/10"))).toBe(true);
 
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(page.getByTestId("recurring-expenses-manager")).toBeVisible();
+  const seriesCard = page.getByTestId("recurring-expense-series-9");
+  const secondary = seriesCard.getByText(/^Desde /);
+  await expect.poll(() => secondary.evaluate((element) => {
+    const surface = element.closest('[data-testid^="recurring-expense-series-"]')!;
+    const luminance = (color: string) => {
+      const rgb = color.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((value) => value / 255)
+        .map((value) => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4);
+      return .2126 * rgb[0] + .7152 * rgb[1] + .0722 * rgb[2];
+    };
+    const a = luminance(getComputedStyle(element).color);
+    const b = luminance(getComputedStyle(surface).backgroundColor);
+    return (Math.max(a, b) + .05) / (Math.min(a, b) + .05);
+  })).toBeGreaterThanOrEqual(4.5);
+  await seriesCard.getByRole("button", { name: "Retomar", exact: true }).click();
+  await expect(seriesCard.getByText("Ativa", { exact: true })).toBeVisible();
+  await seriesCard.getByRole("button", { name: "Terminar", exact: true }).click();
+  const endDialog = page.getByRole("dialog", { name: "Terminar recorrência" });
+  await expect(endDialog.getByLabel("Data de término da série")).toHaveValue(futureEffectiveDate);
+  await endDialog.getByRole("button", { name: "Confirmar término" }).click();
+  await expect(seriesCard.getByText("Terminada", { exact: true })).toBeVisible();
+  expect(mutationBodies).toEqual(expect.arrayContaining([
+    expect.objectContaining({ body: { action: "resume", effectiveFrom: locationToday } }),
+    expect.objectContaining({ body: { action: "end", effectiveFrom: futureEffectiveDate } }),
+  ]));
+  await seriesCard.locator("summary").focus();
+  await page.keyboard.press("Enter");
+  await expect(seriesCard.locator("details")).toHaveAttribute("open", "");
+  await expect(seriesCard.getByText("Alterações da série", { exact: true })).toBeVisible();
+  await manager.getByLabel("Filtrar séries por estado").click();
+  await page.getByRole("option", { name: "Ativas", exact: true }).click();
+  await expect(manager.getByText("Ainda não existem séries neste estado.")).toBeVisible();
+  await manager.getByLabel("Filtrar séries por estado").click();
+  await page.getByRole("option", { name: "Terminadas", exact: true }).click();
+  await expect(seriesCard).toBeVisible();
+  await manager.screenshot({ path: testInfo.outputPath("recurring-series-desktop.png"), animations: "disabled" });
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
 });
 
-test("Beauty recurrence selector creates a canonical series instead of a labelled one-off", async ({ page }) => {
+test("Beauty recurrence selector creates a canonical series instead of a labelled one-off", async ({ page }, testInfo) => {
   await mockReports(page);
   const mutations: any[] = [];
   await page.route("**/api/admin/expenses?**", (route) => route.fulfill({ json: [] }));
@@ -166,10 +238,20 @@ test("Beauty recurrence selector creates a canonical series instead of a labelle
   await loginAdmin(page);
   await page.goto("/admin");
   await page.getByRole("tab", { name: "Relatórios", exact: true }).click();
-  await page.getByPlaceholder("Ex.: renda de julho, materiais, eletricidade").fill("Subscrição mensal");
-  await page.getByPlaceholder("Ex.: 125,50").fill("29,90");
-  await page.getByRole("combobox").filter({ hasText: "Única" }).click();
+  const form = page.getByTestId("expense-entry-form");
+  await form.getByLabel("Descrição", { exact: true }).fill("Subscrição mensal");
+  await form.getByLabel("Valor", { exact: true }).fill("29,90");
+  const dateTrigger = form.getByRole("button", { name: /^Data:/ });
+  await dateTrigger.click();
+  await expect(page.getByRole("grid")).toBeVisible();
+  await page.getByRole("grid").evaluate((element) => Promise.all(element.closest('[data-ui="popover"]')!.getAnimations().map((animation) => animation.finished)));
+  await page.keyboard.press("Escape");
+  await expect(dateTrigger).toBeFocused();
+  expect(mutations).toHaveLength(0);
+  await form.getByRole("combobox", { name: "Recorrência", exact: true }).click();
   await page.getByRole("option", { name: "Mensal", exact: true }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await form.screenshot({ path: testInfo.outputPath("expense-entry-mobile.png"), animations: "disabled" });
   await page.getByRole("button", { name: "Registar despesa" }).click();
   await expect.poll(() => mutations.length).toBe(1);
   expect(mutations[0]).toMatchObject({ description: "Subscrição mensal", amountCents: 2990, recurrence: "monthly" });
