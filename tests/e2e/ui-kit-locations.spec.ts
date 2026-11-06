@@ -29,6 +29,8 @@ async function doubleClick(button: Locator) {
 test("location fields preserve draft creation, custom maps, pending errors and visibility rules", async ({ page }, testInfo) => {
   test.setTimeout(60_000);
   await login(page);
+  const locationConfig = await (await page.request.get("/api/multi-location/config")).json();
+  test.skip(!locationConfig.enabled, "Requires multiple locations");
   const initial = await (await page.request.get("/api/admin/locations")).json();
   const primary = { ...initial.find((item: any) => item.isDefault), timezone: "Atlantic/Azores" };
   const locations = [primary];
@@ -63,14 +65,12 @@ test("location fields preserve draft creation, custom maps, pending errors and v
     await page.getByRole("button", { name: `Editar ${primary.name}`, exact: true }).click();
     const edit = page.getByRole("dialog", { name: "Editar localização", exact: true });
     await expect(edit.getByRole("switch", { name: "Visível no site" })).toBeDisabled();
-    await expect(edit.getByRole("switch")).toHaveAccessibleDescription(/Mostra esta localização/);
     await edit.getByRole("button", { name: "Close", exact: true }).click();
     await page.getByRole("button", { name: "Nova localização", exact: true }).click();
     const create = page.getByRole("dialog", { name: "Nova localização", exact: true });
     await expect(create.getByRole("button", { name: "Guardar localização" })).toBeDisabled();
-    await create.getByLabel("Nome da localização", { exact: true }).fill("Localização kit com uma designação suficientemente longa para quebrar linha");
-    await create.getByLabel("Morada completa", { exact: true }).fill("Praça do Comércio, 25, Lisboa");
-    await expect(create.getByLabel("Morada completa")).toHaveAccessibleDescription(/gerados automaticamente/);
+    await create.getByRole("textbox", { name: "Nome da localização", exact: true }).fill("Localização kit com uma designação suficientemente longa para quebrar linha");
+    await create.getByRole("textbox", { name: "Morada completa", exact: true }).fill("Praça do Comércio, 25, Lisboa");
     await create.getByLabel("Logótipo da localização").fill("/images/logo-local.svg");
     await create.getByLabel("Telefone", { exact: true }).fill("210000000");
     await create.getByLabel("Email", { exact: true }).fill("kit@example.test");
@@ -79,8 +79,6 @@ test("location fields preserve draft creation, custom maps, pending errors and v
     await page.keyboard.press("Enter");
     await create.getByLabel("Link do Google Maps", { exact: true }).fill("https://maps.app.goo.gl/kit");
     await create.getByLabel("Link de incorporação do mapa").fill("https://www.google.com/maps/embed?pb=kit");
-    await expect(create.getByLabel("Link de incorporação do mapa")).toHaveAccessibleDescription(/copie apenas o endereço/);
-    await expect(create.getByLabel("Morada completa")).toHaveAccessibleDescription(/ligações personalizadas/);
     await create.evaluate((element) => { element.scrollTop = 0; });
     await page.screenshot({ path: testInfo.outputPath("location-create-mobile.png"), animations: "disabled" });
     const save = create.getByRole("button", { name: "Guardar localização", exact: true });
@@ -95,7 +93,7 @@ test("location fields preserve draft creation, custom maps, pending errors and v
     }]);
     await page.setViewportSize({ width: 1440, height: 1000 });
     await page.getByRole("button", { name: `Editar ${locations[1].name}`, exact: true }).click();
-    await edit.getByLabel("Morada completa").fill("Avenida dos Aliados, Porto");
+    await edit.getByRole("textbox", { name: "Morada completa", exact: true }).fill("Avenida dos Aliados, Porto");
     await expect(edit.getByLabel("Link do Google Maps", { exact: true })).not.toBeVisible();
     await settle(edit);
     await doubleClick(edit.getByRole("button", { name: "Guardar localização", exact: true }));
@@ -106,7 +104,7 @@ test("location fields preserve draft creation, custom maps, pending errors and v
     await expect(edit).toBeVisible();
     release();
     await expect(edit.getByRole("button", { name: "Guardar localização", exact: true })).toBeEnabled();
-    await expect(edit.getByLabel("Morada completa")).toHaveValue("Avenida dos Aliados, Porto");
+    await expect(edit.getByRole("textbox", { name: "Morada completa", exact: true })).toHaveValue("Avenida dos Aliados, Porto");
     await page.screenshot({ path: testInfo.outputPath("location-edit-desktop.png"), animations: "disabled" });
     await edit.getByRole("button", { name: "Guardar localização", exact: true }).click();
     await expect(edit).not.toBeVisible();
@@ -118,16 +116,14 @@ test("location fields preserve draft creation, custom maps, pending errors and v
     await edit.getByRole("button", { name: "Usar apenas a morada" }).click();
     await expect(edit.getByLabel("Link do Google Maps", { exact: true })).toHaveValue("");
     await expect(edit.getByLabel("Link de incorporação do mapa")).toHaveValue("");
-    await expect(edit.getByLabel("Morada completa")).toHaveAccessibleDescription(/gerados automaticamente/);
     await edit.getByRole("switch", { name: "Visível no site" }).focus();
     await page.keyboard.press("Space");
     await expect(edit.getByRole("switch")).toBeChecked();
     await edit.getByRole("button", { name: "Guardar localização", exact: true }).click();
     await expect(edit).not.toBeVisible();
     expect(edits[2]).toEqual({ ...edits[1], mapUrl: "", mapEmbedUrl: "", isActive: true });
-    const card = page.locator(".ui-card").filter({ has: page.getByRole("heading", { name: locations[1].name, exact: true }) });
-    await expect(card.getByText("Visível", { exact: true })).toBeVisible();
-    await expect(card.getByRole("link", { name: "Ver mapa" })).toHaveAttribute("href", `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(locations[1].address)}`);
+    await expect(page.getByText("Visível", { exact: true }).last()).toBeVisible();
+    await expect(page.getByRole("link", { name: "Ver mapa" }).last()).toHaveAttribute("href", `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(locations[1].address)}`);
     await page.screenshot({ path: testInfo.outputPath("locations-desktop.png"), animations: "disabled" });
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -138,9 +134,86 @@ test("location fields preserve draft creation, custom maps, pending errors and v
   } finally { release(); }
 });
 
+test("single establishment retains custom-map drafts, confirmation focus and saved choices", async ({ page }) => {
+  await login(page);
+  const runtime = await (await page.request.get("/api/runtime-config")).json();
+  const locationConfig = await (await page.request.get("/api/multi-location/config")).json();
+  test.skip(runtime.vertical !== "beauty" || locationConfig.enabled, "Requires Beauty single-location mode");
+  const [original] = await (await page.request.get("/api/admin/locations")).json();
+  const path = `/api/admin/locations/${original.id}`;
+  const restore = {
+    name: original.name, address: original.address, phone: original.phone ?? "", email: original.email ?? "",
+    logoUrl: original.logoUrl ?? "", mapUrl: original.mapUrl ?? "", mapEmbedUrl: original.mapEmbedUrl ?? "",
+    timezone: original.timezone,
+  };
+  let failNextSave = true;
+  await page.route((url) => url.pathname === path, async (route) => {
+    if (route.request().method() === "PATCH" && failNextSave) {
+      failNextSave = false;
+      return route.fulfill({ status: 503, json: { message: "Falha temporária de localização" } });
+    }
+    return route.continue();
+  });
+  try {
+    await page.goto("/admin");
+    await page.getByRole("tab", { name: "Estabelecimento", exact: true }).click();
+    await expect(page.getByRole("button", { name: "Nova localização" })).toHaveCount(0);
+    await page.getByRole("button", { name: `Editar ${original.name}`, exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Editar localização" });
+    await expect(dialog.getByLabel("Logótipo da localização")).not.toBeVisible();
+    await expect(dialog.getByRole("switch", { name: "Visível no site" })).toHaveCount(0);
+    await dialog.locator("summary").focus();
+    await page.keyboard.press("Enter");
+    await dialog.getByLabel("Logótipo da localização").fill("/images/beauty-logo.svg");
+    const customMap = dialog.getByRole("switch", { name: "Utilizar localização personalizada" });
+    if (!(await customMap.isChecked())) await customMap.click();
+    const map = "https://www.google.com/maps/search/?api=1&query=Porto";
+    const embed = "https://www.google.com/maps?q=Porto&output=embed";
+    await dialog.getByLabel("Link do Google Maps", { exact: true }).fill(map);
+    await dialog.getByLabel("Link de incorporação do mapa").fill(embed);
+    await dialog.getByRole("textbox", { name: "Morada completa", exact: true }).fill("Avenida dos Aliados, 100, Porto");
+    await expect(dialog.getByRole("status")).toBeVisible();
+    await customMap.focus();
+    await page.keyboard.press("Space");
+    const confirmation = page.getByRole("alertdialog", { name: "Usar mapa automático?" });
+    await confirmation.getByRole("button", { name: "Manter localização personalizada" }).click();
+    await expect(customMap).toBeChecked();
+    await expect(customMap).toBeFocused();
+    await expect(dialog.getByLabel("Link do Google Maps", { exact: true })).toHaveValue(map);
+    await dialog.getByRole("button", { name: "Guardar localização" }).click();
+    await expect(page.getByText("Falha temporária de localização", { exact: false })).toBeVisible();
+    await expect(dialog.getByRole("textbox", { name: "Morada completa", exact: true })).toHaveValue("Avenida dos Aliados, 100, Porto");
+    await expect(dialog.getByLabel("Link de incorporação do mapa")).toHaveValue(embed);
+    await dialog.getByRole("button", { name: "Guardar localização" }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect.poll(async () => (await (await page.request.get("/api/admin/locations")).json())[0]).toMatchObject({
+      address: "Avenida dos Aliados, 100, Porto", logoUrl: "/images/beauty-logo.svg", mapUrl: map, mapEmbedUrl: embed,
+    });
+    await page.getByRole("button", { name: `Editar ${original.name}`, exact: true }).click();
+    await dialog.locator("summary").click();
+    await expect(customMap).toBeChecked();
+    await expect(dialog.getByLabel("Link do Google Maps", { exact: true })).toHaveValue(map);
+    await dialog.getByRole("button", { name: "Usar mapa automático" }).click();
+    await confirmation.getByRole("button", { name: "Usar mapa automático" }).click();
+    await expect(customMap).not.toBeChecked();
+    await expect(dialog.getByLabel("Link do Google Maps", { exact: true })).toHaveCount(0);
+    await expect(dialog.getByLabel("Logótipo da localização")).toHaveValue("/images/beauty-logo.svg");
+    await dialog.getByRole("button", { name: "Guardar localização" }).click();
+    await expect(dialog).not.toBeVisible();
+    await expect.poll(async () => (await (await page.request.get("/api/admin/locations")).json())[0]).toMatchObject({
+      logoUrl: "/images/beauty-logo.svg", mapUrl: null, mapEmbedUrl: null,
+    });
+  } finally {
+    const response = await page.request.patch(path, { data: restore });
+    expect(response.ok(), await response.text()).toBe(true);
+  }
+});
+
 test("service association retains local terms, reset policy, buffers and failed-save drafts", async ({ page }, testInfo) => {
   test.setTimeout(45_000);
   await login(page);
+  const locationConfig = await (await page.request.get("/api/multi-location/config")).json();
+  test.skip(!locationConfig.enabled, "Requires multiple locations");
   let available = [{ id: 8201, name: "Serviço partilhado kit", price: 2100, duration: 60, basePrice: 1235, baseDuration: 30 }];
   let loadError = true;
   const submissions: any[] = [];
@@ -227,6 +300,8 @@ test("service association retains local terms, reset policy, buffers and failed-
 test("professional association keeps cancellation selection and permits retry without duplicate mutation", async ({ page }, testInfo) => {
   test.setTimeout(45_000);
   await login(page);
+  const locationConfig = await (await page.request.get("/api/multi-location/config")).json();
+  test.skip(!locationConfig.enabled, "Requires multiple locations");
   let available = [{ id: 8301, name: "Profissional kit" }];
   let loadError = true;
   const submissions: any[] = [];

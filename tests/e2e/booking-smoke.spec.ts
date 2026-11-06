@@ -5574,6 +5574,219 @@ test.describe("booking rules", () => {
     }
   });
 
+  test("moves a saved absence in the appointment editor without assigning a service", async ({ page, request }) => {
+    await loginAdminRequest(request);
+    const [barbersResponse, servicesResponse] = await Promise.all([
+      request.get("/api/barbers"),
+      request.get("/api/services"),
+    ]);
+    expect(barbersResponse.ok(), await barbersResponse.text()).toBe(true);
+    expect(servicesResponse.ok(), await servicesResponse.text()).toBe(true);
+    type AppointmentListItem = {
+      id: number;
+      customerName: string;
+      startTime: string;
+      serviceId: number | null;
+      serviceNameSnapshot: string | null;
+      servicePriceCentsSnapshot: number | null;
+      durationMinutes: number;
+    };
+    const { service } = getCompatibleBarberAndService(
+      await barbersResponse.json(),
+      await servicesResponse.json(),
+    );
+    const weeksAhead = 3;
+    const startTime = futureThursdayIso(weeksAhead, 10, 0);
+    const dateKey = dateKeyFromIso(startTime);
+    const absenceName = `Ausência edit QA ${Date.now()}`;
+    const standardHours = Array.from({ length: 7 }, (_, dayOfWeek) => ({
+      dayOfWeek,
+      startTime: "09:00",
+      endTime: "20:00",
+      isOpen: true,
+    }));
+    let barberId: number | undefined;
+    let absenceId: number | undefined;
+    let serviceAppointmentId: number | undefined;
+
+    try {
+      const createBarberResponse = await request.post("/api/barbers", {
+        data: {
+          name: `Ausência edit QA Barbeiro ${Date.now()}`,
+          specialty: "Teste de edição de ausência",
+          color: "#38BDF8",
+          isVisible: true,
+          serviceIds: [service.id],
+        },
+      });
+      expect(createBarberResponse.status(), await createBarberResponse.text()).toBe(201);
+      const barber = await createBarberResponse.json();
+      barberId = barber.id;
+      const availabilityResponse = await request.patch(`/api/barbers/${barber.id}/availability`, {
+        data: standardHours.map((row) => ({ ...row, isWorking: true })),
+      });
+      expect(availabilityResponse.ok(), await availabilityResponse.text()).toBe(true);
+
+      const absenceResponse = await request.post("/api/appointments/block", {
+        data: {
+          barberId: barber.id,
+          serviceId: null,
+          startTime,
+          startTimes: [startTime],
+          name: absenceName,
+          phone: "900000000",
+          isManualBooking: false,
+        },
+      });
+      expect(absenceResponse.status(), await absenceResponse.text()).toBe(201);
+
+      const appointmentsResponse = await request.get(`/api/appointments?barberId=${barber.id}&date=${dateKey}`);
+      expect(appointmentsResponse.ok(), await appointmentsResponse.text()).toBe(true);
+      const appointments: AppointmentListItem[] = await appointmentsResponse.json();
+      const absence = appointments.find((appointment) => appointment.customerName === absenceName);
+      if (!absence) throw new Error("The created absence was not returned by the appointment list.");
+      absenceId = absence.id;
+      expect(absence).toMatchObject({
+        serviceId: null,
+        serviceNameSnapshot: null,
+        servicePriceCentsSnapshot: null,
+        durationMinutes: 30,
+      });
+
+      const serviceAppointmentStart = futureThursdayIso(weeksAhead + 1, 9, 0);
+      const serviceAppointmentName = `Serviço edit QA ${Date.now()}`;
+      const serviceAppointmentResponse = await request.post("/api/appointments/block", {
+        data: {
+          barberId: barber.id,
+          serviceId: service.id,
+          startTime: serviceAppointmentStart,
+          name: serviceAppointmentName,
+          phone: "",
+          isManualBooking: true,
+          allowOutsideHours: true,
+        },
+      });
+      expect(serviceAppointmentResponse.status(), await serviceAppointmentResponse.text()).toBe(201);
+      const serviceAppointmentsResponse = await request.get(
+        `/api/appointments?barberId=${barber.id}&date=${dateKeyFromIso(serviceAppointmentStart)}`,
+      );
+      expect(serviceAppointmentsResponse.ok(), await serviceAppointmentsResponse.text()).toBe(true);
+      const serviceAppointments: AppointmentListItem[] = await serviceAppointmentsResponse.json();
+      const serviceAppointment = serviceAppointments.find(
+        (appointment) => appointment.customerName === serviceAppointmentName,
+      );
+      if (!serviceAppointment) throw new Error("The created service appointment was not returned by the appointment list.");
+      serviceAppointmentId = serviceAppointment.id;
+      expect(serviceAppointment.serviceId).toBe(service.id);
+      const originalServiceState = {
+        serviceId: serviceAppointment.serviceId,
+        serviceNameSnapshot: serviceAppointment.serviceNameSnapshot,
+        servicePriceCentsSnapshot: serviceAppointment.servicePriceCentsSnapshot,
+        durationMinutes: serviceAppointment.durationMinutes,
+      };
+      const invalidServiceRemovalResponse = await request.patch(`/api/appointments/${serviceAppointment.id}`, {
+        data: { serviceId: null, serviceMode: "existing" },
+      });
+      expect(invalidServiceRemovalResponse.status(), await invalidServiceRemovalResponse.text()).toBe(400);
+      const unchangedServiceAppointmentsResponse = await request.get(
+        `/api/appointments?barberId=${barber.id}&date=${dateKeyFromIso(serviceAppointmentStart)}`,
+      );
+      expect(unchangedServiceAppointmentsResponse.ok(), await unchangedServiceAppointmentsResponse.text()).toBe(true);
+      const unchangedServiceAppointments: AppointmentListItem[] = await unchangedServiceAppointmentsResponse.json();
+      const unchangedServiceAppointment = unchangedServiceAppointments.find(
+        (appointment) => appointment.id === serviceAppointment.id,
+      );
+      expect(unchangedServiceAppointment).toMatchObject(originalServiceState);
+
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await loginAdmin(page);
+      await selectAgendaDay(page, absence.startTime);
+      const absenceButton = page.getByRole("button", {
+        name: new RegExp(`Abrir detalhes da marcação de ${absenceName}`),
+      }).first();
+      await expect(absenceButton).toBeVisible();
+      await absenceButton.click();
+      const detailsDialog = page.getByRole("dialog", { name: "Detalhes da marcação" });
+      await expect(detailsDialog).toBeVisible();
+      await detailsDialog.getByRole("button", { name: "Editar", exact: true }).click();
+
+      const editDialog = page.getByRole("dialog", { name: "Editar marcação" });
+      await expect(editDialog.getByText("Sem serviço", { exact: true })).toBeVisible();
+      const initialTime = await page.evaluate((value) => new Intl.DateTimeFormat("en-GB", {
+        hour: "2-digit",
+        minute: "2-digit",
+        hourCycle: "h23",
+      }).format(new Date(value)), absence.startTime);
+      const [initialHours, initialMinutes] = initialTime.split(":").map(Number);
+      const movedMinuteOfDay = initialHours * 60 + initialMinutes + 30;
+      const movedTime = `${String(Math.floor(movedMinuteOfDay / 60)).padStart(2, "0")}:${String(movedMinuteOfDay % 60).padStart(2, "0")}`;
+      await editDialog.getByLabel("Hora").click();
+      await page.getByRole("option", { name: movedTime, exact: true }).click();
+      const editDate = await editDialog.locator('input[type="date"]').inputValue();
+      const expectedStartTime = await page.evaluate(({ date, time }) =>
+        new Date(`${date}T${time}`).toISOString(), { date: editDate, time: movedTime });
+      await editDialog.getByTestId("edit-appointment-save").click();
+      await expect(editDialog).not.toBeVisible();
+      await expect(page.getByText("Marcação atualizada.", { exact: true })).toBeVisible();
+      await expect(editDialog).toHaveCount(0);
+      await detailsDialog.getByRole("button", { name: "Close" }).click();
+      await expect(detailsDialog).not.toBeVisible();
+
+      await selectAgendaDay(page, expectedStartTime);
+      const movedAbsenceButton = page.getByRole("button", {
+        name: new RegExp(`Abrir detalhes da marcação de ${absenceName}`),
+      }).first();
+      await expect(movedAbsenceButton).toBeVisible();
+      await movedAbsenceButton.click();
+      const reopenedDetails = page.getByRole("dialog", { name: "Detalhes da marcação" });
+      await expect(reopenedDetails.getByText(movedTime, { exact: true })).toBeVisible();
+      await reopenedDetails.getByRole("button", { name: "Editar", exact: true }).click();
+      const reopenedEdit = page.getByRole("dialog", { name: "Editar marcação" });
+      await expect(reopenedEdit.getByText("Sem serviço", { exact: true })).toBeVisible();
+
+      const updatedAppointmentsResponse = await request.get(
+        `/api/appointments?barberId=${barber.id}&date=${dateKey}`,
+      );
+      expect(updatedAppointmentsResponse.ok(), await updatedAppointmentsResponse.text()).toBe(true);
+      const updatedAppointments: AppointmentListItem[] = await updatedAppointmentsResponse.json();
+      const updated = updatedAppointments.find((appointment) => appointment.id === absenceId);
+      expect(updated).toMatchObject({
+        startTime: expectedStartTime,
+        serviceId: null,
+        serviceNameSnapshot: null,
+        servicePriceCentsSnapshot: null,
+        durationMinutes: 30,
+      });
+
+      const occupiedIntervalResponse = await request.post("/api/appointments/block", {
+        data: {
+          barberId: barber.id,
+          serviceId: service.id,
+          startTime: expectedStartTime,
+          name: `Conflito ausência edit QA ${Date.now()}`,
+          phone: "",
+          isManualBooking: true,
+          allowOutsideHours: true,
+        },
+      });
+      expect(occupiedIntervalResponse.status(), await occupiedIntervalResponse.text()).toBe(409);
+    } finally {
+      if (serviceAppointmentId) {
+        await request.patch(`/api/appointments/${serviceAppointmentId}/status`, {
+          data: { status: "cancelled" },
+        });
+      }
+      if (absenceId) {
+        await request.patch(`/api/appointments/${absenceId}/status`, {
+          data: { status: "cancelled" },
+        });
+      }
+      if (barberId) {
+        await request.delete(`/api/barbers/${barberId}`);
+      }
+    }
+  });
+
   test("rejects public bookings and reschedules in the past", async ({ request }) => {
     const [barbersResponse, servicesResponse] = await Promise.all([
       request.get("/api/barbers"),

@@ -489,6 +489,7 @@ function EditAppointmentDialog({
     const newStartTime = new Date(`${dateValue}T${timeValue}`);
     const parsedBarberId = Number(barberId);
     const parsedServiceId = serviceId === "none" || serviceId === "custom" ? null : Number(serviceId);
+    const keepsExistingNoService = serviceId === "none" && appointment.serviceId === null && !isCustomAppointment;
     const priceCents = parseAppointmentPriceInput(priceValue);
 
     if (Number.isNaN(newStartTime.getTime()) || !Number.isFinite(parsedBarberId)) {
@@ -587,8 +588,10 @@ function EditAppointmentDialog({
       await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
         startTime: newStartTime,
         barberId: parsedBarberId,
-        serviceId: parsedServiceId,
-        serviceMode: serviceId === "custom" ? "custom" : "existing",
+        ...(!keepsExistingNoService ? {
+          serviceId: parsedServiceId,
+          serviceMode: serviceId === "custom" ? "custom" : "existing",
+        } : {}),
         allowOutsideHours: allowOutsideHours && selectedIsOutsideHours,
         extras: extrasPayload,
         internalCosts: internalCostsPayload,

@@ -46,8 +46,6 @@ export default function Reschedule() {
   const [rescheduledStart, setRescheduledStart] = useState<Date | null>(null);
 
   const { data: appointment, isLoading: loadingAppointment, isError: appointmentLoadError } = useAppointmentByToken(token);
-  const { data: availabilityRows, isLoading: loadingAvailability } = useBarberAvailability({ locationId: appointment?.locationId, enabled: Boolean(appointment) });
-  const { data: shopAvailabilityRows, isLoading: loadingShopAvailability } = useShopAvailability({ locationId: appointment?.locationId, enabled: Boolean(appointment) });
   const { data: publicBookingWindow, isLoading: loadingPublicBookingWindow } = usePublicBookingWindow();
   const { data: runtimeConfig, isLoading: loadingRuntimeConfig } = useRuntimeConfig();
   const bookingSlotIntervalMinutes = runtimeConfig?.bookingSlotIntervalMinutes
@@ -92,9 +90,18 @@ export default function Reschedule() {
     date: selectedDate ? format(selectedDate, "yyyy-MM-dd") : undefined,
     enabled: Boolean(appointment?.barberId && selectedDate && isPublicDateAllowed(selectedDate)),
   });
+  const canLoadAvailability = Boolean(appointment?.locationId && appointment.rescheduleBarber);
+  const { data: availabilityRows, isLoading: loadingAvailability } = useBarberAvailability({
+    locationId: appointment?.locationId,
+    enabled: canLoadAvailability,
+  });
+  const { data: shopAvailabilityRows, isLoading: loadingShopAvailability } = useShopAvailability({
+    locationId: appointment?.locationId ?? null,
+    enabled: canLoadAvailability,
+  });
 
   const timeSlots = useMemo(() => {
-    if (!runtimeConfig || !appointment || !existingAppointments || !selectedDate || !availabilityRows || !shopAvailabilityRows) return [];
+    if (!runtimeConfig || !appointment || !appointment.rescheduleBarber || !existingAppointments || !selectedDate || !availabilityRows || !shopAvailabilityRows) return [];
 
     const duration = appointment.duration || 30;
     return getAvailableTimeSlots({
@@ -106,7 +113,7 @@ export default function Reschedule() {
       },
       selectedDate,
       selectedBarberId: appointment.barberId,
-      visibleBarbers: [{ id: appointment.barberId }],
+      visibleBarbers: [appointment.rescheduleBarber],
       availabilityRows: (availabilityRows as AvailabilityRow[] | undefined) ?? [],
       shopAvailabilityRows: (shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? [],
       existingAppointments: existingAppointments.filter((existing) => existing.id !== appointment.id),

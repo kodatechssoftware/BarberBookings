@@ -81,6 +81,7 @@ export type AppointmentByToken = {
   locationAddress: string;
   locationTimeZone: string;
   barberId: number;
+  rescheduleBarber: { id: number; serviceIds: number[] } | null;
   serviceId: number | null;
   bufferBeforeMinutes: number;
   bufferAfterMinutes: number;

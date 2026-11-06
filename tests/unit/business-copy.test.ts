@@ -424,6 +424,8 @@ test("B5B communication surfaces resolve domain wording through typed server cop
   assert.match(notificationsSource, /professionalName: copy\.professionalUnavailable/);
   assert.match(routesSource.slice(createdNotificationStart, communicationRoutesEnd),
     /COMMUNICATIONS_COPY\.professionalUnavailable/);
+  assert.match(routesSource.slice(createdNotificationStart, communicationRoutesEnd),
+    /MULTI_LOCATION_CONFIG\.enabled \|\| SINGLE_LOCATION_ADMIN_ENABLED/);
 
   const forbiddenPublicLiterals = publicSources
     .split(/\r?\n/)
@@ -453,4 +455,17 @@ test("Beauty visible terminology package resolves audit, backend errors and acti
     .split(/\r?\n/)
     .filter((line) => /message:\s*["'`][^"'`]*(?:barbeiro|barbearia)/i.test(line));
   assert.deepEqual(userVisibleBackendLiterals, []);
+});
+
+test("Beauty directions remain available when the embedded map is disabled", () => {
+  const homeSource = readFileSync("client/src/pages/Home.tsx", "utf8");
+
+  assert.match(
+    homeSource,
+    /businessConfig\.vertical === "beauty" && selectedMapLinks\.mapUrl/,
+  );
+  assert.doesNotMatch(
+    homeSource,
+    /businessConfig\.vertical === "beauty" && shopBranding\.showMap && selectedMapLinks\.mapUrl/,
+  );
 });

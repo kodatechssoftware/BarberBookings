@@ -8,7 +8,7 @@ function futureThursdayIso(weeksAhead: number, hour: number, minute = 0) {
   return date.toISOString();
 }
 
-test("60-minute runtime config governs public, Admin, reschedule and recurring temporal choices", async ({ page, request }) => {
+test("60-minute runtime config governs public, Admin, customer-token reschedule UI and recurring temporal choices", async ({ page, request }) => {
   const configResponse = await request.get("/api/multi-location/config");
   expect(configResponse.ok(), await configResponse.text()).toBe(true);
   expect(await configResponse.json()).toMatchObject({
@@ -75,6 +75,22 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
 
   await createBarber("Barbeiro categorias completas QA", [service1.id, service.id, service3.id, uncategorizedService.id]);
   const barber = await createBarber("Barbeiro categorias parciais QA", [service1.id, service.id, uncategorizedService.id]);
+  const shopHours = Array.from({ length: 7 }, (_, dayOfWeek) => ({
+    dayOfWeek,
+    startTime: "08:00",
+    endTime: "20:00",
+    isOpen: true,
+  }));
+  const professionalHours = Array.from({ length: 7 }, (_, dayOfWeek) => ({
+    dayOfWeek,
+    startTime: "08:00",
+    endTime: "20:00",
+    isWorking: true,
+  }));
+  const shopHoursResponse = await request.patch("/api/shop/availability", { data: shopHours });
+  expect(shopHoursResponse.ok(), await shopHoursResponse.text()).toBe(true);
+  const professionalHoursResponse = await request.patch(`/api/barbers/${barber.id}/availability`, { data: professionalHours });
+  expect(professionalHoursResponse.ok(), await professionalHoursResponse.text()).toBe(true);
 
   await page.reload();
   await page.getByRole("tab", { name: "Serviços" }).click();
@@ -99,7 +115,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   await expect(homeServices.getByRole("heading", { name: "Outros serviços", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Marcar agora", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
-  await page.getByRole("heading", { name: "Sem preferência", exact: true }).click();
+  await page.getByRole("radio", { name: "Sem preferência", exact: true }).click();
   await page.getByRole("button", { name: "Seguinte" }).click();
   await expect(page.getByRole("heading", { name: "Selecione o Serviço" })).toBeVisible();
   await expect(page.getByRole("heading", { name: categoryA.name, exact: true })).toBeVisible();
@@ -107,14 +123,14 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   await expect(page.getByRole("heading", { name: "Outros serviços", exact: true })).toBeVisible();
 
   await page.goto("/book");
-  await page.getByRole("heading", { name: barber.name, exact: true }).click();
+  await page.getByRole("radio", { name: barber.name, exact: true }).click();
   await page.getByRole("button", { name: "Seguinte" }).click();
   await expect(page.getByRole("heading", { name: categoryA.name, exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: categoryB.name, exact: true })).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: service3.name, exact: true })).toHaveCount(0);
+  await expect(page.getByRole("radio", { name: service3.name, exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Outros serviços", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: uncategorizedService.name, exact: true })).toBeVisible();
-  await page.getByRole("heading", { name: service.name, exact: true }).click();
+  await expect(page.getByRole("radio", { name: uncategorizedService.name, exact: true })).toBeVisible();
+  await page.getByRole("radio", { name: service.name, exact: true }).click();
   await page.getByRole("button", { name: "Seguinte" }).click();
   await expect(page.getByRole("heading", { name: "Selecione a Data" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^\d{2}:(15|30|45)h$/ })).toHaveCount(0);
@@ -162,6 +178,37 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   } });
   expect(validPublic.status(), await validPublic.text()).toBe(201);
   const publicAppointment = await validPublic.json();
+  const conflictingAppointment = await request.post("/api/appointments", { data: {
+    barberId: barber.id,
+    serviceId: service.id,
+    startTime: futureThursdayIso(3, 17),
+    customerName: "Conflito reagendamento QA",
+    customerPhone: "+351912610007",
+    customerEmail: "conflito-reagendamento@example.test",
+  } });
+  expect(conflictingAppointment.status(), await conflictingAppointment.text()).toBe(201);
+
+  await page.goto(`/reschedule/${publicAppointment.cancelToken}`);
+  await expect(page.getByRole("heading", { name: "Nova hora", exact: true })).toBeVisible();
+  const originalAppointmentSlot = page.getByRole("button", { name: "15:00h", exact: true });
+  const selectedRescheduleSlot = page.getByRole("button", { name: "16:00h", exact: true });
+  const occupiedSlot = page.getByRole("button", { name: "17:00h", exact: true });
+  await expect(originalAppointmentSlot).toBeEnabled();
+  await expect(selectedRescheduleSlot).toBeEnabled();
+  await expect(occupiedSlot).toBeDisabled();
+  await expect(page.getByRole("button", { name: "15:30h", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "20:00h", exact: true })).toHaveCount(0);
+  await selectedRescheduleSlot.click();
+  const uiRescheduleResponse = page.waitForResponse((response) =>
+    response.url().endsWith(`/api/appointments/reschedule/${publicAppointment.cancelToken}`)
+    && response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Confirmar nova data", exact: true }).click();
+  const uiReschedule = await uiRescheduleResponse;
+  expect(uiReschedule.status(), await uiReschedule.text()).toBe(200);
+  await expect(page.getByRole("heading", { name: "Marcação reagendada", exact: true })).toBeVisible();
+  const persistedAppointment = await (await request.get(`/api/appointments/token/${publicAppointment.cancelToken}`)).json();
+  expect(new Date(persistedAppointment.startTime).getTime()).toBe(new Date(futureThursdayIso(3, 16)).getTime());
 
   const invalidReschedule = await request.post(`/api/appointments/reschedule/${publicAppointment.cancelToken}`, {
     data: { startTime: futureThursdayIso(4, 15, 30) },
@@ -188,6 +235,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   )).json();
   expect(publicAppointmentEvents.map((event: any) => event.eventType)).toEqual([
     "appointment_confirmation",
+    "appointment_rescheduled",
     "appointment_rescheduled",
   ]);
 
@@ -263,6 +311,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   expect(publicAppointmentEvents.map((event: any) => event.eventType)).toEqual([
     "appointment_confirmation",
     "appointment_rescheduled",
+    "appointment_rescheduled",
   ]);
 
   const validAdminMoveStart = futureThursdayIso(7, 15);
@@ -278,6 +327,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
     "appointment_confirmation",
     "appointment_rescheduled",
     "appointment_rescheduled",
+    "appointment_rescheduled",
   ]);
 
   const cancellation = await request.patch(`/api/appointments/${publicAppointment.id}/status`, { data: {
@@ -290,6 +340,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   )).json();
   expect(publicAppointmentEvents.map((event: any) => event.eventType)).toEqual([
     "appointment_confirmation",
+    "appointment_rescheduled",
     "appointment_rescheduled",
     "appointment_rescheduled",
     "appointment_cancelled",

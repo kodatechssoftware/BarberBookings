@@ -125,6 +125,18 @@ Testes dedicados:
 npm run test:slot-interval
 ```
 
+### Reagendamento público e edição de ausências
+
+O link de reagendamento usa as associações ativas do profissional original na
+localização da marcação. Mantém a duração e os buffers guardados, exclui a própria
+marcação dos conflitos e respeita o intervalo de horários, o funcionamento e a
+janela pública existentes. A visibilidade do profissional no catálogo público não
+substitui estas regras de elegibilidade.
+
+Uma ausência existente pode mudar de data, hora ou profissional sem receber um
+serviço fictício. Quando continua sem serviço, a edição preserva os termos e a
+duração existentes; remover o serviço de uma marcação de cliente continua inválido.
+
 ### Horário semanal do barbeiro por loja (apenas multi-location)
 
 Com `MULTI_LOCATION_ENABLED=true`, selecione **Loja em gestão → Equipa → Horário nesta loja**
