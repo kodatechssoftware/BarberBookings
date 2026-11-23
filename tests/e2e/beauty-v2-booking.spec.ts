@@ -114,8 +114,31 @@ test("Beauty v2 operational and consultation profiles expose only their approved
   await expect(detail.getByRole("button", { name: "Propor horário" })).toHaveCount(0);
   await expect(detail.getByRole("button", { name: "Recusar" })).toHaveCount(0);
   await expect(detail).not.toContainText("hidden@example.test");
+  await page.keyboard.press("Escape");
+
+  await page.getByRole("tab", { name: "Marcações", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Marcação manual/i })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Editar|Reagendar|Cancelar|Concluir|Falta/i })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Equipa", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Adicionar (barbeiro|profissional)/i })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Editar$/i })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Remover|Eliminar|Dar acesso/i })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Serviços", exact: true }).click();
+  await expect(page.getByRole("button", { name: /Adicionar serviço/i })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Editar$/i })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: /Editar serviço/i })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Remover|Ocultar|Ativar|Desativar/i })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("beauty-v2-consultation-services-mobile.png"), fullPage: true });
+
   await page.setViewportSize({ width: 1440, height: 1000 });
-  expect(await detail.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("beauty-v2-consultation-services-desktop.png"), fullPage: true });
+  await page.getByRole("tab", { name: "Pedidos", exact: true }).click();
+  await page.getByRole("button", { name: "Ver detalhe" }).click();
+  const desktopDetail = page.getByRole("dialog", { name: "Pedido de marcação" });
+  expect(await desktopDetail.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("beauty-v2-consultation-desktop.png"), fullPage: true });
 });
 

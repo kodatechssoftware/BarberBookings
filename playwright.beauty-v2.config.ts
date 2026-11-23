@@ -16,7 +16,7 @@ export default defineConfig({
     env: {
       TZ: "UTC", APP_ENV: "development", BUSINESS_VERTICAL: "beauty", BUSINESS_THEME: "beauty-clean",
       USE_MEMORY_STORAGE: "true", MULTI_LOCATION_ENABLED: "false", PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
-      BEAUTY_V2_FEATURES_ENABLED: "false", APPOINTMENT_NOTIFICATION_EVENTS_ENABLED: "false",
+      BEAUTY_V2_FEATURES_ENABLED: "true", APPOINTMENT_NOTIFICATION_EVENTS_ENABLED: "false",
       NOTIFICATION_OUTBOX_WORKER_ENABLED: "false", WHATSAPP_NOTIFICATIONS_ENABLED: "false", MESSAGING_PROVIDER: "none",
       DEMO_MODE: "false", SESSION_SECRET: "playwright-beauty-v2-secret-at-least-32-characters", PORT: String(port),
       ADMIN_INITIAL_PASSWORD: "Playwright-Beauty-v2-Admin-2026!",

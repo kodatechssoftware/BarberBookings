@@ -180,6 +180,8 @@ test("consultation mode is read-only and responsive, and fails closed after flag
   await expect(page.getByRole("button", { name: /Adicionar (barbeiro|profissional)/i })).toHaveCount(0);
   await page.getByRole("tab", { name: "Serviços", exact: true }).click();
   await expect(page.getByRole("button", { name: /Adicionar serviço/i })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Editar$/i })).toHaveCount(0);
+  await expect(page.getByRole("dialog", { name: /Editar serviço/i })).toHaveCount(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1)).toBe(false);
 
   await page.setViewportSize({ width: 1440, height: 1000 });

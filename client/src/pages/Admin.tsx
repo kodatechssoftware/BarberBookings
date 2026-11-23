@@ -3419,6 +3419,23 @@ export default function Admin() {
     setActiveTab(canViewTeamAgenda ? "dashboard" : canViewTeam ? "barbers" : "services");
   }, [activeTab, canViewAppointmentRequests, canViewCatalog, canViewTeam, canViewTeamAgenda, user?.consultationMode]);
 
+  // Capability changes are evaluated from the current session on every refresh.
+  // Close any write surface that may have been opened before a grant was
+  // removed so that a stale dialog cannot outlive the effective permission.
+  useEffect(() => {
+    if (!canCreateProfessional) setIsAddingBarber(false);
+    if (!canEditProfessional) setEditingBarberId(null);
+    if (!canManageUsers) setAccessInviteBarber(null);
+    if (!(canManageCatalogGlobal && canManageCatalogLocation)) setIsAddingService(false);
+    if (!(canManageCatalogGlobal || canManageCatalogLocation)) setEditingServiceId(null);
+  }, [
+    canCreateProfessional,
+    canEditProfessional,
+    canManageCatalogGlobal,
+    canManageCatalogLocation,
+    canManageUsers,
+  ]);
+
   const isDayClosed = (date: Date) => {
     const day = date.getDay();
     return periodsForShop({
@@ -5577,7 +5594,7 @@ export default function Admin() {
                       </div>
                     )}
                     <div className="flex flex-wrap gap-2">
-                      <Dialog open={editingServiceId === service.id} onOpenChange={(open) => {
+                      {(canManageCatalogGlobal || canManageCatalogLocation) && <Dialog open={editingServiceId === service.id} onOpenChange={(open) => {
                         if (!open && savingServiceIdRef.current === service.id) return;
                         setEditingServiceId(open ? service.id : null);
                         if (open) {
@@ -5727,7 +5744,7 @@ export default function Admin() {
                             </Button>
                           </div>
                         </DialogContent>
-                      </Dialog>
+                      </Dialog>}
                       {(multiLocationConfig?.enabled ? canManageCatalogLocation : canManageCatalogGlobal && canManageCatalogLocation) && <ConfirmAction
                         title={multiLocationConfig?.enabled
                           ? formatBusinessCopy(adminCopy.services.removeFromLocationTitle, { service: service.name })
