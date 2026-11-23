@@ -517,7 +517,7 @@ test("invalid proposal links and submit failures use safe public copy", async ({
     json: { code: "MULTI_SERVICE_APPOINTMENT_CONFLICT", message: "internal provider wording" },
   }));
   await page.getByRole("button", { name: "Enviar pedido de marcação" }).click();
-  await expect(page.getByText("Um dos profissionais já tem uma marcação neste período. Escolha outro horário.")).toBeVisible();
+  await expect(page.getByText("Um dos profissionais já tem uma marcação neste período. Escolha outro horário.", { exact: true })).toBeVisible();
   await expect(page.getByText(/internal provider wording/i)).toHaveCount(0);
 });
 

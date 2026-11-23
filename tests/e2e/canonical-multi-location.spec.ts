@@ -833,12 +833,15 @@ test("finance, reports, Extras and blacklist remain local under canonical author
     bufferBeforeMinutesSnapshot: 10,
     bufferAfterMinutesSnapshot: 10,
   });
+  const invalidCrossExtraStart = new Date();
+  invalidCrossExtraStart.setUTCDate(invalidCrossExtraStart.getUTCDate() + 21);
+  invalidCrossExtraStart.setUTCHours(15, 0, 0, 0);
   const invalidCrossExtra = await userA.post("/api/appointments/block", {
     headers: headersFor(locationA.id),
     data: {
       barberId: professionalA.id,
       serviceId: serviceA.id,
-      startTime: new Date(Date.now() + 252 * 3_600_000).toISOString(),
+      startTime: invalidCrossExtraStart.toISOString(),
       name: "Extra cruzado",
       phone: "+351910000105",
       isManualBooking: true,
@@ -847,7 +850,10 @@ test("finance, reports, Extras and blacklist remain local under canonical author
       extras: [{ extraId: extraB.id }],
     },
   });
-  expect([400, 404]).toContain(invalidCrossExtra.status());
+  expect(invalidCrossExtra.status(), await invalidCrossExtra.text()).toBe(409);
+  expect(await invalidCrossExtra.json()).toMatchObject({
+    code: "APPOINTMENT_EXTRA_UNAVAILABLE",
+  });
 
   const blacklistA = await (await expectOk(await userA.get("/api/admin/blacklist", {
     headers: headersFor(locationA.id),
