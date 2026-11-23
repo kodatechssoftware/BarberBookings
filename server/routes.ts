@@ -6526,9 +6526,11 @@ export async function registerRoutes(
         action: "appointment.created_online",
         entityType: "appointment",
         entityId: appointment.id,
+        locationId: appointment.locationId,
         summary: `Marcação online criada: ${input.customerName}`,
         metadata: {
           barberId: finalBarberId,
+          appointmentProfessionalIds: [finalBarberId],
           serviceId: input.serviceId,
           startTime: appointment.startTime,
           whatsappOptInSource: "public_booking",
@@ -7102,12 +7104,14 @@ export async function registerRoutes(
         action: isManualBooking ? "appointment.created_manual" : "appointment.absence_created",
         entityType: "appointment",
         entityId: createdAppointments[0]?.id ?? null,
+        locationId,
         summary: isManualBooking
           ? `${createdAppointments.length} marcação manual criada`
           : `${createdAppointments.length} ausência criada`,
         metadata: {
           count: createdAppointments.length,
           barberId: barberIdNumber,
+          appointmentProfessionalIds: [barberIdNumber],
           serviceId: serviceIdNumber,
           recurring: Boolean(isRecurring),
           createdStatus: shouldCreateAsCompleted ? "completed" : "booked",
@@ -7822,6 +7826,9 @@ export async function registerRoutes(
               newPaymentMethod: requestedPaymentMethod,
               commercialExtraCount: finalExtras.length,
               internalCostCount: finalInternalCosts.length,
+              appointmentProfessionalIds: multiServiceSegments.length > 0
+                ? appointmentProfessionalIds
+                : [currentApp.barberId],
             }),
           },
         });
@@ -7879,6 +7886,7 @@ export async function registerRoutes(
           action: status ? "appointment.status_changed" : "appointment.updated",
           entityType: "appointment",
           entityId: appointmentId,
+          locationId: currentApp.locationId,
           summary: status
             ? `Estado da marcação alterado: ${currentApp.customerName}`
             : `Marcação atualizada: ${currentApp.customerName}`,
@@ -7897,6 +7905,9 @@ export async function registerRoutes(
             newServiceId: updated.serviceId,
             previousStatus: currentApp.status,
             newStatus: updated.status,
+            appointmentProfessionalIds: multiServiceSegments.length > 0
+              ? appointmentProfessionalIds
+              : [updated.barberId],
             ...extrasAuditMetadata,
             ...internalCostsAuditMetadata,
           },
@@ -7971,9 +7982,10 @@ export async function registerRoutes(
       );
       const timingError = getAppointmentStatusTimingError(current, "completed", serviceDurations);
       if (timingError) return res.status(400).json({ message: timingError });
-      const [actor, currentInternalCosts] = await Promise.all([
+      const [actor, currentInternalCosts, serviceSegments] = await Promise.all([
         getAuditActor(req),
         parsed.internalCosts === undefined ? storage.getAppointmentInternalCosts([appointmentId]) : Promise.resolve([]),
+        loadAppointmentServiceSegments([appointmentId]),
       ]);
       const preservedInternalCosts = parsed.internalCosts ?? currentInternalCosts.map((cost) => ({
         internalCostId: cost.internalCostDefinitionId,
@@ -7999,6 +8011,9 @@ export async function registerRoutes(
             paymentMethod: parsed.paymentMethod,
             commercialExtraCount: parsed.extras.length,
             internalCostCount: preservedInternalCosts.length,
+            appointmentProfessionalIds: serviceSegments.length > 0
+              ? Array.from(new Set(serviceSegments.map((segment) => segment.barberId)))
+              : [current.barberId],
           }),
         },
       });
@@ -8050,6 +8065,10 @@ export async function registerRoutes(
       if (!currentApp || currentApp.locationId !== Number(res.locals.locationId)) return res.status(404).json({ message: "Marcação não encontrada" });
 
       const locationId = Number(res.locals.locationId);
+      const statusServiceSegments = await loadAppointmentServiceSegments([appointmentId]);
+      const appointmentProfessionalIds = statusServiceSegments.length > 0
+        ? Array.from(new Set(statusServiceSegments.map((segment) => segment.barberId)))
+        : [currentApp.barberId];
       const requiresBeautyV2AbsenceOwnership = authRuntimeMode === "canonical"
         && runtimeAccessPresetProfile() === "beauty-v2"
         && isBlockedTimeAppointment(currentApp);
@@ -8135,6 +8154,7 @@ export async function registerRoutes(
               newPaymentMethod: paymentMethod,
               commercialExtraCount: existingExtras.length,
               internalCostCount: existingInternalCosts.length,
+              appointmentProfessionalIds,
             }),
           },
         });
@@ -8175,12 +8195,14 @@ export async function registerRoutes(
         action: "appointment.status_changed",
         entityType: "appointment",
         entityId: appointmentId,
+        locationId,
         summary: `Estado da marcação alterado: ${currentApp.customerName}`,
         metadata: {
           previousStatus: currentApp.status,
           newStatus: status,
           previousPaymentMethod: currentApp.paymentMethod,
           newPaymentMethod: paymentMethod,
+          appointmentProfessionalIds,
         },
       });
       const [responseAppointment] = await appointmentResponses(req, locationId, [updated]);

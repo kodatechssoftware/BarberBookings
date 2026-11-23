@@ -1382,7 +1382,11 @@ test.describe.serial("manual booking Extras", () => {
     const voucherAudit = (await voucherAuditResponse.json()).find((log: any) =>
       log.action === "appointment.status_changed" && log.entityId === voucherNormalCase.appointment.id);
     expect(voucherAudit).toBeTruthy();
-    expect(JSON.parse(voucherAudit.metadata)).toMatchObject({ newPaymentMethod: "voucher" });
+    expect(voucherAudit.locationId).toBe(voucherNormalCase.appointment.locationId);
+    expect(JSON.parse(voucherAudit.metadata)).toMatchObject({
+      newPaymentMethod: "voucher",
+      appointmentProfessionalIds: [financeBarber.id],
+    });
 
     const voucherSpecialCase = await createCompleted(
       -277,

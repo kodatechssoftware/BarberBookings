@@ -4012,8 +4012,21 @@ test.describe("booking rules", () => {
         const entry = (await auditResponse.json()).find((log: any) =>
           log.action === "appointment.created_manual" && log.entityId === appointment.id,
         );
-        return entry ? JSON.parse(entry.metadata || "{}").whatsappOptInSource : undefined;
-      }).toBe("admin_manual");
+        return entry ? {
+          actorType: entry.actorType,
+          actorId: entry.actorId,
+          locationId: entry.locationId,
+          metadata: JSON.parse(entry.metadata || "{}"),
+        } : undefined;
+      }).toMatchObject({
+        actorType: "admin",
+        actorId: expect.any(Number),
+        locationId: appointment.locationId,
+        metadata: {
+          whatsappOptInSource: "admin_manual",
+          appointmentProfessionalIds: [barber.id],
+        },
+      });
     } finally {
       if (appointment?.id) {
         await request.patch(`/api/appointments/${appointment.id}/status`, { data: { status: "cancelled" } });
@@ -4089,6 +4102,41 @@ test.describe("booking rules", () => {
       expect(events.map((event: any) => event.eventType)).toEqual([
         "appointment_confirmation", "appointment_updated", "appointment_rescheduled", "appointment_cancelled",
       ]);
+      await expect.poll(async () => {
+        const auditResponse = await request.get("/api/admin/audit-logs?limit=100");
+        return (await auditResponse.json())
+          .filter((log: any) => log.entityId === appointment.id
+            && ["appointment.created_manual", "appointment.updated", "appointment.status_changed"].includes(log.action))
+          .map((log: any) => ({
+            action: log.action,
+            actorType: log.actorType,
+            actorId: log.actorId,
+            locationId: log.locationId,
+            appointmentProfessionalIds: JSON.parse(log.metadata || "{}").appointmentProfessionalIds,
+          }));
+      }).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          action: "appointment.created_manual",
+          actorType: "admin",
+          actorId: expect.any(Number),
+          locationId: appointment.locationId,
+          appointmentProfessionalIds: [barber.id],
+        }),
+        expect.objectContaining({
+          action: "appointment.updated",
+          actorType: "admin",
+          actorId: expect.any(Number),
+          locationId: appointment.locationId,
+          appointmentProfessionalIds: [barber.id],
+        }),
+        expect.objectContaining({
+          action: "appointment.status_changed",
+          actorType: "admin",
+          actorId: expect.any(Number),
+          locationId: appointment.locationId,
+          appointmentProfessionalIds: [barber.id],
+        }),
+      ]));
     } finally {
       if (appointment?.id) {
         await request.patch(`/api/appointments/${appointment.id}/status`, {

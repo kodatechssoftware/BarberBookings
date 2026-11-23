@@ -1370,6 +1370,7 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
       newStartTime: plan.startTime.toISOString(),
       serviceCount: plan.segments.length,
       professionalCount: new Set(plan.segments.map((segment) => segment.barberId)).size,
+      appointmentProfessionalIds: Array.from(new Set(plan.segments.map((segment) => segment.barberId))),
       executionStages: plan.segments.map((segment) => segment.executionStage),
       rescheduleRevision: nextRescheduleRevision,
     }),

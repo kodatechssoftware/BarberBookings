@@ -578,9 +578,15 @@ test("Beauty v2 Professional manages team bookings but not finance, catalogue or
       action: "appointment.updated",
       entityId: created.id,
       actorUserId: beautyProfessionalUserId,
+      actorProfessionalId: teamProfessionalA.id,
       locationId: locationA.id,
     }),
   ]));
+  const operationalAudit = auditLogs.find((entry) => entry.action === "appointment.updated"
+    && entry.entityId === created.id);
+  expect(JSON.parse(String(operationalAudit?.metadata ?? "{}"))).toMatchObject({
+    appointmentProfessionalIds: [professionalA.id],
+  });
 });
 
 test("appointments, customers and notes do not leak across canonical location scopes", async () => {
