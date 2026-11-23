@@ -347,6 +347,15 @@ test("canonical scopes restrict location context and Professional linkage grants
     headers: { "X-Location-Id": "999999" },
     data: expensePayload,
   })).status()).toBe(404);
+  expect((await userA.get("/api/appointments?scope=team", {
+    headers: { "X-Location-Id": "invalid" },
+  })).status()).toBe(400);
+  expect((await userA.get("/api/appointments?scope=team", {
+    headers: { "X-Location-Id": "999999" },
+  })).status()).toBe(404);
+  expect((await userA.get("/api/appointments?scope=team", {
+    headers: headersFor(locationA.id),
+  })).status()).toBe(200);
 
   const adminMe = await (await expectOk(await administrator.get("/api/admin/me"))).json();
   expect(adminMe).toMatchObject({ role: "admin", professionalId: null });

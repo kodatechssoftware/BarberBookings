@@ -39,6 +39,16 @@ test("Beauty v2 operational and consultation profiles expose only their approved
   const [testProfessional] = await barbersResponse.json();
   expect(testLocation).toBeTruthy();
   expect(testProfessional).toBeTruthy();
+  expect((await page.request.get("/api/services")).status()).toBe(200);
+  expect((await page.request.get("/api/services", {
+    headers: { "X-Location-Id": String(testLocation.id) },
+  })).status()).toBe(200);
+  expect((await page.request.get("/api/services", {
+    headers: { "X-Location-Id": "invalid" },
+  })).status()).toBe(400);
+  expect((await page.request.get("/api/services", {
+    headers: { "X-Location-Id": "999999" },
+  })).status()).toBe(404);
 
   const request = {
     id: 744, locationId: testLocation.id, status: "pending", revision: 1,

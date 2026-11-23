@@ -2587,7 +2587,30 @@ export async function registerRoutes(
       const defaultLocation = locations.find((location) => location.isDefault) ?? locations[0];
       if (!defaultLocation) return res.status(503).json({ message: "Localização principal indisponível." });
       if (!MULTI_LOCATION_CONFIG.enabled) {
-        res.locals.locationId = defaultLocation.id;
+        let location = defaultLocation;
+        const explicitLocationId = req.header("x-location-id")?.trim();
+        const strictBeautyV2LocationHeader = runtimeAccessPresetProfile() === "beauty-v2";
+        if (strictBeautyV2LocationHeader && explicitLocationId) {
+          const requestedLocationId = Number(explicitLocationId);
+          if (!Number.isInteger(requestedLocationId) || requestedLocationId <= 0) {
+            return res.status(400).json({ message: "Localização inválida." });
+          }
+          const canonicalContext = getCanonicalRequestAuthContext(req);
+          const canUseInactive = Boolean(canonicalContext
+            && hasCanonicalCapability(canonicalContext, "locations.manage"));
+          const requestedLocation = locations.find((candidate) => candidate.id === requestedLocationId
+            && (candidate.isActive || canUseInactive));
+          if (!requestedLocation) {
+            return res.status(404).json({ message: "Localização não encontrada ou indisponível." });
+          }
+          if (canonicalContext && !hasAnyCanonicalAccessAtLocation(canonicalContext, requestedLocation.id)) {
+            return res.status(403).json({ message: "Não tem acesso a esta localização." });
+          }
+          location = requestedLocation;
+        }
+        res.locals.locationId = location.id;
+        res.locals.location = location;
+        requestLocationIds.set(req, location.id);
         return next();
       }
 
