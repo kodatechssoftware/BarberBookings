@@ -2545,12 +2545,12 @@ test.describe("admin navigation", () => {
       const alternateDate = new Date(bookingDate);
       alternateDate.setDate(bookingDate.getDate() + (bookingDate.getDate() === 1 ? 1 : -1));
       await dialog.getByTestId("manual-booking-date-trigger").click();
-      await page.getByRole("grid").last().locator("[role='gridcell']:not(.day-outside)")
+      await page.getByRole("grid").last().locator("button:not(.day-outside)")
         .filter({ hasText: new RegExp(`^${alternateDate.getDate()}$`) })
         .click();
       await expect(dialog.getByRole("button", { name: "16:30", exact: true })).toBeEnabled();
       await dialog.getByTestId("manual-booking-date-trigger").click();
-      await page.getByRole("grid").last().locator("[role='gridcell']:not(.day-outside)")
+      await page.getByRole("grid").last().locator("button:not(.day-outside)")
         .filter({ hasText: new RegExp(`^${bookingDate.getDate()}$`) })
         .click();
       await expect(dialog.getByRole("button", { name: "16:30", exact: true })).toBeDisabled();

@@ -467,6 +467,7 @@ export function AppointmentBlockDialog({
                     <Calendar
                       mode="single"
                       selected={blockData.date}
+                      defaultMonth={blockData.date}
                       onSelect={(date) => {
                         if (!date) return;
                         onBlockDataChange({ ...blockData, date });
@@ -496,6 +497,7 @@ export function AppointmentBlockDialog({
                       <Calendar
                         mode="single"
                         selected={blockData.endDate}
+                        defaultMonth={blockData.endDate}
                         onSelect={(date) => date && onBlockDataChange({ ...blockData, endDate: date })}
                         disabled={(date) => date < blockData.date}
                         locale={pt}
