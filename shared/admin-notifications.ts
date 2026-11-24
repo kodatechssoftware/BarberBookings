@@ -6,6 +6,7 @@ export const adminNotificationTypeSchema = z.enum([
   "proposal_accepted",
   "proposal_rejected",
   "proposal_unavailable",
+  "proposal_expired",
 ]);
 
 export const adminNotificationListQuerySchema = z.object({

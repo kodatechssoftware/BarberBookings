@@ -5,6 +5,7 @@ import { hasStaticBuild, serveStatic } from "./static";
 import { createServer } from "http";
 import {
   appointmentNotificationWorkerEnabled,
+  appointmentRequestClientEmailWorkerEnabled,
   appointmentRequestProposalEmailsEnabled,
   resolvedBusinessConfig,
   staffRequestEmailsEnabled,
@@ -13,6 +14,9 @@ import {
 import { startAppointmentNotificationWorker } from "./appointment-notifications";
 import { startAdminRequestNotificationWorker } from "./admin-notification-worker";
 import { startAppointmentRequestProposalEmailWorker } from "./appointment-request-proposal-emails";
+import { startAppointmentRequestClientEmailWorker } from "./appointment-request-client-communications";
+import { startAppointmentRequestExpirationWorker } from "./appointment-request-expiration-worker";
+import { parseBeautyV2MasterSwitch } from "@shared/business/v2-features";
 import {
   materializeAllDueRecurringExpenseOccurrences,
   startRecurringExpenseMaterializationWorker,
@@ -215,15 +219,22 @@ finishHttpConfiguration();
   const server = await startupTimings.measure("registerRoutes", () => registerRoutes(app, httpServer));
   const recurringExpenseWorkerEnabled = resolvedBusinessConfig.features.recurringExpenses
     && process.env.USE_MEMORY_STORAGE !== "true";
+  const appointmentRequestExpirationWorkerEnabled = resolvedBusinessConfig.vertical === "beauty"
+    && parseBeautyV2MasterSwitch(process.env.BEAUTY_V2_FEATURES_ENABLED)
+    && process.env.USE_MEMORY_STORAGE !== "true";
   if (recurringExpenseWorkerEnabled) {
     await materializeAllDueRecurringExpenseOccurrences();
   }
-  if (appointmentNotificationWorkerEnabled || recurringExpenseWorkerEnabled || staffRequestEmailsEnabled || appointmentRequestProposalEmailsEnabled) {
+  if (appointmentNotificationWorkerEnabled || recurringExpenseWorkerEnabled || staffRequestEmailsEnabled
+    || appointmentRequestProposalEmailsEnabled || appointmentRequestClientEmailWorkerEnabled
+    || appointmentRequestExpirationWorkerEnabled) {
     // Measure scheduling, not the unawaited first tick or later interval work.
     const finishWorkers = startupTimings.start("workers");
     if (appointmentNotificationWorkerEnabled) startAppointmentNotificationWorker();
     if (staffRequestEmailsEnabled) startAdminRequestNotificationWorker();
     if (appointmentRequestProposalEmailsEnabled) startAppointmentRequestProposalEmailWorker();
+    if (appointmentRequestClientEmailWorkerEnabled) startAppointmentRequestClientEmailWorker();
+    if (appointmentRequestExpirationWorkerEnabled) startAppointmentRequestExpirationWorker();
     if (recurringExpenseWorkerEnabled) {
       startRecurringExpenseMaterializationWorker(undefined, undefined, false);
     }

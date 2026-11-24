@@ -85,6 +85,7 @@ import { MetaWhatsAppTestError, sendMetaWhatsAppTestMessage } from "./whatsapp";
 import {
   appointmentNotificationEventsEnabled,
   appointmentRemindersEnabled,
+  appointmentRequestClientEmailsEnabled,
   appointmentRequestProposalEmailsEnabled,
   bookingSlotIntervalMinutes,
   isDevelopmentDeployment,
@@ -2948,6 +2949,7 @@ export async function registerRoutes(
     businessVertical: resolvedBusinessConfig.vertical,
     appointmentNotificationsEnabled: appointmentNotificationEventsEnabled,
     proposalEmailsEnabled: appointmentRequestProposalEmailsEnabled,
+    clientLifecycleEmailsEnabled: appointmentRequestClientEmailsEnabled,
   } as const;
   const appointmentCommunicationOptions = {
     masterEnabled: beautyV2MasterEnabled,

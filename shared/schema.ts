@@ -21,6 +21,7 @@ export const appointmentRequestsIdSeq = appPgSchema?.sequence("appointment_reque
 export const appointmentRequestSegmentsIdSeq = appPgSchema?.sequence("appointment_request_segments_id_seq");
 export const appointmentRequestProposalsIdSeq = appPgSchema?.sequence("appointment_request_proposals_id_seq");
 export const appointmentRequestEventsIdSeq = appPgSchema?.sequence("appointment_request_events_id_seq");
+export const appointmentRequestClientCommunicationsIdSeq = appPgSchema?.sequence("appointment_request_client_communications_id_seq");
 export const adminsIdSeq = appPgSchema?.sequence("admins_id_seq");
 export const blacklistIdSeq = appPgSchema?.sequence("blacklist_id_seq");
 export const verificationCodesIdSeq = appPgSchema?.sequence("verification_codes_id_seq");
@@ -98,12 +99,30 @@ export const appointmentRequestProposalEmailStatuses = [
   "failed",
 ] as const;
 
+export const appointmentRequestClientCommunicationTypes = [
+  "request_received",
+  "request_refused",
+  "proposal_expired",
+] as const;
+
+export const appointmentRequestClientEmailStatuses = [
+  "disabled",
+  "missing",
+  "pending",
+  "sending",
+  "retry",
+  "sent",
+  "failed",
+  "skipped",
+] as const;
+
 export const adminNotificationTypes = [
   "new_request",
   "pending_reminder",
   "proposal_accepted",
   "proposal_rejected",
   "proposal_unavailable",
+  "proposal_expired",
 ] as const;
 export const adminNotificationEmailStatuses = [
   "not_needed",
@@ -517,6 +536,7 @@ export const appointmentRequests = appPgTable("appointment_requests", {
   customerEmail: text("customer_email"),
   customerPhone: text("customer_phone").notNull(),
   whatsappOptIn: boolean("whatsapp_opt_in").default(false).notNull(),
+  whatsappOptInAt: timestamp("whatsapp_opt_in_at"),
   requestedStartTime: timestamp("requested_start_time").notNull(),
   idempotencyKey: text("idempotency_key").notNull(),
   requestFingerprint: text("request_fingerprint").notNull(),
@@ -534,6 +554,10 @@ export const appointmentRequests = appPgTable("appointment_requests", {
   idempotencyKeyCheck: check("appointment_requests_idempotency_key_check", sql`btrim(${table.idempotencyKey}) <> '' AND char_length(${table.idempotencyKey}) <= 100`),
   fingerprintCheck: check("appointment_requests_fingerprint_check", sql`${table.requestFingerprint} ~ '^[0-9a-f]{64}$'`),
   refusalReasonCheck: check("appointment_requests_refusal_reason_check", sql`${table.refusalReason} IS NULL OR char_length(${table.refusalReason}) <= 500`),
+  whatsappOptInTimestampCheck: check(
+    "appointment_requests_whatsapp_opt_in_timestamp_check",
+    sql`${table.whatsappOptInAt} IS NULL OR ${table.whatsappOptIn} = true`,
+  ),
   stateCheck: check("appointment_requests_state_check", sql`
     (${table.status} IN ('pending', 'proposed') AND ${table.appointmentId} IS NULL AND ${table.decidedAt} IS NULL AND ${table.refusalReason} IS NULL)
     OR (${table.status} = 'approved' AND ${table.appointmentId} IS NOT NULL AND ${table.decidedAt} IS NOT NULL AND ${table.refusalReason} IS NULL)
@@ -647,6 +671,58 @@ export const appointmentRequestEvents = appPgTable("appointment_request_events",
   actorTypeCheck: check("appointment_request_events_actor_check", sql`${table.actorType} IN ('client', 'admin', 'professional', 'system')`),
   reasonCheck: check("appointment_request_events_reason_check", sql`${table.reason} IS NULL OR char_length(${table.reason}) <= 500`),
   requestIndex: index("appointment_request_events_request_idx").on(table.requestId, table.createdAt, table.id),
+}));
+
+export const appointmentRequestClientCommunications = appPgTable("appointment_request_client_communications", {
+  id: idColumn("appointment_request_client_communications_id_seq"),
+  requestId: integer("request_id")
+    .references(() => appointmentRequests.id, { onDelete: "cascade" })
+    .notNull(),
+  proposalId: integer("proposal_id")
+    .references(() => appointmentRequestProposals.id, { onDelete: "set null" }),
+  requestRevision: integer("request_revision").notNull(),
+  communicationType: text("communication_type", { enum: appointmentRequestClientCommunicationTypes }).notNull(),
+  eventKey: text("event_key").notNull(),
+  emailStatus: text("email_status", { enum: appointmentRequestClientEmailStatuses }).default("disabled").notNull(),
+  emailAttempts: integer("email_attempts").default(0).notNull(),
+  availableAt: timestamp("available_at").defaultNow().notNull(),
+  nextEmailAttemptAt: timestamp("next_email_attempt_at"),
+  emailLeaseStartedAt: timestamp("email_lease_started_at"),
+  emailProviderMessageId: text("email_provider_message_id"),
+  emailErrorCode: text("email_error_code"),
+  emailLastAttemptAt: timestamp("email_last_attempt_at"),
+  emailSentAt: timestamp("email_sent_at"),
+  createdAt: timestamp("created_at").defaultNow().notNull(),
+  updatedAt: timestamp("updated_at").defaultNow().notNull(),
+}, (table) => ({
+  revisionCheck: check("appointment_request_client_communications_revision_check", sql`${table.requestRevision} > 0`),
+  typeCheck: check(
+    "appointment_request_client_communications_type_check",
+    sql`${table.communicationType} IN ('request_received', 'request_refused', 'proposal_expired')`,
+  ),
+  proposalCheck: check("appointment_request_client_communications_proposal_check", sql`
+    (${table.communicationType} = 'proposal_expired' AND ${table.proposalId} IS NOT NULL)
+    OR (${table.communicationType} IN ('request_received', 'request_refused') AND ${table.proposalId} IS NULL)
+  `),
+  emailStatusCheck: check(
+    "appointment_request_client_communications_email_status_check",
+    sql`${table.emailStatus} IN ('disabled', 'missing', 'pending', 'sending', 'retry', 'sent', 'failed', 'skipped')`,
+  ),
+  attemptsCheck: check(
+    "appointment_request_client_communications_attempts_check",
+    sql`${table.emailAttempts} BETWEEN 0 AND 20`,
+  ),
+  timestampsCheck: check("appointment_request_client_communications_timestamps_check", sql`
+    ${table.updatedAt} >= ${table.createdAt}
+    AND (${table.emailLastAttemptAt} IS NULL OR ${table.emailLastAttemptAt} >= ${table.createdAt})
+    AND (${table.emailSentAt} IS NULL OR ${table.emailSentAt} >= ${table.createdAt})
+  `),
+  eventKeyUnique: uniqueIndex("appointment_request_client_communications_event_key_unique").on(table.eventKey),
+  requestIdx: index("appointment_request_client_communications_request_idx")
+    .on(table.requestId, table.requestRevision, table.id),
+  dueIdx: index("appointment_request_client_communications_due_idx")
+    .on(table.nextEmailAttemptAt, table.availableAt, table.id)
+    .where(sql`${table.emailStatus} IN ('pending', 'retry', 'sending')`),
 }));
 
 export const appointmentAvailabilityWindows = appPgTable("appointment_availability_windows", {
@@ -1416,7 +1492,7 @@ export const adminNotifications = appPgTable("admin_notifications", {
   cancelledAt: timestamp("cancelled_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 }, (table) => ({
-  typeCheck: check("admin_notifications_type_check", sql`${table.notificationType} IN ('new_request', 'pending_reminder', 'proposal_accepted', 'proposal_rejected', 'proposal_unavailable')`),
+  typeCheck: check("admin_notifications_type_check", sql`${table.notificationType} IN ('new_request', 'pending_reminder', 'proposal_accepted', 'proposal_rejected', 'proposal_unavailable', 'proposal_expired')`),
   eventKeyCheck: check("admin_notifications_event_key_check", sql`btrim(${table.eventKey}) <> '' AND char_length(${table.eventKey}) <= 180`),
   eventKeyUnique: uniqueIndex("admin_notifications_event_key_unique").on(table.eventKey),
   locationAvailableIdx: index("admin_notifications_location_available_idx")

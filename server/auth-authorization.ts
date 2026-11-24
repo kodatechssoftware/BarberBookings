@@ -309,6 +309,29 @@ export function toConsultationAppointmentRequest<T extends Record<string, unknow
         emailSentAt: communication.emailSentAt,
       } : null,
     } : null,
+    confirmedAppointment: request.confirmedAppointment && typeof request.confirmedAppointment === "object"
+      ? (() => {
+          const appointment = request.confirmedAppointment as Record<string, unknown>;
+          return {
+            id: appointment.id,
+            startTime: appointment.startTime,
+            durationMinutes: appointment.durationMinutes,
+            status: appointment.status,
+            segments: Array.isArray(appointment.segments) ? appointment.segments.map((value) => {
+              const segment = value as Record<string, unknown>;
+              return {
+                position: segment.position,
+                executionStage: segment.executionStage,
+                serviceName: segment.serviceName,
+                professionalName: segment.professionalName,
+                startTime: segment.startTime,
+                durationMinutes: segment.durationMinutes,
+                priceCents: segment.priceCents,
+              };
+            }) : [],
+          };
+        })()
+      : null,
     history: Array.isArray(request.history) ? request.history.map((value) => {
       const event = value as Record<string, unknown>;
       return {

@@ -35,6 +35,7 @@ export type CreateMultiServiceAppointmentInput = {
   customerEmail?: string | null;
   customerPhone: string;
   whatsappOptIn?: boolean;
+  whatsappOptInAt?: Date | null;
   cancelToken: string;
   manualOutsideHours?: boolean;
   services: MultiServiceSelection[];
@@ -819,7 +820,9 @@ export async function createSequentialAppointmentInTransaction(
       input.manualOutsideHours ?? false,
       input.cancelToken.trim(),
       input.whatsappOptIn ?? false,
-      input.whatsappOptIn ? utcTimestamp(new Date()) : null,
+      input.whatsappOptIn
+        ? utcTimestamp(input.whatsappOptInAt ?? new Date())
+        : null,
     ]);
   const appointmentId = appointmentResult.rows[0].id;
   const storedSegments: StoredMultiServiceSegment[] = [];

@@ -199,7 +199,7 @@ export async function insertProposalResponseAdminNotificationWithClient(
     requestId: number;
     locationId: number;
     revision: number;
-    type: "proposal_accepted" | "proposal_rejected" | "proposal_unavailable";
+    type: "proposal_accepted" | "proposal_rejected" | "proposal_unavailable" | "proposal_expired";
     createdAt: Date;
   },
 ) {

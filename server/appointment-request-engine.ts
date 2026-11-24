@@ -32,6 +32,10 @@ import {
   type MultiServiceEngineOptions,
   type MultiServiceSelection,
 } from "./multi-service-appointment-engine";
+import {
+  insertAppointmentRequestClientCommunicationWithClient,
+  loadAppointmentRequestClientCommunicationsWithClient,
+} from "./appointment-request-client-communications";
 
 export type AppointmentRequestActor = {
   actorType: "admin" | "professional" | "client" | "system";
@@ -44,6 +48,7 @@ export type AppointmentRequestActor = {
 export type AppointmentRequestEngineOptions = Pick<MultiServiceEngineOptions, "masterEnabled" | "businessVertical"> & {
   appointmentNotificationsEnabled?: boolean;
   proposalEmailsEnabled?: boolean;
+  clientLifecycleEmailsEnabled?: boolean;
   responseTokenSecret?: string;
   now?: () => Date;
   afterRequestNotificationCreated?: () => Promise<void>;
@@ -59,6 +64,7 @@ type RequestRow = {
   customer_email: string | null;
   customer_phone: string;
   whatsapp_opt_in: boolean;
+  whatsapp_opt_in_at: Date | null;
   requested_start_time: Date;
   idempotency_key: string;
   request_fingerprint: string;
@@ -109,6 +115,26 @@ type ProposalRow = {
   email_last_attempt_at: Date | null;
   email_sent_at: Date | null;
   created_at: Date;
+};
+
+type DueProposalRow = ProposalRow & {
+  locked_request_id: number;
+  locked_location_id: number;
+  request_status: AppointmentRequestStatus;
+  request_revision: number;
+  request_customer_name: string;
+  request_customer_email: string | null;
+  request_customer_phone: string;
+  request_whatsapp_opt_in: boolean;
+  request_whatsapp_opt_in_at: Date | null;
+  request_requested_start_time: Date;
+  request_idempotency_key: string;
+  request_fingerprint: string;
+  request_appointment_id: number | null;
+  request_refusal_reason: string | null;
+  request_decided_at: Date | null;
+  request_created_at: Date;
+  request_updated_at: Date;
 };
 
 export class AppointmentRequestError extends Error {
@@ -206,6 +232,7 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
     customerEmail: row.customer_email,
     customerPhone: row.customer_phone,
     whatsappOptIn: Boolean(row.whatsapp_opt_in),
+    whatsappOptInAt: row.whatsapp_opt_in_at ? new Date(row.whatsapp_opt_in_at) : null,
     requestedStartTime: new Date(row.requested_start_time),
     appointmentId: row.appointment_id === null ? null : Number(row.appointment_id),
     refusalReason: row.refusal_reason,
@@ -437,6 +464,7 @@ async function createConfirmedAppointment(
     customerEmail: request.customer_email,
     customerPhone: request.customer_phone,
     whatsappOptIn: request.whatsapp_opt_in,
+    whatsappOptInAt: request.whatsapp_opt_in_at,
     cancelToken: randomUUID(),
     manualOutsideHours: false,
     services: selections(rows),
@@ -564,11 +592,38 @@ export async function createAppointmentRequestWithPool(
       return { request: mapRequest(existing.rows[0], rows, proposal), reused: true };
     }
 
+    // Pending requests deliberately do not reserve the slot, but accepting a
+    // request that is already impossible creates a misleading customer flow.
+    // Validate the exact snapshot here and revalidate again on approval.
+    try {
+      await validateMultiServiceAppointmentAvailabilityInTransaction(client, {
+        locationId,
+        startTime: plan.startTime,
+        manualOutsideHours: false,
+        services: input.services,
+      }, {
+        masterEnabled: options.masterEnabled,
+        businessVertical: options.businessVertical,
+        requiredFeatures: input.services.length > 1
+          ? ["appointmentRequests", "multiServiceAppointments"]
+          : ["appointmentRequests"],
+        minimumSegments: 1,
+        termsSnapshot: terms,
+      });
+    } catch (error) {
+      if (isAvailabilityError(error)) {
+        throw new AppointmentRequestAvailabilityError(
+          "O horário deixou de estar disponível. Escolha outra opção.",
+        );
+      }
+      throw error;
+    }
+
     const created = await client.query<RequestRow>(`
       INSERT INTO ${table("appointment_requests")} (
-        location_id, customer_name, customer_email, customer_phone, whatsapp_opt_in,
+        location_id, customer_name, customer_email, customer_phone, whatsapp_opt_in, whatsapp_opt_in_at,
         requested_start_time, idempotency_key, request_fingerprint
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       ON CONFLICT (location_id, idempotency_key) DO NOTHING
       RETURNING *
     `, [
@@ -577,6 +632,7 @@ export async function createAppointmentRequestWithPool(
       input.customerEmail?.trim() || null,
       input.customerPhone.trim(),
       input.whatsappOptIn,
+      input.whatsappOptIn ? utcTimestamp(now) : null,
       utcTimestamp(plan.startTime),
       input.idempotencyKey,
       fingerprint,
@@ -642,6 +698,15 @@ export async function createAppointmentRequestWithPool(
       startTime: request.requested_start_time,
       payload: { status: "pending", serviceCount: insertedSegments.length },
     });
+    await insertAppointmentRequestClientCommunicationWithClient(client, {
+      requestId: request.id,
+      requestRevision: request.revision,
+      communicationType: "request_received",
+      eventKey: `appointment-request:${request.id}:client:received:${request.revision}`,
+      customerEmail: request.customer_email,
+      enabled: options.clientLifecycleEmailsEnabled,
+      availableAt: now,
+    });
     await insertNewRequestAdminNotificationsWithClient(client, {
       requestId: request.id,
       locationId,
@@ -705,9 +770,56 @@ export async function getAppointmentRequestWithPool(
     await client.query("BEGIN");
     await assertRequestFeature(client, locationId, 1, options, table);
     const request = await loadRequest(client, requestId, table);
-    if (!request || request.location_id !== locationId) return null;
+    if (!request || request.location_id !== locationId) {
+      await client.query("COMMIT");
+      return null;
+    }
     const rows = await loadSegments(client, request.id, table);
     const proposal = await loadActiveProposal(client, request.id, table);
+    const confirmedAppointment = request.appointment_id === null ? null : (await client.query<{
+      id: number;
+      start_time: Date;
+      duration_minutes: number;
+      status: string;
+      segments: Array<{
+        position: number;
+        executionStage: number;
+        serviceName: string;
+        professionalName: string;
+        startTime: string;
+        durationMinutes: number;
+        priceCents: number;
+      }>;
+    }>(`
+      SELECT appointment.id, appointment.start_time, appointment.duration_minutes, appointment.status,
+        COALESCE((
+          SELECT jsonb_agg(jsonb_build_object(
+            'position', segment.position,
+            'executionStage', COALESCE(segment.execution_stage, segment.position),
+            'serviceName', segment.service_name_snapshot,
+            'professionalName', professional.name,
+            'startTime', segment.start_time,
+            'durationMinutes', segment.duration_minutes,
+            'priceCents', segment.service_price_cents_snapshot
+          ) ORDER BY segment.position)
+          FROM ${table("appointment_service_segments")} segment
+          INNER JOIN ${table("barbers")} professional ON professional.id = segment.barber_id
+          WHERE segment.appointment_id = appointment.id
+        ), jsonb_build_array(jsonb_build_object(
+          'position', 0,
+          'executionStage', 0,
+          'serviceName', COALESCE(appointment.service_name_snapshot, legacy_service.name, 'Serviço'),
+          'professionalName', legacy_professional.name,
+          'startTime', appointment.start_time,
+          'durationMinutes', appointment.duration_minutes,
+          'priceCents', COALESCE(appointment.service_price_cents_snapshot, legacy_service.price, 0)
+        ))) AS segments
+      FROM ${table("appointments")} appointment
+      INNER JOIN ${table("barbers")} legacy_professional ON legacy_professional.id = appointment.barber_id
+      LEFT JOIN ${table("services")} legacy_service ON legacy_service.id = appointment.service_id
+      WHERE appointment.id = $1 AND appointment.location_id = $2
+    `, [request.appointment_id, locationId])).rows[0] ?? null;
+    const clientCommunications = await loadAppointmentRequestClientCommunicationsWithClient(client, request.id);
     const history = await client.query(`
       SELECT event.id, event.proposal_id, event.appointment_id, event.event_type,
         event.actor_type, event.from_status, event.to_status, event.reason,
@@ -719,7 +831,18 @@ export async function getAppointmentRequestWithPool(
       WHERE event.request_id = $1 ORDER BY event.created_at, event.id
     `, [request.id]);
     await client.query("COMMIT");
-    return { ...mapRequest(request, rows, proposal), history: history.rows };
+    return {
+      ...mapRequest(request, rows, proposal),
+      confirmedAppointment: confirmedAppointment ? {
+        id: Number(confirmedAppointment.id),
+        startTime: new Date(confirmedAppointment.start_time),
+        durationMinutes: Number(confirmedAppointment.duration_minutes),
+        status: confirmedAppointment.status,
+        segments: confirmedAppointment.segments,
+      } : null,
+      clientCommunications,
+      history: history.rows,
+    };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -898,6 +1021,15 @@ export async function refuseAppointmentRequestWithPool(
       eventKey: `appointment-request:${request.id}:refused:${nextRevision}`,
       startTime: request.requested_start_time,
       payload: { status: "refused", reasonProvided: Boolean(input.reason?.trim()) },
+    });
+    await insertAppointmentRequestClientCommunicationWithClient(client, {
+      requestId: request.id,
+      requestRevision: nextRevision,
+      communicationType: "request_refused",
+      eventKey: `appointment-request:${request.id}:client:refused:${nextRevision}`,
+      customerEmail: request.customer_email,
+      enabled: options.clientLifecycleEmailsEnabled,
+      availableAt: now,
     });
     await cancelPendingRequestRemindersWithClient(client, request.id, now);
     await client.query("COMMIT");
@@ -1107,6 +1239,174 @@ export async function proposeAppointmentRequestTimeWithPool(
   }
 }
 
+async function expireLockedAppointmentRequestProposal(
+  client: PoolClient,
+  table: ReturnType<typeof tableFactory>,
+  request: RequestRow,
+  proposal: ProposalRow,
+  now: Date,
+  options: AppointmentRequestEngineOptions,
+) {
+  if (proposal.status !== "active"
+    || request.status !== "proposed"
+    || Number(request.revision) !== Number(proposal.revision)
+    || new Date(proposal.expires_at).getTime() > now.getTime()) {
+    return null;
+  }
+  const nextRevision = Number(request.revision) + 1;
+  const proposalUpdate = await client.query(`
+    UPDATE ${table("appointment_request_proposals")}
+    SET status = 'expired', responded_at = $2::timestamp
+    WHERE id = $1 AND status = 'active'
+  `, [proposal.id, utcTimestamp(now)]);
+  if ((proposalUpdate.rowCount ?? 0) !== 1) return null;
+  const updated = await client.query<RequestRow>(`
+    UPDATE ${table("appointment_requests")}
+    SET status = 'pending', revision = $2,
+      updated_at = GREATEST($3::timestamp, created_at)
+    WHERE id = $1 AND status = 'proposed' AND revision = $4
+    RETURNING *
+  `, [request.id, nextRevision, utcTimestamp(now), request.revision]);
+  if (!updated.rows[0]) {
+    throw new AppointmentRequestError(
+      409,
+      "APPOINTMENT_REQUEST_PROPOSAL_STALE",
+      "A proposta deixou de estar ativa.",
+    );
+  }
+  const systemActor: AppointmentRequestActor = { actorType: "system", actorName: "Sistema" };
+  await insertHistory(client, table, {
+    requestId: request.id,
+    proposalId: proposal.id,
+    eventType: "proposal_expired",
+    actor: systemActor,
+    fromStatus: "proposed",
+    toStatus: "pending",
+  });
+  await insertAudit(client, table, request, systemActor, "appointment_request.proposal_expired",
+    `Proposta expirada: ${request.customer_name}`,
+    { previousStatus: "proposed", newStatus: "pending", proposalId: proposal.id });
+  await insertPreparedNotification(client, table, {
+    requestId: request.id,
+    revision: nextRevision,
+    eventType: "appointment_request_proposal_expired",
+    eventKey: `appointment-request:${request.id}:proposal-expired:${nextRevision}`,
+    startTime: proposal.proposed_start_time,
+    payload: { status: "pending", proposalId: proposal.id },
+  });
+  await insertAppointmentRequestClientCommunicationWithClient(client, {
+    requestId: request.id,
+    proposalId: proposal.id,
+    requestRevision: nextRevision,
+    communicationType: "proposal_expired",
+    eventKey: `appointment-request:${request.id}:client:proposal-expired:${nextRevision}`,
+    customerEmail: request.customer_email,
+    enabled: options.clientLifecycleEmailsEnabled,
+    availableAt: now,
+  });
+  await insertProposalResponseAdminNotificationWithClient(client, {
+    requestId: request.id,
+    locationId: Number(request.location_id),
+    revision: nextRevision,
+    type: "proposal_expired",
+    createdAt: now,
+  });
+  await cancelPendingRequestRemindersWithClient(client, request.id, now);
+  await schedulePendingRequestReminderWithClient(client, {
+    requestId: request.id,
+    locationId: Number(request.location_id),
+    revision: nextRevision,
+    now,
+  });
+  return updated.rows[0];
+}
+
+export async function expireNextDueAppointmentRequestProposalWithPool(
+  databasePool: Pool,
+  options: AppointmentRequestEngineOptions = {},
+) {
+  const table = tableFactory();
+  const client = await databasePool.connect();
+  try {
+    await client.query("BEGIN");
+    const now = options.now?.() ?? new Date();
+    const due = await client.query<DueProposalRow>(`
+      SELECT proposal.*,
+        request.id AS locked_request_id,
+        request.location_id AS locked_location_id,
+        request.status AS request_status,
+        request.revision AS request_revision,
+        request.customer_name AS request_customer_name,
+        request.customer_email AS request_customer_email,
+        request.customer_phone AS request_customer_phone,
+        request.whatsapp_opt_in AS request_whatsapp_opt_in,
+        request.whatsapp_opt_in_at AS request_whatsapp_opt_in_at,
+        request.requested_start_time AS request_requested_start_time,
+        request.idempotency_key AS request_idempotency_key,
+        request.request_fingerprint AS request_fingerprint,
+        request.appointment_id AS request_appointment_id,
+        request.refusal_reason AS request_refusal_reason,
+        request.decided_at AS request_decided_at,
+        request.created_at AS request_created_at,
+        request.updated_at AS request_updated_at
+      FROM ${table("appointment_request_proposals")} proposal
+      INNER JOIN ${table("appointment_requests")} request ON request.id = proposal.request_id
+      WHERE proposal.status = 'active'
+        AND request.status = 'proposed'
+        AND request.revision = proposal.revision
+        AND proposal.expires_at <= $1::timestamp
+      ORDER BY proposal.expires_at, proposal.id
+      FOR UPDATE OF proposal, request SKIP LOCKED
+      LIMIT 1
+    `, [utcTimestamp(now)]);
+    const row = due.rows[0];
+    if (!row) {
+      await client.query("COMMIT");
+      return false;
+    }
+    const proposal = row as ProposalRow;
+    const request: RequestRow = {
+      id: Number(row.locked_request_id),
+      location_id: Number(row.locked_location_id),
+      status: row.request_status,
+      revision: Number(row.request_revision),
+      customer_name: row.request_customer_name,
+      customer_email: row.request_customer_email,
+      customer_phone: row.request_customer_phone,
+      whatsapp_opt_in: Boolean(row.request_whatsapp_opt_in),
+      whatsapp_opt_in_at: row.request_whatsapp_opt_in_at,
+      requested_start_time: row.request_requested_start_time,
+      idempotency_key: row.request_idempotency_key,
+      request_fingerprint: row.request_fingerprint,
+      appointment_id: row.request_appointment_id,
+      refusal_reason: row.request_refusal_reason,
+      decided_at: row.request_decided_at,
+      created_at: row.request_created_at,
+      updated_at: row.request_updated_at,
+    };
+    await expireLockedAppointmentRequestProposal(client, table, request, proposal, now, options);
+    await client.query("COMMIT");
+    return true;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
+export async function expireDueAppointmentRequestProposalsWithPool(
+  databasePool: Pool,
+  options: AppointmentRequestEngineOptions = {},
+  limit = 50,
+) {
+  let processed = 0;
+  for (; processed < limit; processed += 1) {
+    if (!await expireNextDueAppointmentRequestProposalWithPool(databasePool, options)) break;
+  }
+  return processed;
+}
+
 export async function respondToAppointmentRequestProposalWithPool(
   databasePool: Pool,
   input: AppointmentRequestProposalResponseInput,
@@ -1135,40 +1435,19 @@ export async function respondToAppointmentRequestProposalWithPool(
       await client.query("COMMIT");
       return { request: mapRequest(request, rows), decision: "rejected" as const, reused: true };
     }
+    if (proposal.status === "expired") {
+      throw new AppointmentRequestError(410, "APPOINTMENT_REQUEST_PROPOSAL_EXPIRED", "Esta proposta expirou. Aguarde um novo horário.");
+    }
+    if (proposal.status === "unavailable") {
+      throw new AppointmentRequestAvailabilityError();
+    }
     if (proposal.status !== "active" || request.status !== "proposed" || request.revision !== proposal.revision) {
       throw new AppointmentRequestError(409, "APPOINTMENT_REQUEST_PROPOSAL_STALE", "Esta proposta já foi substituída ou deixou de estar ativa.");
     }
     const now = options.now?.() ?? new Date();
     const clientActor: AppointmentRequestActor = { actorType: "client", actorName: request.customer_name };
     if (proposal.expires_at <= now) {
-      await client.query(`
-        UPDATE ${table("appointment_request_proposals")}
-        SET status = 'expired', responded_at = $2 WHERE id = $1
-      `, [proposal.id, utcTimestamp(now)]);
-      const nextRevision = request.revision + 1;
-      await client.query(`
-        UPDATE ${table("appointment_requests")}
-        SET status = 'pending', revision = $2,
-          updated_at = GREATEST($3::timestamp, created_at)
-        WHERE id = $1
-      `, [request.id, nextRevision, utcTimestamp(now)]);
-      await insertHistory(client, table, {
-        requestId: request.id,
-        proposalId: proposal.id,
-        eventType: "proposal_expired",
-        actor: clientActor,
-        fromStatus: "proposed",
-        toStatus: "pending",
-      });
-      await insertAudit(client, table, request, clientActor, "appointment_request.proposal_expired",
-        `Proposta expirada: ${request.customer_name}`,
-        { previousStatus: "proposed", newStatus: "pending", proposalId: proposal.id });
-      await schedulePendingRequestReminderWithClient(client, {
-        requestId: request.id,
-        locationId: Number(request.location_id),
-        revision: nextRevision,
-        now,
-      });
+      await expireLockedAppointmentRequestProposal(client, table, request, proposal, now, options);
       await client.query("COMMIT");
       committedConflict = true;
       throw new AppointmentRequestError(410, "APPOINTMENT_REQUEST_PROPOSAL_EXPIRED", "Esta proposta expirou. Aguarde um novo horário.");
