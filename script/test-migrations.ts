@@ -297,8 +297,8 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 33,
-    "an empty legacy baseline must apply every migration through 0034");
+  assert.equal(freshRun.applied.length, 34,
+    "an empty legacy baseline must apply every migration through 0035");
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_extras")}`)).rows[0].count), 0);
@@ -400,7 +400,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 33);
+  assert.equal(secondFreshRun.alreadyApplied, 34);
 
   const firstRun = await runSchemaMigrations(pool, {
     schemaName: schema,
@@ -1225,6 +1225,7 @@ try {
     "0032_google_review_links.sql",
     "0033_team_profile_certificate_documents.sql",
     "0034_beauty_v2_operational_permissions.sql",
+    "0035_appointment_request_lifecycle_consistency.sql",
   ]);
   assert.equal(parallelSchedulingMigrationRun.alreadyApplied, 24);
   assert.equal(Number((await pool.query(`
@@ -1266,6 +1267,14 @@ try {
     assert.match(operationalCapabilityConstraint, new RegExp(capability.replace(".", "\\.")),
       `0034 must admit ${capability} without granting it to existing users`);
   }
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM information_schema.columns
+    WHERE table_schema = $1 AND table_name = 'appointment_requests'
+      AND column_name = 'whatsapp_opt_in_at'
+  `, [schema])).rows[0].count), 1, "0035 records explicit WhatsApp consent time");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM ${table("appointment_request_client_communications")}
+  `)).rows[0].count), 0, "0035 must not enqueue historical client communications");
   assert.deepEqual((await pool.query(`
     SELECT position, execution_stage FROM ${table("appointment_service_segments")}
     WHERE appointment_id = $1 ORDER BY position
@@ -1598,7 +1607,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondCompensationRun.applied.length, 0);
-  assert.equal(secondCompensationRun.alreadyApplied, 33);
+  assert.equal(secondCompensationRun.alreadyApplied, 34);
 
   const indexes = new Set((await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [schema])).rows.map((row) => row.indexname));
   for (const index of [
@@ -2370,7 +2379,7 @@ try {
   assert.equal(inboundClaims.filter(Boolean).length, 1,
     "concurrent inbound messages from one sender must have exactly one auto-reply claim");
 
-  console.log("PASS: legacy data was preserved; migrations 0007 through 0034, Beauty-v2-only operational permission codes, default-off Beauty v2 feature settings, additive public team profiles, private certificate metadata and Google review links, sequential/parallel multi-service and appointment-request workflows, isolated administrative request notifications, proposal communication delivery state, manual communication follow-ups, consultation-role invariants, scheduled reminder outbox, recurring expense series, additive auth foundation, location-scoped blacklist, location-specific service offers and buffers, appointment availability windows, barber permissions and compensation, voucher payments, customer-note identities, commercial Extra/internal-cost constraints, immutable financial snapshots, transactional rollback and controlled re-execution passed on real PostgreSQL.");
+  console.log("PASS: legacy data was preserved; migrations 0007 through 0035, Beauty-v2-only operational permission codes, default-off Beauty v2 feature settings, additive public team profiles, private certificate metadata and Google review links, sequential/parallel multi-service and appointment-request workflows, isolated administrative request notifications, proposal communication delivery state, client lifecycle outbox, explicit WhatsApp consent time, manual communication follow-ups, consultation-role invariants, scheduled reminder outbox, recurring expense series, additive auth foundation, location-scoped blacklist, location-specific service offers and buffers, appointment availability windows, barber permissions and compensation, voucher payments, customer-note identities, commercial Extra/internal-cost constraints, immutable financial snapshots, transactional rollback and controlled re-execution passed on real PostgreSQL.");
 } finally {
   if (applicationPool) await applicationPool.end();
   if (pool) await pool.end();

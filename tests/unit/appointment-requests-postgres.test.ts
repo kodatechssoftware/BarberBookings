@@ -50,6 +50,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
   let started = false;
   let pool: pg.Pool | undefined;
   let applicationPool: pg.Pool | undefined;
+  let timeoutPool: pg.Pool | undefined;
 
   try {
     await postgres.initialise();
@@ -72,6 +73,13 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     Object.assign(process.env, environment);
 
     await runCommand(process.execPath, [path.resolve("node_modules/drizzle-kit/bin.cjs"), "push", "--force"], environment);
+    pool = new pg.Pool({ connectionString: databaseUrl, max: 12 });
+    // drizzle-kit reflects the current schema. Remove only the 0035 artifacts
+    // so the canonical migration itself is exercised by this test.
+    await pool.query(`
+      DROP TABLE IF EXISTS appointment_request_client_communications;
+      ALTER TABLE appointment_requests DROP COLUMN IF EXISTS whatsapp_opt_in_at;
+    `);
     for (const migration of [
       "0021_appointment_availability_windows.sql",
       "0023_beauty_v2_feature_settings.sql",
@@ -81,10 +89,10 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "0027_admin_request_notifications.sql",
       "0028_appointment_request_proposal_communications.sql",
       "0029_appointment_communication_followups.sql",
+      "0035_appointment_request_lifecycle_consistency.sql",
     ]) {
       await copyFile(path.resolve("migrations", migration), path.join(migrationsDirectory, migration));
     }
-    pool = new pg.Pool({ connectionString: databaseUrl, max: 12 });
     await runSchemaMigrations(pool, { schemaName: "public", migrationsDirectory, environment });
     await pool.query(`
       INSERT INTO locations (id, name, slug, address, timezone, is_active, is_default) VALUES
@@ -143,6 +151,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     const adminNotifications = await import("../../server/admin-request-notifications");
     const adminNotificationWorker = await import("../../server/admin-notification-worker");
     const proposalEmailWorker = await import("../../server/appointment-request-proposal-emails");
+    const clientCommunicationWorker = await import("../../server/appointment-request-client-communications");
     const communicationFollowups = await import("../../server/appointment-communication-followups");
     const multiServiceEngine = await import("../../server/multi-service-appointment-engine");
     applicationPool = (await import("../../server/db")).pool;
@@ -1345,6 +1354,16 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
         duration_minutes, status, cancel_token
       ) VALUES (1, 1, 1, '2035-01-06 10:00:00', 'Occupier', '+351910000099', 30, 'booked', 'occupier-token')
     `);
+    const initiallyUnavailable = input("2035-01-06T10:00:00.000Z");
+    await assert.rejects(
+      engine.createAppointmentRequestWithPool(pool, 1, initiallyUnavailable, options),
+      (error: unknown) => error instanceof engine.AppointmentRequestAvailabilityError,
+      "an impossible initial request is rejected without reserving anything",
+    );
+    assert.equal(Number((await pool.query(
+      "SELECT count(*) AS count FROM appointment_requests WHERE customer_name = $1",
+      [initiallyUnavailable.customerName],
+    )).rows[0].count), 0);
     await assert.rejects(
       engine.approveAppointmentRequestWithPool(pool, occupied.request.id, 1, admin, options),
       (error: unknown) => error instanceof engine.AppointmentRequestAvailabilityError,
@@ -1395,6 +1414,10 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       SELECT count(*) AS count FROM admin_notifications
       WHERE appointment_request_id = $1 AND notification_type = 'pending_reminder' AND cancelled_at IS NULL
     `, [refused.request.id])).rows[0].count), 0, "refusing a request cancels its reminder");
+    assert.equal((await pool.query(`
+      SELECT email_status FROM appointment_request_client_communications
+      WHERE request_id = $1 AND communication_type = 'request_refused'
+    `, [refused.request.id])).rows[0].email_status, "disabled", "client lifecycle delivery is fail-closed by default");
     await assert.rejects(
       engine.approveAppointmentRequestWithPool(pool, refused.request.id, 1, admin, options),
       (error: unknown) => error instanceof engine.AppointmentRequestError
@@ -1615,6 +1638,10 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       decision: "accept",
     }, { ...options, now: () => new Date("2035-01-02T00:00:00.000Z") });
     assert.equal(acceptedRetry.reused, true);
+    const acceptedDetail = await engine.getAppointmentRequestWithPool(pool, proposed.request.id, 1, options);
+    assert.equal(acceptedDetail?.requestedStartTime.toISOString(), "2035-01-08T10:00:00.000Z");
+    assert.equal(acceptedDetail?.confirmedAppointment?.startTime.toISOString(), "2035-01-08T12:00:00.000Z");
+    assert.equal(acceptedDetail?.confirmedAppointment?.segments[0].professionalName, "Ana");
 
     const rejected = await engine.createAppointmentRequestWithPool(pool, 1, input("2035-01-09T10:00:00.000Z"), options);
     const rejectedProposal = await engine.proposeAppointmentRequestTimeWithPool(pool, rejected.request.id, 1, {
@@ -1688,6 +1715,101 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     );
     assert.equal((await pool.query("SELECT status FROM appointment_requests WHERE id = $1", [expiring.request.id])).rows[0].status, "pending");
 
+    await engine.expireDueAppointmentRequestProposalsWithPool(pool, {
+      ...options,
+      now: () => new Date("2035-03-01T00:00:00.000Z"),
+    });
+    const automaticExpiryRequest = await engine.createAppointmentRequestWithPool(
+      pool,
+      1,
+      { ...input("2035-03-03T10:00:00.000Z"), whatsappOptIn: false },
+      { ...options, clientLifecycleEmailsEnabled: true },
+    );
+    assert.equal(automaticExpiryRequest.request.whatsappOptIn, false);
+    assert.equal(automaticExpiryRequest.request.whatsappOptInAt, null, "optional WhatsApp consent is never inferred");
+    const receivedCommunication = (await pool.query(`
+      SELECT email_status FROM appointment_request_client_communications
+      WHERE request_id = $1 AND communication_type = 'request_received'
+    `, [automaticExpiryRequest.request.id])).rows[0];
+    assert.equal(receivedCommunication.email_status, "pending");
+    const sentLifecycleEmails: import("../../server/email").AppointmentRequestLifecycleEmailParams[] = [];
+    let lifecycleNow = new Date("2035-03-01T00:00:00.000Z");
+    let lifecycleAttempts = 0;
+    const lifecycleDependencies: import("../../server/appointment-request-client-communications").AppointmentRequestClientEmailWorkerDependencies = {
+      databasePool: pool,
+      processingEnabled: true,
+      now: () => lifecycleNow,
+      sendEmail: async (email) => {
+        sentLifecycleEmails.push(email);
+        lifecycleAttempts += 1;
+        return lifecycleAttempts === 1
+          ? { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_TIMEOUT" }
+          : { sent: true, providerMessageId: "lifecycle-email-2", errorCode: null };
+      },
+    };
+    assert.equal(await clientCommunicationWorker.processNextAppointmentRequestClientEmail(lifecycleDependencies), true);
+    assert.equal((await pool.query(`
+      SELECT email_status FROM appointment_request_client_communications
+      WHERE request_id = $1 AND communication_type = 'request_received'
+    `, [automaticExpiryRequest.request.id])).rows[0].email_status, "retry");
+    lifecycleNow = new Date(lifecycleNow.getTime() + 61_000);
+    assert.equal(await clientCommunicationWorker.processNextAppointmentRequestClientEmail(lifecycleDependencies), true);
+    assert.equal(sentLifecycleEmails[0].communicationType, "request_received");
+    assert.equal(sentLifecycleEmails[0].idempotencyKey, sentLifecycleEmails[1].idempotencyKey);
+    const automaticProposal = await engine.proposeAppointmentRequestTimeWithPool(pool, automaticExpiryRequest.request.id, 1, {
+      startTime: new Date("2035-03-03T12:00:00.000Z"),
+      expiresAt: new Date("2035-03-02T12:00:00.000Z"),
+      commandKey: "automatic-expiry-command",
+    }, admin, {
+      ...options,
+      clientLifecycleEmailsEnabled: true,
+      now: () => new Date("2035-03-01T00:00:00.000Z"),
+    });
+    const expiryRuns = await Promise.all([
+      engine.expireNextDueAppointmentRequestProposalWithPool(pool, {
+        ...options,
+        clientLifecycleEmailsEnabled: true,
+        now: () => new Date("2035-03-02T12:01:00.000Z"),
+      }),
+      engine.expireNextDueAppointmentRequestProposalWithPool(pool, {
+        ...options,
+        clientLifecycleEmailsEnabled: true,
+        now: () => new Date("2035-03-02T12:01:00.000Z"),
+      }),
+    ]);
+    assert.equal(expiryRuns.filter(Boolean).length, 1, "concurrent expiration workers claim the proposal once");
+    assert.equal((await pool.query(
+      "SELECT status FROM appointment_request_proposals WHERE id = $1",
+      [automaticProposal.proposal.id],
+    )).rows[0].status, "expired");
+    assert.equal((await pool.query(
+      "SELECT status FROM appointment_requests WHERE id = $1",
+      [automaticExpiryRequest.request.id],
+    )).rows[0].status, "pending");
+    assert.equal(Number((await pool.query(`
+      SELECT count(*) AS count FROM appointment_request_events
+      WHERE request_id = $1 AND event_type = 'proposal_expired'
+    `, [automaticExpiryRequest.request.id])).rows[0].count), 1);
+    assert.equal(Number((await pool.query(`
+      SELECT count(*) AS count FROM admin_notifications
+      WHERE appointment_request_id = $1 AND notification_type = 'proposal_expired'
+    `, [automaticExpiryRequest.request.id])).rows[0].count), 1);
+    assert.equal(Number((await pool.query(`
+      SELECT count(*) AS count FROM appointment_request_client_communications
+      WHERE request_id = $1 AND communication_type = 'proposal_expired'
+    `, [automaticExpiryRequest.request.id])).rows[0].count), 1);
+    await assert.rejects(
+      engine.respondToAppointmentRequestProposalWithPool(pool, {
+        token: automaticProposal.responseToken,
+        decision: "accept",
+      }, { ...options, now: () => new Date("2035-03-02T12:02:00.000Z") }),
+      (error: unknown) => error instanceof engine.AppointmentRequestError
+        && error.code === "APPOINTMENT_REQUEST_PROPOSAL_EXPIRED",
+    );
+    assert.equal(Number((await pool.query(`
+      SELECT count(*) AS count FROM appointments WHERE customer_name = $1
+    `, [automaticExpiryRequest.request.customerName])).rows[0].count), 0);
+
     const rollback = await engine.createAppointmentRequestWithPool(
       pool, 1, input("2035-01-12T10:00:00.000Z", true, "parallel"), options,
     );
@@ -1716,6 +1838,35 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       WHERE appointment.customer_name = $1
     `, [rollback.request.customerName])).rows[0].count), 0);
 
+    const timedOutRequest = await engine.createAppointmentRequestWithPool(
+      pool, 1, input("2035-03-03T10:00:00.000Z"), options,
+    );
+    const blockingClient = await pool.connect();
+    await blockingClient.query("BEGIN");
+    await blockingClient.query("SELECT id FROM appointment_requests WHERE id = $1 FOR UPDATE", [timedOutRequest.request.id]);
+    timeoutPool = new pg.Pool({ connectionString: databaseUrl, max: 1 });
+    const configuredTimeoutClient = await timeoutPool.connect();
+    await configuredTimeoutClient.query("SET statement_timeout = '150ms'");
+    configuredTimeoutClient.release();
+    try {
+      await assert.rejects(
+        engine.approveAppointmentRequestWithPool(timeoutPool, timedOutRequest.request.id, 1, admin, options),
+        (error: unknown) => (error as { code?: string }).code === "57014",
+        "a real PostgreSQL statement timeout must abort approval",
+      );
+    } finally {
+      await blockingClient.query("ROLLBACK");
+      blockingClient.release();
+    }
+    assert.equal(
+      (await pool.query("SELECT status FROM appointment_requests WHERE id = $1", [timedOutRequest.request.id])).rows[0].status,
+      "pending",
+    );
+    assert.equal(Number((await pool.query(
+      "SELECT count(*) AS count FROM appointments WHERE customer_name = $1",
+      [timedOutRequest.request.customerName],
+    )).rows[0].count), 0, "a database timeout cannot leave a partial appointment");
+
     const concurrentRequest = await engine.createAppointmentRequestWithPool(pool, 1, input("2035-01-13T10:00:00.000Z"), options);
     const concurrentApprovals = await Promise.all([
       engine.approveAppointmentRequestWithPool(pool, concurrentRequest.request.id, 1, admin, options),
@@ -1733,6 +1884,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
         && error.code === "APPOINTMENT_REQUESTS_DISABLED",
     );
     const full = await engine.getAppointmentRequestWithPool(pool, concurrentRequest.request.id, 1, options);
+    assert.equal(full?.confirmedAppointment?.id, concurrentApprovals[0].appointment.id);
     assert.ok(full?.history.some((event: { event_type: string }) => event.event_type === "request_approved"));
     assert.equal(
       full?.history.find((event: { event_type: string }) => event.event_type === "request_approved")?.actor_name,
@@ -1753,6 +1905,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       [simple.request.id],
     )).rows[0].count), 1, "legacy-compatible single-service requests keep their snapshot without creating a service set");
   } finally {
+    if (timeoutPool) await timeoutPool.end().catch(() => undefined);
     if (applicationPool) await applicationPool.end().catch(() => undefined);
     if (pool) await pool.end().catch(() => undefined);
     if (started) await stopEmbeddedPostgres(postgres, databaseDir).catch(() => undefined);

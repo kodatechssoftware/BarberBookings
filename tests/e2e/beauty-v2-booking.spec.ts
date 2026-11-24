@@ -258,6 +258,9 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await expect(page.getByTestId("parallel-service-plan").getByText("Ao mesmo tempo", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /10:00/ }).click();
     await page.getByLabel("Nome *").fill("Cliente QA");
+    if (viewport.width > 1000) {
+      await page.getByLabel(/Aceito receber atualizações deste pedido por WhatsApp/i).check();
+    }
     await page.getByLabel("Telemóvel *").fill("912345678");
     await page.getByRole("button", { name: "Enviar pedido de marcação" }).click();
     await expect(page.getByRole("heading", { name: "Pedido enviado com sucesso!" })).toBeVisible();
@@ -267,8 +270,10 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
   expect(submitted).toHaveLength(2);
   expect(submitted[0]).toMatchObject({
     executionMode: "parallel",
+    whatsappOptIn: false,
     services: [{ serviceId: 11, barberId: 21 }, { serviceId: 12, barberId: 22 }],
   });
+  expect(submitted[1]).toMatchObject({ whatsappOptIn: true });
 });
 
 test("public multi-service rescheduling moves the complete parallel plan on desktop and mobile", async ({ page }, testInfo) => {
@@ -488,6 +493,43 @@ test("proposal response keeps the token in the URL fragment and communicates eac
   expect(accepted).toBe(true);
 });
 
+test("proposal response refreshes unavailable, expired and replaced states without false confirmation", async ({ page }) => {
+  const token = "b".repeat(43);
+  let status = "active";
+  let requestStatus = "proposed";
+  await page.route("**/api/appointment-request-proposals/inspect", (route) => route.fulfill({ json: {
+    status, requestStatus, proposedStartTime: "2030-06-02T09:00:00.000Z",
+    expiresAt: "2030-06-03T09:00:00.000Z",
+    services: [{ position: 0, executionStage: 0, name: "Manicure", durationMinutes: 45, priceCents: 2500 }],
+  } }));
+  await page.route("**/api/appointment-request-proposals/respond", async (route) => {
+    status = "unavailable";
+    requestStatus = "pending";
+    await route.fulfill({ status: 409, json: {
+      code: "APPOINTMENT_REQUEST_TIME_UNAVAILABLE",
+      message: "internal conflict detail",
+    } });
+  });
+  await page.goto(`/appointment-request/proposal#token=${token}`);
+  await page.getByRole("button", { name: /Aceitar novo/i }).click();
+  await expect(page.getByRole("status").filter({ hasText: /foi criada qualquer/i })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /confirmada/i })).toHaveCount(0);
+  await expect(page.getByText(/internal conflict detail/i)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Aceitar novo/i })).toBeDisabled();
+
+  for (const inactiveStatus of ["expired", "replaced", "rejected"]) {
+    status = inactiveStatus;
+    requestStatus = "pending";
+    await page.reload();
+    await expect(page.getByText(inactiveStatus === "expired"
+      ? /proposta expirou/i
+      : inactiveStatus === "replaced"
+        ? /foi substitu/i
+        : /foi recusada/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Aceitar novo/i })).toBeDisabled();
+  }
+});
+
 test("invalid proposal links and submit failures use safe public copy", async ({ page }) => {
   await page.goto("/appointment-request/proposal");
   await expect(page.getByRole("heading", { name: "Ligação indisponível" })).toBeVisible();
@@ -585,6 +627,16 @@ test("authorized Admin can review and approve a request from the location-scoped
         ...currentRequest,
         status: "approved",
         appointmentId: 99,
+        confirmedAppointment: {
+          id: 99,
+          startTime: "2030-06-03T09:00:00.000Z",
+          durationMinutes: 45,
+          status: "booked",
+          segments: [
+            { position: 0, executionStage: 0, serviceName: "Manicure", professionalName: "Mariana Silva", startTime: "2030-06-03T09:00:00.000Z", durationMinutes: 45, priceCents: 2500 },
+            { position: 1, executionStage: 0, serviceName: "Nail art", professionalName: "Beatriz Costa", startTime: "2030-06-03T09:00:00.000Z", durationMinutes: 30, priceCents: 900 },
+          ],
+        },
         history: [
           ...currentRequest.history,
           { id: 2, event_type: "request_approved", actor_type: "admin", actor_name: "Admin QA", from_status: "pending", to_status: "approved", reason: null, created_at: "2030-06-01T08:01:00.000Z" },
@@ -659,6 +711,9 @@ test("authorized Admin can review and approve a request from the location-scoped
   await proposalDialog.getByRole("button", { name: "Cancelar" }).click();
   await page.getByRole("button", { name: "Aprovar" }).click();
   await expect.poll(() => approvalCount).toBe(1);
+  await expect(page.getByTestId("confirmed-appointment-summary")).toContainText("Horário confirmado");
+  await expect(page.getByTestId("confirmed-appointment-summary")).toContainText("Mariana Silva");
+  await expect(page.getByTestId("confirmed-appointment-summary")).toContainText("Beatriz Costa");
   await expect(page.getByText("Pedido aprovado — marcação confirmada.")).toBeVisible();
   await expect(page.getByRole("list", { name: "Histórico do pedido" })).toContainText("Marcação aprovada");
   await expect(page.getByRole("list", { name: "Histórico do pedido" })).toContainText("Aprovada por Admin QA");
