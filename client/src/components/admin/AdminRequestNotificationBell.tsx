@@ -52,6 +52,11 @@ const notificationPresentation: Record<AdminNotificationItem["type"], {
     icon: AlertTriangle,
     tone: "border-amber-400/30 bg-amber-400/10 text-amber-200",
   },
+  proposal_expired: {
+    title: "Proposta expirada",
+    icon: AlertTriangle,
+    tone: "border-amber-400/30 bg-amber-400/10 text-amber-200",
+  },
 };
 
 export function AdminRequestNotificationBell({

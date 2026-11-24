@@ -19,6 +19,7 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button-custom";
 import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -156,6 +157,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(DEFAULT_PHONE_COUNTRY.code);
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState<{ id: number } | null>(null);
   const idempotencyKey = useRef(crypto.randomUUID());
@@ -260,7 +262,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         customerName: name.trim(),
         customerEmail: email.trim() || null,
         customerPhone: toStoredPhone(phone, phoneCountry),
-        whatsappOptIn: true,
+        whatsappOptIn,
         idempotencyKey: idempotencyKey.current,
         executionMode: requestedExecutionMode,
         services: completeSelections,
@@ -589,6 +591,19 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             <InternationalPhoneInput id="request-phone" value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
           </div>
         </div>
+        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-background p-4 text-sm">
+          <Checkbox
+            checked={whatsappOptIn}
+            onCheckedChange={(checked) => setWhatsappOptIn(checked === true)}
+            aria-describedby="request-whatsapp-help"
+          />
+          <span className="leading-relaxed text-foreground">
+            <strong className="block font-semibold">Aceito receber atualizações deste pedido por WhatsApp.</strong>
+            <span id="request-whatsapp-help" className="mt-1 block text-xs text-muted-foreground">
+              Opcional. Este consentimento aplica-se apenas a comunicações operacionais sobre esta marcação e não autoriza publicidade.
+            </span>
+          </span>
+        </label>
       </section>
 
       <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center">

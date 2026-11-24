@@ -68,6 +68,29 @@ type AppointmentRequest = {
       emailSentAt?: string | null;
     };
   } | null;
+  confirmedAppointment?: {
+    id: number;
+    startTime: string;
+    durationMinutes: number;
+    status: string;
+    segments: Array<{
+      position: number;
+      executionStage: number;
+      serviceName: string;
+      professionalName: string;
+      startTime: string;
+      durationMinutes: number;
+      priceCents: number;
+    }>;
+  } | null;
+  clientCommunications?: Array<{
+    id: number;
+    communicationType: "request_received" | "request_refused" | "proposal_expired";
+    emailStatus: "disabled" | "missing" | "pending" | "sending" | "retry" | "sent" | "failed" | "skipped";
+    emailAttempts: number;
+    emailSentAt?: string | null;
+    createdAt: string;
+  }>;
   history?: Array<{
     id: number;
     event_type: string;
@@ -386,6 +409,15 @@ export function AppointmentRequestsManager({
     onSuccess: async (_result, kind) => {
       await queryClient.invalidateQueries({ queryKey: ["admin-appointment-requests", locationId] });
       await queryClient.invalidateQueries({ queryKey: ["admin-appointment-request", locationId, selectedId] });
+      if (kind === "approve") {
+        await queryClient.invalidateQueries({
+          predicate: (query) => {
+            const root = query.queryKey[0];
+            return typeof root === "string"
+              && (root.includes("appointment") || root.includes("availability"));
+          },
+        });
+      }
       toast({
         title: kind === "approve" ? "Pedido aprovado" : kind === "refuse" ? "Pedido recusado" : "Proposta registada",
         description: kind === "approve"
@@ -507,6 +539,31 @@ export function AppointmentRequestsManager({
             <div><p className="text-gray-400">Horário pedido</p><p className="font-semibold">{dateTime(detail.requestedStartTime)}</p><p className="mt-2 text-gray-400">Estado</p><p>{statusLabels[detail.status]}</p></div>
           </div>
           <div className="space-y-2"><h3 className="font-semibold">Serviços</h3>{detail.segments.map((segment, index) => <div key={`${segment.position}-${segment.serviceId}`} className="flex justify-between gap-4 rounded-lg bg-background/50 p-3 text-sm"><span>{segment.position + 1}. {segment.serviceNameSnapshot}<small className="block text-gray-400">{segment.durationMinutes} min · {segment.barberName || "Profissional"}{index > 0 && segment.executionStage === detail.segments[index - 1].executionStage ? " · em simultâneo" : ""}</small></span><strong>{money(segment.servicePriceCentsSnapshot)}</strong></div>)}<div className="flex justify-between border-t border-white/10 pt-2 font-bold"><span>Total</span><span className="text-primary">{money(total)}</span></div></div>
+          {detail.confirmedAppointment && <section className="space-y-3 rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-4" data-testid="confirmed-appointment-summary">
+            <div className="flex items-start gap-3">
+              <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" aria-hidden="true" />
+              <div>
+                <h3 className="font-semibold text-emerald-200">Marcação efetivamente confirmada</h3>
+                <p className="mt-1 text-sm text-white">{dateTime(detail.confirmedAppointment.startTime)}</p>
+                <p className="mt-1 text-xs text-gray-300">Duração real: {detail.confirmedAppointment.durationMinutes} min · Estado: {detail.confirmedAppointment.status}</p>
+              </div>
+            </div>
+            {detail.requestedStartTime !== detail.confirmedAppointment.startTime && <div className="grid gap-2 text-xs sm:grid-cols-2">
+              <div className="rounded-lg bg-background/35 p-3"><span className="text-gray-400">Horário pedido</span><strong className="mt-1 block text-white">{dateTime(detail.requestedStartTime)}</strong></div>
+              <div className="rounded-lg bg-background/35 p-3"><span className="text-gray-400">Horário confirmado</span><strong className="mt-1 block text-emerald-200">{dateTime(detail.confirmedAppointment.startTime)}</strong></div>
+            </div>}
+            <div className="space-y-2">{detail.confirmedAppointment.segments.map((segment) => <div key={segment.position} className="rounded-lg bg-background/35 p-3 text-sm">
+              <strong>{segment.serviceName} — {segment.professionalName}</strong>
+              <small className="mt-1 block text-gray-300">{dateTime(segment.startTime)} · {segment.durationMinutes} min · {money(segment.priceCents)}</small>
+            </div>)}</div>
+          </section>}
+          {(detail.clientCommunications?.length ?? 0) > 0 && <section className="space-y-2 rounded-xl border border-white/10 p-4 text-sm">
+            <h3 className="font-semibold">Comunicações à cliente</h3>
+            {detail.clientCommunications!.map((communication) => <div key={communication.id} className="flex items-center justify-between gap-3 rounded-lg bg-background/35 px-3 py-2">
+              <span>{communication.communicationType === "request_received" ? "Pedido recebido" : communication.communicationType === "request_refused" ? "Pedido recusado" : "Proposta expirada"}</span>
+              <span className="text-xs text-gray-300">Email: {communication.emailStatus}</span>
+            </div>)}
+          </section>}
           {detail.activeProposal && (() => {
             const email = proposalEmailCopy[detail.activeProposal.communication.emailStatus];
             return <section className="space-y-4 rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm" aria-labelledby="active-proposal-heading">

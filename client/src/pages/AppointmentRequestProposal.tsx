@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -36,12 +36,25 @@ function money(cents: number) {
 }
 
 export default function AppointmentRequestProposal() {
-  const token = useMemo(getFragmentToken, []);
+  const [token, setToken] = useState(getFragmentToken);
+  useEffect(() => {
+    const refreshToken = () => setToken(getFragmentToken());
+    window.addEventListener("hashchange", refreshToken);
+    return () => window.removeEventListener("hashchange", refreshToken);
+  }, []);
   const [decision, setDecision] = useState<"accepted" | "rejected" | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const { data, isLoading, isError } = useQuery<ProposalPreview>({
-    queryKey: ["appointment-request-proposal", token ? "present" : "missing"],
+  useEffect(() => {
+    setDecision(null);
+    setSubmitting(false);
+    setError("");
+  }, [token]);
+  const { data, isLoading, isError, refetch } = useQuery<ProposalPreview>({
+    // The fragment token identifies the proposal. Keeping only "present" in
+    // the key reused a previous proposal when the same browser tab opened a
+    // second link, which could present a stale decision state.
+    queryKey: ["appointment-request-proposal", token || "missing"],
     enabled: token.length >= 32,
     queryFn: async () => {
       const response = await apiRequest("POST", "/api/appointment-request-proposals/inspect", { token });
@@ -50,14 +63,35 @@ export default function AppointmentRequestProposal() {
   });
   const total = data?.services.reduce((sum, service) => sum + service.priceCents, 0) ?? 0;
   const active = data?.status === "active" && data.requestStatus === "proposed";
+  const inactiveMessage = data?.status === "expired"
+    ? "Esta proposta expirou. Não foi criada qualquer marcação e o pedido voltou a aguardar análise da equipa."
+    : data?.status === "unavailable"
+      ? "Este horário deixou de estar disponível. Não foi criada qualquer marcação e a equipa poderá apresentar outra alternativa."
+      : data?.status === "replaced"
+        ? "Esta proposta foi substituída por outra e já não pode ser utilizada."
+        : data?.status === "rejected"
+          ? "Esta proposta já foi recusada. O pedido continua sem uma marcação confirmada."
+          : data?.status === "accepted"
+            ? "Esta proposta já foi aceite e a marcação correspondente está confirmada."
+            : requestCopy.proposal.inactive;
   const respond = async (next: "accept" | "reject") => {
     setSubmitting(true);
     setError("");
     try {
       await apiRequest("POST", "/api/appointment-request-proposals/respond", { token, decision: next });
       setDecision(next === "accept" ? "accepted" : "rejected");
-    } catch {
-      setError(requestCopy.proposal.responseError);
+    } catch (caught) {
+      const candidate = caught as { code?: string };
+      if (candidate.code === "APPOINTMENT_REQUEST_TIME_UNAVAILABLE") {
+        setError("O horário deixou de estar disponível. Não foi criada qualquer marcação; a equipa irá analisar outra opção.");
+      } else if (candidate.code === "APPOINTMENT_REQUEST_PROPOSAL_EXPIRED") {
+        setError("A proposta expirou e já não pode ser aceite. Não foi criada qualquer marcação.");
+      } else if (candidate.code === "APPOINTMENT_REQUEST_PROPOSAL_STALE") {
+        setError("Esta proposta foi substituída ou já recebeu uma resposta e não pode voltar a ser utilizada.");
+      } else {
+        setError(requestCopy.proposal.responseError);
+      }
+      await refetch();
     } finally {
       setSubmitting(false);
     }
@@ -108,7 +142,7 @@ export default function AppointmentRequestProposal() {
             <p className="rounded-xl bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-secondary-foreground">
               {requestCopy.proposal.availabilityNotice}
             </p>
-            {!active && <p className="rounded-xl border border-amber-600/30 bg-amber-50 p-3 text-sm font-medium text-amber-900" role="status">{requestCopy.proposal.inactive}</p>}
+            {!active && <p className="rounded-xl border border-amber-600/30 bg-amber-50 p-3 text-sm font-medium text-amber-900" role="status">{inactiveMessage}</p>}
             {error && <p className="rounded-xl border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive" role="alert">{error}</p>}
             <div className="grid gap-2 sm:grid-cols-2">
               <Button variant="outline" disabled={!active || submitting} onClick={() => respond("reject")}>
