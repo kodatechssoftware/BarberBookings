@@ -14,6 +14,7 @@ import { getPublicBaseUrl } from "./public-url";
 import { serializeSafeAuditMetadata } from "./audit-log-security";
 import { appointmentRequestProposalEmailsEnabled } from "./runtime-environment";
 import { pool } from "./db";
+import { isQaRequestSuppressed, qaRequestSuppressedSql } from "./beauty-qa-communications";
 
 const MAX_EMAIL_ATTEMPTS = 5;
 const RETRY_DELAYS_MS = [60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000, 3 * 60 * 60_000];
@@ -225,6 +226,9 @@ export async function requeueAppointmentRequestProposalEmail(
   try {
     await client.query("BEGIN");
     const proposal = await loadActiveProposalForAction(client, requestId, locationId, true);
+    if (await isQaRequestSuppressed(client, requestId, table)) {
+      throw new AppointmentRequestError(409, "QA_SUPPRESSED", "As comunicações externas desta campanha QA estão suprimidas.");
+    }
     if (new Date(proposal.expires_at) <= now) {
       throw new AppointmentRequestError(410, "APPOINTMENT_REQUEST_PROPOSAL_EXPIRED", "Esta proposta já expirou.");
     }
@@ -283,10 +287,11 @@ async function claimNextProposalEmail(
   try {
     await client.query("BEGIN");
     await client.query(`
-      UPDATE ${table("appointment_request_proposals")}
+      UPDATE ${table("appointment_request_proposals")} proposal
       SET email_status = 'retry', next_email_attempt_at = $1::timestamp,
         email_lease_started_at = NULL, email_error_code = 'LEASE_RECOVERED'
       WHERE email_status = 'sending' AND email_lease_started_at < $2::timestamp
+        AND NOT ${qaRequestSuppressedSql(table, "proposal.request_id")}
     `, [utcTimestamp(now), utcTimestamp(new Date(now.getTime() - leaseMs))]);
     const result = await client.query<{
       proposal_id: number;
@@ -325,6 +330,7 @@ async function claimNextProposalEmail(
       INNER JOIN ${table("appointment_requests")} request ON request.id = proposal.request_id
       INNER JOIN ${table("locations")} location ON location.id = request.location_id
       WHERE proposal.email_status IN ('pending', 'retry')
+        AND NOT ${qaRequestSuppressedSql(table, "proposal.request_id")}
         AND proposal.next_email_attempt_at <= $1::timestamp
         AND proposal.status = 'active'
         AND proposal.expires_at > $1::timestamp
@@ -410,6 +416,7 @@ export async function processNextAppointmentRequestProposalEmail(
   if (!deps.processingEnabled) return false;
   const candidate = await claimNextProposalEmail(deps, leaseMs);
   if (!candidate) return false;
+  if (await isQaRequestSuppressed(deps.databasePool, candidate.requestId)) return true;
   let result: EmailDeliveryResult;
   try {
     const token = tokenForProposal({

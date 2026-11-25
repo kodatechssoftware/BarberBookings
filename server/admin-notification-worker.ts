@@ -1,6 +1,7 @@
 import type { Pool } from "pg";
 import { hasCapabilityAtLocation } from "@shared/auth";
 import { pool } from "./db";
+import { isQaRequestSuppressed, qaRequestSuppressedSql } from "./beauty-qa-communications";
 import { loadCanonicalAuthContext } from "./auth-runtime";
 import {
   sendStaffRequestNotificationEmail,
@@ -77,6 +78,7 @@ export async function prepareDueAdminRequestNotificationEmails(
       INNER JOIN ${table("appointment_requests")} request
         ON request.id = notification.appointment_request_id
       WHERE notification.email_delivery_enabled = true
+        AND NOT ${qaRequestSuppressedSql(table, "notification.appointment_request_id")}
         AND notification.recipients_prepared_at IS NULL
         AND notification.cancelled_at IS NULL
         AND notification.available_at <= $1::timestamp
@@ -166,11 +168,14 @@ async function claimNextEmail(
   try {
     await client.query("BEGIN");
     await client.query(`
-      UPDATE ${table("admin_notification_user_states")}
+      UPDATE ${table("admin_notification_user_states")} state
       SET email_status = 'retry', next_email_attempt_at = $1::timestamp,
         email_lease_started_at = NULL, email_error_code = 'LEASE_RECOVERED', updated_at = $1::timestamp
       WHERE email_status = 'sending'
         AND email_lease_started_at < $2::timestamp
+        AND NOT EXISTS (SELECT 1 FROM ${table("admin_notifications")} notification
+          WHERE notification.id = state.notification_id
+            AND ${qaRequestSuppressedSql(table, "notification.appointment_request_id")})
     `, [utcTimestamp(now), utcTimestamp(new Date(now.getTime() - leaseMs))]);
     const claimed = await client.query<{
       notification_id: number;
@@ -206,6 +211,7 @@ async function claimNextEmail(
       INNER JOIN ${table("users")} user_account ON user_account.id = state.user_id
       INNER JOIN ${table("locations")} location ON location.id = notification.location_id
       WHERE state.email_status IN ('pending', 'retry')
+        AND NOT ${qaRequestSuppressedSql(table, "request.id")}
         AND state.next_email_attempt_at <= $1::timestamp
         AND notification.email_delivery_enabled = true
         AND notification.cancelled_at IS NULL
@@ -326,6 +332,7 @@ export async function processNextAdminRequestNotificationEmail(
     await skipEmail(deps, candidate, "RECIPIENT_NOT_AUTHORIZED");
     return true;
   }
+  if (await isQaRequestSuppressed(deps.databasePool, candidate.requestId)) return true;
   let result: EmailDeliveryResult;
   try {
     result = await deps.sendEmail({

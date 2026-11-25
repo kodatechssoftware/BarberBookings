@@ -1,4 +1,4 @@
-import { pgSchema, pgTable, text, serial, integer, boolean, timestamp, date, primaryKey, uniqueIndex, index, jsonb, check, foreignKey } from "drizzle-orm/pg-core";
+import { pgSchema, pgTable, text, serial, integer, boolean, timestamp, date, primaryKey, uniqueIndex, index, jsonb, check, foreignKey, uuid, unique } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { relations, sql } from "drizzle-orm";
@@ -1529,6 +1529,37 @@ export const adminNotificationUserStates = appPgTable("admin_notification_user_s
   emailDueIdx: index("admin_notification_user_states_email_due_idx")
     .on(table.nextEmailAttemptAt, table.notificationId, table.userId)
     .where(sql`${table.emailStatus} IN ('pending', 'retry', 'sending')`),
+}));
+
+export const beautyQaCampaigns = appPgTable("beauty_qa_campaigns", {
+  id: uuid("id").primaryKey(),
+  locationId: integer("location_id").notNull().references(() => locations.id),
+  reference: text("reference").notNull(),
+  createdByUserId: integer("created_by_user_id").notNull().references(() => users.id),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  locationKey: unique().on(table.id, table.locationId),
+  referenceKey: unique().on(table.locationId, table.reference),
+  referenceCheck: check("beauty_qa_campaigns_reference_format", sql`${table.reference} ~ '^QA-[A-Z0-9-]{3,60}$'`),
+}));
+
+export const beautyQaSubjects = appPgTable("beauty_qa_subjects", {
+  campaignId: uuid("campaign_id").notNull(),
+  locationId: integer("location_id").notNull(),
+  actorUserId: integer("actor_user_id").notNull().references(() => users.id),
+  requestId: integer("request_id").unique().references(() => appointmentRequests.id),
+  appointmentId: integer("appointment_id").unique().references(() => appointments.id),
+  legacyEventId: integer("legacy_event_id").unique().references(() => appointmentNotificationEvents.id),
+  evidenceReference: text("evidence_reference"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => ({
+  campaignLocation: foreignKey({ columns: [table.campaignId, table.locationId],
+    foreignColumns: [beautyQaCampaigns.id, beautyQaCampaigns.locationId] }),
+  campaignLocationIdx: index("beauty_qa_subjects_campaign_location_idx").on(table.campaignId, table.locationId),
+  subjectCheck: check("beauty_qa_subjects_single_subject", sql`num_nonnulls(${table.requestId}, ${table.appointmentId}, ${table.legacyEventId}) = 1`),
+  evidenceCheck: check("beauty_qa_subjects_evidence", sql`(${table.legacyEventId} IS NULL AND ${table.evidenceReference} IS NULL) OR
+    (${table.legacyEventId} IS NOT NULL AND ${table.evidenceReference} IS NOT NULL
+      AND ${table.evidenceReference} ~ '^[A-Z0-9][A-Z0-9._/-]{2,79}$')`),
 }));
 
 export const metaWebhookReceipts = appPgTable("meta_webhook_receipts", {

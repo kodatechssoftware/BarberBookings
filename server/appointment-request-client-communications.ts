@@ -5,6 +5,7 @@ import type {
 } from "./email";
 import { sendAppointmentRequestLifecycleEmail } from "./email";
 import { pool } from "./db";
+import { isQaRequestSuppressed, qaRequestSuppressedSql } from "./beauty-qa-communications";
 import {
   appointmentRequestClientEmailsEnabled,
   appointmentRequestClientEmailWorkerEnabled,
@@ -152,10 +153,11 @@ async function claimNextLifecycleEmail(
   try {
     await client.query("BEGIN");
     await client.query(`
-      UPDATE ${table("appointment_request_client_communications")}
+      UPDATE ${table("appointment_request_client_communications")} communication
       SET email_status = 'retry', next_email_attempt_at = $1::timestamp,
         email_lease_started_at = NULL, email_error_code = 'LEASE_RECOVERED', updated_at = $1::timestamp
       WHERE email_status = 'sending' AND email_lease_started_at < $2::timestamp
+        AND NOT ${qaRequestSuppressedSql(table, "communication.request_id")}
     `, [utcTimestamp(now), utcTimestamp(new Date(now.getTime() - leaseMs))]);
     const result = await client.query<{
       communication_id: number;
@@ -193,6 +195,7 @@ async function claimNextLifecycleEmail(
       INNER JOIN ${table("locations")} location ON location.id = request.location_id
       LEFT JOIN ${table("appointment_request_proposals")} proposal ON proposal.id = communication.proposal_id
       WHERE communication.email_status IN ('pending', 'retry')
+        AND NOT ${qaRequestSuppressedSql(table, "communication.request_id")}
         AND communication.next_email_attempt_at <= $1::timestamp
         AND request.customer_email IS NOT NULL
         AND (
@@ -216,6 +219,7 @@ async function claimNextLifecycleEmail(
           next_email_attempt_at = NULL, email_lease_started_at = NULL, updated_at = $1::timestamp
         FROM ${table("appointment_requests")} request
         WHERE communication.request_id = request.id
+          AND NOT ${qaRequestSuppressedSql(table, "communication.request_id")}
           AND communication.email_status IN ('pending', 'retry')
           AND communication.next_email_attempt_at <= $1::timestamp
           AND NOT (
@@ -303,6 +307,7 @@ export async function processNextAppointmentRequestClientEmail(
   if (!deps.processingEnabled) return false;
   const candidate = await claimNextLifecycleEmail(deps, leaseMs);
   if (!candidate) return false;
+  if (await isQaRequestSuppressed(deps.databasePool, candidate.requestId)) return true;
   let result: EmailDeliveryResult;
   try {
     result = await deps.sendEmail(candidate);

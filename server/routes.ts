@@ -1,6 +1,6 @@
 ﻿import type { Express } from "express";
 import type { Server } from "http";
-import { raw as expressRaw, type NextFunction, type Request, type Response } from "express";
+import { raw as expressRaw, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import {
   AppointmentExtrasError,
   AppointmentAvailabilityWindowsError,
@@ -261,6 +261,7 @@ import {
   validateCanonicalSession,
 } from "./auth-runtime";
 import { runtimeAccessPresetProfile } from "./auth-preset-profile";
+import { createBeautyQaCampaign, isQaAppointmentSuppressed } from "./beauty-qa-communications";
 import { runInitialSeedPolicy } from "./initial-seed-policy";
 import {
   clearAuthenticatedSessionIdentity,
@@ -1948,6 +1949,7 @@ function buildPublicUrl(path: string) {
 }
 
 type BookingCreatedNotificationParams = {
+  appointmentId: number;
   customerName: string;
   customerEmail?: string | null;
   barberName?: string;
@@ -1981,6 +1983,7 @@ async function sendBookingCreatedNotification(params: BookingCreatedNotification
     ? await getLocation(params.locationId, true)
     : undefined;
 
+  if (process.env.USE_MEMORY_STORAGE !== "true" && await isQaAppointmentSuppressed(pool, params.appointmentId)) return "none";
   const emailSent = await sendBookingConfirmation({
     customerName: params.customerName,
     customerEmail: params.customerEmail,
@@ -2001,6 +2004,7 @@ async function sendBookingCreatedNotification(params: BookingCreatedNotification
 }
 
 type BookingCancelledNotificationParams = {
+  appointmentId: number;
   customerName: string;
   customerEmail?: string | null;
   barberName?: string;
@@ -2016,6 +2020,7 @@ async function sendBookingCancelledNotification(params: BookingCancelledNotifica
     ? await getLocation(params.locationId, true)
     : undefined;
 
+  if (process.env.USE_MEMORY_STORAGE !== "true" && await isQaAppointmentSuppressed(pool, params.appointmentId)) return "none";
   const emailSent = await sendBookingCancellationConfirmation({
     customerName: params.customerName,
     customerEmail: params.customerEmail,
@@ -3415,6 +3420,40 @@ export async function registerRoutes(
       throw error;
     }
   });
+
+  const qaLocationId = parsePositiveInteger(process.env.BEAUTY_QA_LOCATION_ID);
+  if (qaLocationId !== null && process.env.APP_ENV?.trim().toLowerCase() === "development"
+    && process.env.USE_MEMORY_STORAGE !== "true" && authRuntimeMode === "canonical"
+    && runtimeAccessPresetProfile() === "beauty-v2") {
+    const requireQaCampaignAccess: RequestHandler = (req, res, next) => {
+      const context = getCanonicalRequestAuthContext(req);
+      if (!context?.isGlobalAdministrator || Number(res.locals.locationId) !== qaLocationId) {
+        return res.status(403).json({ message: "Acesso à campanha QA não autorizado." });
+      }
+      next();
+    };
+    app.post("/api/admin/beauty-v2/qa/campaigns", requireSettingsManage, requireQaCampaignAccess, async (req, res) => {
+      const { reference } = z.object({ reference: z.string().regex(/^QA-[A-Z0-9-]{3,60}$/) }).strict().parse(req.body);
+      const campaign = await createBeautyQaCampaign(pool, qaLocationId, getCanonicalRequestAuthContext(req)!.user.id, reference);
+      if (!campaign) return res.status(409).json({ message: "Já existe uma campanha QA com esta referência." });
+      return res.status(201).json({ ...campaign, locationId: qaLocationId });
+    });
+    app.post("/api/admin/beauty-v2/qa/campaigns/:campaignId/requests", requireSettingsManage, requireQaCampaignAccess, async (req, res) => {
+      try {
+        const campaignId = z.string().uuid().parse(req.params.campaignId);
+        const input = createAppointmentRequestSchema.parse(req.body);
+        const result = await createAppointmentRequestWithPool(pool, qaLocationId, input, {
+          ...appointmentRequestOptions,
+          qaCampaign: { id: campaignId, actorUserId: getCanonicalRequestAuthContext(req)!.user.id },
+        });
+        return res.status(result.reused ? 200 : 201).json(result);
+      } catch (error) {
+        const sent = sendAppointmentRequestError(res, error);
+        if (sent) return sent;
+        throw error;
+      }
+    });
+  }
 
   app.post("/api/appointment-request-proposals/respond", async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -6546,6 +6585,7 @@ export async function registerRoutes(
         const barber = await storage.getBarber(finalBarberId);
 
         return sendBookingCreatedNotification({
+          appointmentId: appointment.id,
           customerName: input.customerName,
           customerEmail: normalizedCustomerEmail || null,
           barberName: barber?.name,
@@ -7132,6 +7172,7 @@ export async function registerRoutes(
         for (const appointment of appointmentsToNotify) {
           if (appointment.status !== "booked") continue;
           runNotificationJob("Manual booking confirmation", () => sendBookingCreatedNotification({
+            appointmentId: appointment.id,
             customerName: appointment.customerName,
             customerEmail: appointment.customerEmail,
             barberName: selectedBarber.name,
@@ -8585,6 +8626,7 @@ export async function registerRoutes(
       ]);
 
       return sendBookingCancelledNotification({
+        appointmentId: appointment.id,
         customerName: appointment.customerName,
         customerEmail: appointment.customerEmail,
         barberName: barber?.name,

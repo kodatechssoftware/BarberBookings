@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -73,6 +74,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
   });
   let postgresStarted = false;
   let databasePool: pg.Pool | undefined;
+  let applicationPool: pg.Pool | undefined;
   let serverProcess: ReturnType<typeof spawn> | undefined;
   let serverOutput = "";
   let browser: Browser | undefined;
@@ -108,6 +110,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       MAX_LOCATIONS: "1",
       PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
       BEAUTY_V2_FEATURES_ENABLED: "true",
+      BEAUTY_QA_LOCATION_ID: "1",
       APPOINTMENT_NOTIFICATION_EVENTS_ENABLED: "true",
       NOTIFICATION_OUTBOX_WORKER_ENABLED: "false",
       APPOINTMENT_REQUEST_CLIENT_EMAILS_ENABLED: "true",
@@ -645,6 +648,298 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       WHERE email_status IN ('pending', 'retry', 'sending')
     `)).rows[0].count), 0);
 
+    const campaignEndpoint = "/api/admin/beauty-v2/qa/campaigns";
+    const campaignInput = { data: { reference: "QA-UAT-0036" } };
+    for (const context of [publicContext, professionalContext]) {
+      assert.ok([401, 403].includes((await context.request.post(campaignEndpoint, campaignInput)).status()));
+    }
+    const otherLocationId = Number((await databasePool.query(`
+      INSERT INTO locations (name,slug,address,timezone,is_active)
+      VALUES ('Other QA location','other-qa-location','Rua QA','Europe/Lisbon',true) RETURNING id
+    `)).rows[0].id);
+    assert.equal((await adminContext.request.post(campaignEndpoint, {
+      ...campaignInput, headers: { "X-Location-Id": String(otherLocationId) },
+    })).status(), 403);
+    const campaignResponse = await adminContext.request.post(campaignEndpoint, campaignInput);
+    assert.equal(campaignResponse.status(), 201, await campaignResponse.text());
+    const campaign = await campaignResponse.json() as { id: string; locationId: number };
+    assert.equal(campaign.locationId, locationId);
+    const payload = (key: string, day: number) => ({
+      startTime: utcStart(day, 11), customerName: `QA 0036 ${key}`,
+      customerEmail: `${key}@example.test`, customerPhone: "+351919000001",
+      whatsappOptIn: true, idempotencyKey: key, executionMode: "sequential",
+      services: [{ serviceId: firstServiceId, barberId: firstProfessionalId }],
+    });
+    const qaEndpoint = `${campaignEndpoint}/${campaign.id}/requests`;
+    const createQaRequest = async (key: string, day: number) => {
+      const response = await adminContext.request.post(qaEndpoint, { data: payload(key, day) });
+      assert.equal(response.status(), 201, await response.text());
+      return Number((await response.json()).request.id);
+    };
+    const qaRequest = await createQaRequest("campaign-approved", 45);
+    const { createBeautyQaCampaign } = await import("../../server/beauty-qa-communications");
+    const otherCampaign = await createBeautyQaCampaign(databasePool, otherLocationId, adminUser.id, "QA-OTHER-LOCATION");
+    assert.ok(otherCampaign);
+    const wrongCampaign = await adminContext.request.post(`${campaignEndpoint}/${otherCampaign.id}/requests`, {
+      data: payload("campaign-from-another-location", 45),
+    });
+    assert.equal(wrongCampaign.status(), 404, await wrongCampaign.text());
+    assert.equal((await databasePool.query("SELECT id FROM appointment_requests WHERE idempotency_key='campaign-from-another-location'")).rowCount, 0);
+    await assert.rejects(databasePool.query(`
+      INSERT INTO beauty_qa_subjects(campaign_id,location_id,actor_user_id,request_id)
+      VALUES ($1,$2,$3,$4)
+    `, [otherCampaign.id, otherLocationId, adminUser.id, qaRequest]), { code: "23514" });
+    const publicUnclassified = await publicContext.request.post("/api/appointment-requests", {
+      data: { ...payload("ordinary-booking", 46), qaCampaignId: campaign.id },
+    });
+    assert.equal(publicUnclassified.status(), 201, await publicUnclassified.text());
+    const ordinaryRequest = Number((await publicUnclassified.json()).request.id);
+    assert.equal((await databasePool.query("SELECT id FROM appointment_requests WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM beauty_qa_subjects WHERE request_id=$1)", [ordinaryRequest])).rowCount, 1);
+    const qaPending = await createQaRequest("campaign-pending", 47);
+    const qaProposal = await createQaRequest("campaign-proposal", 48);
+    const qaExpiry = await createQaRequest("campaign-expiry", 50);
+    const qaCancellation = await createQaRequest("campaign-cancellation", 51);
+    const qaApproval = await adminContext.request.post(`/api/admin/appointment-requests/${qaCancellation}/approve`);
+    assert.equal(qaApproval.status(), 200, await qaApproval.text());
+    const qaBooked = await linkedAppointmentId(qaCancellation);
+    await databasePool.query(`
+      INSERT INTO appointment_notification_events (appointment_id,event_type,event_revision,event_key,appointment_start_time)
+      SELECT id,'appointment_reminder_day_before',notification_revision,'qa-0036-reminder',start_time FROM appointments WHERE id=$1
+    `, [qaBooked]);
+    const qaReschedule = await adminContext.request.patch(`/api/appointments/${qaBooked}`, {
+      data: { startTime: utcStart(52, 14) },
+    });
+    assert.equal(qaReschedule.status(), 200, await qaReschedule.text());
+    assert.equal((await changeStatus(adminContext, qaBooked, "cancelled")).status(), 200);
+    const qaCompletion = await createQaRequest("campaign-completion", 53);
+    const completionApproval = await adminContext.request.post(`/api/admin/appointment-requests/${qaCompletion}/approve`);
+    assert.equal(completionApproval.status(), 200, await completionApproval.text());
+    const qaCompletionAppointment = await linkedAppointmentId(qaCompletion);
+    const revisionBeforeCompletion = (await databasePool.query(`
+      UPDATE appointments SET start_time = (now() AT TIME ZONE 'UTC') - interval '1 day'
+      WHERE id = $1 RETURNING notification_revision
+    `, [qaCompletionAppointment])).rows[0].notification_revision;
+    const qaCompletionResponse = await adminContext.request.post(`/api/appointments/${qaCompletionAppointment}/complete`, {
+      data: { expectedRevision: revisionBeforeCompletion, paymentMethod: "cash", extras: [] },
+    });
+    assert.equal(qaCompletionResponse.status(), 200, await qaCompletionResponse.text());
+    const approvedQaUrl = await proposeAndLink(qaRequest, utcStart(45, 13), "campaign-approved-command", new Date(Date.now() + 7 * 86_400_000));
+    assert.equal((await respond(approvedQaUrl, "accept")).status(), 200);
+    const qaAppointment = await linkedAppointmentId(qaRequest);
+    await proposeAndLink(qaProposal, utcStart(48, 13), "campaign-pending-command", new Date(Date.now() + 7 * 86_400_000));
+    await proposeAndLink(qaExpiry, utcStart(50, 13), "campaign-expiry-command", new Date(Date.now() + 60_000));
+    assert.equal(await requestEngine.expireDueAppointmentRequestProposalsWithPool(databasePool, {
+      masterEnabled: true, businessVertical: "beauty", clientLifecycleEmailsEnabled: true,
+      now: () => new Date(Date.now() + 120_000),
+    }), 1);
+    assert.equal((await databasePool.query(`
+      SELECT count(*)::int AS count FROM beauty_qa_subjects
+      WHERE campaign_id = $1 AND location_id = $2 AND actor_user_id = $3
+    `, [campaign.id, locationId, adminUser.id])).rows[0].count, 9);
+    assert.equal((await databasePool.query(`
+      SELECT count(*)::int AS count FROM audit_logs WHERE action = 'appointment_request.qa_classified'
+        AND actor_user_id = $1 AND location_id = $2
+    `, [adminUser.id, locationId])).rows[0].count, 6);
+    const legacyBefore = (await databasePool.query("SELECT md5(to_jsonb(e)::text) AS digest FROM appointment_notification_events e WHERE appointment_id=$1 AND event_type='appointment_confirmation'", [qaAppointment])).rows[0].digest;
+    const qaEvents = (await databasePool.query(`
+      SELECT id, event_type, whatsapp_status, email_status, error_code, processing_completed_at
+      FROM appointment_notification_events WHERE appointment_id = ANY($1::int[])
+        OR appointment_request_id = ANY($2::int[])
+    `, [[qaAppointment, qaBooked, qaCompletionAppointment], [qaRequest, qaPending, qaProposal, qaExpiry, qaCancellation, qaCompletion]])).rows;
+    assert.ok(qaEvents.length >= 8);
+    assert.ok(qaEvents.every(e => e.whatsapp_status === "skipped" && e.email_status === "skipped"
+      && e.error_code === "QA_SUPPRESSED" && e.processing_completed_at));
+    for (const eventType of ["appointment_confirmation", "appointment_rescheduled", "appointment_cancelled", "appointment_reminder_day_before"]) {
+      assert.ok(qaEvents.some(e => e.event_type === eventType), eventType);
+    }
+    const qaEventId = Number((await databasePool.query("SELECT id FROM appointment_notification_events WHERE appointment_id=$1 AND event_type='appointment_confirmation'", [qaAppointment])).rows[0].id);
+    const qaLegacy = await import("../../server/appointment-notifications");
+    const qaStaff = await import("../../server/admin-notification-worker");
+    const qaProposals = await import("../../server/appointment-request-proposal-emails");
+    const { DatabaseStorage } = await import("../../server/storage");
+    applicationPool = (await import("../../server/db")).pool;
+    const dbStorage = new DatabaseStorage();
+    assert.ok(await dbStorage.isAppointmentNotificationSuppressed(qaEventId));
+    assert.equal(await dbStorage.claimAppointmentNotificationEvent(qaEventId), undefined);
+    assert.equal(await dbStorage.claimAppointmentNotificationWhatsappAttempt(qaEventId), undefined);
+    assert.equal(await dbStorage.claimAppointmentNotificationWebhookFallback(qaEventId), undefined);
+    assert.equal((await databasePool.query("SELECT md5(to_jsonb(e)::text) AS digest FROM appointment_notification_events e WHERE id=$1", [qaEventId])).rows[0].digest, legacyBefore);
+    await assert.rejects(qaProposals.requeueAppointmentRequestProposalEmail(databasePool, qaProposal, locationId,
+      { actorType: "admin", actorUserId: adminUser.id }, { enabled: true }), { code: "QA_SUPPRESSED" });
+    const historicalQaEvent = (await databasePool.query(`
+      SELECT e.id, md5(to_jsonb(e)::text) AS fingerprint FROM appointment_notification_events e
+      WHERE appointment_id = $1 AND event_type = 'appointment_cancelled'
+    `, [parallelAppointmentId])).rows[0];
+    assert.ok(historicalQaEvent);
+    await databasePool.query(`
+      INSERT INTO beauty_qa_subjects (campaign_id,location_id,actor_user_id,legacy_event_id,evidence_reference)
+      VALUES ($1,$2,$3,$4,'QA-0036/LOCAL-HISTORICAL-EVIDENCE')
+    `, [campaign.id, locationId, adminUser.id, historicalQaEvent.id]);
+    assert.equal(await dbStorage.claimAppointmentNotificationEvent(historicalQaEvent.id), undefined);
+    await assert.rejects(databasePool.query("DELETE FROM beauty_qa_subjects WHERE legacy_event_id=$1", [historicalQaEvent.id]), { code: "23514" });
+
+    for (const [query, params] of [
+      ["SELECT 1 FROM admin_notifications WHERE appointment_request_id=$1 AND email_delivery_enabled", [qaPending]],
+      ["SELECT 1 FROM appointment_request_client_communications WHERE request_id IN ($1,$2) AND (email_status<>'disabled' OR email_error_code IS DISTINCT FROM 'QA_SUPPRESSED')", [qaPending, qaExpiry]],
+      ["SELECT 1 FROM appointment_request_proposals WHERE request_id=$1 AND (email_status<>'disabled' OR email_error_code IS DISTINCT FROM 'QA_SUPPRESSED')", [qaProposal]],
+    ] as const) {
+      assert.equal((await databasePool.query(query, [...params])).rowCount, 0);
+    }
+    // Fabricate abandoned claims only in the disposable database to prove that
+    // reclaims and a restarted worker cannot turn QA states into deliveries.
+    await databasePool.query(`
+      UPDATE appointment_request_client_communications SET email_status='sending', email_lease_started_at=now()-interval '2 hours'
+      WHERE request_id=$1
+    `, [qaPending]);
+    await databasePool.query(`
+      UPDATE appointment_request_proposals SET email_status='sending', email_lease_started_at=now()-interval '2 hours'
+      WHERE request_id=$1
+    `, [qaProposal]);
+    await databasePool.query(`
+      INSERT INTO admin_notification_user_states (notification_id,user_id,email_status,email_lease_started_at)
+      SELECT id,$2,'sending',now()-interval '2 hours' FROM admin_notifications
+      WHERE appointment_request_id=$1 AND notification_type='new_request'
+    `, [qaPending, adminUser.id]);
+    await databasePool.query(`
+      INSERT INTO location_request_notification_recipients(location_id,user_id) VALUES ($1,$2)
+    `, [locationId, adminUser.id]);
+    await databasePool.query(`
+      UPDATE admin_notifications SET email_delivery_enabled = true
+      WHERE appointment_request_id IN ($1,$2) AND notification_type = 'new_request'
+    `, [qaPending, ordinaryRequest]);
+    const { createAppointmentRequestSchema } = await import("../../shared/appointment-requests");
+    const ordinaryProposal = await requestEngine.createAppointmentRequestWithPool(databasePool, locationId,
+      createAppointmentRequestSchema.parse(payload("ordinary-proposal", 54)), { masterEnabled: true, businessVertical: "beauty" });
+    await proposeAndLink(ordinaryProposal.request.id, utcStart(54, 14), "ordinary-proposal-command", new Date(Date.now() + 7 * 86_400_000));
+    await qaProposals.requeueAppointmentRequestProposalEmail(databasePool, ordinaryProposal.request.id, locationId,
+      { actorType: "admin", actorUserId: adminUser.id }, { enabled: true });
+    const externalCalls: string[] = [];
+    const deliveredChannels = new Set<string>();
+    const sendMockEmail = async (params: { customerName: string }) => {
+      externalCalls.push(params.customerName);
+      return { sent: true, providerMessageId: `mock-${externalCalls.length}`, errorCode: null };
+    };
+    const channelMock = (channel: string) => async (params: { customerName: string }) => {
+      deliveredChannels.add(channel);
+      return sendMockEmail(params);
+    };
+    const mockDependencies = () => ({
+      ...qaLegacy.defaultDependencies, storage: new DatabaseStorage(), processingEnabled: true, whatsappEnabled: true,
+      remindersEnabled: true, recurringWhatsappEnabled: true, deferWhatsappWhenDisabled: false,
+      sendWhatsApp: async (params: { customerName: string }) => {
+        externalCalls.push(params.customerName);
+        return { outcome: "accepted" as const, provider: "meta" as const, templateName: "mock",
+          providerMessageId: `wamid.mock-${externalCalls.length}`, providerStatus: null, responseStatus: null, errorCode: null };
+      },
+      sendConfirmationEmail: sendMockEmail, sendRescheduleEmail: sendMockEmail, sendUpdatedEmail: sendMockEmail,
+      sendCancellationEmail: sendMockEmail, sendReminderEmail: sendMockEmail, sendRecurringConfirmationEmail: sendMockEmail,
+    });
+    await databasePool.query(`
+      UPDATE appointment_notification_events
+      SET whatsapp_status='accepted', email_status='not_needed', provider_message_id='wamid.qa-0036',
+          processing_started_at=now()-interval '2 hours', processing_completed_at=NULL
+      WHERE id=$1
+    `, [qaEventId]);
+    process.env.META_WHATSAPP_WABA_ID = "qa-0036-waba";
+    process.env.META_WHATSAPP_PHONE_NUMBER_ID = "qa-0036-phone";
+    const { recordMetaWebhookStatuses } = await import("../../server/meta-webhook");
+    await recordMetaWebhookStatuses({ object: "whatsapp_business_account", entry: [{
+      id: "qa-0036-waba", changes: [{ field: "messages", value: { metadata: { phone_number_id: "qa-0036-phone" },
+        statuses: [{ id: "wamid.qa-0036", status: "failed", timestamp: String(Math.floor(Date.now() / 1_000)) }] } }],
+    }] }, dbStorage, (id) => qaLegacy.processMetaLateFailureEmailFallback(id, mockDependencies()));
+    assert.equal((await databasePool.query("SELECT count(*)::int AS count FROM meta_webhook_receipts WHERE notification_event_id=$1", [qaEventId])).rows[0].count, 1);
+    assert.equal(await qaLegacy.processMetaLateFailureEmailFallback(qaEventId, mockDependencies()), "none");
+    const event = await dbStorage.getAppointmentNotificationEvent(qaEventId);
+    assert.ok(event);
+    assert.equal(await qaLegacy.processClaimedAppointmentNotification(event, mockDependencies()), "none");
+    for (let run = 0; run < 2; run += 1) {
+      await Promise.all([
+        qaLegacy.processPendingAppointmentNotifications(mockDependencies()),
+        qaLegacy.processPendingAppointmentNotifications(mockDependencies()),
+        qaProposals.processPendingAppointmentRequestProposalEmails({
+          ...qaProposals.defaultAppointmentRequestProposalEmailWorkerDependencies,
+          databasePool, processingEnabled: true, sendEmail: channelMock("proposal"),
+        }),
+        qaStaff.processPendingAdminRequestNotificationEmails({
+          databasePool, processingEnabled: true, now: () => new Date(), sendEmail: channelMock("staff"),
+        }),
+        lifecycleEmails.processPendingAppointmentRequestClientEmails({
+          databasePool, processingEnabled: true, now: () => new Date(), sendEmail: channelMock("lifecycle"),
+        }),
+      ]);
+    }
+    assert.ok(externalCalls.includes("QA 0036 ordinary-booking"), "a public booking without QA classification still delivers to the mock");
+    for (const channel of ["proposal", "staff", "lifecycle"]) assert.ok(deliveredChannels.has(channel), channel);
+    assert.ok(externalCalls.every(name => !name.startsWith("QA 0036 campaign-")));
+    assert.equal((await databasePool.query("SELECT md5(to_jsonb(e)::text) AS fingerprint FROM appointment_notification_events e WHERE id=$1", [historicalQaEvent.id])).rows[0].fingerprint,
+      historicalQaEvent.fingerprint, "historical suppression preserves the complete original event");
+    assert.equal((await databasePool.query(`
+      SELECT count(*)::int AS count FROM appointment_request_client_communications WHERE request_id=$1 AND email_attempts=0 AND email_status='sending'
+    `, [qaPending])).rows[0].count, 1, "the recovered lease cannot requeue a classified record");
+
+    const legitimateApproval = await adminContext.request.post(`/api/admin/appointment-requests/${ordinaryRequest}/approve`);
+    assert.equal(legitimateApproval.status(), 200, await legitimateApproval.text());
+    const ordinaryAppointment = await linkedAppointmentId(ordinaryRequest);
+    const directDeliveries: string[] = [];
+    const resendMock = createServer(async (request, response) => {
+      const chunks: Buffer[] = [];
+      for await (const chunk of request) chunks.push(Buffer.from(chunk));
+      const body: { to: string | string[] } = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      directDeliveries.push(...[body.to].flat());
+      response.writeHead(200, { "content-type": "application/json" });
+      response.end(JSON.stringify({ id: `local-mail-mock-${directDeliveries.length}` }));
+    });
+    await new Promise<void>(resolve => resendMock.listen(0, "127.0.0.1", resolve));
+    const resendAddress = resendMock.address();
+    assert.ok(resendAddress && typeof resendAddress !== "string");
+    const directPort = await availablePort();
+    const directBaseUrl = `http://127.0.0.1:${directPort}`;
+    const directProcess = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
+      cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"], env: {
+        ...environment,
+        PORT: String(directPort), PUBLIC_URL: directBaseUrl,
+        APPOINTMENT_NOTIFICATION_EVENTS_ENABLED: "false",
+        BEAUTY_V2_FEATURES_ENABLED: "false",
+        BEAUTY_QA_LOCATION_ID: "",
+        RESEND_BASE_URL: `http://127.0.0.1:${resendAddress.port}`,
+        RESEND_API_KEY: "local-mock-key",
+        RESEND_FROM_EMAIL: "qa@example.test",
+      },
+    });
+    let directOutput = "";
+    directProcess.stdout.on("data", chunk => { directOutput += chunk; });
+    directProcess.stderr.on("data", chunk => { directOutput += chunk; });
+    try {
+      await waitForServer(directBaseUrl, () => directOutput);
+      assert.equal((await fetch(`${directBaseUrl}${campaignEndpoint}`, { method: "POST" })).status, 404);
+      const cancelThroughLegacy = async (appointmentId: number) => {
+        const { cancel_token: token } = (await databasePool!.query("SELECT cancel_token FROM appointments WHERE id=$1", [appointmentId])).rows[0];
+        const response = await fetch(`${directBaseUrl}/api/appointments/cancel/${token}`, { method: "POST" });
+        assert.equal(response.status, 200, await response.text());
+      };
+      await cancelThroughLegacy(qaAppointment);
+      for (let attempt = 0; attempt < 40 && !directOutput.includes("Booking cancellation notification finished via none"); attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.match(directOutput, /Booking cancellation notification finished via none/);
+      assert.deepEqual(directDeliveries, []);
+      await cancelThroughLegacy(ordinaryAppointment);
+      for (let attempt = 0; attempt < 40 && !directOutput.includes("Booking cancellation notification finished via email"); attempt += 1) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      assert.match(directOutput, /Booking cancellation notification finished via email/);
+      assert.deepEqual(directDeliveries, ["ordinary-booking@example.test"]);
+      assert.equal((await databasePool.query("SELECT count(*)::int AS count FROM beauty_qa_subjects WHERE appointment_id=$1", [qaAppointment])).rows[0].count, 1);
+    } finally {
+      if (process.platform === "win32" && directProcess.pid && directProcess.exitCode === null) {
+        await runCommand("taskkill", ["/PID", String(directProcess.pid), "/T", "/F"], process.env).catch(() => undefined);
+      } else {
+        directProcess.kill();
+      }
+      await new Promise<void>(resolve => resendMock.close(() => resolve()));
+    }
+
+    console.log(`QA external deliveries: 0. Legitimate mock deliveries through workers: ${externalCalls.length}. Legitimate direct legacy deliveries: ${directDeliveries.length}.`);
     assert.doesNotMatch(serverOutput, /Unhandled|uncaught|HTTP 500/i);
     await publicContext.close();
     await adminContext.close();
@@ -662,6 +957,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
         new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
       ]);
     }
+    if (applicationPool) await applicationPool.end().catch(() => undefined);
     if (databasePool) await databasePool.end().catch(() => undefined);
     if (postgresStarted) await stopEmbeddedPostgres(postgres, databaseDirectory);
     await rm(databaseDirectory, { recursive: true, force: true });

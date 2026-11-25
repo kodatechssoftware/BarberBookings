@@ -151,6 +151,7 @@ async function applyReceipt(
   store: StatusWebhookStorage,
   lateFallback: LateFallbackHandler,
 ) {
+  if (await store.isAppointmentNotificationSuppressed?.(event.id)) return;
   const currentRank = progression[event.whatsappStatus] ?? -1;
   const nextRank = progression[receipt.status] ?? -1;
   if (receipt.status === "failed") {

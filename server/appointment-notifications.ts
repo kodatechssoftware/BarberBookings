@@ -55,6 +55,7 @@ export type AppointmentNotificationDependencies = {
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
     | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
+    | "isAppointmentNotificationSuppressed"
     | "claimAppointmentNotificationWebhookFallback"
     | "updateAppointmentNotificationEvent"
     | "reconcileMetaWebhookReceipts" | "getAppointmentNotificationEventByProviderId"
@@ -174,6 +175,7 @@ async function emailFallback(
     }
   }
 
+  if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
   await updateEvent(deps, event.id, { emailStatus: "sending", emailAttemptedAt: new Date() });
   const common = {
     customerName: appointment.customerName,
@@ -186,6 +188,7 @@ async function emailFallback(
     idempotencyKey: `${event.eventKey}:email`,
   };
   let result: EmailDeliveryResult;
+  if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
   try {
     if (event.eventType === "appointment_confirmation") {
       result = await deps.sendConfirmationEmail({ ...common, cancelToken: appointment.cancelToken,
@@ -230,8 +233,10 @@ async function recurringEmailFallback(
     await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
     return "none";
   }
+  if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
   await updateEvent(deps, event.id, { emailStatus: "sending", emailAttemptedAt: new Date() });
   let result: EmailDeliveryResult;
+  if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
   try {
     result = await deps.sendRecurringConfirmationEmail({
       customerName: snapshot.customerName,
@@ -279,6 +284,7 @@ async function processRecurringConfirmation(
       if (!attempt) return "none";
       const params = buildMetaRecurringTemplateParams(snapshot);
       let whatsappResult: MetaTemplateDeliveryResult;
+      if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
       try {
         whatsappResult = await deps.sendWhatsApp(params);
       } catch {
@@ -322,6 +328,7 @@ export async function processMetaLateFailureEmailFallback(
   eventId: number,
   deps: AppointmentNotificationDependencies = defaultDependencies,
 ): Promise<Channel> {
+  if (await deps.storage.isAppointmentNotificationSuppressed?.(eventId)) return "none";
   const claimed = await deps.storage.claimAppointmentNotificationWebhookFallback(eventId);
   if (!claimed) {
     const existing = await deps.storage.getAppointmentNotificationEvent(eventId);
@@ -459,6 +466,7 @@ async function processClaimedCore(
   if (!attempt) return "in_progress";
   await updateEvent(deps, event.id, { provider: "meta", templateName: templateName(type) });
   let result: MetaTemplateDeliveryResult;
+  if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
   try {
     result = await deps.sendWhatsApp({ recipient: appointment!.customerPhone, eventType: type,
       customerName: appointment!.customerName, locationName: details.locationName,
@@ -487,6 +495,7 @@ export async function processClaimedAppointmentNotification(
   event: AppointmentNotificationEvent,
   deps: AppointmentNotificationDependencies = defaultDependencies,
 ): Promise<Channel> {
+  if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
   const channel = await processClaimedCore(event, deps);
   if (channel === "deferred") {
     await updateEvent(deps, event.id, { processingStartedAt: null });

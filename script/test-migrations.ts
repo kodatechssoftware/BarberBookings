@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import net from "node:net";
@@ -37,8 +37,15 @@ const preServiceLocationOffersMigrationsDirectory = await mkdtemp(path.join(tmpd
 const preBarberServicesLocationMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-barber-services-location-"));
 const preBarberCompensationMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-barber-compensation-"));
 const preParallelSchedulingMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-parallel-scheduling-"));
+const preQaMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-qa-"));
 const isolatedBarberServicesLocationMigrationDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migration-barber-services-location-only-"));
 const migrationsDirectory = path.resolve(process.cwd(), "migrations");
+const qaMigration = "0036_beauty_qa_communication_suppression.sql";
+for (const name of await readdir(migrationsDirectory)) {
+  if (/^\d{4}_.+\.sql$/.test(name) && name !== qaMigration) {
+    await copyFile(path.join(migrationsDirectory, name), path.join(preQaMigrationsDirectory, name));
+  }
+}
 await copyFile(
   path.join(migrationsDirectory, "0013_barber_services_location.sql"),
   path.join(isolatedBarberServicesLocationMigrationDirectory, "0013_barber_services_location.sql"),
@@ -297,8 +304,8 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 34,
-    "an empty legacy baseline must apply every migration through 0035");
+  assert.equal(freshRun.applied.length, 35,
+    "an empty legacy baseline must apply every migration through 0036");
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_extras")}`)).rows[0].count), 0);
@@ -400,7 +407,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 34);
+  assert.equal(secondFreshRun.alreadyApplied, 35);
 
   const firstRun = await runSchemaMigrations(pool, {
     schemaName: schema,
@@ -1213,7 +1220,7 @@ try {
   const parallelSchedulingMigrationRun = await runSchemaMigrations(pool, {
     schemaName: schema,
     environment,
-    migrationsDirectory,
+    migrationsDirectory: preQaMigrationsDirectory,
   });
   assert.deepEqual(parallelSchedulingMigrationRun.applied, [
     "0026_parallel_service_scheduling.sql",
@@ -1228,6 +1235,49 @@ try {
     "0035_appointment_request_lifecycle_consistency.sql",
   ]);
   assert.equal(parallelSchedulingMigrationRun.alreadyApplied, 24);
+  const qaBaseline = async () => (await pool.query(`
+    SELECT
+      (SELECT md5(COALESCE(jsonb_agg(a ORDER BY a.id)::text, '')) FROM ${table("appointments")} a) AS appointments,
+      (SELECT md5(COALESCE(jsonb_agg(r ORDER BY r.id)::text, '')) FROM ${table("appointment_requests")} r) AS requests,
+      (SELECT md5(COALESCE(jsonb_agg(e ORDER BY e.id)::text, '')) FROM ${table("appointment_notification_events")} e) AS events
+  `)).rows[0];
+  const qaBefore = await qaBaseline();
+  await pool.query(`
+    CREATE ROLE anon;
+    CREATE ROLE authenticated;
+    CREATE ROLE service_role;
+    CREATE ROLE qa_inherited_grants;
+    GRANT qa_inherited_grants TO anon;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT SELECT ON TABLES TO qa_inherited_grants;
+  `);
+  await assert.rejects(
+    runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory }),
+    /Effective Data API privileges on QA records/,
+  );
+  assert.equal((await pool.query("SELECT to_regclass($1) AS table", [table("beauty_qa_campaigns")])).rows[0].table, null);
+  assert.equal((await pool.query(`SELECT 1 FROM ${table("schema_migrations")} WHERE name = $1`, [qaMigration])).rowCount, 0);
+  assert.deepEqual(await qaBaseline(), qaBefore);
+  await pool.query(`
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" REVOKE SELECT ON TABLES FROM qa_inherited_grants;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT ALL ON TABLES TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+  `);
+  const qaRun = await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory });
+  assert.deepEqual(qaRun.applied, [qaMigration]);
+  assert.deepEqual(await qaBaseline(), qaBefore, "0036 does not reclassify or modify historical records");
+  for (const name of ["beauty_qa_campaigns", "beauty_qa_subjects"]) {
+    assert.equal(Number((await pool.query(`SELECT count(*) FROM ${table(name)}`)).rows[0].count), 0);
+    assert.equal((await pool.query("SELECT relrowsecurity FROM pg_class WHERE oid = $1::regclass", [table(name)])).rows[0].relrowsecurity, true);
+    for (const role of ["anon", "authenticated", "service_role"]) {
+      for (const grant of ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"]) {
+        assert.equal((await pool.query("SELECT has_table_privilege($1,$2,$3) AS allowed", [role, table(name), grant])).rows[0].allowed, false);
+      }
+    }
+  }
+  await pool.query(`
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" REVOKE ALL ON TABLES FROM anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" REVOKE ALL ON FUNCTIONS FROM anon, authenticated, service_role;
+  `);
   assert.equal(Number((await pool.query(`
     SELECT count(*) AS count FROM information_schema.tables
     WHERE table_schema = $1 AND table_name IN ('barber_public_profiles', 'barber_qualifications', 'barber_testimonials')
@@ -1607,7 +1657,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondCompensationRun.applied.length, 0);
-  assert.equal(secondCompensationRun.alreadyApplied, 34);
+  assert.equal(secondCompensationRun.alreadyApplied, 35);
 
   const indexes = new Set((await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [schema])).rows.map((row) => row.indexname));
   for (const index of [
@@ -2379,7 +2429,7 @@ try {
   assert.equal(inboundClaims.filter(Boolean).length, 1,
     "concurrent inbound messages from one sender must have exactly one auto-reply claim");
 
-  console.log("PASS: legacy data was preserved; migrations 0007 through 0035, Beauty-v2-only operational permission codes, default-off Beauty v2 feature settings, additive public team profiles, private certificate metadata and Google review links, sequential/parallel multi-service and appointment-request workflows, isolated administrative request notifications, proposal communication delivery state, client lifecycle outbox, explicit WhatsApp consent time, manual communication follow-ups, consultation-role invariants, scheduled reminder outbox, recurring expense series, additive auth foundation, location-scoped blacklist, location-specific service offers and buffers, appointment availability windows, barber permissions and compensation, voucher payments, customer-note identities, commercial Extra/internal-cost constraints, immutable financial snapshots, transactional rollback and controlled re-execution passed on real PostgreSQL.");
+  console.log("PASS: migrations 0007 through 0036, legacy data preservation, QA outbox security, transactional rollback and controlled re-execution passed on real PostgreSQL.");
 } finally {
   if (applicationPool) await applicationPool.end();
   if (pool) await pool.end();
@@ -2396,5 +2446,6 @@ try {
   await rm(preBarberServicesLocationMigrationsDirectory, { recursive: true, force: true });
   await rm(preBarberCompensationMigrationsDirectory, { recursive: true, force: true });
   await rm(preParallelSchedulingMigrationsDirectory, { recursive: true, force: true });
+  await rm(preQaMigrationsDirectory, { recursive: true, force: true });
   await rm(isolatedBarberServicesLocationMigrationDirectory, { recursive: true, force: true });
 }

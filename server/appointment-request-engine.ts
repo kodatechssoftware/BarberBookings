@@ -15,6 +15,7 @@ import {
   type MultiServiceSegmentTerms,
 } from "@shared/multi-service-appointments";
 import { serializeSafeAuditMetadata } from "./audit-log-security";
+import { classifyBeautyQaRequest, inheritBeautyQaAppointment } from "./beauty-qa-communications";
 import {
   cancelPendingRequestRemindersWithClient,
   insertNewRequestAdminNotificationsWithClient,
@@ -55,6 +56,7 @@ export type AppointmentRequestEngineOptions = Pick<MultiServiceEngineOptions, "m
   now?: () => Date;
   afterRequestNotificationCreated?: () => Promise<void>;
   afterAppointmentCreated?: (client: PoolClient, appointmentId: number) => Promise<void>;
+  qaCampaign?: { id: string; actorUserId: number };
 };
 
 type RequestRow = {
@@ -581,6 +583,7 @@ export async function createAppointmentRequestWithPool(
       whatsappOptIn: input.whatsappOptIn,
       executionMode,
       services: input.services,
+      ...(options.qaCampaign ? { qaCampaignId: options.qaCampaign.id } : {}),
     });
     const existing = await client.query<RequestRow>(`
       SELECT * FROM ${table("appointment_requests")}
@@ -656,6 +659,14 @@ export async function createAppointmentRequestWithPool(
       return { request: mapRequest(request, rows, proposal), reused: true };
     }
     const request = created.rows[0];
+    if (options.qaCampaign && !await classifyBeautyQaRequest(client, {
+      campaignId: options.qaCampaign.id,
+      actorUserId: options.qaCampaign.actorUserId,
+      locationId,
+      requestId: request.id,
+    })) {
+      throw new AppointmentRequestError(404, "BEAUTY_QA_CAMPAIGN_NOT_FOUND", "Campanha QA indisponível nesta localização.");
+    }
     const insertedSegments: SegmentRow[] = [];
     for (const segment of plan.segments) {
       const result = await client.query<SegmentRow>(`
@@ -680,7 +691,10 @@ export async function createAppointmentRequestWithPool(
       ]);
       insertedSegments.push(result.rows[0]);
     }
-    const clientActor: AppointmentRequestActor = {
+    const clientActor: AppointmentRequestActor = options.qaCampaign ? {
+      actorType: "admin",
+      actorUserId: options.qaCampaign.actorUserId,
+    } : {
       actorType: "client",
       actorName: request.customer_name,
     };
@@ -694,6 +708,11 @@ export async function createAppointmentRequestWithPool(
     await insertAudit(client, table, request, clientActor, "appointment_request.created",
       `Pedido de marcação recebido: ${request.customer_name}`,
       { status: "pending", serviceCount: insertedSegments.length });
+    if (options.qaCampaign) {
+      await insertAudit(client, table, request, clientActor, "appointment_request.qa_classified",
+        "Pedido associado a uma campanha QA. As comunicações externas foram suprimidas.",
+        { campaignId: options.qaCampaign.id });
+    }
     await insertPreparedNotification(client, table, {
       requestId: request.id,
       revision: request.revision,
@@ -873,6 +892,7 @@ async function approveLockedRequest(
   await client.query("SAVEPOINT appointment_request_confirmation");
   try {
     const created = await createConfirmedAppointment(client, request, rows, startTime, options);
+    await inheritBeautyQaAppointment(client, request.id, created.appointment.id);
     const nextRevision = request.revision + 1;
     if (proposal) {
       await client.query(`

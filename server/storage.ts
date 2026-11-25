@@ -100,6 +100,7 @@ import {
   validateAppointmentAvailabilityWindows,
 } from "@shared/appointment-occupancy";
 import { getCalendarDateBounds } from "./calendar-timezone";
+import { beautyQaTable, qaLegacyEventSuppressedSql } from "./beauty-qa-communications";
 
 export type AppointmentNotificationEventType =
   | "appointment_confirmation"
@@ -863,6 +864,7 @@ export interface IStorage {
     availableBefore?: Date,
     includeReminders?: boolean,
   ): Promise<AppointmentNotificationEvent | undefined>;
+  isAppointmentNotificationSuppressed?(id: number): Promise<boolean>;
   claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined>;
   claimAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined>;
   updateAppointmentNotificationEvent(
@@ -2779,6 +2781,8 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         eq(appointmentNotificationEvents.id, id),
         isNull(appointmentNotificationEvents.processingStartedAt),
+        isNull(appointmentNotificationEvents.processingCompletedAt),
+        sql.raw(`NOT ${qaLegacyEventSuppressedSql(beautyQaTable, "appointment_notification_events")}`),
         lte(appointmentNotificationEvents.availableAt, availableBefore),
         includeReminders
           ? sql`true`
@@ -2799,6 +2803,7 @@ export class DatabaseStorage implements IStorage {
         SELECT ane.id FROM ${appointmentNotificationEvents} AS ane
         LEFT JOIN ${appointments} AS appt ON appt.id = ane.appointment_id
         WHERE ane.processing_completed_at IS NULL
+          AND NOT ${sql.raw(qaLegacyEventSuppressedSql(beautyQaTable, "ane"))}
           AND ane.available_at <= ${utcTimestampParameter(availableBefore)}::timestamp
           AND (${includeReminders} OR ane.event_type <> 'appointment_reminder_day_before')
           AND (ane.processing_started_at IS NULL OR ane.processing_started_at < ${utcTimestampParameter(leaseBefore)}::timestamp)
@@ -2822,6 +2827,7 @@ export class DatabaseStorage implements IStorage {
       .where(and(
         eq(appointmentNotificationEvents.id, id),
         isNull(appointmentNotificationEvents.whatsappAttemptedAt),
+        sql.raw(`NOT ${qaLegacyEventSuppressedSql(beautyQaTable, "appointment_notification_events")}`),
       ))
       .returning();
     return event;
@@ -2835,9 +2841,18 @@ export class DatabaseStorage implements IStorage {
         eq(appointmentNotificationEvents.whatsappStatus, "failed"),
         isNull(appointmentNotificationEvents.webhookFallbackClaimedAt),
         sql`${appointmentNotificationEvents.emailStatus} <> 'sent'`,
+        sql.raw(`NOT ${qaLegacyEventSuppressedSql(beautyQaTable, "appointment_notification_events")}`),
       ))
       .returning();
     return event;
+  }
+
+  async isAppointmentNotificationSuppressed(id: number): Promise<boolean> {
+    const result = await db.execute(sql`
+      SELECT ${sql.raw(qaLegacyEventSuppressedSql(beautyQaTable, "ane"))} AS suppressed
+      FROM ${appointmentNotificationEvents} ane WHERE ane.id = ${id}
+    `);
+    return result.rows[0]?.suppressed !== false;
   }
 
   async updateAppointmentNotificationEvent(
