@@ -3426,11 +3426,12 @@ export async function registerRoutes(
     )) return;
     try {
       const input = appointmentRequestProposalResponseSchema.parse(req.body);
-      return res.json(await respondToAppointmentRequestProposalWithPool(
+      const result = await respondToAppointmentRequestProposalWithPool(
         pool,
         input,
         appointmentRequestOptions,
-      ));
+      );
+      return res.json({ decision: result.decision, reused: result.reused, request: { status: result.request.status } });
     } catch (error) {
       const sent = sendAppointmentRequestError(res, error, true);
       if (sent) return sent;

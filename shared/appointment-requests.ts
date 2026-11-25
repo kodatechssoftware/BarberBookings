@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { normalizePhoneNumber, supportedPhoneValidationMessage } from "./phone-countries";
+import type { AppointmentRequestProposalStatus, AppointmentRequestStatus, AppointmentStatus } from "./schema";
 
 export const appointmentRequestSelectionSchema = z.object({
   serviceId: z.number().int().positive(),
@@ -59,3 +60,30 @@ export type AppointmentRequestExecutionMode = z.infer<typeof appointmentRequestE
 export type AppointmentRequestRefusalInput = z.infer<typeof appointmentRequestRefusalSchema>;
 export type AppointmentRequestProposalInput = z.infer<typeof appointmentRequestProposalSchema>;
 export type AppointmentRequestProposalResponseInput = z.infer<typeof appointmentRequestProposalResponseSchema>;
+
+export type PublicProposalAppointment<Timestamp = string> = {
+  status: AppointmentStatus;
+  startTime: Timestamp;
+  timeZone: string;
+  scheduleChanged: boolean;
+  detailsChanged: boolean;
+  services: Array<{
+    name: string;
+    professionalName: string;
+    startTime: Timestamp;
+    durationMinutes: number;
+    executionStage: number;
+  }>;
+};
+
+export type PublicAppointmentRequestProposal<Timestamp = string> = {
+  status: "accepted";
+  appointment: PublicProposalAppointment<Timestamp> | null;
+} | {
+  status: Exclude<AppointmentRequestProposalStatus, "accepted">;
+  requestStatus: AppointmentRequestStatus;
+  canRespond: boolean;
+  proposedStartTime: Timestamp;
+  expiresAt: Timestamp;
+  services: Array<{ position: number; executionStage: number; name: string; durationMinutes: number; priceCents: number }>;
+};

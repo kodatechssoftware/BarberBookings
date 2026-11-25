@@ -283,7 +283,7 @@ function databaseCode(error: unknown) {
 export async function assertBeautyV2FeaturesEnabledWithClient(
   client: PoolClient,
   locationId: number,
-  options: MultiServiceEngineOptions,
+  options: MultiServiceEngineOptions & { lockFeatureSettings?: boolean },
   table: (name: string) => string,
 ) {
   const masterEnabled = options.masterEnabled
@@ -298,7 +298,7 @@ export async function assertBeautyV2FeaturesEnabledWithClient(
     WHERE feature_name = ANY($2::text[])
       AND (location_id IS NULL OR location_id = $1)
     ORDER BY feature_name, location_id NULLS FIRST
-    FOR SHARE
+    ${options.lockFeatureSettings === false ? "" : "FOR SHARE"}
   `, [locationId, requiredFeatures]);
   const effective = new Map<BeautyV2FeatureName, boolean>(
     requiredFeatures.map((feature) => [feature, false]),

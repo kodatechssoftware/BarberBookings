@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
+import bcrypt from "bcryptjs";
 import EmbeddedPostgres from "embedded-postgres";
 import { chromium, type Browser } from "playwright";
 import pg from "pg";
+import type { PublicAppointmentRequestProposal } from "../../shared/appointment-requests";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
-import { runSchemaMigrations } from "../../server/migrations";
+import { runDatabaseBootstrap } from "../../server/database-bootstrap";
 
 process.env.TZ = "UTC";
 
@@ -57,7 +59,6 @@ function utcStart(daysAhead: number, hour: number) {
 
 test("public browser, real API, PostgreSQL, admin decision and client response remain consistent", { timeout: 300_000 }, async () => {
   const databaseDirectory = await mkdtemp(path.join(tmpdir(), "beauty-request-browser-pg-"));
-  const migrationDirectory = await mkdtemp(path.join(tmpdir(), "beauty-request-browser-migrations-"));
   const postgresPort = await availablePort();
   const applicationPort = await availablePort();
   const password = "beauty-request-browser-test";
@@ -97,6 +98,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       APP_ENV: "development",
       BUSINESS_VERTICAL: "beauty",
       BUSINESS_THEME: "beauty-clean",
+      AUTH_RUNTIME_MODE: "canonical",
       PORT: String(applicationPort),
       PUBLIC_URL: baseUrl,
       SESSION_SECRET: "beauty-request-browser-secret-at-least-32-characters",
@@ -113,6 +115,8 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       APPOINTMENT_REQUEST_PROPOSAL_EMAILS_ENABLED: "false",
       STAFF_REQUEST_EMAILS_ENABLED: "false",
       WHATSAPP_NOTIFICATIONS_ENABLED: "false",
+      META_WHATSAPP_WEBHOOK_ENABLED: "false",
+      META_WHATSAPP_INBOUND_AUTO_REPLY_ENABLED: "false",
       MESSAGING_PROVIDER: "none",
       RESEND_API_KEY: "",
       RESEND_FROM_EMAIL: "",
@@ -123,30 +127,9 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     } satisfies NodeJS.ProcessEnv;
     Object.assign(process.env, environment);
 
-    await runCommand(process.execPath, [path.resolve("node_modules/drizzle-kit/bin.cjs"), "push", "--force"], environment);
     databasePool = new pg.Pool({ connectionString: databaseUrl, max: 8 });
-    // drizzle-kit reflects the current TypeScript schema. Remove only the new
-    // 0035 artifacts so this integration run exercises the canonical SQL file.
-    await databasePool.query(`
-      DROP TABLE IF EXISTS appointment_request_client_communications;
-      ALTER TABLE appointment_requests DROP COLUMN IF EXISTS whatsapp_opt_in_at;
-    `);
-    for (const migration of [
-      "0021_appointment_availability_windows.sql",
-      "0024_multi_service_appointment_engine.sql",
-      "0025_appointment_request_approval.sql",
-      "0026_parallel_service_scheduling.sql",
-      "0027_admin_request_notifications.sql",
-      "0035_appointment_request_lifecycle_consistency.sql",
-    ]) {
-      await copyFile(path.resolve("migrations", migration), path.join(migrationDirectory, migration));
-    }
-    await runSchemaMigrations(databasePool, { schemaName: "public", migrationsDirectory: migrationDirectory, environment });
-    const location = await databasePool.query<{ id: number }>(`
-      INSERT INTO locations (name, slug, address, timezone, is_active, is_default)
-      VALUES ('Beauty lifecycle browser QA', 'beauty-lifecycle-browser-qa', 'Rua QA', 'Europe/Lisbon', true, true)
-      RETURNING id
-    `);
+    await runDatabaseBootstrap(databasePool, { schemaName: "public", environment });
+    const location = await databasePool.query<{ id: number }>("SELECT id FROM locations WHERE is_default");
     const locationId = Number(location.rows[0].id);
     const professionals = await databasePool.query<{ id: number }>(`
       INSERT INTO barbers (name, specialty, color, is_visible) VALUES
@@ -187,6 +170,22 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     await databasePool.query(`INSERT INTO parallel_service_compatibilities (
       location_id, first_service_id, second_service_id
     ) VALUES ($1, LEAST($2::int, $3::int), GREATEST($2::int, $3::int))`, [locationId, firstServiceId, secondServiceId]);
+    const professionalPassword = "Beauty-Browser-Professional-QA!";
+    const users = await databasePool.query<{ id: number }>(`
+      INSERT INTO users (username, email, display_name, password_hash, status)
+      VALUES ('admin', 'admin-browser@example.test', 'Admin QA', $1, 'active'),
+             ('professional-qa', 'professional-browser@example.test', 'Profissional QA', $2, 'active')
+      RETURNING id
+    `, [
+      await bcrypt.hash(environment.ADMIN_INITIAL_PASSWORD, 4),
+      await bcrypt.hash(professionalPassword, 4),
+    ]);
+    const [adminUser, professionalUser] = users.rows;
+    await databasePool.query(`INSERT INTO user_access_scopes (user_id, location_id, preset_key)
+      VALUES ($1, NULL, 'administrator'), ($2, $3, 'professional')`, [
+      adminUser.id, professionalUser.id, locationId,
+    ]);
+    await databasePool.query("UPDATE barbers SET user_id = $1 WHERE id = $2", [professionalUser.id, secondProfessionalId]);
 
     serverProcess = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
       cwd: process.cwd(), env: environment, stdio: ["ignore", "pipe", "pipe"],
@@ -206,6 +205,11 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       data: { username: "admin", password: environment.ADMIN_INITIAL_PASSWORD },
     });
     assert.equal(adminLogin.status(), 200, await adminLogin.text());
+    const professionalContext = await browser.newContext({ baseURL: baseUrl, timezoneId: "Europe/Lisbon" });
+    const professionalLogin = await professionalContext.request.post("/api/admin/login", {
+      data: { username: "professional-qa", password: professionalPassword },
+    });
+    assert.equal(professionalLogin.status(), 200, await professionalLogin.text());
 
     // Repeat the complete public request -> admin approval -> persisted calendar path three times.
     const approvedRequestIds: number[] = [];
@@ -311,6 +315,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     await publicPage.goto(proposalUrl);
     await publicPage.getByRole("button", { name: /Aceitar novo hor/i }).click();
     await publicPage.getByRole("heading", { name: /confirmada/i }).waitFor();
+    assert.equal(await publicPage.getByRole("button", { name: /Aceitar novo hor/i }).count(), 0);
     const proposalDetail = await adminContext.request.get(`/api/admin/appointment-requests/${proposalRequestId}`);
     const proposalBody = await proposalDetail.json() as {
       status: string;
@@ -328,7 +333,11 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       data: { token: new URL(proposalUrl).hash.replace(/^#token=/, ""), decision: "accept" },
     });
     assert.equal(duplicateResponse.status(), 200);
-    assert.equal(((await duplicateResponse.json()) as { request: { status: string } }).request.status, "approved");
+    assert.deepEqual(await duplicateResponse.json(), {
+      decision: "accepted",
+      reused: true,
+      request: { status: "approved" },
+    });
     assert.equal(Number((await databasePool.query(
       "SELECT count(*) AS count FROM appointment_requests WHERE id = $1 AND appointment_id IS NOT NULL",
       [proposalRequestId],
@@ -451,6 +460,169 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     assert.equal(cancelled.status(), 200, await cancelled.text());
     assert.match(String(((await cancelled.json()) as { status: string }).status), /cancelled/);
 
+    const linkedAppointmentId = async (requestId: number) => Number((await databasePool!.query(
+      "SELECT appointment_id FROM appointment_requests WHERE id = $1", [requestId],
+    )).rows[0].appointment_id);
+    const changeStatus = (context: typeof adminContext, appointmentId: number, status: "cancelled" | "no_show") =>
+      context.request.patch(`/api/appointments/${appointmentId}/status`, {
+        data: { status, expectedStatus: "booked" },
+      });
+    // The agenda writes its audit entries asynchronously. Read the baseline
+    // for the link only after the preceding agenda operation has been audited.
+    const waitForAppointmentAudit = async (appointmentId: number, action: string) => {
+      const deadline = Date.now() + 5_000;
+      while (Date.now() < deadline) {
+        const audit = await databasePool!.query(`
+          SELECT actor_user_id, actor_professional_id FROM audit_logs
+          WHERE entity_type = 'appointment' AND entity_id = $1 AND action = $2
+        `, [appointmentId, action]);
+        if (audit.rows[0]) return audit.rows[0];
+        await new Promise(resolve => setTimeout(resolve, 50));
+      }
+      throw new Error(`Audit entry did not appear for ${action}`);
+    };
+    const bookingFingerprint = async () => (await databasePool!.query(`
+      SELECT md5(jsonb_build_object(
+        'bookings', (SELECT jsonb_agg(a ORDER BY a.id) FROM appointments a),
+        'segments', (SELECT jsonb_agg(s ORDER BY s.id) FROM appointment_service_segments s),
+        'occupancies', (SELECT jsonb_agg(p ORDER BY p.appointment_id, p.position) FROM appointment_occupancy_periods p),
+        'requests', (SELECT jsonb_agg(r ORDER BY r.id) FROM appointment_requests r),
+        'proposals', (SELECT jsonb_agg(p ORDER BY p.id) FROM appointment_request_proposals p),
+        'request_events', (SELECT jsonb_agg(e ORDER BY e.id) FROM appointment_request_events e),
+        'notifications', (SELECT jsonb_agg(e ORDER BY e.id) FROM appointment_notification_events e),
+        'admin_notifications', (SELECT jsonb_agg(n ORDER BY n.id) FROM admin_notifications n),
+        'client_communications', (SELECT jsonb_agg(c ORDER BY c.id) FROM appointment_request_client_communications c),
+        'audit', (SELECT jsonb_agg(a ORDER BY a.id) FROM audit_logs a)
+      )::text) AS snapshot
+    `)).rows[0].snapshot;
+    const secondPublicContext = await browser.newContext({
+      baseURL: baseUrl, timezoneId: "America/New_York", viewport: { width: 390, height: 780 },
+    });
+    const secondPublicPage = await secondPublicContext.newPage();
+    const openCurrentBooking = async (
+      page: typeof publicPage, url: string, heading: string, reload = false,
+    ) => {
+      const beforeRead = await bookingFingerprint();
+      const inspection = page.waitForResponse(response => response.url().endsWith("/api/appointment-request-proposals/inspect")
+        && response.request().method() === "POST" && response.status() === 200);
+      await (reload ? page.reload() : page.goto(url));
+      const response = await inspection;
+      assert.match(response.headers()["cache-control"], /no-store/);
+      const preview = (await response.json()) as PublicAppointmentRequestProposal;
+      assert.equal(preview.status, "accepted");
+      assert.deepEqual(Object.keys(preview).sort(), ["appointment", "status"]);
+      const booking = preview.appointment;
+      assert.ok(booking);
+      assert.deepEqual(Object.keys(booking).sort(), ["detailsChanged", "scheduleChanged", "services", "startTime", "status", "timeZone"]);
+      for (const service of booking.services) {
+        assert.deepEqual(Object.keys(service).sort(), ["durationMinutes", "executionStage", "name", "professionalName", "startTime"]);
+      }
+      await page.getByRole("heading", { name: heading, exact: true }).waitFor();
+      assert.equal(await page.getByRole("button", { name: /Aceitar novo hor|Não aceitar este hor/i }).count(), 0);
+      assert.equal(await page.getByTestId("proposal-current-appointment").locator("time").first().getAttribute("datetime"), booking.startTime);
+      assert.match(await page.getByTestId("proposal-current-appointment").locator("time").first().innerText(),
+        new RegExp(new Intl.DateTimeFormat("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" })
+          .format(new Date(booking.startTime))));
+      assert.deepEqual(await bookingFingerprint(), beforeRead, "inspecting or reloading the link must not change booking, agenda, audit or delivery state");
+      return booking;
+    };
+    const confirmed = await openCurrentBooking(publicPage, proposalUrl, "Marcação confirmada");
+    assert.equal(confirmed.startTime, proposedStartTime);
+    assert.deepEqual(confirmed.services.map(service => service.startTime), [proposedStartTime, proposedStartTime]);
+
+    const parallelAppointmentId = await linkedAppointmentId(proposalRequestId);
+    const parallelMovedTime = utcStart(36, 15);
+    const parallelMoved = await adminContext.request.patch(`/api/appointments/${parallelAppointmentId}`, {
+      data: { startTime: parallelMovedTime, expectedRevision: 0 },
+    });
+    assert.equal(parallelMoved.status(), 200, await parallelMoved.text());
+    const movedPreview = await openCurrentBooking(secondPublicPage, proposalUrl, "Marcação reagendada");
+    assert.equal(movedPreview.startTime, parallelMovedTime);
+    assert.equal(movedPreview.scheduleChanged, true);
+    assert.equal(movedPreview.detailsChanged, false);
+    assert.deepEqual(movedPreview.services.map(service => [service.startTime, service.executionStage]),
+      [[parallelMovedTime, 0], [parallelMovedTime, 0]]);
+
+    const parallelCancelled = await changeStatus(adminContext, parallelAppointmentId, "cancelled");
+    assert.equal(parallelCancelled.status(), 200, await parallelCancelled.text());
+    const cancellationAudit = await waitForAppointmentAudit(parallelAppointmentId, "appointment.status_changed");
+    assert.equal(cancellationAudit.actor_user_id, adminUser.id);
+    const cancelledPreview = await openCurrentBooking(secondPublicPage, proposalUrl, "Marcação cancelada", true);
+    assert.equal(cancelledPreview.status, "cancelled");
+    assert.equal(await secondPublicPage.getByRole("heading", { name: /confirmada|reagendada/i }).count(), 0);
+    assert.equal(Number((await databasePool.query(
+      "SELECT count(*) AS count FROM appointment_occupancy_periods WHERE appointment_id = $1", [parallelAppointmentId],
+    )).rows[0].count), 0);
+    const beforeReplay = await bookingFingerprint();
+    const proposalToken = (url: string) => new URL(url).hash.replace(/^#token=/, "");
+    const respond = (url: string, decision: "accept" | "reject") =>
+      publicContext.request.post("/api/appointment-request-proposals/respond", { data: { token: proposalToken(url), decision } });
+    assert.equal((await respond(proposalUrl, "reject")).status(), 404);
+    const repeatAccepted = await respond(proposalUrl, "accept");
+    assert.equal(repeatAccepted.status(), 200);
+    assert.equal((await repeatAccepted.json()).reused, true);
+    assert.deepEqual(await bookingFingerprint(), beforeReplay);
+
+    const replacedUrl = await proposeAndLink(
+      rejectedId, utcStart(37, 11), "browser-replaced-command", new Date(Date.now() + 7 * 86_400_000),
+    );
+    const editableUrl = await proposeAndLink(
+      rejectedId, utcStart(37, 12), "browser-editable-command", new Date(Date.now() + 7 * 86_400_000),
+    );
+    const beforeInactiveReads = await bookingFingerprint();
+    await publicPage.goto(replacedUrl);
+    await publicPage.getByRole("status").filter({ hasText: /foi substitu/i }).waitFor();
+    assert.equal(await publicPage.getByRole("button", { name: /Aceitar novo hor/i }).isDisabled(), true);
+    assert.equal((await respond(replacedUrl, "accept")).status(), 404);
+    await publicPage.goto(rejectedUrl);
+    await publicPage.getByRole("status").filter({ hasText: /foi recusada/i }).waitFor();
+    assert.equal(await publicPage.getByRole("button", { name: /Aceitar novo hor/i }).isDisabled(), true);
+    assert.equal((await respond(rejectedUrl, "accept")).status(), 404);
+    assert.equal((await respond(expirationUrl, "accept")).status(), 410);
+    await publicPage.goto("/appointment-request/proposal#token=" + "a".repeat(43));
+    await publicPage.getByRole("heading", { name: "Ligação indisponível" }).waitFor();
+    assert.deepEqual(await bookingFingerprint(), beforeInactiveReads);
+
+    assert.equal((await respond(editableUrl, "accept")).status(), 200);
+    const editableAppointmentId = await linkedAppointmentId(rejectedId);
+    const edited = await adminContext.request.patch(`/api/appointments/${editableAppointmentId}`, {
+      data: { barberId: secondProfessionalId, serviceId: secondServiceId },
+    });
+    assert.equal(edited.status(), 200, await edited.text());
+    await waitForAppointmentAudit(editableAppointmentId, "appointment.updated");
+    const editedPreview = await openCurrentBooking(publicPage, editableUrl, "Marcação atualizada");
+    assert.equal(editedPreview.scheduleChanged, false);
+    assert.equal(editedPreview.detailsChanged, true);
+    assert.deepEqual(editedPreview.services.map(service => [service.name, service.professionalName]),
+      [["Pele Lifecycle QA", "Beatriz Lifecycle QA"]]);
+    assert.match(await publicPage.getByRole("list", { name: "Serviços da marcação" }).innerText(), /Pele Lifecycle QA.*Beatriz Lifecycle QA/s);
+    assert.doesNotMatch(await publicPage.getByTestId("proposal-current-appointment").innerText(), /Manicure Lifecycle QA|Ana Lifecycle QA/);
+
+    // Set fixture times in the past so the real status routes can enforce their timing guards.
+    await databasePool.query("UPDATE appointments SET start_time = (now() AT TIME ZONE 'UTC') - interval '3 days' WHERE id = $1", [editableAppointmentId]);
+    const completed = await adminContext.request.post(`/api/appointments/${editableAppointmentId}/complete`, {
+      data: {
+        expectedRevision: Number((await edited.json()).notificationRevision), paymentMethod: "cash", extras: [],
+      },
+    });
+    assert.equal(completed.status(), 200, await completed.text());
+    await waitForAppointmentAudit(editableAppointmentId, "appointment.completed");
+    assert.equal((await openCurrentBooking(publicPage, editableUrl, "Marcação concluída", true)).status, "completed");
+
+    const noShowUrl = await proposeAndLink(
+      expirationId, utcStart(38, 12), "browser-no-show-command", new Date(Date.now() + 7 * 86_400_000),
+    );
+    assert.equal((await respond(noShowUrl, "accept")).status(), 200);
+    const noShowAppointmentId = await linkedAppointmentId(expirationId);
+    await databasePool.query("UPDATE appointments SET start_time = (now() AT TIME ZONE 'UTC') - interval '2 days' WHERE id = $1", [noShowAppointmentId]);
+    const noShow = await changeStatus(professionalContext, noShowAppointmentId, "no_show");
+    assert.equal(noShow.status(), 200, await noShow.text());
+    const noShowAudit = await waitForAppointmentAudit(noShowAppointmentId, "appointment.status_changed");
+    assert.equal(noShowAudit.actor_user_id, professionalUser.id);
+    assert.equal(noShowAudit.actor_professional_id, secondProfessionalId);
+    assert.equal((await openCurrentBooking(secondPublicPage, noShowUrl, "Falta registada")).status, "no_show");
+    await secondPublicContext.close();
+
     // Exercise the real outbox with a provider mock. No external transport is
     // configured or contacted; retry and stable idempotency are covered by the
     // PostgreSQL engine regression suite.
@@ -476,6 +648,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     assert.doesNotMatch(serverOutput, /Unhandled|uncaught|HTTP 500/i);
     await publicContext.close();
     await adminContext.close();
+    await professionalContext.close();
   } finally {
     if (browser) await browser.close().catch(() => undefined);
     if (serverProcess) {
@@ -492,6 +665,5 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     if (databasePool) await databasePool.end().catch(() => undefined);
     if (postgresStarted) await stopEmbeddedPostgres(postgres, databaseDirectory);
     await rm(databaseDirectory, { recursive: true, force: true });
-    await rm(migrationDirectory, { recursive: true, force: true });
   }
 });

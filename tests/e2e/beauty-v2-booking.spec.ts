@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import type { PublicProposalAppointment } from "../../shared/appointment-requests";
 import {
   beautyV2ConsultationCapabilityCodes,
   beautyV2ProfessionalCapabilityCodes,
@@ -473,8 +474,15 @@ test("home call to action follows the effective request or immediate-confirmatio
 test("proposal response keeps the token in the URL fragment and communicates each state accurately", async ({ page }) => {
   const token = "a".repeat(43);
   let accepted = false;
-  await page.route("**/api/appointment-request-proposals/inspect", (route) => route.fulfill({ json: {
-    status: "active", requestStatus: "proposed", proposedStartTime: "2030-06-02T09:00:00.000Z",
+  await page.route("**/api/appointment-request-proposals/inspect", (route) => route.fulfill({ json: accepted ? {
+    status: "accepted",
+    appointment: {
+      status: "booked", startTime: "2030-06-02T09:00:00.000Z", timeZone: "Europe/Lisbon",
+      scheduleChanged: false, detailsChanged: false,
+      services: [{ name: "Manicure", professionalName: "Ana", startTime: "2030-06-02T09:00:00.000Z", durationMinutes: 45, executionStage: 0 }],
+    },
+  } : {
+    status: "active", requestStatus: "proposed", canRespond: true, proposedStartTime: "2030-06-02T09:00:00.000Z",
     expiresAt: "2030-06-03T09:00:00.000Z", services: [{ position: 0, name: "Manicure", durationMinutes: 45, priceCents: 2500 }],
   } }));
   await page.route("**/api/appointment-request-proposals/respond", async (route) => {
@@ -488,6 +496,8 @@ test("proposal response keeps the token in the URL fragment and communicates eac
   await expect(page.getByText(/a marcação só fica confirmada se o horário continuar disponível/i)).toBeVisible();
   await page.getByRole("button", { name: "Aceitar novo horário" }).click();
   await expect(page.getByRole("heading", { name: "Marcação confirmada" })).toBeVisible();
+  await expect(page.getByTestId("proposal-current-appointment")).toContainText(/Ana/);
+  await expect(page.getByRole("button", { name: /Aceitar novo/i })).toHaveCount(0);
   await expect(page.getByText(/a sua marcação ficou confirmada/i)).toBeVisible();
   await expect(page.getByText(/receberá os detalhes/i)).toHaveCount(0);
   expect(accepted).toBe(true);
@@ -498,7 +508,7 @@ test("proposal response refreshes unavailable, expired and replaced states witho
   let status = "active";
   let requestStatus = "proposed";
   await page.route("**/api/appointment-request-proposals/inspect", (route) => route.fulfill({ json: {
-    status, requestStatus, proposedStartTime: "2030-06-02T09:00:00.000Z",
+    status, requestStatus, canRespond: status === "active", proposedStartTime: "2030-06-02T09:00:00.000Z",
     expiresAt: "2030-06-03T09:00:00.000Z",
     services: [{ position: 0, executionStage: 0, name: "Manicure", durationMinutes: 45, priceCents: 2500 }],
   } }));
@@ -528,6 +538,29 @@ test("proposal response refreshes unavailable, expired and replaced states witho
         : /foi recusada/i)).toBeVisible();
     await expect(page.getByRole("button", { name: /Aceitar novo/i })).toBeDisabled();
   }
+});
+
+test("an accepted proposal never claims confirmation for a late cancellation or missing appointment", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 780 });
+  const token = "c".repeat(43);
+  const startTime = "2030-06-02T09:00:00.000Z";
+  let appointment: PublicProposalAppointment | null = {
+    status: "late_cancelled", startTime, timeZone: "Europe/Lisbon", scheduleChanged: true, detailsChanged: true,
+    services: [{ name: "Manicure", professionalName: "Ana", startTime, durationMinutes: 45, executionStage: 0 }],
+  };
+  await page.route("**/api/appointment-request-proposals/inspect", (route) => route.fulfill({ json: {
+    status: "accepted", appointment,
+  } }));
+  await page.goto(`/appointment-request/proposal#token=${token}`);
+  await expect(page.getByRole("heading", { name: "Marcação cancelada" })).toBeVisible();
+  await expect(page.getByText(/horário deixou de estar reservado/i)).toBeVisible();
+  await expect(page.getByRole("button", { name: /Aceitar novo horário|Não aceitar este horário/i })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: /confirmada|reagendada|atualizada/i })).toHaveCount(0);
+
+  appointment = null;
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Estado da marcação indisponível" })).toBeVisible();
+  await expect(page.getByTestId("proposal-current-appointment")).toHaveCount(0);
 });
 
 test("invalid proposal links and submit failures use safe public copy", async ({ page }) => {
