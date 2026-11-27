@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { Clock, ExternalLink, MapPin } from "lucide-react";
 import { Link } from "wouter";
@@ -17,9 +17,15 @@ import { setActiveLocationId, useActiveLocationId } from "@/lib/location-context
 import { resolveLocationMapLinks } from "@shared/location-maps";
 import { groupServicesForDisplay } from "@/lib/service-groups";
 import { getProfessionalAvatar } from "@/lib/professional-presentation";
+import { useBeautyV2Features } from "@/hooks/use-beauty-v2";
+import { usePublicTeamProfiles } from "@/hooks/use-team-profiles";
+import { usePublicGoogleReviews } from "@/hooks/use-google-reviews";
+import { resolvePublicBookingPrimaryAction } from "@shared/business/copy/appointment-request.pt";
 
 const adminUrl = import.meta.env.VITE_ADMIN_URL || "/admin";
 const shouldPreloadAdminPage = !/^https?:\/\//i.test(adminUrl);
+const GoogleReviewsSection = lazy(() => import("@/components/public/GoogleReviewsSection")
+  .then((module) => ({ default: module.GoogleReviewsSection })));
 
 const navItems = [
   { id: "services", label: "Serviços" },
@@ -139,6 +145,26 @@ export default function Home() {
   const selectedLocation = publicLocations.find((location) => location.id === selectedLocationId)
     ?? publicLocations.find((location) => location.isDefault)
     ?? publicLocations[0];
+  const { data: beautyV2Features } = useBeautyV2Features({
+    enabled: businessConfig.vertical === "beauty" && selectedLocation.id > 0,
+    locationId: selectedLocation.id > 0 ? selectedLocation.id : null,
+  });
+  const primaryBookingAction = resolvePublicBookingPrimaryAction(
+    Boolean(beautyV2Features?.appointmentRequests),
+    shopBranding.heroPrimaryCtaLabel,
+  );
+  const { data: publicTeamProfiles = [] } = usePublicTeamProfiles({
+    enabled: beautyV2Features?.teamProfiles === true,
+    locationId: selectedLocation.id > 0 ? selectedLocation.id : null,
+  });
+  const { data: googleReviewsPresentation } = usePublicGoogleReviews({
+    enabled: beautyV2Features?.googleReviews === true,
+    locationId: selectedLocation.id > 0 ? selectedLocation.id : null,
+  });
+  const publicProfilesByProfessionalId = useMemo(
+    () => new Map(publicTeamProfiles.map((profile) => [profile.professionalId, profile])),
+    [publicTeamProfiles],
+  );
   const selectedMapLinks = resolveLocationMapLinks(selectedLocation);
   const selectedMapKey = `${selectedLocation.id}:${selectedMapLinks.mapEmbedUrl}`;
 
@@ -291,7 +317,7 @@ export default function Home() {
                 onMouseEnter={warmBookingFlow}
                 onTouchStart={warmBookingFlow}
               >
-                <Link href="/book">{shopBranding.heroPrimaryCtaLabel}</Link>
+                <Link href="/book">{primaryBookingAction}</Link>
               </Button>
               <Button asChild variant="outline" size="lg" className="home-secondary-cta h-12 w-full border-white/15 bg-black/30 px-8 text-base text-white hover:bg-white/10 hover:text-white sm:w-auto">
                 <a href="#services">{shopBranding.heroSecondaryCtaLabel}</a>
@@ -400,6 +426,7 @@ export default function Home() {
               <p className="mt-4 text-sm leading-relaxed text-gray-400 md:text-base">
                 {homeCopy.teamDescription}
               </p>
+              {beautyV2Features?.teamProfiles && publicTeamProfiles.length > 0 && <Link href="/equipa" className="mt-5 inline-flex min-h-10 items-center text-sm font-semibold text-primary hover:underline">Conhecer toda a equipa</Link>}
             </div>
           </div>
 
@@ -418,17 +445,19 @@ export default function Home() {
                   <div className="grid flex-1 grid-cols-[112px_1fr] gap-0 sm:grid-cols-[160px_1fr]">
                     <img
                       src={getProfessionalAvatar(barber, shopBranding)}
-                      alt={barber.name}
+                      alt={businessConfig.vertical === "beauty" && !barber.avatar ? `Identidade visual de ${shopBranding.shortName}` : barber.name}
                       loading="lazy"
                       decoding="async"
-                      className="h-full min-h-44 w-full bg-background object-cover object-top"
+                      className={`h-full min-h-44 w-full bg-background ${businessConfig.vertical === "beauty" && !barber.avatar ? "object-contain p-3 sm:p-4" : "object-cover object-top"}`}
                     />
                     <div className="flex min-w-0 flex-col justify-center p-4 sm:p-5">
                       <div className="min-w-0">
                         <h3 className="truncate text-2xl font-bold text-white">{barber.name}</h3>
                         <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-primary">{barber.specialty}</p>
                         {barber.bio && <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-gray-400">{barber.bio}</p>}
+                        {publicProfilesByProfessionalId.get(barber.id)?.services.length ? <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-gray-500">{publicProfilesByProfessionalId.get(barber.id)!.services.map((service) => service.name).join(" · ")}</p> : null}
                       </div>
+                      {publicProfilesByProfessionalId.has(barber.id) && <Link href={`/equipa/${publicProfilesByProfessionalId.get(barber.id)!.slug}`} className="mt-4 inline-flex min-h-10 items-center text-sm font-semibold text-primary hover:underline">Conhecer perfil</Link>}
                     </div>
                   </div>
                 </motion.article>
@@ -437,6 +466,12 @@ export default function Home() {
           )}
         </div>
       </section>
+
+      {googleReviewsPresentation ? (
+        <Suspense fallback={null}>
+          <GoogleReviewsSection presentation={googleReviewsPresentation} />
+        </Suspense>
+      ) : null}
 
       <section id="location" className="home-section home-location-section scroll-mt-20 py-16 md:py-24">
         <div className="container mx-auto px-4">

@@ -1,6 +1,6 @@
-﻿import type { Express } from "express";
+import type { Express } from "express";
 import type { Server } from "http";
-import type { NextFunction, Request, Response } from "express";
+import { raw as expressRaw, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import {
   AppointmentExtrasError,
   AppointmentAvailabilityWindowsError,
@@ -22,6 +22,34 @@ import {
   type AppointmentAvailabilityWindowInput,
 } from "./storage";
 import { barberAvatarVersion, decodeBarberAvatar, referencedBarberId } from "./barber-avatars";
+import { teamProfileUpdateSchema } from "@shared/team-profiles";
+import {
+  getAdminTeamProfile,
+  listPublicTeamProfiles,
+  saveAdminTeamProfile,
+  TeamProfileError,
+} from "./team-profiles";
+import { processCertificateImage, CertificateImageError } from "./team-profile-certificate-image";
+import {
+  CertificateStorageError,
+  createTeamProfileCertificateStorageFromEnvironment,
+} from "./team-profile-certificate-storage";
+import {
+  cleanupTeamProfileCertificateOrphans,
+  getAdminTeamProfileCertificateSignedUrl,
+  getPublicTeamProfileCertificateSignedUrl,
+  removeTeamProfileCertificate,
+  TeamProfileCertificateError,
+  updateTeamProfileCertificatePublication,
+  uploadTeamProfileCertificate,
+} from "./team-profile-certificates";
+import { googleReviewSettingsUpdateSchema } from "@shared/google-reviews";
+import {
+  getAdminGoogleReviewSettings,
+  getPublicGoogleReviewsPresentation,
+  GoogleReviewSettingsError,
+  saveAdminGoogleReviewSettings,
+} from "./google-reviews";
 import {
   api,
   serviceCategoryCreateInputSchema,
@@ -32,7 +60,22 @@ import {
   serviceUpdateInputSchema,
 } from "@shared/routes";
 import { z } from "zod";
-import { randomUUID } from "crypto";
+import {
+  appointmentRequestListQuerySchema,
+  appointmentRequestAvailabilitySchema,
+  appointmentRequestProposalAvailabilitySchema,
+  appointmentRequestProposalResponseSchema,
+  appointmentRequestProposalTokenSchema,
+  appointmentRequestProposalSchema,
+  appointmentRequestRefusalSchema,
+  createAppointmentRequestSchema,
+} from "@shared/appointment-requests";
+import { appointmentManualContactMethodSchema } from "@shared/appointment-communications";
+import {
+  adminNotificationListQuerySchema,
+  requestNotificationSettingsSchema,
+} from "@shared/admin-notifications";
+import { createHash, randomUUID } from "crypto";
 import { performance } from "node:perf_hooks";
 import {
   sendBookingCancellationConfirmation,
@@ -42,6 +85,8 @@ import { MetaWhatsAppTestError, sendMetaWhatsAppTestMessage } from "./whatsapp";
 import {
   appointmentNotificationEventsEnabled,
   appointmentRemindersEnabled,
+  appointmentRequestClientEmailsEnabled,
+  appointmentRequestProposalEmailsEnabled,
   bookingSlotIntervalMinutes,
   isDevelopmentDeployment,
   resolvedBusinessConfig,
@@ -59,6 +104,7 @@ import {
 } from "@shared/booking-slot-interval";
 import { getAppointmentCompletionTimingError } from "@shared/appointment-completion";
 import { appointmentStatusTransitionError } from "@shared/appointment-status-transitions";
+import { appointmentIncludesProfessional } from "@shared/appointment-participants";
 import {
   DEFAULT_APPOINTMENT_DURATION_MINUTES,
   hasAppointmentServiceTermsSnapshot,
@@ -77,6 +123,48 @@ import {
   verifyMetaWebhookSignature,
 } from "./meta-webhook";
 import { pool } from "./db";
+import {
+  AppointmentRequestError,
+  approveAppointmentRequestWithPool,
+  createAppointmentRequestWithPool,
+  getAppointmentRequestWithPool,
+  inspectAppointmentRequestProposalWithPool,
+  listAppointmentRequestsWithPool,
+  previewAppointmentRequestProposalAvailabilityWithPool,
+  proposeAppointmentRequestTimeWithPool,
+  refuseAppointmentRequestWithPool,
+  respondToAppointmentRequestProposalWithPool,
+  type AppointmentRequestActor,
+} from "./appointment-request-engine";
+import {
+  getAppointmentRequestProposalSecureLink,
+  requeueAppointmentRequestProposalEmail,
+} from "./appointment-request-proposal-emails";
+import {
+  getAdminNotificationFeed,
+  getRequestNotificationSettings,
+  markAdminNotificationRead,
+  markAllAdminNotificationsRead,
+  updateRequestNotificationSettings,
+} from "./admin-request-notifications";
+import {
+  AppointmentCommunicationFollowupError,
+  attachAppointmentCommunicationFailures,
+  markAppointmentCommunicationContacted,
+} from "./appointment-communication-followups";
+import {
+  MultiServiceAppointmentValidationError,
+} from "@shared/multi-service-appointments";
+import {
+  canRescheduleMultiServiceAppointmentWithPool,
+  MultiServiceConflictError,
+  MultiServiceFeatureDisabledError,
+  MultiServiceRescheduleError,
+  MultiServiceScopeError,
+  previewMultiServiceRescheduleAvailabilityWithPool,
+  previewSequentialAppointmentAvailabilityWithPool,
+  rescheduleMultiServiceAppointmentWithPool,
+} from "./multi-service-appointment-engine";
 import { startupTimings } from "./startup-timings";
 import {
   performanceTimingsEnabled,
@@ -162,7 +250,7 @@ import {
   getAppointmentOccupancyPeriods,
   getOperationalAppointmentBounds,
 } from "@shared/appointment-occupancy";
-import { getCalendarDateBounds } from "./calendar-timezone";
+import { calendarDateTimeToInstant, getCalendarDateBounds } from "./calendar-timezone";
 import {
   acceptLegacyProfessionalInviteCanonical,
   authenticateCanonicalUser,
@@ -172,6 +260,8 @@ import {
   toCanonicalMeResponse,
   validateCanonicalSession,
 } from "./auth-runtime";
+import { runtimeAccessPresetProfile } from "./auth-preset-profile";
+import { createBeautyQaCampaign, isQaAppointmentSuppressed } from "./beauty-qa-communications";
 import { runInitialSeedPolicy } from "./initial-seed-policy";
 import {
   clearAuthenticatedSessionIdentity,
@@ -188,11 +278,17 @@ import {
   enforceCanonicalOwnOrTeamCapability,
   getCanonicalAccessibleLocationIds,
   getCanonicalRequestAuthContext,
+  enforceConsultationReadOnly,
   hasAnyCanonicalAccessAtLocation,
   hasCanonicalCapability,
   hasCanonicalOwnCapability,
   hasCanonicalOwnOrTeamCapability,
   redactTeamAgendaAppointment,
+  toConsultationAppointment,
+  toConsultationAppointmentRequest,
+  toConsultationProfessional,
+  toOperationalAppointment,
+  toOperationalProfessional,
   requireAllGlobalCapabilities,
   requireAnyCapabilityAtLocation,
   requireCapabilityAtLocation,
@@ -240,6 +336,15 @@ import {
   CanonicalBootstrapError,
   getCanonicalBootstrapStatus,
 } from "./auth-bootstrap";
+import {
+  beautyV2FeatureNames,
+  parseBeautyV2MasterSwitch,
+  resolveBeautyV2Features,
+} from "@shared/business/v2-features";
+import {
+  listBeautyV2FeatureSettings,
+  setBeautyV2FeatureSetting,
+} from "./beauty-v2-feature-store";
 
 const PostgresSessionStore = connectPg(session);
 
@@ -262,6 +367,22 @@ const canonicalPasswordRateLimiter = createFixedWindowRateLimiter({
 });
 const canonicalBootstrapRateLimiter = createFixedWindowRateLimiter({
   maxAttempts: 5,
+  windowMs: 15 * 60 * 1_000,
+});
+const publicAppointmentRequestRateLimiter = createFixedWindowRateLimiter({
+  maxAttempts: 10,
+  windowMs: 15 * 60 * 1_000,
+});
+const publicAppointmentProposalRateLimiter = createFixedWindowRateLimiter({
+  maxAttempts: 20,
+  windowMs: 15 * 60 * 1_000,
+});
+const publicAppointmentAvailabilityRateLimiter = createFixedWindowRateLimiter({
+  maxAttempts: 60,
+  windowMs: 15 * 60 * 1_000,
+});
+const adminAppointmentProposalCommunicationRateLimiter = createFixedWindowRateLimiter({
+  maxAttempts: 20,
   windowMs: 15 * 60 * 1_000,
 });
 const ADMIN_PUBLIC_COPY = resolvedBusinessConfig.copy.admin;
@@ -296,6 +417,10 @@ function quoteSqlIdentifier(identifier: string) {
   }
 
   return `"${identifier.replace(/"/g, '""')}"`;
+}
+
+function qualifiedAppTable(tableName: string) {
+  return `${quoteSqlIdentifier(databaseSchema || "public")}.${quoteSqlIdentifier(tableName)}`;
 }
 
 async function ensureSessionStoreTable() {
@@ -477,6 +602,30 @@ function canonicalAuthRateKey(req: Request, purpose: string, subject = "") {
   return `${purpose}:${req.ip || req.socket.remoteAddress || "unknown"}:${subject}`;
 }
 
+function publicRequestRateKey(req: Request, purpose: string, locationId?: number) {
+  const address = req.ip || req.socket.remoteAddress || "unknown";
+  return createHash("sha256")
+    .update(`${purpose}:${locationId ?? "global"}:${address}`)
+    .digest("hex");
+}
+
+function applyPublicRequestRateLimit(
+  req: Request,
+  res: Response,
+  limiter: ReturnType<typeof createFixedWindowRateLimiter>,
+  purpose: string,
+  locationId?: number,
+) {
+  const decision = limiter.consume(publicRequestRateKey(req, purpose, locationId));
+  if (decision.allowed) return true;
+  res.setHeader("Retry-After", String(decision.retryAfterSeconds));
+  res.status(429).json({
+    code: "APPOINTMENT_REQUEST_RATE_LIMITED",
+    message: "Foram efetuados demasiados pedidos. Aguarde alguns minutos e tente novamente.",
+  });
+  return false;
+}
+
 function applyRateLimit(
   req: Request,
   res: Response,
@@ -608,6 +757,79 @@ async function getAuditActor(req: Request) {
     actorId: null,
     actorName: "Sistema",
   };
+}
+
+async function getAppointmentRequestActor(req: Request): Promise<AppointmentRequestActor> {
+  const actor = await getAuditActor(req);
+  return {
+    ...actor,
+    actorType: actor.actorType === "barber" ? "professional" : actor.actorType,
+  } as AppointmentRequestActor;
+}
+
+async function getAdministrativeNotificationUser(req: Request) {
+  const canonicalContext = getCanonicalRequestAuthContext(req);
+  if (canonicalContext?.user.isActive) {
+    return {
+      id: canonicalContext.user.id,
+      displayName: canonicalContext.user.displayName || canonicalContext.user.email,
+    };
+  }
+  const appSession = getAppSession(req);
+  if (appSession.role !== "admin" || !appSession.adminId) return null;
+  const schema = process.env.DATABASE_SCHEMA?.trim() || "public";
+  if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(schema)) return null;
+  const result = await pool.query<{ id: number; display_name: string }>(`
+    SELECT user_account.id, user_account.display_name
+    FROM "${schema}"."admins" admin_account
+    INNER JOIN "${schema}"."users" user_account ON user_account.id = admin_account.user_id
+    WHERE admin_account.id = $1 AND user_account.status = 'active'
+  `, [appSession.adminId]);
+  return result.rows[0]
+    ? { id: Number(result.rows[0].id), displayName: result.rows[0].display_name }
+    : null;
+}
+
+function sendAppointmentRequestError(res: Response, error: unknown, publicResponse = false) {
+  if (error instanceof z.ZodError) {
+    return res.status(400).json({
+      code: "APPOINTMENT_REQUEST_INPUT_INVALID",
+      message: error.issues[0]?.message || "Pedido inválido.",
+      field: error.issues[0]?.path.join("."),
+    });
+  }
+  if (error instanceof AppointmentRequestError) {
+    if (publicResponse && [
+      "APPOINTMENT_REQUEST_PROPOSAL_NOT_FOUND",
+      "APPOINTMENT_REQUEST_NOT_FOUND",
+      "APPOINTMENT_REQUEST_PROPOSAL_STALE",
+    ].includes(error.code)) {
+      return res.status(error.status === 410 ? 410 : 404).json({
+        code: "APPOINTMENT_REQUEST_PROPOSAL_UNAVAILABLE",
+        message: "Esta ligação não é válida ou já não está disponível.",
+      });
+    }
+    return res.status(error.status).json({ code: error.code, message: error.message });
+  }
+  if (error instanceof MultiServiceFeatureDisabledError) {
+    return res.status(error.status).json({ code: error.code, message: error.message });
+  }
+  if (error instanceof MultiServiceScopeError || error instanceof MultiServiceConflictError
+    || error instanceof MultiServiceAppointmentValidationError) {
+    return res.status(error.status).json({ code: error.code, message: error.message });
+  }
+  return null;
+}
+
+function sendMultiServiceRescheduleError(res: Response, error: unknown) {
+  if (error instanceof MultiServiceRescheduleError
+    || error instanceof MultiServiceScopeError
+    || error instanceof MultiServiceConflictError
+    || error instanceof MultiServiceFeatureDisabledError
+    || error instanceof MultiServiceAppointmentValidationError) {
+    return res.status(error.status).json({ code: error.code, message: error.message });
+  }
+  return null;
 }
 
 function recordAuditLog(req: Request, input: AuditLogInput) {
@@ -1314,6 +1536,75 @@ async function attachAppointmentAvailabilityWindows<T extends Appointment>(
   }));
 }
 
+type AppointmentServiceSegmentView = {
+  id: number;
+  appointmentId: number;
+  position: number;
+  executionStage: number;
+  serviceId: number;
+  barberId: number;
+  startTime: Date;
+  durationMinutes: number;
+  bufferBeforeMinutesSnapshot: number;
+  bufferAfterMinutesSnapshot: number;
+  serviceNameSnapshot: string;
+  servicePriceCentsSnapshot: number;
+};
+
+async function loadAppointmentServiceSegments(appointmentIds: number[]) {
+  const uniqueIds = Array.from(new Set(appointmentIds.filter((id) => Number.isInteger(id) && id > 0)));
+  if (useMemoryStorage || uniqueIds.length === 0) return [] as AppointmentServiceSegmentView[];
+  const result = await pool.query<{
+    id: number;
+    appointment_id: number;
+    position: number;
+    execution_stage: number | null;
+    service_id: number;
+    barber_id: number;
+    start_time: Date;
+    duration_minutes: number;
+    buffer_before_minutes_snapshot: number;
+    buffer_after_minutes_snapshot: number;
+    service_name_snapshot: string;
+    service_price_cents_snapshot: number;
+  }>(`
+    SELECT id, appointment_id, position, execution_stage, service_id, barber_id, start_time,
+      duration_minutes, buffer_before_minutes_snapshot, buffer_after_minutes_snapshot,
+      service_name_snapshot, service_price_cents_snapshot
+    FROM ${qualifiedAppTable("appointment_service_segments")}
+    WHERE appointment_id = ANY($1::integer[])
+    ORDER BY appointment_id, position
+  `, [uniqueIds]);
+  return result.rows.map((segment) => ({
+    id: segment.id,
+    appointmentId: segment.appointment_id,
+    position: segment.position,
+    executionStage: segment.execution_stage ?? segment.position,
+    serviceId: segment.service_id,
+    barberId: segment.barber_id,
+    startTime: segment.start_time,
+    durationMinutes: segment.duration_minutes,
+    bufferBeforeMinutesSnapshot: segment.buffer_before_minutes_snapshot,
+    bufferAfterMinutesSnapshot: segment.buffer_after_minutes_snapshot,
+    serviceNameSnapshot: segment.service_name_snapshot,
+    servicePriceCentsSnapshot: segment.service_price_cents_snapshot,
+  }));
+}
+
+async function attachAppointmentServiceSegments<T extends Appointment>(appointments: T[]) {
+  const segments = await loadAppointmentServiceSegments(appointments.map((appointment) => appointment.id));
+  const byAppointment = new Map<number, AppointmentServiceSegmentView[]>();
+  for (const segment of segments) {
+    const values = byAppointment.get(segment.appointmentId) ?? [];
+    values.push(segment);
+    byAppointment.set(segment.appointmentId, values);
+  }
+  return appointments.map((appointment) => ({
+    ...appointment,
+    serviceSegments: byAppointment.get(appointment.id) ?? [],
+  }));
+}
+
 async function attachAppointmentExtras<T extends Appointment>(appointments: T[]) {
   const appointmentIds = appointments.map((appointment) => appointment.id);
   const [extras, internalCosts, availabilityWindows] = await Promise.all([
@@ -1380,16 +1671,31 @@ function sumAppointmentExtras(extras: Array<Pick<AppointmentExtra, "amountCentsS
 }
 
 async function attachCommercialAppointmentExtras<T extends Appointment>(appointments: T[]) {
-  const extras = await storage.getAppointmentExtras(appointments.map((appointment) => appointment.id));
+  const appointmentIds = appointments.map((appointment) => appointment.id);
+  const [extras, availabilityWindows] = await Promise.all([
+    storage.getAppointmentExtras(appointmentIds),
+    resolvedBusinessConfig.features.appointmentAvailabilityWindows
+      ? storage.getAppointmentAvailabilityWindows(appointmentIds)
+      : Promise.resolve([]),
+  ]);
   const extrasByAppointment = new Map<number, ReturnType<typeof commercialAppointmentExtra>[]>();
   for (const extra of extras) {
     const values = extrasByAppointment.get(extra.appointmentId) ?? [];
     values.push(commercialAppointmentExtra(extra));
     extrasByAppointment.set(extra.appointmentId, values);
   }
+  const windowsByAppointment = new Map<number, Array<{ startTime: Date; endTime: Date }>>();
+  for (const window of availabilityWindows) {
+    const values = windowsByAppointment.get(window.appointmentId) ?? [];
+    values.push({ startTime: window.startTime, endTime: window.endTime });
+    windowsByAppointment.set(window.appointmentId, values);
+  }
   return appointments.map((appointment) => ({
     ...appointment,
     extras: extrasByAppointment.get(appointment.id) ?? [],
+    ...(resolvedBusinessConfig.features.appointmentAvailabilityWindows
+      ? { availabilityWindows: windowsByAppointment.get(appointment.id) ?? [] }
+      : {}),
   }));
 }
 
@@ -1542,6 +1848,7 @@ async function replaceBarberServicesForLocation(
 function sanitizeBarberForResponse<T extends {
   email?: unknown;
   password?: unknown;
+  userId?: unknown;
   compensationModel?: unknown;
   commissionPercent?: unknown;
   chairRentCents?: unknown;
@@ -1554,6 +1861,7 @@ function sanitizeBarberForResponse<T extends {
   const {
     email,
     password: _password,
+    userId,
     compensationModel,
     commissionPercent,
     chairRentCents,
@@ -1562,7 +1870,7 @@ function sanitizeBarberForResponse<T extends {
   } = barber;
   return {
     ...publicBarber,
-    ...(includePrivateFields ? { email } : {}),
+    ...(includePrivateFields ? { email, userId } : {}),
     ...(includeFinancialFields
       ? { compensationModel, commissionPercent, chairRentCents, chairRentPeriod }
       : {}),
@@ -1641,6 +1949,7 @@ function buildPublicUrl(path: string) {
 }
 
 type BookingCreatedNotificationParams = {
+  appointmentId: number;
   customerName: string;
   customerEmail?: string | null;
   barberName?: string;
@@ -1674,6 +1983,7 @@ async function sendBookingCreatedNotification(params: BookingCreatedNotification
     ? await getLocation(params.locationId, true)
     : undefined;
 
+  if (process.env.USE_MEMORY_STORAGE !== "true" && await isQaAppointmentSuppressed(pool, params.appointmentId)) return "none";
   const emailSent = await sendBookingConfirmation({
     customerName: params.customerName,
     customerEmail: params.customerEmail,
@@ -1694,6 +2004,7 @@ async function sendBookingCreatedNotification(params: BookingCreatedNotification
 }
 
 type BookingCancelledNotificationParams = {
+  appointmentId: number;
   customerName: string;
   customerEmail?: string | null;
   barberName?: string;
@@ -1709,6 +2020,7 @@ async function sendBookingCancelledNotification(params: BookingCancelledNotifica
     ? await getLocation(params.locationId, true)
     : undefined;
 
+  if (process.env.USE_MEMORY_STORAGE !== "true" && await isQaAppointmentSuppressed(pool, params.appointmentId)) return "none";
   const emailSent = await sendBookingCancellationConfirmation({
     customerName: params.customerName,
     customerEmail: params.customerEmail,
@@ -1989,6 +2301,14 @@ function isOperationalAppointment(appointment: Appointment) {
   ].some((marker) => name.includes(marker)) && !name.startsWith("RECORRENTE:");
 }
 
+function isBlockedTimeAppointment(appointment: Pick<Appointment,
+  "serviceId" | "serviceNameSnapshot" | "servicePriceCentsSnapshot"
+>) {
+  return appointment.serviceId === null
+    && appointment.serviceNameSnapshot == null
+    && appointment.servicePriceCentsSnapshot == null;
+}
+
 function getOverlappingBookedAppointments<T extends AppointmentLike>(
   appointments: T[],
   barberId: number,
@@ -2181,6 +2501,7 @@ export async function registerRoutes(
         return next(error);
       }
     });
+    app.use(enforceConsultationReadOnly);
   }
 
   app.get("/api/multi-location/config", (_req, res) => {
@@ -2272,7 +2593,30 @@ export async function registerRoutes(
       const defaultLocation = locations.find((location) => location.isDefault) ?? locations[0];
       if (!defaultLocation) return res.status(503).json({ message: "Localização principal indisponível." });
       if (!MULTI_LOCATION_CONFIG.enabled) {
-        res.locals.locationId = defaultLocation.id;
+        let location = defaultLocation;
+        const explicitLocationId = req.header("x-location-id")?.trim();
+        const strictBeautyV2LocationHeader = runtimeAccessPresetProfile() === "beauty-v2";
+        if (strictBeautyV2LocationHeader && explicitLocationId) {
+          const requestedLocationId = Number(explicitLocationId);
+          if (!Number.isInteger(requestedLocationId) || requestedLocationId <= 0) {
+            return res.status(400).json({ message: "Localização inválida." });
+          }
+          const canonicalContext = getCanonicalRequestAuthContext(req);
+          const canUseInactive = Boolean(canonicalContext
+            && hasCanonicalCapability(canonicalContext, "locations.manage"));
+          const requestedLocation = locations.find((candidate) => candidate.id === requestedLocationId
+            && (candidate.isActive || canUseInactive));
+          if (!requestedLocation) {
+            return res.status(404).json({ message: "Localização não encontrada ou indisponível." });
+          }
+          if (canonicalContext && !hasAnyCanonicalAccessAtLocation(canonicalContext, requestedLocation.id)) {
+            return res.status(403).json({ message: "Não tem acesso a esta localização." });
+          }
+          location = requestedLocation;
+        }
+        res.locals.locationId = location.id;
+        res.locals.location = location;
+        requestLocationIds.set(req, location.id);
         return next();
       }
 
@@ -2289,7 +2633,11 @@ export async function registerRoutes(
         || req.path.startsWith("/barber-invites/");
       // <img> cannot supply X-Location-Id. Only this read-only image route accepts
       // the equivalent URL parameter, through the SAME location access checks.
-      const imageLocation = req.method === "GET" && /^\/barbers\/\d+\/avatar$/.test(req.path)
+      const imageLocation = req.method === "GET" && (
+        /^\/barbers\/\d+\/avatar$/.test(req.path)
+        || /^\/public\/team-profile-certificates\/\d+$/.test(req.path)
+        || /^\/admin\/team-profiles\/\d+\/certificates\/\d+\/preview$/.test(req.path)
+      )
         ? req.query.locationId : undefined;
       if (imageLocation !== undefined && typeof imageLocation !== "string") {
         return res.status(400).json({ message: "Localização inválida." });
@@ -2496,7 +2844,7 @@ export async function registerRoutes(
   const requireExtrasManage = requireCapabilityAtLocation("extras.manage", requireAdmin);
   const requireExpensesManage = requireCapabilityAtLocation("finance.manage_expenses", requireAdmin);
   const requireInternalCostsRead = requireAnyCapabilityAtLocation(
-    ["appointments.create_manual", "appointments.manage_own", "appointments.manage_team", "finance.manage_expenses"],
+    ["finance.manage_expenses"],
     requireAdmin,
   );
   const requireInternalCostsManage = requireExpensesManage;
@@ -2504,6 +2852,7 @@ export async function registerRoutes(
   const requireCatalogLocationManage = requireCapabilityAtLocation("catalog.manage_location", requireAdmin);
   const requireCatalogGlobalManage = requireGlobalCapability("catalog.manage_global", requireAdmin);
   const requireUsersManage = requireGlobalCapability("users.manage", requireAdmin);
+  const requireSettingsManage = requireGlobalCapability("settings.manage", requireAdmin);
   const requireUsersAndAccessManage = requireAllGlobalCapabilities(
     ["users.manage", "access.manage"],
     requireAdmin,
@@ -2513,9 +2862,917 @@ export async function registerRoutes(
   const requireTeamGlobalManage = requireGlobalCapability("team.manage_global", requireAdmin);
   const requireCompensationManage = requireCapabilityAtLocation("finance.manage_compensation", requireAdmin);
   const requireTeamAppointmentsManage = requireCapabilityAtLocation("appointments.manage_team", requireAdmin);
+  const requireAppointmentRequestsRead = requireAnyCapabilityAtLocation(
+    ["appointment_requests.view", "appointments.manage_team"],
+    requireAdmin,
+  );
+  const canManageInternalCosts = (req: Request, locationId: number) => {
+    if (authRuntimeMode === "canonical") {
+      const context = getCanonicalRequestAuthContext(req);
+      return Boolean(context && hasCanonicalCapability(context, "finance.manage_expenses", locationId));
+    }
+    const session = getAppSession(req);
+    return session.role === "admin" && Boolean(session.adminId);
+  };
+  const canManageAppointmentTerms = (req: Request, locationId: number) => {
+    if (authRuntimeMode === "canonical") {
+      const context = getCanonicalRequestAuthContext(req);
+      return Boolean(context && (
+        hasCanonicalCapability(context, "catalog.manage_location", locationId)
+        || hasCanonicalCapability(context, "catalog.manage_global")
+      ));
+    }
+    const session = getAppSession(req);
+    return session.role === "admin" && Boolean(session.adminId);
+  };
+  const appointmentResponses = async <T extends Appointment>(
+    req: Request,
+    locationId: number,
+    appointments: T[],
+  ) => {
+    if (canManageInternalCosts(req, locationId)) return attachAppointmentExtras(appointments);
+    return (await attachCommercialAppointmentExtras(appointments)).map(toOperationalAppointment);
+  };
   const requireManagementAuth = (req: Request, res: Response, next: NextFunction) => authRuntimeMode === "canonical"
     ? requireAuth(req, res, next)
     : requireAdmin(req, res, next);
+
+  const beautyV2FeatureSettingSchema = z.object({
+    enabled: z.boolean(),
+    locationId: z.number().int().positive().nullable().optional().default(null),
+  });
+  const beautyV2MasterEnabled = parseBeautyV2MasterSwitch(process.env.BEAUTY_V2_FEATURES_ENABLED);
+
+  app.get("/api/admin/beauty-v2/features", requireSettingsManage, async (req, res) => {
+    const locationId = req.query.locationId === undefined
+      ? null
+      : Number.parseInt(String(req.query.locationId), 10);
+    if (locationId !== null && (!Number.isInteger(locationId) || locationId <= 0)) {
+      return res.status(400).json({ message: "Localização inválida." });
+    }
+    const settings = await listBeautyV2FeatureSettings();
+    return res.json({
+      masterEnabled: beautyV2MasterEnabled,
+      settings,
+      effective: resolveBeautyV2Features({
+        masterEnabled: beautyV2MasterEnabled,
+        settings,
+        locationId,
+      }),
+    });
+  });
+
+  app.put("/api/admin/beauty-v2/features/:featureName", requireSettingsManage, async (req, res) => {
+    const parsedFeatureName = z.enum(beautyV2FeatureNames).safeParse(req.params.featureName);
+    if (!parsedFeatureName.success) {
+      return res.status(404).json({ message: "Funcionalidade Beauty v2 desconhecida." });
+    }
+    const featureName = parsedFeatureName.data;
+    const input = beautyV2FeatureSettingSchema.parse(req.body);
+    const setting = await setBeautyV2FeatureSetting({ featureName, ...input });
+    const effective = resolveBeautyV2Features({
+      masterEnabled: beautyV2MasterEnabled,
+      settings: await listBeautyV2FeatureSettings(),
+      locationId: input.locationId,
+    });
+    recordAuditLog(req, {
+      action: "beauty_v2_feature_updated",
+      entityType: "business_feature_setting",
+      locationId: input.locationId,
+      summary: `Feature Beauty v2 ${featureName} configurada.`,
+      metadata: { featureName, enabled: input.enabled },
+    });
+    return res.json({
+      setting,
+      effectiveEnabled: effective[featureName],
+      masterEnabled: beautyV2MasterEnabled,
+    });
+  });
+
+  const appointmentRequestOptions = {
+    masterEnabled: beautyV2MasterEnabled,
+    businessVertical: resolvedBusinessConfig.vertical,
+    appointmentNotificationsEnabled: appointmentNotificationEventsEnabled,
+    proposalEmailsEnabled: appointmentRequestProposalEmailsEnabled,
+    clientLifecycleEmailsEnabled: appointmentRequestClientEmailsEnabled,
+  } as const;
+  const appointmentCommunicationOptions = {
+    masterEnabled: beautyV2MasterEnabled,
+    businessVertical: resolvedBusinessConfig.vertical,
+  } as const;
+
+  app.get("/api/beauty-v2/features", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const locationId = Number(res.locals.locationId);
+    const settings = await listBeautyV2FeatureSettings();
+    const effective = resolveBeautyV2Features({
+      masterEnabled: beautyV2MasterEnabled,
+      settings,
+      locationId,
+    });
+    return res.json({
+      enabled: beautyV2MasterEnabled && resolvedBusinessConfig.vertical === "beauty",
+      appointmentRequests: effective.appointmentRequests,
+      multiServiceAppointments: effective.multiServiceAppointments,
+      parallelServiceScheduling: effective.parallelServiceScheduling,
+      notificationDeliveryStatus: effective.notificationDeliveryStatus,
+      consultationRole: effective.consultationRole,
+      teamProfiles: effective.teamProfiles,
+      googleReviews: effective.googleReviews,
+      appointmentRequestsAvailable: beautyV2MasterEnabled
+        && resolvedBusinessConfig.vertical === "beauty"
+        && settings.some((setting) => setting.featureName === "appointmentRequests" && setting.enabled),
+    });
+  });
+
+  const requireTeamProfilesEnabled = async (_req: Request, res: Response, next: NextFunction) => {
+    if (!beautyV2MasterEnabled || resolvedBusinessConfig.vertical !== "beauty") {
+      return res.status(404).json({ message: "Funcionalidade indisponível." });
+    }
+    const effective = resolveBeautyV2Features({
+      masterEnabled: beautyV2MasterEnabled,
+      settings: await listBeautyV2FeatureSettings(),
+      locationId: Number(res.locals.locationId),
+    });
+    if (!effective.teamProfiles) return res.status(404).json({ message: "Perfil não disponível." });
+    next();
+  };
+
+  app.get("/api/public/team-profiles", requireTeamProfilesEnabled, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(await listPublicTeamProfiles(pool, Number(res.locals.locationId)));
+  });
+
+  app.get("/api/public/team-profiles/:slug", requireTeamProfilesEnabled, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const profiles = await listPublicTeamProfiles(pool, Number(res.locals.locationId), req.params.slug);
+    if (!profiles[0]) return res.status(404).json({ message: "Perfil não disponível." });
+    res.json(profiles[0]);
+  });
+
+  app.get("/api/admin/team-profiles/:barberId", requireTeamGlobalManage, requireTeamProfilesEnabled, async (req, res) => {
+    try {
+      const barberId = parsePositiveInteger(req.params.barberId);
+      if (barberId === null) return res.status(400).json({ message: "Profissional inválida." });
+      res.json(await getAdminTeamProfile(pool, Number(res.locals.locationId), barberId));
+    } catch (error) {
+      if (error instanceof TeamProfileError) return res.status(error.status).json({ code: error.code, message: error.message });
+      console.error("Load team profile error:", error);
+      res.status(500).json({ message: "Não foi possível carregar o perfil público." });
+    }
+  });
+
+  app.put("/api/admin/team-profiles/:barberId", requireTeamGlobalManage, requireTeamProfilesEnabled, async (req, res) => {
+    try {
+      const barberId = parsePositiveInteger(req.params.barberId);
+      if (barberId === null) return res.status(400).json({ message: "Profissional inválida." });
+      const profile = teamProfileUpdateSchema.parse(req.body);
+      const canonicalContext = getCanonicalRequestAuthContext(req);
+      const updated = await saveAdminTeamProfile(pool, {
+        locationId: Number(res.locals.locationId),
+        barberId,
+        actorUserId: canonicalContext?.user.id ?? null,
+        profile,
+      });
+      recordAuditLog(req, {
+        action: "team_profile.updated",
+        entityType: "barber_public_profile",
+        entityId: barberId,
+        summary: `Perfil público atualizado: ${updated.name}`,
+        metadata: {
+          professionalId: barberId,
+          published: updated.isPublished,
+          qualificationCount: updated.qualifications.length,
+          testimonialCount: updated.testimonials.length,
+        },
+      });
+      res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: error.issues[0]?.message ?? "Dados inválidos.", field: error.issues[0]?.path.join(".") });
+      }
+      if (error instanceof TeamProfileError) return res.status(error.status).json({ code: error.code, message: error.message });
+      console.error("Save team profile error:", error);
+      res.status(500).json({ message: "Não foi possível guardar o perfil público." });
+    }
+  });
+
+  const certificatePublicationSchema = z.object({
+    publicationAuthorized: z.boolean(),
+    isPublished: z.boolean(),
+  }).strict();
+  const certificateRawBody = expressRaw({
+    type: ["image/jpeg", "image/png", "image/webp"],
+    limit: "10mb",
+  });
+  const sendCertificateError = (res: Response, error: unknown) => {
+    if (error instanceof CertificateImageError || error instanceof TeamProfileCertificateError) {
+      return res.status(error.status).json({ code: error.code, message: error.message });
+    }
+    if (error instanceof CertificateStorageError) {
+      return res.status(error.code === "CERTIFICATE_STORAGE_NOT_CONFIGURED" ? 503 : 502)
+        .json({ code: error.code, message: error.message });
+    }
+    return null;
+  };
+
+  app.post(
+    "/api/admin/team-profiles/:barberId/qualifications/:qualificationId/certificate",
+    requireTeamGlobalManage,
+    requireTeamProfilesEnabled,
+    certificateRawBody,
+    async (req, res) => {
+      try {
+        const barberId = parsePositiveInteger(req.params.barberId);
+        const qualificationId = parsePositiveInteger(req.params.qualificationId);
+        if (barberId === null || qualificationId === null) return res.status(400).json({ message: "Identificador inválido." });
+        if (!Buffer.isBuffer(req.body)) return res.status(400).json({ message: "Envie uma imagem válida." });
+        const image = await processCertificateImage(req.body, req.headers["content-type"]?.split(";", 1)[0] ?? "");
+        const canonicalContext = getCanonicalRequestAuthContext(req);
+        const certificate = await uploadTeamProfileCertificate({
+          pool,
+          storage: createTeamProfileCertificateStorageFromEnvironment(),
+          locationId: Number(res.locals.locationId),
+          barberId,
+          qualificationId,
+          actorUserId: canonicalContext?.user.id ?? null,
+          image,
+        });
+        recordAuditLog(req, {
+          action: "team_profile.certificate_uploaded",
+          entityType: "barber_qualification_document",
+          entityId: certificate.id,
+          summary: "Imagem de certificado processada e guardada.",
+          metadata: { professionalId: barberId, qualificationId, byteSize: certificate.byteSize },
+        });
+        return res.status(201).json(certificate);
+      } catch (error) {
+        const response = sendCertificateError(res, error);
+        if (response) return response;
+        console.error("Upload team certificate error:", error);
+        return res.status(500).json({ message: "Não foi possível processar o certificado." });
+      }
+    },
+  );
+
+  app.patch("/api/admin/team-profiles/:barberId/certificates/:documentId", requireTeamGlobalManage, requireTeamProfilesEnabled, async (req, res) => {
+    try {
+      const barberId = parsePositiveInteger(req.params.barberId);
+      const documentId = parsePositiveInteger(req.params.documentId);
+      if (barberId === null || documentId === null) return res.status(400).json({ message: "Identificador inválido." });
+      const update = certificatePublicationSchema.parse(req.body);
+      const canonicalContext = getCanonicalRequestAuthContext(req);
+      const certificate = await updateTeamProfileCertificatePublication({
+        pool, locationId: Number(res.locals.locationId), barberId, documentId,
+        actorUserId: canonicalContext?.user.id ?? null, ...update,
+      });
+      recordAuditLog(req, {
+        action: "team_profile.certificate_publication_updated",
+        entityType: "barber_qualification_document",
+        entityId: documentId,
+        summary: certificate.isPublished ? "Certificado publicado." : "Publicação do certificado revogada.",
+        metadata: { professionalId: barberId, qualificationId: certificate.qualificationId, published: certificate.isPublished },
+      });
+      return res.json(certificate);
+    } catch (error) {
+      if (error instanceof z.ZodError) return res.status(400).json({ message: error.issues[0]?.message ?? "Dados inválidos." });
+      const response = sendCertificateError(res, error);
+      if (response) return response;
+      console.error("Update team certificate error:", error);
+      return res.status(500).json({ message: "Não foi possível atualizar o certificado." });
+    }
+  });
+
+  app.delete("/api/admin/team-profiles/:barberId/certificates/:documentId", requireTeamGlobalManage, requireTeamProfilesEnabled, async (req, res) => {
+    try {
+      const barberId = parsePositiveInteger(req.params.barberId);
+      const documentId = parsePositiveInteger(req.params.documentId);
+      if (barberId === null || documentId === null) return res.status(400).json({ message: "Identificador inválido." });
+      const canonicalContext = getCanonicalRequestAuthContext(req);
+      const result = await removeTeamProfileCertificate({
+        pool, storage: createTeamProfileCertificateStorageFromEnvironment(),
+        locationId: Number(res.locals.locationId), barberId, documentId,
+        actorUserId: canonicalContext?.user.id ?? null,
+      });
+      recordAuditLog(req, {
+        action: "team_profile.certificate_removed",
+        entityType: "barber_qualification_document",
+        entityId: documentId,
+        summary: "Certificado removido do perfil público.",
+        metadata: { professionalId: barberId, pendingCleanup: result.pendingCleanup },
+      });
+      return res.json(result);
+    } catch (error) {
+      const response = sendCertificateError(res, error);
+      if (response) return response;
+      console.error("Remove team certificate error:", error);
+      return res.status(500).json({ message: "Não foi possível remover o certificado." });
+    }
+  });
+
+  app.get("/api/admin/team-profiles/:barberId/certificates/:documentId/preview", requireTeamGlobalManage, requireTeamProfilesEnabled, async (req, res) => {
+    try {
+      const barberId = parsePositiveInteger(req.params.barberId);
+      const documentId = parsePositiveInteger(req.params.documentId);
+      if (barberId === null || documentId === null) return res.status(400).json({ message: "Identificador inválido." });
+      const signedUrl = await getAdminTeamProfileCertificateSignedUrl({
+        pool, storage: createTeamProfileCertificateStorageFromEnvironment(),
+        locationId: Number(res.locals.locationId), barberId, documentId,
+      });
+      res.setHeader("Cache-Control", "private, no-store");
+      return res.redirect(302, signedUrl);
+    } catch (error) {
+      const response = sendCertificateError(res, error);
+      if (response) return response;
+      return res.status(500).json({ message: "Não foi possível abrir o certificado." });
+    }
+  });
+
+  app.post("/api/admin/team-profile-certificates/cleanup", requireTeamGlobalManage, requireTeamProfilesEnabled, async (req, res) => {
+    try {
+      const result = await cleanupTeamProfileCertificateOrphans({
+        pool,
+        storage: createTeamProfileCertificateStorageFromEnvironment(),
+        locationId: Number(res.locals.locationId),
+      });
+      if (result.removed > 0) recordAuditLog(req, {
+        action: "team_profile.certificate_cleanup",
+        entityType: "barber_qualification_document",
+        summary: "Limpeza de certificados incompletos concluída.",
+        metadata: { inspected: result.inspected, removed: result.removed },
+      });
+      return res.json(result);
+    } catch (error) {
+      const response = sendCertificateError(res, error);
+      if (response) return response;
+      return res.status(500).json({ message: "Não foi possível concluir a limpeza." });
+    }
+  });
+
+  app.get("/api/public/team-profile-certificates/:documentId", requireTeamProfilesEnabled, async (req, res) => {
+    try {
+      const documentId = parsePositiveInteger(req.params.documentId);
+      if (documentId === null) return res.status(404).json({ message: "Certificado não disponível." });
+      const signedUrl = await getPublicTeamProfileCertificateSignedUrl({
+        pool, storage: createTeamProfileCertificateStorageFromEnvironment(),
+        locationId: Number(res.locals.locationId), documentId,
+      });
+      res.setHeader("Cache-Control", "private, no-store");
+      return res.redirect(302, signedUrl);
+    } catch (error) {
+      const response = sendCertificateError(res, error);
+      if (response) return response;
+      return res.status(500).json({ message: "Não foi possível abrir o certificado." });
+    }
+  });
+
+  const requireGoogleReviewsEnabled = async (_req: Request, res: Response, next: NextFunction) => {
+    if (!beautyV2MasterEnabled || resolvedBusinessConfig.vertical !== "beauty") {
+      return res.status(404).json({ message: "Funcionalidade indisponível." });
+    }
+    const effective = resolveBeautyV2Features({
+      masterEnabled: beautyV2MasterEnabled,
+      settings: await listBeautyV2FeatureSettings(),
+      locationId: Number(res.locals.locationId),
+    });
+    if (!effective.googleReviews) return res.status(404).json({ message: "Avaliações Google indisponíveis." });
+    next();
+  };
+
+  app.get("/api/public/google-reviews", requireGoogleReviewsEnabled, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const presentation = await getPublicGoogleReviewsPresentation(pool, Number(res.locals.locationId));
+    if (!presentation) return res.status(404).json({ message: "Avaliações Google ainda não configuradas." });
+    return res.json(presentation);
+  });
+
+  app.get("/api/admin/google-reviews", requireLocationsManage, requireGoogleReviewsEnabled, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      return res.json(await getAdminGoogleReviewSettings(pool, Number(res.locals.locationId)));
+    } catch (error) {
+      if (error instanceof GoogleReviewSettingsError) return res.status(error.status).json({ code: error.code, message: error.message });
+      console.error("Load Google review settings error:", error);
+      return res.status(500).json({ message: "Não foi possível carregar a configuração das avaliações Google." });
+    }
+  });
+
+  app.put("/api/admin/google-reviews", requireLocationsManage, requireGoogleReviewsEnabled, async (req, res) => {
+    try {
+      const settings = googleReviewSettingsUpdateSchema.parse(req.body);
+      const updated = await saveAdminGoogleReviewSettings(pool, {
+        locationId: Number(res.locals.locationId),
+        settings,
+      });
+      recordAuditLog(req, {
+        action: "google_reviews.settings_updated",
+        entityType: "location_google_review_settings",
+        entityId: Number(res.locals.locationId),
+        locationId: Number(res.locals.locationId),
+        summary: "Ligações oficiais das avaliações Google atualizadas.",
+        metadata: {
+          configured: true,
+          placeIdConfigured: Boolean(updated.googlePlaceId),
+        },
+      });
+      return res.json(updated);
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: error.issues[0]?.message ?? "Configuração inválida.", field: error.issues[0]?.path.join(".") });
+      }
+      if (error instanceof GoogleReviewSettingsError) return res.status(error.status).json({ code: error.code, message: error.message });
+      console.error("Save Google review settings error:", error);
+      return res.status(500).json({ message: "Não foi possível guardar a configuração das avaliações Google." });
+    }
+  });
+
+  const parallelCompatibilityPairSchema = z.object({
+    firstServiceId: z.number().int().positive(),
+    secondServiceId: z.number().int().positive(),
+  }).refine((pair) => pair.firstServiceId !== pair.secondServiceId, {
+    message: "Selecione dois serviços diferentes.",
+  });
+  const parallelCompatibilityUpdateSchema = z.object({
+    // The appointment limit is 12 services, but the catalogue may contain
+    // many more pairs that need to be configured for different bookings.
+    pairs: z.array(parallelCompatibilityPairSchema).max(5000),
+  });
+
+  app.get("/api/admin/parallel-service-compatibilities", requireCatalogLocationManage, async (_req, res) => {
+    if (!beautyV2MasterEnabled || resolvedBusinessConfig.vertical !== "beauty") {
+      return res.status(404).json({ message: "Funcionalidade indisponível." });
+    }
+    const locationId = Number(res.locals.locationId);
+    const result = await pool.query(`
+      SELECT first_service_id AS "firstServiceId", second_service_id AS "secondServiceId"
+      FROM ${qualifiedAppTable("parallel_service_compatibilities")}
+      WHERE location_id = $1
+      ORDER BY first_service_id, second_service_id
+    `, [locationId]);
+    return res.json({ pairs: result.rows });
+  });
+
+  app.put("/api/admin/parallel-service-compatibilities", requireCatalogLocationManage, async (req, res) => {
+    if (!beautyV2MasterEnabled || resolvedBusinessConfig.vertical !== "beauty") {
+      return res.status(404).json({ message: "Funcionalidade indisponível." });
+    }
+    const locationId = Number(res.locals.locationId);
+    const input = parallelCompatibilityUpdateSchema.parse(req.body);
+    const normalized = Array.from(new Map(input.pairs.map((pair) => {
+      const firstServiceId = Math.min(pair.firstServiceId, pair.secondServiceId);
+      const secondServiceId = Math.max(pair.firstServiceId, pair.secondServiceId);
+      return [`${firstServiceId}:${secondServiceId}`, { firstServiceId, secondServiceId }];
+    })).values());
+    const serviceIds = Array.from(new Set(normalized.flatMap((pair) => [pair.firstServiceId, pair.secondServiceId])));
+    const client = await pool.connect();
+    try {
+      await client.query("BEGIN");
+      if (serviceIds.length > 0) {
+        const available = await client.query(`
+          SELECT service_id FROM ${qualifiedAppTable("service_locations")}
+          WHERE location_id = $1 AND is_active = true AND service_id = ANY($2::int[])
+          FOR SHARE
+        `, [locationId, serviceIds]);
+        if (available.rowCount !== serviceIds.length) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({
+            message: "Um dos serviços deixou de estar disponível neste estabelecimento.",
+          });
+        }
+      }
+      await client.query(`DELETE FROM ${qualifiedAppTable("parallel_service_compatibilities")} WHERE location_id = $1`, [locationId]);
+      for (const pair of normalized) {
+        await client.query(`
+          INSERT INTO ${qualifiedAppTable("parallel_service_compatibilities")}
+            (location_id, first_service_id, second_service_id)
+          VALUES ($1, $2, $3)
+        `, [locationId, pair.firstServiceId, pair.secondServiceId]);
+      }
+      await client.query("COMMIT");
+      await recordAuditLog(req, {
+        action: "parallel_service_compatibilities_updated",
+        entityType: "service_compatibility",
+        locationId,
+        summary: "Compatibilidades de serviços simultâneos atualizadas.",
+        metadata: { pairCount: normalized.length },
+      });
+      return res.json({ pairs: normalized });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
+    }
+  });
+
+  app.post("/api/appointment-requests/availability", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const locationId = Number(res.locals.locationId);
+    if (!applyPublicRequestRateLimit(
+      req,
+      res,
+      publicAppointmentAvailabilityRateLimiter,
+      "appointment-request-availability",
+      locationId,
+    )) return;
+    try {
+      const input = appointmentRequestAvailabilitySchema.parse(req.body);
+      const window = currentPublicBookingWindow();
+      if (input.date < window.today || input.date > window.maxDate) {
+        return sendPublicBookingWindowClosed(res);
+      }
+      return res.json(await previewSequentialAppointmentAvailabilityWithPool(pool, {
+        locationId,
+        date: input.date,
+        executionMode: input.executionMode,
+        services: input.services,
+        slotIntervalMinutes: bookingSlotIntervalMinutes,
+      }, appointmentRequestOptions));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error, true);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/appointment-requests", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const locationId = Number(res.locals.locationId);
+    if (!applyPublicRequestRateLimit(
+      req,
+      res,
+      publicAppointmentRequestRateLimiter,
+      "appointment-request-create",
+      locationId,
+    )) return;
+    try {
+      const input = createAppointmentRequestSchema.parse(req.body);
+      const result = await createAppointmentRequestWithPool(
+        pool,
+        locationId,
+        input,
+        appointmentRequestOptions,
+      );
+      return res.status(result.reused ? 200 : 201).json(result);
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  const qaLocationId = parsePositiveInteger(process.env.BEAUTY_QA_LOCATION_ID);
+  if (qaLocationId !== null && process.env.APP_ENV?.trim().toLowerCase() === "development"
+    && process.env.USE_MEMORY_STORAGE !== "true" && authRuntimeMode === "canonical"
+    && runtimeAccessPresetProfile() === "beauty-v2") {
+    const requireQaCampaignAccess: RequestHandler = (req, res, next) => {
+      const context = getCanonicalRequestAuthContext(req);
+      if (!context?.isGlobalAdministrator || Number(res.locals.locationId) !== qaLocationId) {
+        return res.status(403).json({ message: "Acesso à campanha QA não autorizado." });
+      }
+      next();
+    };
+    app.post("/api/admin/beauty-v2/qa/campaigns", requireSettingsManage, requireQaCampaignAccess, async (req, res) => {
+      const { reference } = z.object({ reference: z.string().regex(/^QA-[A-Z0-9-]{3,60}$/) }).strict().parse(req.body);
+      const campaign = await createBeautyQaCampaign(pool, qaLocationId, getCanonicalRequestAuthContext(req)!.user.id, reference);
+      if (!campaign) return res.status(409).json({ message: "Já existe uma campanha QA com esta referência." });
+      return res.status(201).json({ ...campaign, locationId: qaLocationId });
+    });
+    app.post("/api/admin/beauty-v2/qa/campaigns/:campaignId/requests", requireSettingsManage, requireQaCampaignAccess, async (req, res) => {
+      try {
+        const campaignId = z.string().uuid().parse(req.params.campaignId);
+        const input = createAppointmentRequestSchema.parse(req.body);
+        const result = await createAppointmentRequestWithPool(pool, qaLocationId, input, {
+          ...appointmentRequestOptions,
+          qaCampaign: { id: campaignId, actorUserId: getCanonicalRequestAuthContext(req)!.user.id },
+        });
+        return res.status(result.reused ? 200 : 201).json(result);
+      } catch (error) {
+        const sent = sendAppointmentRequestError(res, error);
+        if (sent) return sent;
+        throw error;
+      }
+    });
+  }
+
+  app.post("/api/appointment-request-proposals/respond", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!applyPublicRequestRateLimit(
+      req,
+      res,
+      publicAppointmentProposalRateLimiter,
+      "appointment-request-proposal-response",
+    )) return;
+    try {
+      const input = appointmentRequestProposalResponseSchema.parse(req.body);
+      const result = await respondToAppointmentRequestProposalWithPool(
+        pool,
+        input,
+        appointmentRequestOptions,
+      );
+      return res.json({ decision: result.decision, reused: result.reused, request: { status: result.request.status } });
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error, true);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/appointment-request-proposals/inspect", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!applyPublicRequestRateLimit(
+      req,
+      res,
+      publicAppointmentProposalRateLimiter,
+      "appointment-request-proposal-inspect",
+    )) return;
+    try {
+      const input = appointmentRequestProposalTokenSchema.parse(req.body);
+      return res.json(await inspectAppointmentRequestProposalWithPool(pool, input.token, appointmentRequestOptions));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error, true);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.get("/api/admin/appointment-requests", requireAppointmentRequestsRead, async (req, res) => {
+    try {
+      const query = appointmentRequestListQuerySchema.parse(req.query);
+      const requests = await listAppointmentRequestsWithPool(
+        pool,
+        Number(res.locals.locationId),
+        query.status,
+        appointmentRequestOptions,
+      );
+      const context = getCanonicalRequestAuthContext(req);
+      const consultation = Boolean(context?.consultationLocationIds.includes(Number(res.locals.locationId)));
+      return res.json(consultation ? requests.map(toConsultationAppointmentRequest) : requests);
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.get("/api/admin/request-notifications", requireTeamAppointmentsManage, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const user = await getAdministrativeNotificationUser(req);
+    if (!user) return res.status(403).json({ message: "A sua conta não suporta notificações administrativas." });
+    const query = adminNotificationListQuerySchema.parse(req.query);
+    return res.json(await getAdminNotificationFeed(
+      pool,
+      Number(res.locals.locationId),
+      user.id,
+      query.limit,
+    ));
+  });
+
+  app.post("/api/admin/request-notifications/read-all", requireTeamAppointmentsManage, async (req, res) => {
+    const user = await getAdministrativeNotificationUser(req);
+    if (!user) return res.status(403).json({ message: "A sua conta não suporta notificações administrativas." });
+    const updated = await markAllAdminNotificationsRead(
+      pool,
+      Number(res.locals.locationId),
+      user.id,
+    );
+    return res.json({ updated });
+  });
+
+  app.post("/api/admin/request-notifications/:id/read", requireTeamAppointmentsManage, async (req, res) => {
+    const user = await getAdministrativeNotificationUser(req);
+    if (!user) return res.status(403).json({ message: "A sua conta não suporta notificações administrativas." });
+    const notificationId = parsePositiveInteger(req.params.id);
+    if (notificationId === null) return res.status(400).json({ message: "Notificação inválida." });
+    const updated = await markAdminNotificationRead(
+      pool,
+      Number(res.locals.locationId),
+      user.id,
+      notificationId,
+    );
+    return updated
+      ? res.json({ read: true })
+      : res.status(404).json({ message: "Notificação não encontrada." });
+  });
+
+  app.post(
+    "/api/admin/appointments/:appointmentId/communication-failures/:eventId/contacted",
+    requireTeamAppointmentsManage,
+    async (req, res) => {
+      const appointmentId = parsePositiveInteger(req.params.appointmentId);
+      const eventId = parsePositiveInteger(req.params.eventId);
+      const contactMethod = appointmentManualContactMethodSchema.safeParse(req.body?.contactMethod);
+      if (appointmentId === null || eventId === null || !contactMethod.success) {
+        return res.status(400).json({ message: "Indique uma falha e um método de contacto válidos." });
+      }
+      const user = await getAdministrativeNotificationUser(req);
+      if (!user) return res.status(403).json({ message: "A sua conta não pode registar este contacto." });
+      try {
+        return res.json(await markAppointmentCommunicationContacted(pool, {
+          locationId: Number(res.locals.locationId),
+          appointmentId,
+          eventId,
+          contactMethod: contactMethod.data,
+          actor: {
+            userId: user.id,
+            displayName: user.displayName,
+            actorType: getAppSession(req).role === "barber" ? "barber" : "admin",
+          },
+        }, appointmentCommunicationOptions));
+      } catch (error) {
+        if (error instanceof AppointmentCommunicationFollowupError) {
+          return res.status(error.status).json({ code: error.code, message: error.message });
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.get("/api/admin/request-notification-settings", requireSettingsManage, async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await getRequestNotificationSettings(pool, Number(res.locals.locationId)));
+  });
+
+  app.put("/api/admin/request-notification-settings", requireSettingsManage, async (req, res) => {
+    const actor = await getAdministrativeNotificationUser(req);
+    if (!actor) return res.status(403).json({ message: "A sua conta não pode alterar esta configuração." });
+    const input = requestNotificationSettingsSchema.parse(req.body);
+    try {
+      return res.json(await updateRequestNotificationSettings(
+        pool,
+        Number(res.locals.locationId),
+        input,
+        { userId: actor.id, displayName: actor.displayName },
+      ));
+    } catch (error) {
+      return res.status(400).json({
+        message: error instanceof Error ? error.message : "Não foi possível guardar os alertas.",
+      });
+    }
+  });
+
+  app.get("/api/admin/appointment-requests/:id", requireAppointmentRequestsRead, async (req, res) => {
+    try {
+      const requestId = parsePositiveInteger(req.params.id);
+      if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+      const request = await getAppointmentRequestWithPool(
+        pool,
+        requestId,
+        Number(res.locals.locationId),
+        appointmentRequestOptions,
+      );
+      const context = getCanonicalRequestAuthContext(req);
+      const consultation = Boolean(context?.consultationLocationIds.includes(Number(res.locals.locationId)));
+      return request
+        ? res.json(consultation ? toConsultationAppointmentRequest(request) : request)
+        : res.status(404).json({ code: "APPOINTMENT_REQUEST_NOT_FOUND", message: "Pedido não encontrado." });
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/admin/appointment-requests/:id/approve", requireTeamAppointmentsManage, async (req, res) => {
+    try {
+      const requestId = parsePositiveInteger(req.params.id);
+      if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+      return res.json(await approveAppointmentRequestWithPool(
+        pool,
+        requestId,
+        Number(res.locals.locationId),
+        await getAppointmentRequestActor(req),
+        appointmentRequestOptions,
+      ));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/admin/appointment-requests/:id/refuse", requireTeamAppointmentsManage, async (req, res) => {
+    try {
+      const requestId = parsePositiveInteger(req.params.id);
+      if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+      const input = appointmentRequestRefusalSchema.parse(req.body ?? {});
+      return res.json(await refuseAppointmentRequestWithPool(
+        pool,
+        requestId,
+        Number(res.locals.locationId),
+        input,
+        await getAppointmentRequestActor(req),
+        appointmentRequestOptions,
+      ));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/admin/appointment-requests/:id/proposal-availability", requireTeamAppointmentsManage, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const requestId = parsePositiveInteger(req.params.id);
+      if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+      const input = appointmentRequestProposalAvailabilitySchema.parse(req.body);
+      const window = currentPublicBookingWindow();
+      if (input.date < window.today || input.date > window.maxDate) {
+        return sendPublicBookingWindowClosed(res);
+      }
+      return res.json(await previewAppointmentRequestProposalAvailabilityWithPool(
+        pool,
+        requestId,
+        Number(res.locals.locationId),
+        {
+          date: input.date,
+          slotIntervalMinutes: bookingSlotIntervalMinutes,
+        },
+        appointmentRequestOptions,
+      ));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/admin/appointment-requests/:id/propose", requireTeamAppointmentsManage, async (req, res) => {
+    try {
+      const requestId = parsePositiveInteger(req.params.id);
+      if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+      const input = appointmentRequestProposalSchema.parse(req.body);
+      const result = await proposeAppointmentRequestTimeWithPool(
+        pool,
+        requestId,
+        Number(res.locals.locationId),
+        input,
+        await getAppointmentRequestActor(req),
+        appointmentRequestOptions,
+      );
+      // The response token is deliberately kept out of ordinary administrative
+      // responses. It is only exposed by the explicit, audited copy-link action.
+      const { responseToken: _responseToken, ...safeResult } = result;
+      return res.json(safeResult);
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/admin/appointment-requests/:id/proposal-link", requireTeamAppointmentsManage, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const requestId = parsePositiveInteger(req.params.id);
+    if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+    const rateLimitKey = applyRateLimit(
+      req,
+      res,
+      adminAppointmentProposalCommunicationRateLimiter,
+      "appointment-request-proposal-link",
+      String(requestId),
+    );
+    if (!rateLimitKey) return;
+    try {
+      return res.json(await getAppointmentRequestProposalSecureLink(
+        pool,
+        requestId,
+        Number(res.locals.locationId),
+        await getAppointmentRequestActor(req),
+      ));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/admin/appointment-requests/:id/proposal-email/resend", requireTeamAppointmentsManage, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const requestId = parsePositiveInteger(req.params.id);
+    if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+    const rateLimitKey = applyRateLimit(
+      req,
+      res,
+      adminAppointmentProposalCommunicationRateLimiter,
+      "appointment-request-proposal-email-resend",
+      String(requestId),
+    );
+    if (!rateLimitKey) return;
+    try {
+      return res.json(await requeueAppointmentRequestProposalEmail(
+        pool,
+        requestId,
+        Number(res.locals.locationId),
+        await getAppointmentRequestActor(req),
+      ));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
 
   const requireCanonicalUsersManage = (req: Request, res: Response, next: NextFunction) => {
     if (authRuntimeMode !== "canonical") {
@@ -4645,9 +5902,23 @@ export async function registerRoutes(
       ? barbers
       : barbers.filter((barber) => barber.isVisible || barber.id === ownBarberId);
 
+    const isConsultationView = Boolean(
+      canonicalContext
+      && canonicalContext.consultationLocationIds.includes(locationId),
+    );
+    const isOperationalTeamView = Boolean(
+      canonicalContext
+      && hasCanonicalCapability(canonicalContext, "team.view", locationId)
+      && !hasCanonicalCapability(canonicalContext, "team.manage_global"),
+    );
+
     res.json(
       visibleBarbers.map((barber) =>
-        sanitizeBarberForResponse(
+        isConsultationView
+          ? toConsultationProfessional(barber)
+          : isOperationalTeamView
+            ? toOperationalProfessional(barber)
+          : sanitizeBarberForResponse(
           avatarReferences && referencedBarberId(barber.avatar) === barber.id
             ? { ...barber, avatar: `${barber.avatar}&locationId=${locationId}` }
             : barber,
@@ -4869,11 +6140,20 @@ export async function registerRoutes(
     const serviceIds = allServiceIds
       .filter((serviceId) => !allowedServices || allowedServices.has(serviceId));
     const [compensationRule] = await storage.getBarberCompensationRules(barber.id, locationId);
-    res.json(sanitizeBarberForResponse({
+    const responseBarber = {
       ...attachCompensationRule(barber, locationId, compensationRule),
       serviceIds,
       allServicesAllowed: locationServiceIds.length > 0 && serviceIds.length === locationServiceIds.length,
-    }, includePrivateFields, canViewTeamFinance));
+    };
+    if (canonicalContext?.consultationLocationIds.includes(locationId)) {
+      return res.json(toConsultationProfessional(responseBarber));
+    }
+    if (canonicalContext
+      && hasCanonicalCapability(canonicalContext, "team.view", locationId)
+      && !hasCanonicalCapability(canonicalContext, "team.manage_global")) {
+      return res.json(toOperationalProfessional(responseBarber));
+    }
+    res.json(sanitizeBarberForResponse(responseBarber, includePrivateFields, canViewTeamFinance));
   });
 
   // === SERVICES ===
@@ -4959,50 +6239,116 @@ export async function registerRoutes(
       if (!await isBarberAssignedToLocation(effectiveBarberId, locationId)) {
         return res.status(404).json({ message: AGENDA_PUBLIC_COPY.backend.professionalNotFound });
       }
-      const busyAppointments = await attachAppointmentAvailabilityWindows(date
-        ? await storage.getAppointmentsRange(
-            effectiveBarberId,
-            shiftCalendarDateKey(date, -1),
-            shiftCalendarDateKey(date, 1),
-          )
-        : await storage.getAppointments(effectiveBarberId));
-      return res.json(busyAppointments
-        .filter((appointment) => appointment.status === "booked")
-        .map((appointment) => ({
-          barberId: appointment.barberId,
-          startTime: appointment.startTime,
-          durationMinutes: appointment.durationMinutes,
-          bufferBeforeMinutesSnapshot: appointment.bufferBeforeMinutesSnapshot,
-          bufferAfterMinutesSnapshot: appointment.bufferAfterMinutesSnapshot,
-          ...(resolvedBusinessConfig.features.appointmentAvailabilityWindows
-            ? { availabilityWindows: appointment.availabilityWindows ?? [] }
-            : {}),
-          status: "booked" as const,
-        })));
+      const busyParents = await attachAppointmentServiceSegments(
+        await attachAppointmentAvailabilityWindows(date
+          ? await storage.getAppointmentsRange(
+              undefined,
+              shiftCalendarDateKey(date, -1),
+              shiftCalendarDateKey(date, 1),
+            )
+          : await storage.getAppointments(undefined, undefined, locationId)),
+      );
+      return res.json(busyParents
+        .filter((appointment) => appointment.status === "booked"
+          && appointmentIncludesProfessional(appointment, effectiveBarberId))
+        .flatMap((appointment) => {
+          const professionalSegments = appointment.serviceSegments
+            .filter((segment) => segment.barberId === effectiveBarberId);
+          if (professionalSegments.length > 0) {
+            return professionalSegments.map((segment) => ({
+              barberId: segment.barberId,
+              startTime: segment.startTime,
+              durationMinutes: segment.durationMinutes,
+              bufferBeforeMinutesSnapshot: segment.bufferBeforeMinutesSnapshot,
+              bufferAfterMinutesSnapshot: segment.bufferAfterMinutesSnapshot,
+              status: "booked" as const,
+            }));
+          }
+          return [{
+            barberId: appointment.barberId,
+            startTime: appointment.startTime,
+            durationMinutes: appointment.durationMinutes,
+            bufferBeforeMinutesSnapshot: appointment.bufferBeforeMinutesSnapshot,
+            bufferAfterMinutesSnapshot: appointment.bufferAfterMinutesSnapshot,
+            ...(resolvedBusinessConfig.features.appointmentAvailabilityWindows
+              ? { availabilityWindows: appointment.availabilityWindows ?? [] }
+              : {}),
+            status: "booked" as const,
+          }];
+        }));
     }
-    const appointments = await storage.getAppointments(effectiveBarberId, date, locationId);
+    // Multi-service appointments belong to every professional represented by a
+    // segment, not only to the legacy primary professional stored on the parent.
+    // Load the location view first and apply the professional filter after the
+    // immutable segment snapshots have been attached.
+    const locationAppointments = await attachAppointmentServiceSegments(
+      await storage.getAppointments(undefined, date, locationId),
+    );
+    const appointments = effectiveBarberId
+      ? locationAppointments.filter((appointment) => appointmentIncludesProfessional(appointment, effectiveBarberId))
+      : locationAppointments;
+    const appointmentsWithCommunicationFailures = await attachAppointmentCommunicationFailures(
+      pool,
+      locationId,
+      appointments,
+      appointmentCommunicationOptions,
+    );
 
     const canonicalProfessionalId = canonicalContext?.professionalId ?? undefined;
+    const usesBeautyV2OperationalProfile = runtimeAccessPresetProfile() === "beauty-v2";
+    const canManageCanonicalAppointment = (appointment: Appointment) => {
+      if (!canonicalContext) return false;
+      if (usesBeautyV2OperationalProfile && isBlockedTimeAppointment(appointment)) {
+        return hasCanonicalCapability(canonicalContext, "appointments.block_time", locationId)
+          || Boolean(canonicalProfessionalId && appointment.barberId === canonicalProfessionalId
+            && hasCanonicalOwnCapability(
+              canonicalContext,
+              "appointments.block_time_own",
+              canonicalProfessionalId,
+              locationId,
+            ));
+      }
+      return hasCanonicalCapability(canonicalContext, "appointments.manage_team", locationId)
+        || Boolean(canonicalProfessionalId && hasCanonicalOwnCapability(
+          canonicalContext,
+          "appointments.manage_own",
+          appointment.barberId,
+          locationId,
+        ));
+    };
+    const isConsultationView = Boolean(
+      canonicalContext
+      && canonicalContext.consultationLocationIds.includes(locationId),
+    );
+    if (isConsultationView) {
+      return res.json(appointmentsWithCommunicationFailures.map(toConsultationAppointment));
+    }
     const canViewAllCustomerData = Boolean(canonicalContext && hasCanonicalCapability(
       canonicalContext,
       "customers.view_team",
       locationId,
     ));
     if (authRuntimeMode === "canonical" && canViewAllCustomerData) {
-      const appointmentsWithExtras = await attachAppointmentExtras(appointments);
-      return res.json(appointmentsWithExtras.map((appointment) => ({
-        ...appointment,
-        canManage: hasCanonicalCapability(canonicalContext!, "appointments.manage_team", locationId)
-          || Boolean(canonicalProfessionalId && hasCanonicalOwnCapability(
-            canonicalContext!,
-            "appointments.manage_own",
-            appointment.barberId,
-            locationId,
-          )),
-      })));
+      if (canManageInternalCosts(req, locationId)) {
+        const appointmentsWithExtras = await attachAppointmentExtras(appointmentsWithCommunicationFailures);
+        return res.json(appointmentsWithExtras.map((appointment) => ({
+          ...appointment,
+          canManage: canManageCanonicalAppointment(appointment),
+        })));
+      }
+      const appointmentsWithExtras = await attachCommercialAppointmentExtras(appointmentsWithCommunicationFailures);
+      return res.json(appointmentsWithExtras.map((appointment) => {
+        const responseAppointment = {
+          ...appointment,
+          canManage: canManageCanonicalAppointment(appointment),
+        };
+        return usesBeautyV2OperationalProfile
+          ? toOperationalAppointment(responseAppointment)
+          : responseAppointment;
+      }));
     }
     if (authRuntimeMode !== "canonical" && appSession.role !== "barber") {
-      const appointmentsWithExtras = await attachAppointmentExtras(appointments);
+      const appointmentsWithExtras = await attachAppointmentExtras(appointmentsWithCommunicationFailures);
       return res.json(appointmentsWithExtras.map((appointment) => ({ ...appointment, canManage: true })));
     }
 
@@ -5010,29 +6356,27 @@ export async function registerRoutes(
       ? Number(canonicalProfessionalId)
       : Number(appSession.barberId);
     const ownAppointments = await attachCommercialAppointmentExtras(
-      appointments.filter((appointment) => appointment.barberId === ownBarberId),
+      appointmentsWithCommunicationFailures.filter((appointment) => appointmentIncludesProfessional(appointment, ownBarberId)),
     );
     const ownAppointmentsById = new Map(ownAppointments.map((appointment) => [appointment.id, appointment]));
-    return res.json(appointments.map((appointment) => {
-      const isOwnAppointment = appointment.barberId === ownBarberId;
+    return res.json(appointmentsWithCommunicationFailures.map((appointment) => {
+      const isOwnAppointment = appointmentIncludesProfessional(appointment, ownBarberId);
       const canViewCustomer = authRuntimeMode === "canonical"
         ? Boolean(canonicalContext && hasCanonicalOwnCapability(
           canonicalContext,
           "customers.view_own",
-          appointment.barberId,
+          ownBarberId,
           locationId,
         ))
         : isOwnAppointment;
       const canManage = authRuntimeMode === "canonical"
-        ? Boolean(canonicalContext && hasCanonicalOwnOrTeamCapability(canonicalContext, {
-          ownCapability: "appointments.manage_own",
-          teamCapability: "appointments.manage_team",
-          ownerProfessionalId: appointment.barberId,
-          locationId,
-        }))
+        ? canManageCanonicalAppointment(appointment)
         : isOwnAppointment;
       if (canViewCustomer) {
-        return { ...ownAppointmentsById.get(appointment.id)!, canManage };
+        const responseAppointment = { ...ownAppointmentsById.get(appointment.id)!, canManage };
+        return usesBeautyV2OperationalProfile
+          ? toOperationalAppointment(responseAppointment)
+          : responseAppointment;
       }
 
       return { ...redactTeamAgendaAppointment(appointment), canManage };
@@ -5224,9 +6568,11 @@ export async function registerRoutes(
         action: "appointment.created_online",
         entityType: "appointment",
         entityId: appointment.id,
+        locationId: appointment.locationId,
         summary: `Marcação online criada: ${input.customerName}`,
         metadata: {
           barberId: finalBarberId,
+          appointmentProfessionalIds: [finalBarberId],
           serviceId: input.serviceId,
           startTime: appointment.startTime,
           whatsappOptInSource: "public_booking",
@@ -5239,6 +6585,7 @@ export async function registerRoutes(
         const barber = await storage.getBarber(finalBarberId);
 
         return sendBookingCreatedNotification({
+          appointmentId: appointment.id,
           customerName: input.customerName,
           customerEmail: normalizedCustomerEmail || null,
           barberName: barber?.name,
@@ -5312,15 +6659,32 @@ export async function registerRoutes(
         // appointment uses create_manual; a calendar absence/block uses the
         // deliberately separate block_time grant. The payload is validated
         // below before either path can mutate data.
-        const requiredCapability = isManualBooking === true
-          ? "appointments.create_manual"
-          : "appointments.block_time";
-        if (!enforceCanonicalCapability(req, res, requiredCapability, locationId)) return;
+        if (isManualBooking === true) {
+          if (!enforceCanonicalCapability(req, res, "appointments.create_manual", locationId)) return;
+        } else {
+          const ownerProfessionalId = Number(barberId);
+          if (!Number.isInteger(ownerProfessionalId) || ownerProfessionalId <= 0) {
+            return res.status(400).json({ message: "Profissional inválida." });
+          }
+          if (!enforceCanonicalOwnOrTeamCapability(req, res, {
+            ownCapability: "appointments.block_time_own",
+            teamCapability: "appointments.block_time",
+            ownerProfessionalId,
+            locationId,
+          })) return;
+        }
       } else {
         const appSession = getAppSession(req);
         if (appSession.role !== "admin" || !appSession.adminId) {
           return res.status(401).json({ message: "Não autorizado" });
         }
+      }
+      if (Object.prototype.hasOwnProperty.call(req.body, "internalCosts")
+        && !canManageInternalCosts(req, locationId)) {
+        return res.status(403).json({
+          code: "FINANCIAL_FIELDS_FORBIDDEN",
+          message: "Não tem permissão para alterar custos internos.",
+        });
       }
       if (
         (isManualBooking !== undefined && typeof isManualBooking !== "boolean") ||
@@ -5414,6 +6778,12 @@ export async function registerRoutes(
       const hasCustomName = Object.prototype.hasOwnProperty.call(req.body, "customServiceName");
       const hasCustomDuration = Object.prototype.hasOwnProperty.call(req.body, "customDurationMinutes");
       const usesSpecialTerms = Boolean(isManualBooking && hasSpecialTerms);
+      if (usesSpecialTerms && !canManageAppointmentTerms(req, locationId)) {
+        return res.status(403).json({
+          code: "APPOINTMENT_TERMS_FORBIDDEN",
+          message: "Não tem permissão para definir preços ou condições especiais.",
+        });
+      }
       if (serviceIdNumber !== null && (!Number.isInteger(serviceIdNumber) || serviceIdNumber <= 0)) {
         return res.status(400).json({ message: "Serviço inválido." });
       }
@@ -5777,12 +7147,14 @@ export async function registerRoutes(
         action: isManualBooking ? "appointment.created_manual" : "appointment.absence_created",
         entityType: "appointment",
         entityId: createdAppointments[0]?.id ?? null,
+        locationId,
         summary: isManualBooking
           ? `${createdAppointments.length} marcação manual criada`
           : `${createdAppointments.length} ausência criada`,
         metadata: {
           count: createdAppointments.length,
           barberId: barberIdNumber,
+          appointmentProfessionalIds: [barberIdNumber],
           serviceId: serviceIdNumber,
           recurring: Boolean(isRecurring),
           createdStatus: shouldCreateAsCompleted ? "completed" : "booked",
@@ -5800,6 +7172,7 @@ export async function registerRoutes(
         for (const appointment of appointmentsToNotify) {
           if (appointment.status !== "booked") continue;
           runNotificationJob("Manual booking confirmation", () => sendBookingCreatedNotification({
+            appointmentId: appointment.id,
             customerName: appointment.customerName,
             customerEmail: appointment.customerEmail,
             barberName: selectedBarber.name,
@@ -5819,7 +7192,7 @@ export async function registerRoutes(
         }
       }
 
-      const appointmentsWithExtras = await attachAppointmentExtras(createdAppointments);
+      const appointmentsWithExtras = await appointmentResponses(req, locationId, createdAppointments);
       res.status(201).json({
         message: `${appointments.length} marcações criadas.`,
         appointments: appointmentsWithExtras,
@@ -5854,17 +7227,17 @@ export async function registerRoutes(
       endDate = bookingWindow.maxDate;
     }
     const effectiveBarberId = barberId === 0 ? undefined : barberId;
-    const appointments = await attachAppointmentAvailabilityWindows(date
+    const appointments = await attachAppointmentServiceSegments(await attachAppointmentAvailabilityWindows(date
       ? await storage.getAppointmentsRange(
-          effectiveBarberId,
+          undefined,
           shiftCalendarDateKey(date, -1),
           shiftCalendarDateKey(date, 1),
         )
       : await storage.getAppointmentsRange(
-          effectiveBarberId,
+          undefined,
           startDate ? shiftCalendarDateKey(startDate, -1) : startDate,
           endDate ? shiftCalendarDateKey(endDate, 1) : endDate,
-        ));
+        )));
     const locationBarberIds = await getBarberIdsForLocation(locationId);
     const allowedBarberIds = locationBarberIds === undefined ? null : new Set(locationBarberIds);
     const visibleBarberIds = new Set(
@@ -5882,22 +7255,112 @@ export async function registerRoutes(
       requestLocationTimeZone(res),
     );
     const publicAppointments = appointments
-      .filter((app) => app.status === "booked"
-        && visibleBarberIds.has(app.barberId)
-        && appointmentIntersectsPublicResponseBounds(app, serviceDurations, responseBounds))
-      .map((app) => ({
-        id: app.id,
-        startTime: app.startTime,
-        barberId: app.barberId,
-        serviceId: app.locationId === locationId ? app.serviceId : null,
-        duration: getEffectiveAppointmentDurationMinutes(app, serviceDurations),
-        bufferBeforeMinutes: app.bufferBeforeMinutesSnapshot,
-        bufferAfterMinutes: app.bufferAfterMinutesSnapshot,
-        ...(resolvedBusinessConfig.features.appointmentAvailabilityWindows
-          ? { availabilityWindows: app.availabilityWindows ?? [] }
-          : {}),
-      }));
+      // A professional may work in more than one location. Busy periods must
+      // remain global for that professional, while cross-location catalogue
+      // details stay hidden exactly as in the legacy response.
+      .filter((app) => app.status === "booked")
+      .flatMap<{
+        id: number;
+        startTime: Date;
+        barberId: number;
+        serviceId: number | null;
+        duration: number;
+        bufferBeforeMinutes: number;
+        bufferAfterMinutes: number;
+        availabilityWindows?: Array<{ startTime: Date; endTime: Date }>;
+      }>((app) => {
+        if (app.serviceSegments.length > 0) {
+          return app.serviceSegments
+            .filter((segment) => visibleBarberIds.has(segment.barberId)
+              && (!effectiveBarberId || segment.barberId === effectiveBarberId))
+            .filter((segment) => appointmentIntersectsPublicResponseBounds({
+              ...app,
+              barberId: segment.barberId,
+              serviceId: segment.serviceId as number | null,
+              startTime: segment.startTime,
+              durationMinutes: segment.durationMinutes,
+              bufferBeforeMinutesSnapshot: segment.bufferBeforeMinutesSnapshot,
+              bufferAfterMinutesSnapshot: segment.bufferAfterMinutesSnapshot,
+            }, serviceDurations, responseBounds))
+            .map((segment) => ({
+              id: app.id,
+              startTime: segment.startTime,
+              barberId: segment.barberId,
+              serviceId: app.locationId === locationId ? segment.serviceId : null,
+              duration: segment.durationMinutes,
+              bufferBeforeMinutes: segment.bufferBeforeMinutesSnapshot,
+              bufferAfterMinutes: segment.bufferAfterMinutesSnapshot,
+            }));
+        }
+        if (!visibleBarberIds.has(app.barberId)
+          || (effectiveBarberId && app.barberId !== effectiveBarberId)
+          || !appointmentIntersectsPublicResponseBounds(app, serviceDurations, responseBounds)) return [];
+        return [{
+          id: app.id,
+          startTime: app.startTime,
+          barberId: app.barberId,
+          serviceId: app.serviceId,
+          duration: getEffectiveAppointmentDurationMinutes(app, serviceDurations),
+          bufferBeforeMinutes: app.bufferBeforeMinutesSnapshot,
+          bufferAfterMinutes: app.bufferAfterMinutesSnapshot,
+          ...(resolvedBusinessConfig.features.appointmentAvailabilityWindows
+            ? { availabilityWindows: app.availabilityWindows ?? [] }
+            : {}),
+        }];
+      });
     res.json(publicAppointments);
+  });
+
+  app.post("/api/appointments/:id/reschedule-availability", requireAuth, async (req, res) => {
+    try {
+      const appointmentId = parsePositiveInteger(req.params.id);
+      if (appointmentId === null) return res.status(400).json({ message: "Marcação inválida." });
+      const locationId = Number(res.locals.locationId);
+      const appointment = await storage.getAppointment(appointmentId);
+      if (!appointment || appointment.locationId !== locationId) {
+        return res.status(404).json({ message: "Marcação não encontrada." });
+      }
+      const segments = await loadAppointmentServiceSegments([appointmentId]);
+      if (segments.length < 2) {
+        return res.status(400).json({ message: "Esta marcação não tem vários serviços." });
+      }
+      const professionalIds = Array.from(new Set(segments.map((segment) => segment.barberId)));
+      if (authRuntimeMode === "canonical") {
+        if (professionalIds.length > 1) {
+          if (!enforceCanonicalCapability(req, res, "appointments.manage_team", locationId)) return;
+        } else if (!enforceCanonicalOwnOrTeamCapability(req, res, {
+          ownCapability: "appointments.manage_own",
+          teamCapability: "appointments.manage_team",
+          ownerProfessionalId: professionalIds[0],
+          locationId,
+        })) return;
+      } else {
+        const appSession = getAppSession(req);
+        if (appSession.role !== "admin" || !appSession.adminId) {
+          return res.status(401).json({ message: "Não autorizado" });
+        }
+      }
+      const input = z.object({
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        expectedRevision: z.number().int().min(0),
+      }).parse(req.body);
+      return res.json(await previewMultiServiceRescheduleAvailabilityWithPool(pool, {
+        appointmentId,
+        locationId,
+        expectedRevision: input.expectedRevision,
+        date: input.date,
+        slotIntervalMinutes: bookingSlotIntervalMinutes,
+      }, {
+        masterEnabled: beautyV2MasterEnabled,
+        businessVertical: resolvedBusinessConfig.vertical,
+      }));
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Escolha uma data válida." });
+      }
+      if (sendMultiServiceRescheduleError(res, error)) return;
+      throw error;
+    }
   });
   
   app.patch("/api/appointments/:id", requireAuth, async (req, res) => {
@@ -5948,6 +7411,24 @@ export async function registerRoutes(
 
       const locationId = Number(res.locals.locationId);
       if (!currentApp || currentApp.locationId !== locationId) return res.status(404).json({ message: "Marcação não encontrada" });
+      if (hasInternalCostsPatch && !canManageInternalCosts(req, locationId)) {
+        return res.status(403).json({
+          code: "FINANCIAL_FIELDS_FORBIDDEN",
+          message: "Não tem permissão para alterar custos internos.",
+        });
+      }
+      if ((hasCustomNamePatch || hasCustomDurationPatch || hasServicePricePatch
+        || (hasAllowOutsideHoursPatch && allowOutsideHours === true))
+        && !canManageAppointmentTerms(req, locationId)) {
+        return res.status(403).json({
+          code: "APPOINTMENT_TERMS_FORBIDDEN",
+          message: "Não tem permissão para definir preços ou condições especiais.",
+        });
+      }
+      const multiServiceSegments = await loadAppointmentServiceSegments([appointmentId]);
+      const appointmentProfessionalIds = multiServiceSegments.length > 0
+        ? Array.from(new Set(multiServiceSegments.map((segment) => segment.barberId)))
+        : [currentApp.barberId];
       if (hasExtrasPatch && (currentApp.status !== "booked" || currentApp.seriesId)) {
         throw new AppointmentExtrasError(appointmentExtrasNotEditableCode);
       }
@@ -5976,13 +7457,25 @@ export async function registerRoutes(
         || hasServicePricePatch || hasAllowOutsideHoursPatch || hasExtrasPatch || hasInternalCostsPatch
         || hasAvailabilityWindowsPatch;
       if (authRuntimeMode === "canonical") {
-        if ((hasAppointmentDetailsPatch || !hasStatusPatch) && !enforceCanonicalOwnOrTeamCapability(req, res, {
+        const isMultiServiceReschedule = multiServiceSegments.length > 0 && hasStartTimePatch;
+        const requiresBeautyV2AbsenceOwnership = runtimeAccessPresetProfile() === "beauty-v2"
+          && isBlockedTimeAppointment(currentApp);
+        if (requiresBeautyV2AbsenceOwnership) {
+          if (!enforceCanonicalOwnOrTeamCapability(req, res, {
+            ownCapability: "appointments.block_time_own",
+            teamCapability: "appointments.block_time",
+            ownerProfessionalId: currentApp.barberId,
+            locationId,
+          })) return;
+        } else if (isMultiServiceReschedule && appointmentProfessionalIds.length > 1) {
+          if (!enforceCanonicalCapability(req, res, "appointments.manage_team", locationId)) return;
+        } else if ((hasAppointmentDetailsPatch || !hasStatusPatch) && !enforceCanonicalOwnOrTeamCapability(req, res, {
           ownCapability: "appointments.manage_own",
           teamCapability: "appointments.manage_team",
           ownerProfessionalId: currentApp.barberId,
           locationId,
         })) return;
-        if (hasStatusPatch && !enforceCanonicalAnyOwnOrTeamCapability(req, res, [
+        if (!requiresBeautyV2AbsenceOwnership && hasStatusPatch && !enforceCanonicalAnyOwnOrTeamCapability(req, res, [
           {
             ownCapability: "appointments.change_status_own",
             teamCapability: "appointments.change_status_team",
@@ -6011,6 +7504,68 @@ export async function registerRoutes(
       if (currentApp.status !== "booked" && hasAppointmentDetailsPatch) {
         return res.status(409).json({
           message: "Apenas marcações ativas podem ser editadas.",
+        });
+      }
+
+      if (multiServiceSegments.length > 0 && (hasStartTimePatch || hasBarberPatch
+        || hasServicePatch || hasServiceModePatch || hasCustomNamePatch || hasCustomDurationPatch
+        || hasServicePricePatch || hasAllowOutsideHoursPatch)) {
+        if (!hasStartTimePatch || hasBarberPatch || hasServicePatch || hasServiceModePatch
+          || hasCustomNamePatch || hasCustomDurationPatch || hasServicePricePatch || hasAllowOutsideHoursPatch
+          || hasStatusPatch || hasExtrasPatch || hasInternalCostsPatch || hasAvailabilityWindowsPatch) {
+          return res.status(409).json({
+            code: "MULTI_SERVICE_TERMS_IMMUTABLE",
+            message: "Para preservar todos os serviços e profissionais, reagende apenas a data e a hora da marcação completa.",
+          });
+        }
+        const newStartTime = new Date(startTime);
+        if (Number.isNaN(newStartTime.getTime())) {
+          return res.status(400).json({ message: "Data ou hora inválida." });
+        }
+        const slotValidationError = getBookingSlotValidationError(newStartTime, requestLocationTimeZone(res));
+        if (slotValidationError) {
+          return res.status(400).json({ message: slotValidationError, field: "startTime" });
+        }
+        if (isBeforeNow(newStartTime)) {
+          return res.status(400).json({ message: "Escolha uma data e hora futuras." });
+        }
+        const expectedRevision = Number(req.body.expectedRevision);
+        if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+          return res.status(400).json({
+            code: "MULTI_SERVICE_RESCHEDULE_REVISION_REQUIRED",
+            message: "Atualize a marcação antes de a reagendar.",
+          });
+        }
+        const actor = await getAuditActor(req);
+        const result = await rescheduleMultiServiceAppointmentWithPool(pool, {
+          appointmentId,
+          locationId,
+          expectedRevision,
+          startTime: newStartTime,
+          reminderAvailableAt: appointmentRemindersEnabled
+            ? getAppointmentReminderAvailableAt(newStartTime, requestLocationTimeZone(res))
+            : null,
+          actor: {
+            actorType: actor.actorType === "barber" ? "barber"
+              : actor.actorType === "admin" ? "admin" : "system",
+            actorId: actor.actorId,
+            actorName: actor.actorName,
+            actorUserId: "actorUserId" in actor ? actor.actorUserId : null,
+            actorProfessionalId: "actorProfessionalId" in actor ? actor.actorProfessionalId : null,
+          },
+        }, {
+          masterEnabled: beautyV2MasterEnabled,
+          businessVertical: resolvedBusinessConfig.vertical,
+          appointmentNotificationsEnabled: appointmentNotificationEventsEnabled,
+        });
+        const updated = await storage.getAppointment(appointmentId);
+        if (!updated) return res.status(409).json({ message: "A marcação foi alterada entretanto." });
+        const [withExtras] = await appointmentResponses(req, locationId, [updated]);
+        return res.json({
+          ...withExtras,
+          serviceSegments: result.segments,
+          notificationEventId: result.notificationEventId ?? undefined,
+          reused: result.reused,
         });
       }
       const previousExtras = hasExtrasPatch
@@ -6315,6 +7870,9 @@ export async function registerRoutes(
               newPaymentMethod: requestedPaymentMethod,
               commercialExtraCount: finalExtras.length,
               internalCostCount: finalInternalCosts.length,
+              appointmentProfessionalIds: multiServiceSegments.length > 0
+                ? appointmentProfessionalIds
+                : [currentApp.barberId],
             }),
           },
         });
@@ -6325,11 +7883,8 @@ export async function registerRoutes(
             status: latestAppointment?.status,
           });
         }
-        return res.json({
-          ...completed.appointment,
-          extras: completed.extras,
-          internalCosts: completed.internalCosts,
-        });
+        const [responseAppointment] = await appointmentResponses(req, locationId, [completed.appointment]);
+        return res.json(responseAppointment);
       }
       const updateResult = await storage.updateAppointmentWithNotification(
         appointmentId,
@@ -6375,6 +7930,7 @@ export async function registerRoutes(
           action: status ? "appointment.status_changed" : "appointment.updated",
           entityType: "appointment",
           entityId: appointmentId,
+          locationId: currentApp.locationId,
           summary: status
             ? `Estado da marcação alterado: ${currentApp.customerName}`
             : `Marcação atualizada: ${currentApp.customerName}`,
@@ -6393,6 +7949,9 @@ export async function registerRoutes(
             newServiceId: updated.serviceId,
             previousStatus: currentApp.status,
             newStatus: updated.status,
+            appointmentProfessionalIds: multiServiceSegments.length > 0
+              ? appointmentProfessionalIds
+              : [updated.barberId],
             ...extrasAuditMetadata,
             ...internalCostsAuditMetadata,
           },
@@ -6400,10 +7959,11 @@ export async function registerRoutes(
       }
 
       const responseAppointment = updated
-        ? (await attachAppointmentExtras([updated]))[0]
+        ? (await appointmentResponses(req, locationId, [updated]))[0]
         : updated;
       res.json(responseAppointment);
     } catch (error) {
+      if (sendMultiServiceRescheduleError(res, error)) return;
       if (isAppointmentConflictError(error)) {
         return res.status(409).json({ message: AGENDA_PUBLIC_COPY.backend.appointmentConflict });
       }
@@ -6434,12 +7994,18 @@ export async function registerRoutes(
           internalCostId: z.number().int().positive(),
           unitCostCents: z.number().int().min(0).max(1_000_000).optional(),
           quantity: z.number().int().min(1).max(9999).optional(),
-        })),
+        })).optional(),
       }).parse(req.body);
       const current = await storage.getAppointment(appointmentId);
       const locationId = Number(res.locals.locationId);
       if (!current || current.locationId !== locationId) {
         return res.status(404).json({ message: "Marcação não encontrada." });
+      }
+      if (parsed.internalCosts !== undefined && !canManageInternalCosts(req, locationId)) {
+        return res.status(403).json({
+          code: "FINANCIAL_FIELDS_FORBIDDEN",
+          message: "Não tem permissão para alterar custos internos.",
+        });
       }
       if (!enforceCanonicalAnyOwnOrTeamCapability(req, res, [{
         ownCapability: "appointments.change_status_own",
@@ -6460,13 +8026,22 @@ export async function registerRoutes(
       );
       const timingError = getAppointmentStatusTimingError(current, "completed", serviceDurations);
       if (timingError) return res.status(400).json({ message: timingError });
-      const actor = await getAuditActor(req);
+      const [actor, currentInternalCosts, serviceSegments] = await Promise.all([
+        getAuditActor(req),
+        parsed.internalCosts === undefined ? storage.getAppointmentInternalCosts([appointmentId]) : Promise.resolve([]),
+        loadAppointmentServiceSegments([appointmentId]),
+      ]);
+      const preservedInternalCosts = parsed.internalCosts ?? currentInternalCosts.map((cost) => ({
+        internalCostId: cost.internalCostDefinitionId,
+        unitCostCents: cost.unitCostCentsSnapshot,
+        quantity: cost.quantity,
+      }));
       const result = await storage.completeAppointment({
         appointmentId,
         expectedRevision: parsed.expectedRevision,
         paymentMethod: parsed.paymentMethod,
         extras: parsed.extras,
-        internalCosts: parsed.internalCosts,
+        internalCosts: preservedInternalCosts,
         auditLog: {
           ...actor,
           locationId,
@@ -6479,7 +8054,10 @@ export async function registerRoutes(
             newStatus: "completed",
             paymentMethod: parsed.paymentMethod,
             commercialExtraCount: parsed.extras.length,
-            internalCostCount: parsed.internalCosts.length,
+            internalCostCount: preservedInternalCosts.length,
+            appointmentProfessionalIds: serviceSegments.length > 0
+              ? Array.from(new Set(serviceSegments.map((segment) => segment.barberId)))
+              : [current.barberId],
           }),
         },
       });
@@ -6491,11 +8069,8 @@ export async function registerRoutes(
           notificationRevision: latest?.notificationRevision,
         });
       }
-      res.json({
-        ...result.appointment,
-        extras: result.extras,
-        internalCosts: result.internalCosts,
-      });
+      const [responseAppointment] = await appointmentResponses(req, locationId, [result.appointment]);
+      res.json(responseAppointment);
     } catch (error) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ message: error.issues[0].message, field: error.issues[0].path.join(".") });
@@ -6534,7 +8109,21 @@ export async function registerRoutes(
       if (!currentApp || currentApp.locationId !== Number(res.locals.locationId)) return res.status(404).json({ message: "Marcação não encontrada" });
 
       const locationId = Number(res.locals.locationId);
-      if (!enforceCanonicalAnyOwnOrTeamCapability(req, res, [
+      const statusServiceSegments = await loadAppointmentServiceSegments([appointmentId]);
+      const appointmentProfessionalIds = statusServiceSegments.length > 0
+        ? Array.from(new Set(statusServiceSegments.map((segment) => segment.barberId)))
+        : [currentApp.barberId];
+      const requiresBeautyV2AbsenceOwnership = authRuntimeMode === "canonical"
+        && runtimeAccessPresetProfile() === "beauty-v2"
+        && isBlockedTimeAppointment(currentApp);
+      if (requiresBeautyV2AbsenceOwnership) {
+        if (!enforceCanonicalOwnOrTeamCapability(req, res, {
+          ownCapability: "appointments.block_time_own",
+          teamCapability: "appointments.block_time",
+          ownerProfessionalId: currentApp.barberId,
+          locationId,
+        })) return;
+      } else if (!enforceCanonicalAnyOwnOrTeamCapability(req, res, [
         {
           ownCapability: "appointments.change_status_own",
           teamCapability: "appointments.change_status_team",
@@ -6609,6 +8198,7 @@ export async function registerRoutes(
               newPaymentMethod: paymentMethod,
               commercialExtraCount: existingExtras.length,
               internalCostCount: existingInternalCosts.length,
+              appointmentProfessionalIds,
             }),
           },
         });
@@ -6619,11 +8209,8 @@ export async function registerRoutes(
             status: latestAppointment?.status,
           });
         }
-        return res.json({
-          ...completed.appointment,
-          extras: completed.extras,
-          internalCosts: completed.internalCosts,
-        });
+        const [responseAppointment] = await appointmentResponses(req, locationId, [completed.appointment]);
+        return res.json(responseAppointment);
       }
 
       const isCancellation = status === "cancelled" || status === "late_cancelled";
@@ -6652,15 +8239,18 @@ export async function registerRoutes(
         action: "appointment.status_changed",
         entityType: "appointment",
         entityId: appointmentId,
+        locationId,
         summary: `Estado da marcação alterado: ${currentApp.customerName}`,
         metadata: {
           previousStatus: currentApp.status,
           newStatus: status,
           previousPaymentMethod: currentApp.paymentMethod,
           newPaymentMethod: paymentMethod,
+          appointmentProfessionalIds,
         },
       });
-      res.json(updated);
+      const [responseAppointment] = await appointmentResponses(req, locationId, [updated]);
+      res.json(responseAppointment);
     } catch (error) {
       if (isAppointmentConflictError(error)) {
         return res.status(409).json({ message: "Este horário já está reservado." });
@@ -6678,7 +8268,7 @@ export async function registerRoutes(
 
     // Token reschedules retain the original professional even when hidden from public booking.
     const shouldExposeRescheduleBarber = appointment.status === "booked" && !appointment.manualOutsideHours;
-    const [barber, service, location, appointmentExtras, activeServices, barberServiceRows, barberAssigned] = await Promise.all([
+    const [barber, service, location, appointmentExtras, activeServices, barberServiceRows, barberAssigned, serviceSegments] = await Promise.all([
       storage.getBarber(appointment.barberId),
       appointment.serviceId ? storage.getService(appointment.serviceId) : Promise.resolve(undefined),
       getLocation(appointment.locationId, true),
@@ -6688,6 +8278,7 @@ export async function registerRoutes(
       shouldExposeRescheduleBarber
         ? isBarberAssignedToLocation(appointment.barberId, appointment.locationId)
         : Promise.resolve(false),
+      loadAppointmentServiceSegments([appointment.id]),
     ]);
     const activeServiceIds = new Set(activeServices.map((activeService) => activeService.id));
     const rescheduleBarber = location?.isActive && barberAssigned
@@ -6697,6 +8288,20 @@ export async function registerRoutes(
           .filter((serviceId) => activeServiceIds.has(serviceId)),
       }
       : null;
+    const [multiServiceRescheduleSupported, segmentProfessionals] = await Promise.all([
+      serviceSegments.length > 0
+        ? canRescheduleMultiServiceAppointmentWithPool(pool, {
+            appointmentId: appointment.id,
+            locationId: appointment.locationId,
+          }, {
+            masterEnabled: beautyV2MasterEnabled,
+            businessVertical: resolvedBusinessConfig.vertical,
+          })
+        : Promise.resolve(false),
+      Promise.all(Array.from(new Set(serviceSegments.map((segment) => segment.barberId)))
+        .map(async (professionalId) => [professionalId, (await storage.getBarber(professionalId))?.name || "Profissional"] as const)),
+    ]);
+    const segmentProfessionalNames = new Map(segmentProfessionals);
     const price = resolveAppointmentPriceCents(
       appointment,
       new Map(service ? [[service.id, service.price]] : []),
@@ -6738,7 +8343,79 @@ export async function registerRoutes(
       })),
       totalPrice: price + sumAppointmentExtras(appointmentExtras),
       manualOutsideHours: appointment.manualOutsideHours,
+      rescheduleRevision: appointment.rescheduleRevision,
+      requiresAssistedReschedule: appointment.manualOutsideHours
+        || (serviceSegments.length > 0 && !multiServiceRescheduleSupported),
+      supportsMultiServiceReschedule: serviceSegments.length > 0 && multiServiceRescheduleSupported,
+      serviceSegments: serviceSegments.map((segment) => ({
+        ...segment,
+        barberName: segmentProfessionalNames.get(segment.barberId) || "Profissional",
+      })),
     });
+  });
+
+  app.post("/api/appointments/reschedule/:token/availability", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const appointment = await storage.getAppointmentByToken(req.params.token);
+    if (!appointment) {
+      return res.status(404).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.notFound });
+    }
+    if (!applyPublicRequestRateLimit(
+      req,
+      res,
+      publicAppointmentAvailabilityRateLimiter,
+      "multi-service-reschedule-availability",
+      appointment.locationId,
+    )) return;
+    try {
+      const input = z.object({
+        date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+        expectedRevision: z.number().int().min(0),
+      }).parse(req.body);
+      if (appointment.status !== "booked" || appointment.manualOutsideHours) {
+        return res.status(409).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.unavailable });
+      }
+      if (new Date(appointment.startTime) <= new Date()) {
+        return res.status(410).json({
+          code: "MULTI_SERVICE_RESCHEDULE_TOKEN_EXPIRED",
+          message: "A ligação de reagendamento já não está disponível.",
+        });
+      }
+      const location = await getLocation(appointment.locationId);
+      if (!location) {
+        return res.status(409).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.locationUnavailable });
+      }
+      const window = currentPublicBookingWindow();
+      const [year, month, day] = input.date.split("-").map(Number);
+      const requestedDate = calendarDateTimeToInstant({
+        year,
+        month,
+        day,
+        hour: 12,
+        minute: 0,
+        second: 0,
+      }, location.timezone || SHOP_TIME_ZONE);
+      if (PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED
+        && !isDateWithinPublicBookingWindow(requestedDate, window, location.timezone || SHOP_TIME_ZONE)) {
+        return sendPublicBookingWindowClosed(res);
+      }
+      return res.json(await previewMultiServiceRescheduleAvailabilityWithPool(pool, {
+        appointmentId: appointment.id,
+        locationId: appointment.locationId,
+        expectedRevision: input.expectedRevision,
+        date: input.date,
+        slotIntervalMinutes: bookingSlotIntervalMinutes,
+      }, {
+        masterEnabled: beautyV2MasterEnabled,
+        businessVertical: resolvedBusinessConfig.vertical,
+      }));
+    } catch (error) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ message: "Escolha uma data válida." });
+      }
+      if (sendMultiServiceRescheduleError(res, error)) return;
+      throw error;
+    }
   });
 
   app.post("/api/appointments/reschedule/:token", async (req, res) => {
@@ -6751,6 +8428,7 @@ export async function registerRoutes(
       if (appointment.status !== "booked") {
         return res.status(409).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.unavailable });
       }
+      const multiServiceSegments = await loadAppointmentServiceSegments([appointment.id]);
       if (appointment.manualOutsideHours) {
         return res.status(409).json({
           code: "MANUAL_OUTSIDE_HOURS_RESCHEDULE_UNAVAILABLE",
@@ -6776,8 +8454,48 @@ export async function registerRoutes(
       if (isBeforeNow(startTime)) {
         return res.status(400).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.futureDate });
       }
-      if (PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED && !isDateWithinPublicBookingWindow(startTime, currentPublicBookingWindow(), SHOP_TIME_ZONE)) {
+      if (PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED && !isDateWithinPublicBookingWindow(
+        startTime,
+        currentPublicBookingWindow(),
+        location.timezone || SHOP_TIME_ZONE,
+      )) {
         return sendPublicBookingWindowClosed(res);
+      }
+
+      if (multiServiceSegments.length > 0) {
+        const expectedRevision = Number(req.body?.expectedRevision);
+        if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
+          return res.status(400).json({
+            code: "MULTI_SERVICE_RESCHEDULE_REVISION_REQUIRED",
+            message: "Atualize a página antes de confirmar o reagendamento.",
+          });
+        }
+        const result = await rescheduleMultiServiceAppointmentWithPool(pool, {
+          appointmentId: appointment.id,
+          locationId: appointment.locationId,
+          expectedRevision,
+          startTime,
+          requireFutureCurrentStart: true,
+          reminderAvailableAt: appointmentRemindersEnabled
+            ? getAppointmentReminderAvailableAt(startTime, location.timezone || SHOP_TIME_ZONE)
+            : null,
+          actor: { actorType: "client", actorName: "Cliente" },
+        }, {
+          masterEnabled: beautyV2MasterEnabled,
+          businessVertical: resolvedBusinessConfig.vertical,
+          appointmentNotificationsEnabled: appointmentNotificationEventsEnabled,
+        });
+        const updated = await storage.getAppointment(appointment.id);
+        if (!updated) {
+          return res.status(409).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.unavailable });
+        }
+        const updatedWithExtras = toOperationalAppointment((await attachCommercialAppointmentExtras([updated]))[0]);
+        return res.json({
+          ...updatedWithExtras,
+          serviceSegments: result.segments,
+          notificationEventId: result.notificationEventId ?? undefined,
+          reused: result.reused,
+        });
       }
 
       const services = await loadLocationServiceCatalogue(appointment.locationId, true);
@@ -6866,6 +8584,7 @@ export async function registerRoutes(
         ...(result ? { notificationEventId: result.notificationEvent.id } : {}),
       });
     } catch (error) {
+      if (sendMultiServiceRescheduleError(res, error)) return;
       if (isAppointmentConflictError(error)) {
         return res.status(409).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.slotReserved });
       }
@@ -6923,6 +8642,7 @@ export async function registerRoutes(
       ]);
 
       return sendBookingCancelledNotification({
+        appointmentId: appointment.id,
         customerName: appointment.customerName,
         customerEmail: appointment.customerEmail,
         barberName: barber?.name,
@@ -7535,14 +9255,14 @@ export async function registerRoutes(
       const servicePrice = resolveAppointmentPriceCents(appointment, locationServicePrices);
       const extras = extrasByAppointment.get(appointment.id) ?? [];
 
-      return {
+      return toOperationalAppointment({
         ...appointment,
         barberName: barber?.name || "Desconhecido",
         serviceName: resolveAppointmentServiceName(appointment, locationServiceNames),
         servicePrice,
         extras: extras.map(commercialAppointmentExtra),
         totalPrice: servicePrice + sumAppointmentExtras(extras),
-      };
+      });
     });
     const metrics = summarizeCustomerAppointments(matchingAppointments);
     let customerNote;

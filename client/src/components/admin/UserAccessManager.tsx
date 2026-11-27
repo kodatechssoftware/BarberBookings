@@ -20,6 +20,7 @@ import {
   hasCapabilityAtLocation,
   resolvePresetCapabilities,
   type AccessPresetKey,
+  type AccessPresetProfile,
   type AccessScope,
   type CapabilityCode,
   type EffectiveAccess,
@@ -78,6 +79,8 @@ type UserAccessManagerProps = {
   currentAccess: EffectiveAccess;
   locations: ShopLocation[];
   professionals: ProfessionalOption[];
+  consultationEnabledLocationIds: readonly number[];
+  professionalPresetProfile?: AccessPresetProfile;
 };
 
 type AccessDraft = {
@@ -99,10 +102,12 @@ const capabilityLabels: Record<CapabilityCode, string> = {
   "agenda.view_team": "Ver a agenda da equipa",
   "appointments.create_manual": "Criar marcações manuais",
   "appointments.block_time": "Criar ausências e bloqueios",
+  "appointments.block_time_own": "Registar as próprias ausências",
   "appointments.manage_own": "Gerir as próprias marcações",
   "appointments.manage_team": "Gerir marcações da equipa",
   "appointments.change_status_own": "Alterar o estado das próprias marcações",
   "appointments.change_status_team": "Alterar o estado das marcações da equipa",
+  "appointment_requests.view": "Consultar pedidos de marcação",
   "customers.view_own": "Ver os próprios clientes",
   "customers.view_team": "Ver clientes da equipa",
   "customers.notes_own": "Gerir notas dos próprios clientes",
@@ -116,6 +121,7 @@ const capabilityLabels: Record<CapabilityCode, string> = {
   "catalog.manage_location": "Gerir a oferta de serviços da localização",
   "hours.manage_own": "Gerir o próprio horário",
   "hours.manage_team": "Gerir horários da equipa",
+  "hours.view_team": "Consultar horários da equipa",
   "hours.manage_establishment": "Gerir o horário do estabelecimento",
   "extras.manage": "Gerir o catálogo de Extras",
   "finance.view_own": "Ver os próprios resultados financeiros",
@@ -140,6 +146,10 @@ export const professionalAdditionalCapabilities = [
   "customers.notes_team",
   "finance.view_team",
   "reports.export_team",
+] as const satisfies readonly CapabilityCode[];
+
+export const beautyV2ProfessionalAdditionalCapabilities = [
+  "finance.view_own",
 ] as const satisfies readonly CapabilityCode[];
 
 const professionalPermissionGroups: ReadonlyArray<{
@@ -174,7 +184,13 @@ const professionalPermissionGroups: ReadonlyArray<{
   },
 ];
 
-const professionalAdditionalCapabilitySet: ReadonlySet<CapabilityCode> = new Set(professionalAdditionalCapabilities);
+const beautyV2ProfessionalPermissionGroups: typeof professionalPermissionGroups = [
+  {
+    label: "Financeiro",
+    description: "Consulta opcional apenas dos próprios resultados, sem exportação.",
+    capabilities: ["finance.view_own"],
+  },
+];
 
 function accessScopeKey(scope: AccessScope, index: number) {
   return scope.kind === "global" ? `global-${index}` : `location-${scope.locationId}-${index}`;
@@ -212,6 +228,7 @@ export function isGlobalAdministrator(scopes: readonly AccessScope[]) {
 export function canActorGrantScope(
   actorAccess: EffectiveAccess,
   scope: Pick<AccessDraft, "kind" | "locationId" | "preset" | "capabilities">,
+  presetProfile: AccessPresetProfile = "default",
 ) {
   if (scope.kind === "global") {
     if (!hasCapability(actorAccess, "access.manage")) return false;
@@ -219,14 +236,14 @@ export function canActorGrantScope(
       && !capabilityCodes.every((capability) => hasCapability(actorAccess, capability))) return false;
     const capabilities = scope.preset === "custom"
       ? scope.capabilities
-      : [...resolvePresetCapabilities(scope.preset), ...scope.capabilities];
+      : [...resolvePresetCapabilities(scope.preset, { profile: presetProfile }), ...scope.capabilities];
     return capabilities.every((capability) => hasCapability(actorAccess, capability));
   }
   if (!scope.locationId || !hasCapabilityAtLocation(actorAccess, "access.manage", scope.locationId)) return false;
   if (scope.preset === "administrator") return false;
   const capabilities = scope.preset === "custom"
     ? scope.capabilities
-    : [...resolvePresetCapabilities(scope.preset), ...scope.capabilities];
+    : [...resolvePresetCapabilities(scope.preset, { profile: presetProfile }), ...scope.capabilities];
   return capabilities.every((capability) => canGrantCapabilityAtLocation(capability)
     && hasCapabilityAtLocation(actorAccess, capability, scope.locationId!));
 }
@@ -242,7 +259,9 @@ function scopeSummary(scope: AccessScope, locations: readonly ShopLocation[]) {
     ? "Global"
     : locations.find((location) => location.id === scope.locationId)?.name ?? `Localização #${scope.locationId}`;
   const explicitCount = scope.capabilities?.length ?? 0;
-  const type = scope.preset === "professional" ? "Professional" : "Acesso personalizado";
+  const type = scope.preset === "professional"
+    ? "Professional"
+    : scope.preset === "consultation" ? "Consulta" : "Acesso personalizado";
   return `${type} · ${context}${explicitCount ? ` · ${explicitCount} adicionais` : ""}`;
 }
 
@@ -251,6 +270,8 @@ function AccessEditor({
   onChange,
   actorAccess,
   locations,
+  consultationEnabledLocationIds,
+  professionalPresetProfile,
   disabled,
   lastAdministrator,
 }: {
@@ -258,18 +279,26 @@ function AccessEditor({
   onChange: (value: AccessDraft[]) => void;
   actorAccess: EffectiveAccess;
   locations: ShopLocation[];
+  consultationEnabledLocationIds: readonly number[];
+  professionalPresetProfile: AccessPresetProfile;
   disabled?: boolean;
   lastAdministrator?: boolean;
 }) {
   const canManageGlobal = hasCapability(actorAccess, "access.manage");
   const manageableLocations = locations.filter((location) =>
     hasCapabilityAtLocation(actorAccess, "access.manage", location.id));
-  const accessType = value.some((scope) => scope.kind === "global" && scope.preset === "administrator")
-    ? "administrator"
-    : "professional";
+  const accessType = value.some((scope) => scope.preset === "consultation")
+    ? "consultation"
+    : value.some((scope) => scope.kind === "global" && scope.preset === "administrator")
+      ? "administrator"
+      : "professional";
   const usedLocationIds = new Set(value.flatMap((scope) =>
     scope.kind === "location" && scope.locationId ? [scope.locationId] : []));
-  const availableLocations = manageableLocations.filter((location) => !usedLocationIds.has(location.id));
+  const consultationEnabledSet = new Set(consultationEnabledLocationIds);
+  const availableLocations = manageableLocations.filter((location) => (
+    !usedLocationIds.has(location.id)
+    && (accessType !== "consultation" || consultationEnabledSet.has(location.id))
+  ));
   const canUseAdministrator = canManageGlobal
     && capabilityCodes.every((capability) => hasCapability(actorAccess, capability));
 
@@ -286,7 +315,7 @@ function AccessEditor({
     key: `location-${locationId}-${Date.now()}`,
     kind: "location",
     locationId,
-    preset: resolvePresetCapabilities("professional").every((capability) =>
+    preset: accessType === "consultation" ? "consultation" : resolvePresetCapabilities("professional", { profile: professionalPresetProfile }).every((capability) =>
       hasCapabilityAtLocation(actorAccess, capability, locationId)) ? "professional" : "custom",
     capabilities: [],
   }]);
@@ -321,6 +350,18 @@ function AccessEditor({
     }] : []);
   };
 
+  const selectConsultation = () => {
+    if (lastAdministrator) return;
+    const location = manageableLocations.find((candidate) => consultationEnabledSet.has(candidate.id));
+    onChange(location ? [{
+      key: `location-${location.id}-${Date.now()}`,
+      kind: "location",
+      locationId: location.id,
+      preset: "consultation",
+      capabilities: [],
+    }] : []);
+  };
+
   return (
     <div className="space-y-4" data-testid="access-editor">
       <div>
@@ -328,17 +369,24 @@ function AccessEditor({
         <p className="mt-1 text-xs text-gray-400">Escolha o perfil funcional. O sistema aplica internamente as permissões seguras desse perfil.</p>
       </div>
 
-      <RadioCardGroup className="grid gap-3 sm:grid-cols-2" aria-label="Tipo de acesso"
-        value={accessType} onValueChange={(value) => value === "administrator" ? selectAdministrator() : selectProfessional()}>
+      <RadioCardGroup className="grid gap-3 sm:grid-cols-3" aria-label="Tipo de acesso"
+        value={accessType} onValueChange={(value) => value === "administrator" ? selectAdministrator() : value === "consultation" ? selectConsultation() : selectProfessional()}>
         <RadioCard value="professional" data-testid="access-type-professional"
           disabled={disabled || Boolean(lastAdministrator)}>
           <span className="flex items-center gap-2 font-semibold"><UserRound aria-hidden="true" className="h-4 w-4 text-action-link" /> Professional</span>
-          <span className="mt-2 block text-sm text-muted-foreground">Acesso operacional à agenda, marcações, clientes e resultados próprios.</span>
+          <span className="mt-2 block text-sm text-muted-foreground">{professionalPresetProfile === "beauty-v2"
+            ? "Acesso operacional à agenda, marcações e clientes da equipa. O financeiro próprio é opcional."
+            : "Acesso operacional à agenda, marcações, clientes e resultados próprios."}</span>
         </RadioCard>
         <RadioCard value="administrator" data-testid="access-type-administrator"
           disabled={disabled || !canUseAdministrator || Boolean(lastAdministrator)}>
           <span className="flex items-center gap-2 font-semibold"><ShieldCheck aria-hidden="true" className="h-4 w-4 text-action-link" /> Administrator</span>
           <span className="mt-2 block text-sm text-muted-foreground">Acesso administrativo global completo.</span>
+        </RadioCard>
+        <RadioCard value="consultation" data-testid="access-type-consultation"
+          disabled={disabled || Boolean(lastAdministrator) || consultationEnabledSet.size === 0}>
+          <span className="flex items-center gap-2 font-semibold"><UserRound aria-hidden="true" className="h-4 w-4 text-action-link" /> Consulta</span>
+          <span className="mt-2 block text-sm text-muted-foreground">Agenda, equipa e serviços em modo estritamente de leitura.</span>
         </RadioCard>
       </RadioCardGroup>
 
@@ -355,10 +403,38 @@ function AccessEditor({
             </p>
           )}
         </section>
+      ) : accessType === "consultation" ? (
+        <div className="space-y-4">
+          <div className="rounded-lg border border-primary/20 bg-primary/5 p-3 text-xs text-gray-300">
+            Sem edição, dados de contacto, relatórios, exportações ou definições. Permite consultar agenda, marcações, pedidos, equipa, serviços e horários. Não admite permissões adicionais.
+          </div>
+          {!disabled && (
+            <Select value="" onValueChange={(raw) => addLocation(Number(raw))} disabled={availableLocations.length === 0}>
+              <SelectTrigger className="h-10 w-full border-white/10 bg-background sm:max-w-sm" aria-label="Adicionar localiza\u00e7\u00e3o ao perfil de consulta">
+                <SelectValue placeholder="Adicionar localiza\u00e7\u00e3o" />
+              </SelectTrigger>
+              <SelectContent>
+                {availableLocations.map((location) => <SelectItem key={location.id} value={String(location.id)}>{location.name}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          )}
+          {value.length === 0 && <div className="rounded-lg border border-dashed border-white/15 p-4 text-sm text-gray-400">Ative primeiro a funcionalidade na localiza\u00e7\u00e3o pretendida.</div>}
+          {value.map((scope) => (
+            <section key={scope.key} className="flex items-center justify-between rounded-xl border border-white/10 bg-background/40 p-4">
+              <div>
+                <p className="font-semibold text-white">{locations.find((location) => location.id === scope.locationId)?.name ?? `Localiza\u00e7\u00e3o #${scope.locationId}`}</p>
+                <p className="mt-1 text-xs text-gray-400">Perfil Consulta</p>
+              </div>
+              {!disabled && <Button type="button" variant="ghost" size="sm" className="text-red-300" onClick={() => removeScope(scope)}>Remover</Button>}
+            </section>
+          ))}
+        </div>
       ) : (
         <div className="space-y-4">
           <div className="rounded-lg border border-white/10 bg-background/30 p-3 text-xs text-gray-300">
-            Inclui agenda própria e da equipa, criação manual, gestão das próprias marcações, clientes próprios, financeiro próprio e exportação própria.
+            {professionalPresetProfile === "beauty-v2"
+              ? "Inclui a gestão operacional das marcações e pedidos da equipa. O acesso aos próprios resultados financeiros pode ser atribuído separadamente; a exportação permanece indisponível."
+              : "Inclui agenda própria e da equipa, criação manual, gestão das próprias marcações, clientes próprios, financeiro próprio e exportação própria."}
           </div>
           {!disabled && (
             <Select
@@ -383,8 +459,15 @@ function AccessEditor({
         const locationName = scope.kind === "location"
           ? locations.find((location) => location.id === scope.locationId)?.name ?? `Localização #${scope.locationId}`
           : "Global (configuração existente)";
-        const scopeGrantable = canActorGrantScope(actorAccess, scope);
-        const allowedCapabilities = professionalAdditionalCapabilities.filter((capability) =>
+        const additionalCapabilities = professionalPresetProfile === "beauty-v2"
+          ? beautyV2ProfessionalAdditionalCapabilities
+          : professionalAdditionalCapabilities;
+        const additionalCapabilitySet: ReadonlySet<CapabilityCode> = new Set(additionalCapabilities);
+        const permissionGroups = professionalPresetProfile === "beauty-v2"
+          ? beautyV2ProfessionalPermissionGroups
+          : professionalPermissionGroups;
+        const scopeGrantable = canActorGrantScope(actorAccess, scope, professionalPresetProfile);
+        const allowedCapabilities = additionalCapabilities.filter((capability) =>
           scope.kind === "global"
             ? hasCapability(actorAccess, capability)
             : Boolean(scope.locationId
@@ -393,7 +476,7 @@ function AccessEditor({
         );
         const allowedCapabilitySet: ReadonlySet<CapabilityCode> = new Set(allowedCapabilities);
         const hiddenCapabilities = scope.capabilities.filter(
-          (capability) => !professionalAdditionalCapabilitySet.has(capability),
+          (capability) => !additionalCapabilitySet.has(capability),
         );
 
         return (
@@ -424,10 +507,10 @@ function AccessEditor({
 
             <details className="mt-4 rounded-lg border border-white/10 p-3" data-testid={`professional-additional-${scope.key}`}>
               <summary className="cursor-pointer text-sm font-medium text-white">
-                Permissões adicionais ({scope.capabilities.filter((capability) => professionalAdditionalCapabilitySet.has(capability)).length})
+                Permissões adicionais ({scope.capabilities.filter((capability) => additionalCapabilitySet.has(capability)).length})
               </summary>
               <div className="mt-4 space-y-4">
-                {professionalPermissionGroups.map((group) => {
+                {permissionGroups.map((group) => {
                   const capabilities = group.capabilities.filter((capability) => allowedCapabilitySet.has(capability));
                   if (capabilities.length === 0) return null;
                   return (
@@ -528,6 +611,8 @@ export function UserAccessManager({
   currentAccess,
   locations,
   professionals,
+  consultationEnabledLocationIds,
+  professionalPresetProfile = "default",
 }: UserAccessManagerProps) {
   const { toast } = useToast();
   const pendingRef = useRef(false);
@@ -540,6 +625,7 @@ export function UserAccessManager({
   const [email, setEmail] = useState("");
   const [professionalId, setProfessionalId] = useState<string>("none");
   const [accessDrafts, setAccessDrafts] = useState<AccessDraft[]>([]);
+  const isConsultationDraft = accessDrafts.some((scope) => scope.preset === "consultation");
 
   const canManageGlobalAccess = hasCapability(currentAccess, "access.manage");
   const manageableLocations = locations.filter((location) =>
@@ -615,7 +701,7 @@ export function UserAccessManager({
       key: `location-${location.id}-new`,
       kind: "location",
       locationId: location.id,
-      preset: resolvePresetCapabilities("professional").every((capability) =>
+      preset: resolvePresetCapabilities("professional", { profile: professionalPresetProfile }).every((capability) =>
         hasCapabilityAtLocation(currentAccess, capability, location.id)) ? "professional" : "custom",
       capabilities: [],
     }];
@@ -624,7 +710,7 @@ export function UserAccessManager({
           key: "global-new",
           kind: "global",
           locationId: null,
-          preset: resolvePresetCapabilities("professional").every((capability) =>
+          preset: resolvePresetCapabilities("professional", { profile: professionalPresetProfile }).every((capability) =>
             hasCapability(currentAccess, capability)) ? "professional" : "custom",
           capabilities: [],
         }]
@@ -657,8 +743,11 @@ export function UserAccessManager({
     if (accessDrafts.some((scope) => scope.preset === "custom" && scope.capabilities.length === 0)) {
       return "Um âmbito personalizado precisa de pelo menos uma permissão.";
     }
-    if (accessDrafts.some((scope) => !canActorGrantScope(currentAccess, scope))) {
+    if (accessDrafts.some((scope) => !canActorGrantScope(currentAccess, scope, professionalPresetProfile))) {
       return "Não pode conceder acesso acima do seu teto de permissões.";
+    }
+    if (isConsultationDraft && professionalId !== "none") {
+      return "O perfil de consulta não pode estar associado a um Professional.";
     }
     return null;
   };
@@ -675,7 +764,7 @@ export function UserAccessManager({
       const response = await apiRequest("POST", "/api/admin/users", {
         displayName: displayName.trim(),
         email: email.trim(),
-        professionalId: professionalId === "none" ? null : Number(professionalId),
+        professionalId: isConsultationDraft || professionalId === "none" ? null : Number(professionalId),
         access: toAccessScopes(accessDrafts),
       });
       const result = await response.json() as { user: ManagedCanonicalUserDetail } & InviteResult;
@@ -738,12 +827,15 @@ export function UserAccessManager({
     if (!editingUser || !beginPending(`access-${editingUser.id}`)) return;
     setFormError(null);
     try {
+      if (isConsultationDraft && editingUser.professionalId !== null) {
+        throw new Error("Desassocie primeiro o Professional antes de atribuir o perfil de consulta.");
+      }
       if (isEditingLastAdministrator && !accessDrafts.some((scope) =>
         scope.kind === "global" && scope.preset === "administrator")) {
         throw new Error("O último Administrator global ativo não pode ser despromovido.");
       }
       if (canManageGlobalAccess) {
-        if (accessDrafts.some((scope) => !canActorGrantScope(currentAccess, scope))) {
+        if (accessDrafts.some((scope) => !canActorGrantScope(currentAccess, scope, professionalPresetProfile))) {
           throw new Error("Não pode conceder acesso acima do seu teto de permissões.");
         }
         await apiRequest("PUT", `/api/admin/users/${editingUser.id}/access`, {
@@ -763,7 +855,7 @@ export function UserAccessManager({
         ]);
         for (const locationId of Array.from(locationIds)) {
           const scope = current.find((candidate) => candidate.locationId === locationId);
-          if (scope && !canActorGrantScope(currentAccess, scope)) {
+          if (scope && !canActorGrantScope(currentAccess, scope, professionalPresetProfile)) {
             throw new Error("Não pode conceder acesso acima do seu teto de permissões.");
           }
           await apiRequest("PUT", `/api/admin/users/${editingUser.id}/access`, {
@@ -952,7 +1044,14 @@ export function UserAccessManager({
             <DialogDescription>Escolha o tipo de acesso e envie um convite de ativação. Nenhuma palavra-passe é apresentada ao Admin.</DialogDescription>
           </DialogHeader>
           <div className="space-y-6">
-            <AccessEditor value={accessDrafts} onChange={setAccessDrafts} actorAccess={currentAccess} locations={locations} />
+            <AccessEditor
+              value={accessDrafts}
+              onChange={setAccessDrafts}
+              actorAccess={currentAccess}
+              locations={locations}
+              consultationEnabledLocationIds={consultationEnabledLocationIds}
+              professionalPresetProfile={professionalPresetProfile}
+            />
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label htmlFor="new-user-name">Nome</Label>
@@ -963,7 +1062,7 @@ export function UserAccessManager({
                 <Input id="new-user-email" type="email" value={email} onChange={(event) => setEmail(event.target.value)} className="border-white/10 bg-background" />
               </div>
             </div>
-            <div className="space-y-2">
+            {!isConsultationDraft && <div className="space-y-2">
               <Label htmlFor="new-user-professional">Professional associado (opcional)</Label>
               <Select value={professionalId} onValueChange={setProfessionalId}>
                 <SelectTrigger id="new-user-professional" className="border-white/10 bg-background" aria-label="Professional associado">
@@ -976,7 +1075,7 @@ export function UserAccessManager({
                   ))}
                 </SelectContent>
               </Select>
-            </div>
+            </div>}
             {formError && <p role="alert" className="rounded-md border border-red-500/30 bg-red-500/10 p-3 text-sm text-red-100">{formError}</p>}
           </div>
           <DialogFooter>
@@ -1044,6 +1143,8 @@ export function UserAccessManager({
                   onChange={setAccessDrafts}
                   actorAccess={currentAccess}
                   locations={locations}
+                  consultationEnabledLocationIds={consultationEnabledLocationIds}
+                  professionalPresetProfile={professionalPresetProfile}
                   disabled={!canManageGlobalAccess && manageableLocations.length === 0}
                   lastAdministrator={isEditingLastAdministrator}
                 />

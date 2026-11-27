@@ -62,7 +62,48 @@ test("a customer can retry cancellation after a failed request", async ({ page }
   expect(attempts).toBe(2);
 });
 
-test("public invite exposes accessible password inputs", async ({ page }) => {
+test("Beauty cancellation uses Profissional and contains no Barber terminology", async ({ page }) => {
+  const token = "b5a-cancel-beauty";
+  await useBeautyConfig(page);
+  await mockAppointment(page, token);
+
+  await page.goto(`/cancel/${token}`);
+  await expect(page.getByText("Profissional", { exact: true })).toBeVisible();
+  const text = await page.locator("main").innerText();
+  expect(text).not.toMatch(/Baptista|Powerhouse|barbeiro|barbeiros|barbearia/i);
+});
+
+test("Barber and Beauty assisted reschedule use their resolved establishment wording", async ({ browser }, testInfo) => {
+  const baseURL = String(testInfo.project.use.baseURL);
+  const barberContext = await browser.newContext({ baseURL });
+  const barberPage = await barberContext.newPage();
+  await mockAppointment(barberPage, "b5a-reschedule-barber", { manualOutsideHours: true });
+  await barberPage.goto("/reschedule/b5a-reschedule-barber");
+  await expect(barberPage.getByText("Para reagendar esta marcação, contacte a barbearia.")).toBeVisible();
+  await barberContext.close();
+
+  const beautyContext = await browser.newContext({ baseURL });
+  const beautyPage = await beautyContext.newPage();
+  await useBeautyConfig(beautyPage);
+  let beautyRescheduleMutations = 0;
+  await beautyPage.route("**/api/appointments/reschedule/b5a-reschedule-beauty", async (route) => {
+    beautyRescheduleMutations += 1;
+    await route.fulfill({ status: 500, json: { message: "unexpected mutation" } });
+  });
+  await mockAppointment(beautyPage, "b5a-reschedule-beauty", {
+    manualOutsideHours: false,
+    requiresAssistedReschedule: true,
+  });
+  await beautyPage.goto("/reschedule/b5a-reschedule-beauty");
+  await expect(beautyPage.getByText("Para reagendar esta marcação, contacte o estabelecimento.")).toBeVisible();
+  await expect(beautyPage.getByRole("button", { name: "Cancelar marcação" })).toBeVisible();
+  await expect(beautyPage.getByRole("button", { name: /Confirmar novo horário/i })).toHaveCount(0);
+  expect(beautyRescheduleMutations).toBe(0);
+  expect(await beautyPage.locator("body").innerText()).not.toMatch(/Baptista|Powerhouse|barbeiro|barbeiros|barbearia/i);
+  await beautyContext.close();
+});
+
+test("public invite keeps Barber wording and accessible password labels", async ({ page }) => {
   await page.route("**/api/barber-invites/b5a-invite-barber", (route) => route.fulfill({
     json: { barberName: "João", barberEmail: "joao@example.test", expiresAt: "2026-12-31T00:00:00.000Z" },
   }));

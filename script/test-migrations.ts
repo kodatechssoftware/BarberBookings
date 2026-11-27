@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import net from "node:net";
@@ -10,6 +10,7 @@ import { boolean, integer, pgSchema, text, timestamp } from "drizzle-orm/pg-core
 import { asc } from "drizzle-orm";
 import { getMigrationLocationConfig, migrationChecksum, runSchemaMigrations } from "../server/migrations";
 import { calculateAppointmentsFinancials } from "../server/appointment-finance";
+import { stopEmbeddedPostgres } from "./embedded-postgres-lifecycle";
 
 async function availablePort() {
   const server = net.createServer();
@@ -35,8 +36,16 @@ const preVoucherPaymentMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "
 const preServiceLocationOffersMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-service-location-offers-"));
 const preBarberServicesLocationMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-barber-services-location-"));
 const preBarberCompensationMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-barber-compensation-"));
+const preParallelSchedulingMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-parallel-scheduling-"));
+const preQaMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-qa-"));
 const isolatedBarberServicesLocationMigrationDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migration-barber-services-location-only-"));
 const migrationsDirectory = path.resolve(process.cwd(), "migrations");
+const qaMigration = "0036_beauty_qa_communication_suppression.sql";
+for (const name of await readdir(migrationsDirectory)) {
+  if (/^\d{4}_.+\.sql$/.test(name) && name !== qaMigration) {
+    await copyFile(path.join(migrationsDirectory, name), path.join(preQaMigrationsDirectory, name));
+  }
+}
 await copyFile(
   path.join(migrationsDirectory, "0013_barber_services_location.sql"),
   path.join(isolatedBarberServicesLocationMigrationDirectory, "0013_barber_services_location.sql"),
@@ -148,6 +157,21 @@ for (const file of [
   "0013_barber_services_location.sql",
 ]) {
   await copyFile(path.join(migrationsDirectory, file), path.join(preBarberCompensationMigrationsDirectory, file));
+}
+for (const file of [
+  "0014_barber_location_compensation.sql",
+  "0015_auth_users_foundation.sql",
+  "0016_blacklist_location_scope.sql",
+  "0017_service_buffers.sql",
+  "0018_recurring_expense_management.sql",
+  "0020_commercial_extras_internal_costs.sql",
+  "0021_appointment_availability_windows.sql",
+  "0022_appointment_reminder_schedule.sql",
+  "0023_beauty_v2_feature_settings.sql",
+  "0024_multi_service_appointment_engine.sql",
+  "0025_appointment_request_approval.sql",
+]) {
+  await copyFile(path.join(migrationsDirectory, file), path.join(preParallelSchedulingMigrationsDirectory, file));
 }
 const port = await availablePort();
 const embedded = new EmbeddedPostgres({ databaseDir, port, user: "postgres", password: "migration-test", persistent: false,
@@ -280,11 +304,45 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 21,
-    "an empty legacy baseline must apply every migration through 0022");
+  assert.equal(freshRun.applied.length, 35,
+    "an empty legacy baseline must apply every migration through 0036");
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_extras")}`)).rows[0].count), 0);
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("business_feature_settings")}`)).rows[0].count), 0,
+    "Beauty v2 flags must start disabled by absence");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_service_sets")}`)).rows[0].count), 0,
+    "the multi-service engine must not reinterpret legacy appointments on a fresh migration");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_service_segments")}`)).rows[0].count), 0,
+    "the multi-service segment store must start empty");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_requests")}`)).rows[0].count), 0,
+    "the appointment-request workflow must not create requests automatically");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_request_proposals")}`)).rows[0].count), 0,
+    "the appointment-request workflow must not create proposals automatically");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("parallel_service_compatibilities")}`)).rows[0].count), 0,
+    "parallel service compatibility must be explicit and start empty");
+  for (const tableName of [
+    "admin_notifications",
+    "admin_notification_user_states",
+    "location_request_notification_settings",
+    "location_request_notification_recipients",
+  ]) {
+    assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable(tableName)}`)).rows[0].count), 0,
+      `${tableName} must start empty`);
+  }
+  for (const tableName of ["barber_public_profiles", "barber_qualifications", "barber_testimonials"]) {
+    assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable(tableName)}`)).rows[0].count), 0,
+      `${tableName} must start empty and unpublished`);
+  }
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("location_google_review_settings")}`)).rows[0].count), 0,
+    "Google review links must not be configured automatically");
+  for (const tableName of ["appointment_service_segments", "appointment_request_segments"]) {
+    const executionStage = (await pool.query(`
+      SELECT is_nullable FROM information_schema.columns
+      WHERE table_schema = $1 AND table_name = $2 AND column_name = 'execution_stage'
+    `, [freshSchema, tableName])).rows[0];
+    assert.deepEqual(executionStage, { is_nullable: "YES" }, `${tableName} must use an additive nullable execution-stage snapshot`);
+  }
   const freshExtrasColumns = (await pool.query(`
     SELECT column_name, is_nullable
     FROM information_schema.columns
@@ -349,7 +407,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 21);
+  assert.equal(secondFreshRun.alreadyApplied, 35);
 
   const firstRun = await runSchemaMigrations(pool, {
     schemaName: schema,
@@ -1069,7 +1127,7 @@ try {
   const compensationMigrationRun = await runSchemaMigrations(pool, {
     schemaName: schema,
     environment,
-    migrationsDirectory,
+    migrationsDirectory: preParallelSchedulingMigrationsDirectory,
   });
   assert.deepEqual(compensationMigrationRun.applied, [
     "0014_barber_location_compensation.sql",
@@ -1080,8 +1138,11 @@ try {
     "0020_commercial_extras_internal_costs.sql",
     "0021_appointment_availability_windows.sql",
     "0022_appointment_reminder_schedule.sql",
+    "0023_beauty_v2_feature_settings.sql",
+    "0024_multi_service_appointment_engine.sql",
+    "0025_appointment_request_approval.sql",
   ]);
-  assert.equal(compensationMigrationRun.alreadyApplied, 13);
+  assert.equal(compensationMigrationRun.alreadyApplied, 0);
   assert.deepEqual((await pool.query(`
     SELECT quantity FROM ${table("appointment_extras")}
     WHERE appointment_id = 2 AND extra_definition_id = $1
@@ -1118,6 +1179,206 @@ try {
   assert.equal(Number((await pool.query(`
     SELECT count(*) AS count FROM ${table("appointment_occupancy_periods")}
   `)).rows[0].count), 2, "legacy booked appointments must retain continuous occupancy after 0021");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${table("appointment_service_sets")}`)).rows[0].count), 0,
+    "the 0024 upgrade must not reinterpret historical appointments as multi-service");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${table("appointment_service_segments")}`)).rows[0].count), 0,
+    "the 0024 upgrade must not infer service segments from legacy summary fields");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${table("appointment_requests")}`)).rows[0].count), 0,
+    "the 0025 upgrade must not infer appointment requests from historical appointments");
+
+  const preParallelClient = await pool.connect();
+  let preParallelParent: { id: number };
+  try {
+    await preParallelClient.query("BEGIN");
+    preParallelParent = (await preParallelClient.query(`
+      INSERT INTO ${table("appointments")} (
+        location_id, barber_id, service_id, start_time, customer_name, customer_phone,
+        duration_minutes, status, cancel_token, service_name_snapshot, service_price_cents_snapshot,
+        buffer_before_minutes_snapshot, buffer_after_minutes_snapshot
+      ) VALUES ($1, 1, 1, '2045-01-03 10:00:00', 'QA pre-0026 multi-service', '910000026',
+        105, 'booked', 'qa-pre-0026-multi', 'Serviço original + Serviço oculto', 4250, 0, 0)
+      RETURNING id
+    `, [defaultLocation.id])).rows[0];
+    await preParallelClient.query(`INSERT INTO ${table("appointment_service_sets")} (appointment_id) VALUES ($1)`, [preParallelParent.id]);
+    await preParallelClient.query(`
+      INSERT INTO ${table("appointment_service_segments")} (
+        appointment_id, position, service_id, barber_id, start_time, duration_minutes,
+        buffer_before_minutes_snapshot, buffer_after_minutes_snapshot,
+        service_name_snapshot, service_price_cents_snapshot
+      ) VALUES
+        ($1, 0, 1, 1, '2045-01-03 10:00:00', 30, 0, 0, 'Serviço original', 1500),
+        ($1, 1, 2, 1, '2045-01-03 10:30:00', 75, 0, 0, 'Serviço oculto', 2750)
+    `, [preParallelParent.id]);
+    await preParallelClient.query("COMMIT");
+  } catch (error) {
+    await preParallelClient.query("ROLLBACK").catch(() => undefined);
+    throw error;
+  } finally {
+    preParallelClient.release();
+  }
+
+  const parallelSchedulingMigrationRun = await runSchemaMigrations(pool, {
+    schemaName: schema,
+    environment,
+    migrationsDirectory: preQaMigrationsDirectory,
+  });
+  assert.deepEqual(parallelSchedulingMigrationRun.applied, [
+    "0026_parallel_service_scheduling.sql",
+    "0027_admin_request_notifications.sql",
+    "0028_appointment_request_proposal_communications.sql",
+    "0029_appointment_communication_followups.sql",
+    "0030_consultation_access_role.sql",
+    "0031_public_team_profiles.sql",
+    "0032_google_review_links.sql",
+    "0033_team_profile_certificate_documents.sql",
+    "0034_beauty_v2_operational_permissions.sql",
+    "0035_appointment_request_lifecycle_consistency.sql",
+  ]);
+  assert.equal(parallelSchedulingMigrationRun.alreadyApplied, 24);
+  const qaBaseline = async () => (await pool.query(`
+    SELECT
+      (SELECT md5(COALESCE(jsonb_agg(a ORDER BY a.id)::text, '')) FROM ${table("appointments")} a) AS appointments,
+      (SELECT md5(COALESCE(jsonb_agg(r ORDER BY r.id)::text, '')) FROM ${table("appointment_requests")} r) AS requests,
+      (SELECT md5(COALESCE(jsonb_agg(e ORDER BY e.id)::text, '')) FROM ${table("appointment_notification_events")} e) AS events
+  `)).rows[0];
+  const qaBefore = await qaBaseline();
+  await pool.query(`
+    CREATE ROLE anon;
+    CREATE ROLE authenticated;
+    CREATE ROLE service_role;
+    CREATE ROLE qa_inherited_grants;
+    GRANT qa_inherited_grants TO anon;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT SELECT ON TABLES TO qa_inherited_grants;
+  `);
+  await assert.rejects(
+    runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory }),
+    /Effective Data API privileges on QA records/,
+  );
+  assert.equal((await pool.query("SELECT to_regclass($1) AS table", [table("beauty_qa_campaigns")])).rows[0].table, null);
+  assert.equal((await pool.query(`SELECT 1 FROM ${table("schema_migrations")} WHERE name = $1`, [qaMigration])).rowCount, 0);
+  assert.deepEqual(await qaBaseline(), qaBefore);
+  await pool.query(`
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" REVOKE SELECT ON TABLES FROM qa_inherited_grants;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT ALL ON TABLES TO anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
+  `);
+  const qaRun = await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory });
+  assert.deepEqual(qaRun.applied, [qaMigration]);
+  assert.deepEqual(await qaBaseline(), qaBefore, "0036 does not reclassify or modify historical records");
+  for (const name of ["beauty_qa_campaigns", "beauty_qa_subjects"]) {
+    assert.equal(Number((await pool.query(`SELECT count(*) FROM ${table(name)}`)).rows[0].count), 0);
+    assert.equal((await pool.query("SELECT relrowsecurity FROM pg_class WHERE oid = $1::regclass", [table(name)])).rows[0].relrowsecurity, true);
+    for (const role of ["anon", "authenticated", "service_role"]) {
+      for (const grant of ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE", "REFERENCES", "TRIGGER"]) {
+        assert.equal((await pool.query("SELECT has_table_privilege($1,$2,$3) AS allowed", [role, table(name), grant])).rows[0].allowed, false);
+      }
+    }
+  }
+  await pool.query(`
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" REVOKE ALL ON TABLES FROM anon, authenticated, service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" REVOKE ALL ON FUNCTIONS FROM anon, authenticated, service_role;
+  `);
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM information_schema.tables
+    WHERE table_schema = $1 AND table_name IN ('barber_public_profiles', 'barber_qualifications', 'barber_testimonials')
+  `, [schema])).rows[0].count), 3, "0031 creates the three additive public-profile tables");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${table("barber_public_profiles")}`)).rows[0].count), 0,
+    "0031 must not publish existing professionals automatically");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${table("location_google_review_settings")}`)).rows[0].count), 0,
+    "0032 must not configure Google review links automatically");
+  assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${table("barber_qualification_documents")}`)).rows[0].count), 0,
+    "0033 must not create or publish certificate documents automatically");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM pg_constraint c
+    JOIN pg_class t ON t.oid = c.conrelid
+    JOIN pg_namespace n ON n.oid = t.relnamespace
+    WHERE n.nspname = $1 AND t.relname = 'barber_qualification_documents' AND c.contype <> 'n'
+  `, [schema])).rows[0].count), 16, "0033 must install every certificate integrity constraint");
+  assert.deepEqual((await pool.query(`
+    SELECT
+      table_record.relrowsecurity AS rls_enabled,
+      (SELECT count(*)::int FROM pg_policy WHERE polrelid = table_record.oid) AS policy_count
+    FROM pg_class table_record
+    INNER JOIN pg_namespace namespace_record ON namespace_record.oid = table_record.relnamespace
+    WHERE namespace_record.nspname = $1
+      AND table_record.relname = 'barber_qualification_documents'
+  `, [schema])).rows[0], { rls_enabled: true, policy_count: 0 },
+  "0033 must keep certificate metadata behind deny-by-default RLS");
+  const operationalCapabilityConstraint = (await pool.query(`
+    SELECT pg_get_constraintdef(constraint_entry.oid) AS definition
+    FROM pg_constraint constraint_entry
+    INNER JOIN pg_class table_entry ON table_entry.oid = constraint_entry.conrelid
+    INNER JOIN pg_namespace namespace_entry ON namespace_entry.oid = table_entry.relnamespace
+    WHERE namespace_entry.nspname = $1
+      AND table_entry.relname = 'user_access_scope_capabilities'
+      AND constraint_entry.conname = 'user_access_scope_capabilities_code_check'
+  `, [schema])).rows[0]?.definition ?? "";
+  for (const capability of ["appointments.block_time_own", "appointment_requests.view", "hours.view_team"]) {
+    assert.match(operationalCapabilityConstraint, new RegExp(capability.replace(".", "\\.")),
+      `0034 must admit ${capability} without granting it to existing users`);
+  }
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM information_schema.columns
+    WHERE table_schema = $1 AND table_name = 'appointment_requests'
+      AND column_name = 'whatsapp_opt_in_at'
+  `, [schema])).rows[0].count), 1, "0035 records explicit WhatsApp consent time");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM ${table("appointment_request_client_communications")}
+  `)).rows[0].count), 0, "0035 must not enqueue historical client communications");
+  assert.deepEqual((await pool.query(`
+    SELECT position, execution_stage FROM ${table("appointment_service_segments")}
+    WHERE appointment_id = $1 ORDER BY position
+  `, [preParallelParent.id])).rows, [
+    { position: 0, execution_stage: 0 },
+    { position: 1, execution_stage: 1 },
+  ], "the 0026 upgrade must preserve existing sequential appointments by backfilling stage = position");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM ${table("parallel_service_compatibilities")}
+  `)).rows[0].count), 0, "the 0026 upgrade must not infer compatibility between services");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count
+    FROM information_schema.columns
+    WHERE table_schema = $1 AND table_name = 'appointment_request_proposals'
+      AND column_name IN (
+        'email_status', 'email_delivery_revision', 'email_attempts',
+        'next_email_attempt_at', 'email_lease_started_at',
+        'email_provider_message_id', 'email_error_code',
+        'email_last_attempt_at', 'email_sent_at'
+      )
+  `, [schema])).rows[0].count), 9, "the 0028 upgrade adds only proposal delivery state");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM ${table("appointment_request_proposals")}
+    WHERE email_status <> 'disabled' OR email_delivery_revision <> 1 OR email_attempts <> 0
+  `)).rows[0].count), 0, "existing proposals remain disabled and are not queued by the migration");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM ${table("appointment_communication_followups")}
+  `)).rows[0].count), 0, "the 0029 upgrade must not infer or create manual contacts");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count
+    FROM pg_constraint constraint_entry
+    INNER JOIN pg_class table_entry ON table_entry.oid = constraint_entry.conrelid
+    INNER JOIN pg_namespace namespace_entry ON namespace_entry.oid = table_entry.relnamespace
+    WHERE namespace_entry.nspname = $1
+      AND table_entry.relname = 'appointment_communication_followups'
+      AND constraint_entry.contype IN ('p', 'f', 'c')
+  `, [schema])).rows[0].count), 5, "the follow-up table has one primary key, two foreign keys and two checks");
+  assert.equal(Number((await pool.query(`
+    SELECT count(*) AS count FROM pg_indexes
+    WHERE schemaname = $1 AND indexname = 'appointment_notification_events_appointment_failed_idx'
+  `, [schema])).rows[0].count), 1, "definitive appointment failures have a targeted partial index");
+  const compatibilityOnlyLocation = (await pool.query(`
+    INSERT INTO ${table("locations")} (name, slug, address, timezone, is_active, is_default)
+    VALUES ('QA compatibility scope', 'qa-compatibility-scope', 'QA address', 'Europe/Lisbon', true, false)
+    RETURNING id
+  `)).rows[0];
+  await assert.rejects(pool.query(`
+    INSERT INTO ${table("parallel_service_compatibilities")}
+      (location_id, first_service_id, second_service_id)
+    VALUES ($1, 1, 2)
+  `, [compatibilityOnlyLocation.id]), (error: any) => error?.code === "23503",
+  "parallel compatibility must reference two services offered by the same location");
+  await pool.query(`DELETE FROM ${table("locations")} WHERE id = $1`, [compatibilityOnlyLocation.id]);
+  await pool.query(`DELETE FROM ${table("appointments")} WHERE id = $1`, [preParallelParent.id]);
 
   const windowParent = (await pool.query(`
     INSERT INTO ${table("appointments")} (
@@ -1396,7 +1657,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondCompensationRun.applied.length, 0);
-  assert.equal(secondCompensationRun.alreadyApplied, 21);
+  assert.equal(secondCompensationRun.alreadyApplied, 35);
 
   const indexes = new Set((await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [schema])).rows.map((row) => row.indexname));
   for (const index of [
@@ -1426,6 +1687,25 @@ try {
     "user_access_scopes_global_unique", "user_access_scopes_location_unique",
     "user_invites_token_digest_unique", "user_invites_user_idx",
     "audit_logs_actor_user_idx", "audit_logs_actor_professional_idx", "audit_logs_location_idx",
+    "appointment_service_segments_appointment_position_unique",
+    "appointment_service_segments_appointment_idx",
+    "appointment_service_segments_barber_time_idx",
+    "appointment_service_segments_stage_idx",
+    "appointment_requests_location_idempotency_unique",
+    "appointment_requests_appointment_unique",
+    "appointment_requests_location_status_idx",
+    "appointment_request_segments_request_position_unique",
+    "appointment_request_segments_request_idx",
+    "appointment_request_segments_barber_time_idx",
+    "appointment_request_segments_stage_idx",
+    "parallel_service_compatibilities_pkey",
+    "parallel_service_compatibilities_location_idx",
+    "appointment_request_proposals_request_revision_unique",
+    "appointment_request_proposals_request_command_unique",
+    "appointment_request_proposals_token_unique",
+    "appointment_request_proposals_one_active",
+    "appointment_request_events_request_idx",
+    "appointment_notification_events_request_idx",
   ]) assert.ok(indexes.has(index), `missing index ${index}`);
   assert.equal(indexes.has("customer_notes_phone_name_idx"), false,
     "the legacy global customer-note identity index must be removed");
@@ -2149,11 +2429,13 @@ try {
   assert.equal(inboundClaims.filter(Boolean).length, 1,
     "concurrent inbound messages from one sender must have exactly one auto-reply claim");
 
-  console.log("PASS: legacy data was preserved; migrations 0007 through 0022, scheduled reminder outbox, recurring expense series, additive auth foundation, location-scoped blacklist, location-specific service offers and buffers, appointment availability windows, barber permissions and compensation, voucher payments, customer-note identities, commercial Extra/internal-cost constraints, immutable financial snapshots, transactional rollback and controlled re-execution passed on real PostgreSQL.");
+  console.log("PASS: migrations 0007 through 0036, legacy data preservation, QA outbox security, transactional rollback and controlled re-execution passed on real PostgreSQL.");
 } finally {
   if (applicationPool) await applicationPool.end();
   if (pool) await pool.end();
-  await embedded.stop().catch(() => undefined);
+  await stopEmbeddedPostgres(embedded, databaseDir).catch((error) => {
+    console.warn("Embedded PostgreSQL shutdown failed:", error instanceof Error ? error.message : String(error));
+  });
   await rm(databaseDir, { recursive: true, force: true });
   await rm(preServiceTermsMigrationsDirectory, { recursive: true, force: true });
   await rm(preExtrasMigrationsDirectory, { recursive: true, force: true });
@@ -2163,5 +2445,7 @@ try {
   await rm(preServiceLocationOffersMigrationsDirectory, { recursive: true, force: true });
   await rm(preBarberServicesLocationMigrationsDirectory, { recursive: true, force: true });
   await rm(preBarberCompensationMigrationsDirectory, { recursive: true, force: true });
+  await rm(preParallelSchedulingMigrationsDirectory, { recursive: true, force: true });
+  await rm(preQaMigrationsDirectory, { recursive: true, force: true });
   await rm(isolatedBarberServicesLocationMigrationDirectory, { recursive: true, force: true });
 }

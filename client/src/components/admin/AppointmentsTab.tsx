@@ -1,6 +1,6 @@
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
-import { Bell, Calendar as CalendarIcon, Loader2, Plus } from "lucide-react";
+import { AlertTriangle, Bell, Calendar as CalendarIcon, Loader2, Plus } from "lucide-react";
 import { type AppointmentPaymentMethod, type AppointmentStatus } from "@/hooks/use-appointments";
 import { Field } from "@/components/ui/field";
 import { FilterBar } from "@/components/ui/filter-bar";
@@ -11,7 +11,12 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { AppointmentDaySummary } from "@/components/admin/AppointmentDaySummary";
-import { getAppointmentContactLinks, type WeeklyAgendaAppointment } from "@/components/admin/WeeklyAgenda";
+import {
+  getAppointmentContactLinks,
+  getWeeklyAppointmentEnd,
+  hasPendingCommunicationFailure,
+  type WeeklyAgendaAppointment,
+} from "@/components/admin/WeeklyAgenda";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import type { PhoneCountryCode } from "@shared/phone-countries";
 
@@ -81,6 +86,7 @@ type AppointmentsTabProps = {
   dayAppointmentSummary: DayAppointmentSummary;
   canFilterProfessionals: boolean;
   canCreateManualAppointment: boolean;
+  consultationMode?: boolean;
   onOpenManualBooking: () => void;
   onSelectAppointment: (appointment: WeeklyAgendaAppointment) => void;
   getBarberName: (id: number) => string;
@@ -127,6 +133,7 @@ export function AppointmentsTab({
   dayAppointmentSummary,
   canFilterProfessionals,
   canCreateManualAppointment,
+  consultationMode = false,
   onOpenManualBooking,
   onSelectAppointment,
   getBarberName,
@@ -232,17 +239,36 @@ export function AppointmentsTab({
               </div>
             ) : (
               <div className="overflow-hidden rounded-2xl border border-white/10 md:bg-background/20">
-                <div className="hidden grid-cols-[120px_1.2fr_1fr_1fr_130px] gap-4 border-b border-white/10 bg-white/[0.03] px-4 py-3 text-xs font-bold uppercase tracking-widest text-gray-500 md:grid">
+                <div className="hidden grid-cols-[120px_1.2fr_minmax(0,2fr)_130px] gap-4 border-b border-white/10 bg-white/[0.03] px-4 py-3 text-xs font-bold uppercase tracking-widest text-gray-500 md:grid">
                   <span>Quando</span>
                   <span>Cliente</span>
-                  <span>{agendaCopy.professional.label}</span>
-                  <span>Serviço</span>
+                  <span>Serviços e profissionais</span>
                   <span className="text-right">Estado</span>
                 </div>
-                <div className="space-y-2 p-2 md:space-y-0 md:p-0 md:divide-y md:divide-white/10">
+                <div data-testid="appointments-list" className="space-y-2 p-2 md:space-y-0 md:p-0 md:divide-y md:divide-white/10">
                   {filteredAppointmentList.map((appointment) => {
                     const start = parseISO(appointment.startTime);
+                    const end = getWeeklyAppointmentEnd(appointment);
                     const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")}`;
+                    const serviceAssignments = appointment.serviceSegments?.length
+                      ? [...appointment.serviceSegments]
+                        .sort((left, right) => left.position - right.position)
+                        .map((segment) => ({
+                          key: `segment-${segment.id}`,
+                          serviceName: segment.serviceNameSnapshot?.trim() || getServiceName(segment.serviceId),
+                          professionalId: segment.barberId,
+                          professionalName: getBarberName(segment.barberId),
+                        }))
+                      : [{
+                        key: `appointment-${appointment.id}`,
+                        serviceName: appointment.serviceNameSnapshot?.trim() || getServiceName(appointment.serviceId),
+                        professionalId: appointment.barberId,
+                        professionalName: getBarberName(appointment.barberId),
+                      }];
+                    const selectedProfessionalId = selectedBarberFilter === "all"
+                      ? null
+                      : Number(selectedBarberFilter);
+                    const isMultiService = serviceAssignments.length > 1;
 
                     return (
                       <button
@@ -252,27 +278,61 @@ export function AppointmentsTab({
                         title={appointmentLabel}
                         onClick={() => onSelectAppointment(appointment)}
                         className={cn(
-                          "grid w-full gap-3 rounded-xl border border-white/10 bg-background/55 px-4 py-4 text-left transition hover:bg-white/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary md:rounded-none md:border-0 md:bg-transparent md:grid-cols-[120px_1.2fr_1fr_1fr_130px] md:items-center md:gap-4",
+                          "grid w-full gap-3 rounded-xl border border-white/10 bg-background/55 px-4 py-4 text-left transition hover:bg-white/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary md:rounded-none md:border-0 md:bg-transparent md:grid-cols-[120px_1.2fr_minmax(0,2fr)_130px] md:items-center md:gap-4",
                           appointment.status !== "booked" && "opacity-70",
                         )}
                       >
                         <div>
-                          <p className="font-display text-xl font-bold text-primary">{format(start, "HH:mm")}</p>
-                          <p className="text-xs text-gray-500">{format(start, "dd/MM/yyyy")}</p>
+                          <p className="font-display text-lg font-bold text-primary">
+                            {format(start, "HH:mm")}–{format(end, "HH:mm")}
+                          </p>
+                          <p className="text-xs text-gray-500">{format(start, "dd/MM/yyyy")} · {appointment.durationMinutes} min</p>
                         </div>
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-white">{appointment.customerName}</p>
-                          <p className="truncate text-xs text-gray-400">{appointment.customerPhone ? getAppointmentContactLinks(appointment.customerPhone).displayPhone : "Sem telemóvel"}</p>
+                          {!consultationMode && (
+                            <p className="truncate text-xs text-gray-400">{appointment.customerPhone ? getAppointmentContactLinks(appointment.customerPhone).displayPhone : "Sem telemóvel"}</p>
+                          )}
+                          {hasPendingCommunicationFailure(appointment) && (
+                            <span
+                              className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-rose-400/40 bg-rose-200/30 px-2 py-0.5 text-[10px] font-semibold text-rose-800"
+                              data-testid={`appointment-${appointment.id}-whatsapp-failure`}
+                            >
+                              <AlertTriangle className="h-3 w-3 shrink-0" />
+                              <span className="truncate">WhatsApp não entregue</span>
+                            </span>
+                          )}
                         </div>
                         <div className="min-w-0">
-                          <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 md:hidden">{agendaCopy.professional.label}</p>
-                          <p className="truncate text-sm text-gray-300">{getBarberName(appointment.barberId)}</p>
-                        </div>
-                        <div className="min-w-0">
-                          <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 md:hidden">Serviço</p>
-                          <p className="truncate text-sm text-gray-300">
-                            {appointment.serviceNameSnapshot?.trim() || getServiceName(appointment.serviceId)}
-                          </p>
+                          <p className="mb-1 text-[10px] font-bold uppercase tracking-widest text-gray-500 md:hidden">Serviços e profissionais</p>
+                          <div className={cn(isMultiService && "flex flex-wrap gap-1.5")}>
+                            {serviceAssignments.map((assignment) => {
+                              const matchesSelectedProfessional = selectedProfessionalId === assignment.professionalId;
+                              return (
+                                <span
+                                  key={assignment.key}
+                                  data-testid={`appointment-${appointment.id}-service-assignment`}
+                                  data-filter-match={matchesSelectedProfessional ? "true" : "false"}
+                                  className={cn(
+                                    "min-w-0 text-sm",
+                                    isMultiService
+                                      ? "inline-flex max-w-full items-center gap-1 rounded-md border border-white/10 bg-white/[0.03] px-2 py-1 text-xs"
+                                      : "block truncate",
+                                    matchesSelectedProfessional && "rounded-md border-primary/50 bg-primary/10 px-2 py-1 shadow-[inset_0_0_0_1px_hsl(var(--primary)/0.12)]",
+                                  )}
+                                  title={`${assignment.serviceName} — ${assignment.professionalName}`}
+                                >
+                                  <span className={cn("truncate font-semibold text-white", matchesSelectedProfessional && "text-primary")}>
+                                    {assignment.serviceName}
+                                  </span>
+                                  <span aria-hidden="true" className={cn("shrink-0 text-gray-500", !isMultiService && "mx-1")}>—</span>
+                                  <span className={cn("shrink-0 text-gray-300", matchesSelectedProfessional && "font-semibold text-primary")}>
+                                    {assignment.professionalName}
+                                  </span>
+                                </span>
+                              );
+                            })}
+                          </div>
                         </div>
                         <div className="flex md:justify-end">
                           <span className={cn("rounded-full border px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide", getStatusClass(appointment.status))}>

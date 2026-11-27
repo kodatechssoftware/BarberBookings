@@ -87,6 +87,46 @@ export type EmailDeliveryResult = {
   errorCode: string | null;
 };
 
+export type StaffRequestNotificationEmailParams = {
+  recipientEmail: string;
+  recipientName: string;
+  locationName: string;
+  locationTimeZone: string;
+  requestId: number;
+  locationId: number;
+  customerName: string;
+  serviceNames: string[];
+  requestedStartTime: Date;
+  notificationType: "new_request" | "pending_reminder";
+  idempotencyKey: string;
+};
+
+export type AppointmentRequestProposalEmailParams = {
+  customerName: string;
+  customerEmail: string;
+  locationName: string;
+  locationTimeZone: string;
+  requestedStartTime: Date;
+  proposedStartTime: Date;
+  expiresAt: Date;
+  services: Array<{ name: string; durationMinutes: number }>;
+  responseUrl: string;
+  idempotencyKey: string;
+};
+
+export type AppointmentRequestLifecycleEmailParams = {
+  communicationType: "request_received" | "request_refused" | "proposal_expired";
+  customerName: string;
+  customerEmail: string;
+  locationName: string;
+  locationTimeZone: string;
+  requestedStartTime: Date;
+  proposedStartTime?: Date | null;
+  services: Array<{ name: string; professionalName: string }>;
+  refusalReason?: string | null;
+  idempotencyKey: string;
+};
+
 const escapeHtml = (value: string) =>
   value
     .replace(/&/g, "&amp;")
@@ -97,6 +137,199 @@ const escapeHtml = (value: string) =>
 
 const toCalendarDate = (date: Date) =>
   date.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}Z$/, "Z");
+
+export function buildStaffRequestNotificationEmail(params: StaffRequestNotificationEmailParams) {
+  const { date, time } = formatAppointmentForEmail(params.requestedStartTime, params.locationTimeZone);
+  const adminUrl = `${getPublicUrl()}/admin?${new URLSearchParams({
+    tab: "appointment-requests",
+    locationId: String(params.locationId),
+    requestId: String(params.requestId),
+  }).toString()}`;
+  const isReminder = params.notificationType === "pending_reminder";
+  const serviceList = params.serviceNames.map((name) => `<li style="margin: 4px 0;">${escapeHtml(name)}</li>`).join("");
+  return {
+    subject: isReminder
+      ? `Pedido de marcação ainda por analisar - ${params.locationName}`
+      : `Novo pedido de marcação - ${params.locationName}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
+        <h2 style="color: #8f4965; margin-top: 0;">${isReminder ? "Pedido pendente" : "Novo pedido de marcação"}</h2>
+        <p>Olá <strong>${escapeHtml(params.recipientName)}</strong>,</p>
+        <p>${isReminder
+          ? "Este pedido continua a aguardar uma decisão do estabelecimento."
+          : "Foi recebido um novo pedido de marcação."}</p>
+        <div style="background-color: #f8f5f6; padding: 16px; border-radius: 10px; margin: 20px 0;">
+          <p style="margin: 6px 0;"><strong>Cliente:</strong> ${escapeHtml(params.customerName)}</p>
+          <p style="margin: 6px 0;"><strong>Data:</strong> ${escapeHtml(date)}</p>
+          <p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(time)}</p>
+          <p style="margin: 12px 0 4px;"><strong>Serviços:</strong></p>
+          <ul style="margin: 0; padding-left: 20px;">${serviceList}</ul>
+        </div>
+        <p style="text-align: center; margin-top: 24px;">
+          <a href="${escapeHtml(adminUrl)}" style="background-color: #8f4965; color: white; padding: 12px 20px; text-decoration: none; border-radius: 7px; font-weight: bold; display: inline-block;">Consultar pedido no Admin</a>
+        </p>
+        <p style="font-size: 12px; color: #666; margin-top: 20px;">O acesso requer autenticação e permissões para esta localização.</p>
+      </div>
+    `,
+  };
+}
+
+export async function sendStaffRequestNotificationEmail(
+  params: StaffRequestNotificationEmailParams,
+): Promise<EmailDeliveryResult> {
+  if (!resend) {
+    console.warn("RESEND_API_KEY or RESEND_FROM_EMAIL not found; staff request email was skipped.");
+    return { sent: false, providerMessageId: null, errorCode: "EMAIL_NOT_CONFIGURED" };
+  }
+  const content = buildStaffRequestNotificationEmail(params);
+  try {
+    const response = await resend.emails.send({
+      from: emailFrom,
+      to: params.recipientEmail,
+      subject: content.subject,
+      html: content.html,
+    }, { idempotencyKey: params.idempotencyKey });
+    if (response.error) {
+      console.error("Resend error while sending staff request notification:", response.error.name);
+      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+    }
+    return { sent: true, providerMessageId: response.data?.id || null, errorCode: null };
+  } catch (error) {
+    console.error("Error sending staff request notification:", error instanceof Error ? error.name : "UnknownError");
+    return { sent: false, providerMessageId: null, errorCode: "EMAIL_NETWORK_ERROR" };
+  }
+}
+
+export function buildAppointmentRequestProposalEmail(params: AppointmentRequestProposalEmailParams) {
+  const requested = formatAppointmentForEmail(params.requestedStartTime, params.locationTimeZone);
+  const proposed = formatAppointmentForEmail(params.proposedStartTime, params.locationTimeZone);
+  const expires = formatAppointmentForEmail(params.expiresAt, params.locationTimeZone);
+  const services = params.services.map((service) => `
+    <li style="margin: 6px 0;">${escapeHtml(service.name)} · ${service.durationMinutes} min</li>
+  `).join("");
+  return {
+    subject: `Proposta de novo horário - ${params.locationName}`,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
+        <h2 style="color: #8f4965; margin-top: 0;">Proposta de novo horário</h2>
+        <p>Olá <strong>${escapeHtml(params.customerName)}</strong>,</p>
+        <p>A equipa de ${escapeHtml(params.locationName)} propôs outro horário para o seu pedido de marcação.</p>
+        <div style="background-color: #f8f5f6; padding: 16px; border-radius: 10px; margin: 20px 0;">
+          <p style="margin: 6px 0;"><strong>Horário pedido:</strong> ${escapeHtml(requested.date)}, às ${escapeHtml(requested.time)}</p>
+          <p style="margin: 6px 0;"><strong>Novo horário:</strong> ${escapeHtml(proposed.date)}, às ${escapeHtml(proposed.time)}</p>
+          <p style="margin: 14px 0 4px;"><strong>Serviços:</strong></p>
+          <ul style="margin: 0; padding-left: 20px;">${services}</ul>
+        </div>
+        <p style="text-align: center; margin-top: 24px;">
+          <a href="${escapeHtml(params.responseUrl)}" style="background-color: #8f4965; color: white; padding: 12px 20px; text-decoration: none; border-radius: 7px; font-weight: bold; display: inline-block;">Consultar e responder</a>
+        </p>
+        <p style="font-size: 13px; color: #555; margin-top: 20px;">Pode aceitar ou recusar até ${escapeHtml(expires.date)}, às ${escapeHtml(expires.time)}. A marcação só fica confirmada depois de aceitar e de a disponibilidade ser novamente validada.</p>
+      </div>
+    `,
+  };
+}
+
+export async function sendAppointmentRequestProposalEmail(
+  params: AppointmentRequestProposalEmailParams,
+): Promise<EmailDeliveryResult> {
+  if (!resend) {
+    console.warn("RESEND_API_KEY or RESEND_FROM_EMAIL not found; appointment request proposal email was skipped.");
+    return { sent: false, providerMessageId: null, errorCode: "EMAIL_NOT_CONFIGURED" };
+  }
+  const content = buildAppointmentRequestProposalEmail(params);
+  try {
+    const response = await resend.emails.send({
+      from: emailFrom,
+      to: params.customerEmail,
+      subject: content.subject,
+      html: content.html,
+    }, { idempotencyKey: params.idempotencyKey });
+    if (response.error) {
+      console.error("Resend error while sending appointment request proposal:", response.error.name);
+      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+    }
+    return { sent: true, providerMessageId: response.data?.id || null, errorCode: null };
+  } catch (error) {
+    console.error("Error sending appointment request proposal:", error instanceof Error ? error.name : "UnknownError");
+    return { sent: false, providerMessageId: null, errorCode: "EMAIL_NETWORK_ERROR" };
+  }
+}
+
+export function buildAppointmentRequestLifecycleEmail(params: AppointmentRequestLifecycleEmailParams) {
+  const requested = formatAppointmentForEmail(params.requestedStartTime, params.locationTimeZone);
+  const proposed = params.proposedStartTime
+    ? formatAppointmentForEmail(params.proposedStartTime, params.locationTimeZone)
+    : null;
+  const services = params.services.map((service) => `
+    <li style="margin: 6px 0;">${escapeHtml(service.name)} — ${escapeHtml(service.professionalName)}</li>
+  `).join("");
+  const content = params.communicationType === "request_received"
+    ? {
+        subject: `Pedido de marcação recebido - ${params.locationName}`,
+        heading: "Pedido recebido",
+        message: "Recebemos o seu pedido de marcação. A marcação ainda não está confirmada e será analisada pela equipa.",
+        detail: "Receberá nova informação quando o pedido for analisado.",
+      }
+    : params.communicationType === "request_refused"
+      ? {
+          subject: `Pedido de marcação não confirmado - ${params.locationName}`,
+          heading: "Pedido não confirmado",
+          message: "A equipa analisou o seu pedido, mas não foi possível confirmar esta marcação.",
+          detail: params.refusalReason?.trim()
+            ? `Informação do estabelecimento: ${params.refusalReason.trim()}`
+            : "Pode contactar o estabelecimento para procurar outra opção.",
+        }
+      : {
+          subject: `Proposta de horário expirada - ${params.locationName}`,
+          heading: "Proposta expirada",
+          message: "A proposta de alteração de horário terminou sem resposta e não foi criada qualquer marcação.",
+          detail: "O pedido voltou a aguardar análise do estabelecimento.",
+        };
+  return {
+    subject: content.subject,
+    html: `
+      <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
+        <h2 style="color: #8f4965; margin-top: 0;">${escapeHtml(content.heading)}</h2>
+        <p>Olá <strong>${escapeHtml(params.customerName)}</strong>,</p>
+        <p>${escapeHtml(content.message)}</p>
+        <div style="background-color: #f8f5f6; padding: 16px; border-radius: 10px; margin: 20px 0;">
+          <p style="margin: 6px 0;"><strong>Horário pedido:</strong> ${escapeHtml(requested.date)}, às ${escapeHtml(requested.time)}</p>
+          ${proposed ? `<p style="margin: 6px 0;"><strong>Horário proposto:</strong> ${escapeHtml(proposed.date)}, às ${escapeHtml(proposed.time)}</p>` : ""}
+          <p style="margin: 14px 0 4px;"><strong>Serviços:</strong></p>
+          <ul style="margin: 0; padding-left: 20px;">${services}</ul>
+        </div>
+        <p>${escapeHtml(content.detail)}</p>
+        <p style="font-size: 12px; color: #666; margin-top: 20px;">Esta é uma comunicação operacional sobre o seu pedido de marcação.</p>
+      </div>
+    `,
+  };
+}
+
+export async function sendAppointmentRequestLifecycleEmail(
+  params: AppointmentRequestLifecycleEmailParams,
+): Promise<EmailDeliveryResult> {
+  if (!resend) {
+    console.warn("RESEND_API_KEY or RESEND_FROM_EMAIL not found; appointment request lifecycle email was skipped.");
+    return { sent: false, providerMessageId: null, errorCode: "EMAIL_NOT_CONFIGURED" };
+  }
+  const content = buildAppointmentRequestLifecycleEmail(params);
+  try {
+    const response = await resend.emails.send({
+      from: emailFrom,
+      to: params.customerEmail,
+      subject: content.subject,
+      html: content.html,
+    }, { idempotencyKey: params.idempotencyKey });
+    if (response.error) {
+      console.error("Resend error while sending appointment request lifecycle email:", response.error.name);
+      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+    }
+    return { sent: true, providerMessageId: response.data?.id || null, errorCode: null };
+  } catch (error) {
+    console.error("Error sending appointment request lifecycle email:", error instanceof Error ? error.name : "UnknownError");
+    return { sent: false, providerMessageId: null, errorCode: "EMAIL_NETWORK_ERROR" };
+  }
+}
 
 export function formatAppointmentForEmail(startTime: Date, timeZone = shopTimeZone) {
   return {

@@ -5,10 +5,18 @@ import { hasStaticBuild, serveStatic } from "./static";
 import { createServer } from "http";
 import {
   appointmentNotificationWorkerEnabled,
+  appointmentRequestClientEmailWorkerEnabled,
+  appointmentRequestProposalEmailsEnabled,
   resolvedBusinessConfig,
+  staffRequestEmailsEnabled,
   validateRuntimeConfiguration,
 } from "./runtime-environment";
 import { startAppointmentNotificationWorker } from "./appointment-notifications";
+import { startAdminRequestNotificationWorker } from "./admin-notification-worker";
+import { startAppointmentRequestProposalEmailWorker } from "./appointment-request-proposal-emails";
+import { startAppointmentRequestClientEmailWorker } from "./appointment-request-client-communications";
+import { startAppointmentRequestExpirationWorker } from "./appointment-request-expiration-worker";
+import { parseBeautyV2MasterSwitch } from "@shared/business/v2-features";
 import {
   materializeAllDueRecurringExpenseOccurrences,
   startRecurringExpenseMaterializationWorker,
@@ -25,6 +33,7 @@ import {
 import { performanceTimingMiddleware } from "./performance-timings";
 import { startupTimings } from "./startup-timings";
 import { authRuntimeMode, validateCanonicalAuthFoundation } from "./auth-runtime";
+import { getSafeBuildSha } from "./build-identity";
 
 startupTimings.mark("entry-module-ready");
 const finishHttpConfiguration = startupTimings.start("http-configuration");
@@ -61,6 +70,7 @@ app.get("/health", (_req, res) => {
   res.json({
     ok: true,
     service: "barberbookings-api",
+    buildSha: getSafeBuildSha(),
     uptime: process.uptime(),
   });
 });
@@ -209,13 +219,22 @@ finishHttpConfiguration();
   const server = await startupTimings.measure("registerRoutes", () => registerRoutes(app, httpServer));
   const recurringExpenseWorkerEnabled = resolvedBusinessConfig.features.recurringExpenses
     && process.env.USE_MEMORY_STORAGE !== "true";
+  const appointmentRequestExpirationWorkerEnabled = resolvedBusinessConfig.vertical === "beauty"
+    && parseBeautyV2MasterSwitch(process.env.BEAUTY_V2_FEATURES_ENABLED)
+    && process.env.USE_MEMORY_STORAGE !== "true";
   if (recurringExpenseWorkerEnabled) {
     await materializeAllDueRecurringExpenseOccurrences();
   }
-  if (appointmentNotificationWorkerEnabled || recurringExpenseWorkerEnabled) {
+  if (appointmentNotificationWorkerEnabled || recurringExpenseWorkerEnabled || staffRequestEmailsEnabled
+    || appointmentRequestProposalEmailsEnabled || appointmentRequestClientEmailWorkerEnabled
+    || appointmentRequestExpirationWorkerEnabled) {
     // Measure scheduling, not the unawaited first tick or later interval work.
     const finishWorkers = startupTimings.start("workers");
     if (appointmentNotificationWorkerEnabled) startAppointmentNotificationWorker();
+    if (staffRequestEmailsEnabled) startAdminRequestNotificationWorker();
+    if (appointmentRequestProposalEmailsEnabled) startAppointmentRequestProposalEmailWorker();
+    if (appointmentRequestClientEmailWorkerEnabled) startAppointmentRequestClientEmailWorker();
+    if (appointmentRequestExpirationWorkerEnabled) startAppointmentRequestExpirationWorker();
     if (recurringExpenseWorkerEnabled) {
       startRecurringExpenseMaterializationWorker(undefined, undefined, false);
     }

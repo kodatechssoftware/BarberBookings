@@ -116,7 +116,10 @@ test.describe("service categories", () => {
     const [barber] = await (await request.get("/api/barbers")).json();
     expect(barber?.id).toBeTruthy();
     // Other catalogue tests can create services not assigned to this professional.
-    const bookableServices = legacyServices.filter((service: any) => barber.serviceIds.includes(service.id));
+    const bookableServices = legacyServices.filter((service: { id: number; name: string }) => (
+      barber.allServicesAllowed === true
+      || (Array.isArray(barber.serviceIds) && barber.serviceIds.includes(service.id))
+    ));
     await page.goto(`/book?barberId=${barber.id}`);
     await expect(page.getByRole("heading", { name: "Selecione o Serviço" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Outros serviços", exact: true })).toHaveCount(0);

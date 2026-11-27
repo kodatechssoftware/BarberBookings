@@ -3,6 +3,7 @@ import { api, buildUrl } from "@/lib/client-api-contract";
 import type { CreateAppointmentRequest } from "@shared/routes";
 import { apiFetch } from "@/lib/api";
 import { locationHeaders, useActiveLocationId } from "@/lib/location-context";
+import type { AppointmentCommunicationFailure } from "@shared/appointment-communications";
 
 export type AppointmentStatus = "booked" | "completed" | "cancelled" | "late_cancelled" | "no_show";
 export type AppointmentPaymentMethod = "pending" | "cash" | "card" | "voucher" | "gift";
@@ -61,6 +62,24 @@ export type AppointmentRecord = {
   notificationChannel?: "email" | "none";
   notificationSent?: boolean;
   canManage?: boolean;
+  serviceSegments?: AppointmentServiceSegmentSnapshot[];
+  communicationFailures?: AppointmentCommunicationFailure[];
+};
+
+export type AppointmentServiceSegmentSnapshot = {
+  id: number;
+  appointmentId: number;
+  position: number;
+  executionStage: number;
+  serviceId: number;
+  barberId: number;
+  startTime: string;
+  durationMinutes: number;
+  bufferBeforeMinutesSnapshot: number;
+  bufferAfterMinutesSnapshot: number;
+  serviceNameSnapshot: string;
+  servicePriceCentsSnapshot: number;
+  barberName?: string;
 };
 
 export type PublicAppointment = {
@@ -99,6 +118,28 @@ export type AppointmentByToken = {
   extras: Array<Pick<AppointmentExtraSnapshot, "nameSnapshot" | "amountCentsSnapshot" | "quantity" | "position">>;
   totalPrice: number;
   manualOutsideHours: boolean;
+  rescheduleRevision: number;
+  requiresAssistedReschedule?: boolean;
+  supportsMultiServiceReschedule?: boolean;
+  serviceSegments?: AppointmentServiceSegmentSnapshot[];
+};
+
+export type MultiServiceRescheduleAvailability = {
+  date: string;
+  timeZone: string;
+  starts: string[];
+  durationMinutes: number;
+  totalPriceCents: number;
+  segments: Array<{
+    position: number;
+    executionStage: number;
+    serviceId: number;
+    barberId: number;
+    startOffsetMinutes: number;
+    durationMinutes: number;
+    serviceName: string;
+    priceCents: number;
+  }>;
 };
 
 export type CancelAppointmentResponse = {
@@ -265,12 +306,17 @@ export function useCompleteAppointment() {
       expectedRevision: number;
       paymentMethod: Exclude<AppointmentPaymentMethod, "pending">;
       extras: Array<{ extraId: number; amountCents?: number; quantity?: number }>;
-      internalCosts: Array<{ internalCostId: number; unitCostCents?: number; quantity?: number }>;
+      internalCosts?: Array<{ internalCostId: number; unitCostCents?: number; quantity?: number }>;
     }) => {
       const response = await apiFetch(`/api/appointments/${id}/complete`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ expectedRevision, paymentMethod, extras, internalCosts }),
+        body: JSON.stringify({
+          expectedRevision,
+          paymentMethod,
+          extras,
+          ...(internalCosts === undefined ? {} : { internalCosts }),
+        }),
       });
       if (!response.ok) {
         const error = await response.json().catch(() => null);
@@ -298,14 +344,84 @@ export function useAppointmentByToken(token?: string) {
   });
 }
 
+export function useMultiServiceRescheduleAvailability({
+  token,
+  date,
+  expectedRevision,
+  enabled,
+}: {
+  token?: string;
+  date?: string;
+  expectedRevision?: number;
+  enabled: boolean;
+}) {
+  return useQuery<MultiServiceRescheduleAvailability>({
+    queryKey: ["/api/appointments/reschedule/availability", token, date, expectedRevision],
+    enabled: enabled && Boolean(token && date && expectedRevision !== undefined),
+    queryFn: async ({ signal }) => {
+      const response = await apiFetch(`/api/appointments/reschedule/${token}/availability`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ date, expectedRevision }),
+        signal,
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new Error(error?.message || "Não foi possível consultar a disponibilidade conjunta.");
+      }
+      return response.json() as Promise<MultiServiceRescheduleAvailability>;
+    },
+  });
+}
+
+export function useAdminMultiServiceRescheduleAvailability({
+  appointmentId,
+  locationId,
+  date,
+  expectedRevision,
+  enabled,
+}: {
+  appointmentId: number;
+  locationId?: number;
+  date?: string;
+  expectedRevision?: number;
+  enabled: boolean;
+}) {
+  return useQuery<MultiServiceRescheduleAvailability>({
+    queryKey: ["/api/appointments/reschedule-availability", appointmentId, date, expectedRevision, { locationId }],
+    enabled: enabled && Boolean(locationId && date && expectedRevision !== undefined),
+    queryFn: async ({ signal }) => {
+      const response = await apiFetch(`/api/appointments/${appointmentId}/reschedule-availability`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...locationHeaders(locationId) },
+        body: JSON.stringify({ date, expectedRevision }),
+        signal,
+      });
+      if (!response.ok) {
+        const error = await response.json().catch(() => null);
+        throw new Error(error?.message || "Não foi possível consultar a disponibilidade conjunta.");
+      }
+      return response.json() as Promise<MultiServiceRescheduleAvailability>;
+    },
+  });
+}
+
 export function useRescheduleAppointment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ token, startTime }: { token: string; startTime: Date }) => {
+    mutationFn: async ({
+      token,
+      startTime,
+      expectedRevision,
+    }: {
+      token: string;
+      startTime: Date;
+      expectedRevision?: number;
+    }) => {
       const res = await apiFetch(`/api/appointments/reschedule/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ startTime }),
+        body: JSON.stringify({ startTime, expectedRevision }),
       });
       if (!res.ok) {
         const err = await res.json();

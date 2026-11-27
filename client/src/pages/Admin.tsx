@@ -10,7 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { format, parseISO, startOfToday, subDays } from "date-fns";
 import { pt } from "date-fns/locale";
-import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Boxes } from "lucide-react";
+import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Boxes, Inbox, Settings2 } from "lucide-react";
 import { Button, IconButton } from "@/components/ui/button";
 import { ConfirmAction } from "@/components/ui/confirm-action";
 import { Table, TableHeader, TableBody, TableRow, TableHead, TableCell } from "@/components/ui/table";
@@ -58,12 +58,20 @@ import { ServiceCategoriesManager } from "@/components/admin/ServiceCategoriesMa
 import { ExtrasManager } from "@/components/admin/ExtrasManager";
 import { InternalCostsManager } from "@/components/admin/InternalCostsManager";
 import { UserAccessManager } from "@/components/admin/UserAccessManager";
+import { AppointmentRequestsManager } from "@/components/admin/AppointmentRequestsManager";
+import { AdminRequestNotificationBell } from "@/components/admin/AdminRequestNotificationBell";
+import { ParallelServiceCompatibilityManager } from "@/components/admin/ParallelServiceCompatibilityManager";
+import { TeamProfileManager } from "@/components/admin/TeamProfileManager";
+import { GoogleReviewsSettings } from "@/components/admin/GoogleReviewsSettings";
+import { BeautyV2FeatureSettings } from "@/components/admin/BeautyV2FeatureSettings";
+import { useBeautyV2Features } from "@/hooks/use-beauty-v2";
 import {
   RecurringExpenseOccurrenceDialog,
   RecurringExpensesManager,
   type RecurringExpenseOccurrence,
 } from "@/components/admin/RecurringExpensesManager";
 import { getAppointmentContactLinks, WeeklyAgenda } from "@/components/admin/WeeklyAgenda";
+import { appointmentIncludesProfessional } from "@shared/appointment-participants";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { API_UNAUTHORIZED_EVENT, apiFetch } from "@/lib/api";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
@@ -109,6 +117,7 @@ import {
   MAX_APPOINTMENT_SERVICE_NAME_LENGTH,
 } from "@shared/appointment-service-terms";
 import type { EffectiveAccess } from "@shared/auth";
+import type { AdminNotificationFeed, AdminNotificationItem } from "@shared/admin-notifications";
 import { canUseRuntimeCapability } from "@/lib/auth-capabilities";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import { useBusinessConfig } from "@/business/use-business-config";
@@ -137,6 +146,9 @@ type AdminUser = {
   access?: EffectiveAccess;
   name?: string;
   email?: string;
+  consultationAssigned?: boolean;
+  consultationMode?: boolean;
+  consultationLocationIds?: number[];
 };
 type AdminAppointment = {
   id: number;
@@ -177,6 +189,22 @@ type AdminAppointment = {
   depositRequired?: boolean;
   depositReason?: string | null;
   canManage?: boolean;
+  serviceSegments?: Array<{
+    id: number;
+    appointmentId: number;
+    position: number;
+    executionStage: number;
+    serviceId: number;
+    barberId: number;
+    startTime: string;
+    durationMinutes: number;
+    bufferBeforeMinutesSnapshot: number;
+    bufferAfterMinutesSnapshot: number;
+    serviceNameSnapshot: string;
+    servicePriceCentsSnapshot: number;
+  }>;
+  agendaEntryKey?: string;
+  multiServiceSegmentPosition?: number;
 };
 
 function normalizeManualBookingPhoneForSubmit(phone: string, countryCode: PhoneCountryCode) {
@@ -1458,6 +1486,8 @@ export default function Admin() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const sessionExpiryHandledRef = useRef(false);
   const [activeTab, setActiveTab] = useState("dashboard");
+  const [notificationRequestId, setNotificationRequestId] = useState<number | null>(null);
+  const notificationDeepLinkHandledRef = useRef(false);
   const [isAddingBarber, setIsAddingBarber] = useState(false);
   const [isAddingService, setIsAddingService] = useState(false);
   const addBarberSubmissionRef = useRef(false);
@@ -1539,6 +1569,12 @@ export default function Admin() {
     "appointments.block_time",
     activeLocationId,
     (role) => role === "admin",
+  );
+  const canBlockOwnTime = canUseRuntimeCapability(
+    user,
+    "appointments.block_time_own",
+    activeLocationId,
+    () => false,
   );
   const canManageOwnAppointments = canUseRuntimeCapability(
     user,
@@ -1626,12 +1662,15 @@ export default function Admin() {
   );
   const usesCanonicalAuth = Boolean(user?.access && user.userId);
   const canViewTeam = canUseRuntimeCapability(user, "team.view", activeLocationId, (role) => role === "admin");
+  const canViewCatalog = canUseRuntimeCapability(user, "catalog.view", activeLocationId, (role) => role === "admin" || role === "barber");
   const canManageTeamGlobal = canUseRuntimeCapability(user, "team.manage_global", activeLocationId, (role) => role === "admin");
   const canAssignTeamLocation = canUseRuntimeCapability(user, "team.assign_location", activeLocationId, (role) => role === "admin");
   const canManageCatalogGlobal = canUseRuntimeCapability(user, "catalog.manage_global", activeLocationId, (role) => role === "admin");
   const canManageCatalogLocation = canUseRuntimeCapability(user, "catalog.manage_location", activeLocationId, (role) => role === "admin");
+  const canManageAppointmentTerms = canManageCatalogGlobal || canManageCatalogLocation;
   const canManageOwnHours = canUseRuntimeCapability(user, "hours.manage_own", activeLocationId, (role) => role === "admin");
   const canManageTeamHours = canUseRuntimeCapability(user, "hours.manage_team", activeLocationId, (role) => role === "admin");
+  const canViewTeamHours = canUseRuntimeCapability(user, "hours.view_team", activeLocationId, () => false);
   const canManageShopHours = canUseRuntimeCapability(user, "hours.manage_establishment", activeLocationId, (role) => role === "admin");
   const canManageExtras = canUseRuntimeCapability(user, "extras.manage", activeLocationId, (role) => role === "admin");
   const canManageExpenses = canUseRuntimeCapability(user, "finance.manage_expenses", activeLocationId, (role) => role === "admin");
@@ -1646,7 +1685,11 @@ export default function Admin() {
   );
   const canOpenTeamManagement = canViewTeam || canManageTeamGlobal || canAssignTeamLocation
     || canManageTeamHours || canManageOwnHours || canManageCompensation || canManageUsers;
-  const canOpenCatalogManagement = canManageCatalogGlobal || canManageCatalogLocation;
+  // catalog.view is also part of the long-standing Professional preset, whose
+  // UI intentionally did not expose the full Services surface. Consultation
+  // is the only read-only mode that opens it without a management capability.
+  const canOpenCatalogManagement = Boolean(user?.consultationMode && canViewCatalog)
+    || canManageCatalogGlobal || canManageCatalogLocation;
   const canCreateProfessional = canManageTeamGlobal && canAssignTeamLocation
     && canManageCatalogLocation && canManageCompensation;
   const canEditProfessional = canManageTeamGlobal || canManageCatalogLocation || canManageCompensation;
@@ -1663,7 +1706,7 @@ export default function Admin() {
   );
   const appointmentQueryDate = appointmentViewMode === "day" ? format(selectedDateFilter, 'yyyy-MM-dd') : undefined;
   const { data: appointments, isLoading: isLoadingAppointments, refetch } = useAppointments({ 
-    enabled: user?.authorized === true,
+    enabled: user?.authorized === true && canViewTeamAgenda,
     date: appointmentQueryDate,
     barberId: usesOwnOperationalView
       ? String(operationalProfessionalId)
@@ -1671,7 +1714,7 @@ export default function Admin() {
     refetchInterval: 10000,
   });
   const { data: weeklyAppointments, isLoading: isLoadingWeeklyAppointments } = useAppointments({
-    enabled: user?.authorized === true,
+    enabled: user?.authorized === true && canViewTeamAgenda,
     scope: canViewTeamAgenda ? "team" : undefined,
     refetchInterval: 10000,
   });
@@ -1680,7 +1723,10 @@ export default function Admin() {
     isLoading: isLoadingBarbers,
     isFetching: isFetchingBarbers,
     isError: isBarbersError,
-  } = useBarbers({ enabled: user?.authorized === true, includeHidden: true });
+  } = useBarbers({
+    enabled: user?.authorized === true && (canViewTeam || canViewTeamAgenda),
+    includeHidden: canViewTeam,
+  });
   const activeBarbers = useMemo(
     () => (barbers || []).filter((barber) => barber.isVisible !== false),
     [barbers],
@@ -1694,7 +1740,7 @@ export default function Admin() {
     isLoading: isLoadingServices,
     isFetching: isFetchingServices,
     isError: isServicesError,
-  } = useServices({ enabled: user?.authorized === true, includeHidden: true });
+  } = useServices({ enabled: user?.authorized === true && canViewCatalog, includeHidden: true });
   const {
     data: serviceCategories = [],
     isLoading: isLoadingServiceCategories,
@@ -1725,6 +1771,44 @@ export default function Admin() {
   const activeLocation = availableLocations.find((location) => location.id === activeLocationId)
     ?? availableLocations.find((location) => location.isDefault)
     ?? availableLocations[0];
+  const { data: beautyV2Features } = useBeautyV2Features({
+    enabled: user?.authorized === true && businessConfig.vertical === "beauty",
+    locationId: activeLocation?.id ?? activeLocationId,
+  });
+  const canManageAppointmentRequests = canManageTeamAppointments
+    && beautyV2Features?.appointmentRequests === true;
+  const canViewAppointmentRequests = (canManageAppointmentRequests || canUseRuntimeCapability(
+    user,
+    "appointment_requests.view",
+    activeLocation?.id ?? activeLocationId,
+    (role) => role === "admin",
+  )) && beautyV2Features?.appointmentRequests === true;
+  const canManageRequestNotificationSettings = canUseRuntimeCapability(
+    user,
+    "settings.manage",
+    activeLocation?.id ?? activeLocationId,
+    (role) => role === "admin",
+  );
+  const canManageBeautyV2Features = businessConfig.vertical === "beauty"
+    && canManageRequestNotificationSettings;
+  const notificationLocationId = activeLocation?.id ?? activeLocationId;
+  const {
+    data: requestNotificationFeed,
+    isLoading: isLoadingRequestNotifications,
+  } = useQuery<AdminNotificationFeed>({
+    queryKey: ["admin-request-notifications", notificationLocationId],
+    enabled: canManageAppointmentRequests && Boolean(notificationLocationId),
+    queryFn: async () => {
+      const response = await apiFetch("/api/admin/request-notifications", {
+        headers: locationHeaders(notificationLocationId),
+        cache: "no-store",
+      });
+      if (!response.ok) throw new Error("Não foi possível carregar as notificações.");
+      return response.json();
+    },
+    refetchInterval: 12_000,
+    refetchOnWindowFocus: true,
+  });
   const activeBookingLocations = useMemo(
     () => availableLocations.filter((location) => location.isActive),
     [availableLocations],
@@ -1740,6 +1824,28 @@ export default function Admin() {
     if (availableLocations.some((location) => location.id === activeLocationId)) return;
     setActiveLocationId(activeLocation.id);
   }, [activeLocation, activeLocationId, availableLocations]);
+  useEffect(() => {
+    if (notificationDeepLinkHandledRef.current || !user?.authorized || availableLocations.length === 0) return;
+    const params = new URLSearchParams(window.location.search);
+    const requestId = Number(params.get("requestId"));
+    const locationId = Number(params.get("locationId"));
+    const isRequestLink = params.get("tab") === "appointment-requests"
+      && Number.isInteger(requestId) && requestId > 0
+      && Number.isInteger(locationId) && locationId > 0;
+    if (!isRequestLink) return;
+    notificationDeepLinkHandledRef.current = true;
+    if (!availableLocations.some((location) => location.id === locationId)) return;
+    setActiveLocationId(locationId);
+    setActiveTab("appointment-requests");
+    setNotificationRequestId(requestId);
+  }, [availableLocations, user?.authorized]);
+
+  const openRequestFromNotification = (item: AdminNotificationItem) => {
+    if (!availableLocations.some((location) => location.id === item.locationId)) return;
+    setActiveLocationId(item.locationId);
+    setActiveTab("appointment-requests");
+    setNotificationRequestId(item.requestId);
+  };
   const { data: allAvailabilityRows } = useQuery<any[]>({
     queryKey: ["/api/barbers/availability", { locationId: activeLocationId }],
     enabled: user?.authorized === true,
@@ -1835,20 +1941,37 @@ export default function Admin() {
     const list = Array.isArray(weeklyAppointments) ? (weeklyAppointments as AdminAppointment[]) : [];
     return [...list].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
   }, [weeklyAppointments]);
+  const agendaDisplayAppointmentList = useMemo(() => agendaAppointmentList.flatMap((appointment) => {
+    if (!appointment.serviceSegments || appointment.serviceSegments.length < 2) return [appointment];
+    return appointment.serviceSegments.map((segment) => ({
+      ...appointment,
+      barberId: segment.barberId,
+      serviceId: segment.serviceId,
+      startTime: segment.startTime,
+      durationMinutes: segment.durationMinutes,
+      bufferBeforeMinutesSnapshot: segment.bufferBeforeMinutesSnapshot,
+      bufferAfterMinutesSnapshot: segment.bufferAfterMinutesSnapshot,
+      serviceNameSnapshot: segment.serviceNameSnapshot,
+      agendaEntryKey: `${appointment.id}:${segment.position}`,
+      multiServiceSegmentPosition: segment.position,
+    }));
+  }), [agendaAppointmentList]);
   const filteredAgendaAppointmentList = useMemo(() => {
-    return agendaAppointmentList.filter((appointment) => {
+    return agendaDisplayAppointmentList.filter((appointment) => {
       const matchesBarber = selectedBarberFilter === "all" || String(appointment.barberId) === selectedBarberFilter;
       const matchesStatus = selectedAgendaStatusFilter === "all"
         || appointment.status === selectedAgendaStatusFilter;
       return matchesBarber && matchesStatus;
     });
-  }, [agendaAppointmentList, selectedAgendaStatusFilter, selectedBarberFilter]);
+  }, [agendaDisplayAppointmentList, selectedAgendaStatusFilter, selectedBarberFilter]);
   const todaySummary = useMemo<TodaySummary>(() => {
     const now = new Date();
     const todayKey = format(startOfToday(), "yyyy-MM-dd");
     const todayAppointments = agendaAppointmentList.filter((appointment) => {
       const matchesDay = format(parseISO(appointment.startTime), "yyyy-MM-dd") === todayKey;
-      const matchesBarber = selectedBarberFilter === "all" || String(appointment.barberId) === selectedBarberFilter;
+      const matchesBarber = selectedBarberFilter === "all"
+        || String(appointment.barberId) === selectedBarberFilter
+        || appointment.serviceSegments?.some((segment) => String(segment.barberId) === selectedBarberFilter);
       return matchesDay && matchesBarber && isOperationalAdminAppointment(appointment);
     });
     const bookedToday = todayAppointments.filter((appointment) => appointment.status === "booked");
@@ -1876,7 +1999,7 @@ export default function Admin() {
   const selectedAppointmentIsOwn = Boolean(
     selectedAppointmentDetails
     && operationalProfessionalId
-    && selectedAppointmentDetails.barberId === operationalProfessionalId,
+    && appointmentIncludesProfessional(selectedAppointmentDetails, operationalProfessionalId),
   );
   const canEditSelectedAppointment = canManageTeamAppointments
     || (canManageOwnAppointments && selectedAppointmentIsOwn);
@@ -1973,7 +2096,10 @@ export default function Admin() {
     () => (manualLocationBarbersQuery.data || []).filter((barber) => barber.isVisible !== false),
     [manualLocationBarbersQuery.data],
   );
-  const blockBarbers = usesIndependentManualLocationData ? manualLocationBarbers : activeBarbers;
+  const allBlockBarbers = usesIndependentManualLocationData ? manualLocationBarbers : activeBarbers;
+  const blockBarbers = !blockData.isManualBooking && canBlockOwnTime && !canBlockTime
+    ? allBlockBarbers.filter((barber) => barber.id === operationalProfessionalId)
+    : allBlockBarbers;
   const blockServices = usesIndependentManualLocationData ? manualLocationServicesQuery.data : services;
   const blockAvailabilityRows = usesIndependentManualLocationData
     ? manualLocationBarberAvailabilityQuery.data
@@ -2302,6 +2428,9 @@ export default function Admin() {
           access: data.access,
           name: data.name,
           email: data.email,
+          consultationAssigned: data.consultationAssigned,
+          consultationMode: data.consultationMode,
+          consultationLocationIds: data.consultationLocationIds,
         });
         queryClient.invalidateQueries();
         toast({ title: "Bem-vindo", description: data.message });
@@ -2509,7 +2638,10 @@ export default function Admin() {
   };
 
   const openAgendaExceptionDialog = (date?: Date) => {
-    openExceptionDialog(getAgendaSelectedBarberId(), date);
+    const ownProfessionalId = canBlockOwnTime && !canBlockTime && operationalProfessionalId
+      ? String(operationalProfessionalId)
+      : getAgendaSelectedBarberId();
+    openExceptionDialog(ownProfessionalId, date);
   };
 
   const openManualBookingDialog = (date?: Date, time?: string) => {
@@ -3171,6 +3303,50 @@ export default function Admin() {
     };
   }, []);
 
+  // A consultation assignment is evaluated on every server request. Polling
+  // /me also makes flag revocation visible immediately without requiring a
+  // reload or keeping stale protected panels mounted.
+  useEffect(() => {
+    if (!user?.authorized || !user.consultationAssigned) return;
+    const refreshConsultationAccess = () => void checkAuth();
+    const intervalId = window.setInterval(refreshConsultationAccess, 15_000);
+    window.addEventListener("focus", refreshConsultationAccess);
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener("focus", refreshConsultationAccess);
+    };
+  }, [user?.authorized, user?.consultationAssigned]);
+
+  useEffect(() => {
+    if (!user?.consultationMode) return;
+    const allowedTabs = new Set([
+      ...(canViewTeamAgenda ? ["dashboard", "appointments"] : []),
+      ...(canViewAppointmentRequests ? ["appointment-requests"] : []),
+      ...(canViewTeam ? ["barbers"] : []),
+      ...(canViewCatalog ? ["services"] : []),
+    ]);
+    if (allowedTabs.has(activeTab)) return;
+    setSelectedAppointment(null);
+    setActiveTab(canViewTeamAgenda ? "dashboard" : canViewTeam ? "barbers" : "services");
+  }, [activeTab, canViewAppointmentRequests, canViewCatalog, canViewTeam, canViewTeamAgenda, user?.consultationMode]);
+
+  // Capability changes are evaluated from the current session on every refresh.
+  // Close any write surface that may have been opened before a grant was
+  // removed so that a stale dialog cannot outlive the effective permission.
+  useEffect(() => {
+    if (!canCreateProfessional) setIsAddingBarber(false);
+    if (!canEditProfessional) setEditingBarberId(null);
+    if (!canManageUsers) setAccessInviteBarber(null);
+    if (!(canManageCatalogGlobal && canManageCatalogLocation)) setIsAddingService(false);
+    if (!(canManageCatalogGlobal || canManageCatalogLocation)) setEditingServiceId(null);
+  }, [
+    canCreateProfessional,
+    canEditProfessional,
+    canManageCatalogGlobal,
+    canManageCatalogLocation,
+    canManageUsers,
+  ]);
+
   const isDayClosed = (date: Date) => {
     const day = date.getDay();
     return periodsForShop({
@@ -3768,6 +3944,24 @@ export default function Admin() {
     );
   }
 
+  if (user.consultationAssigned && !user.consultationMode) {
+    return (
+      <div className="admin-shell min-h-screen bg-background p-4 text-foreground md:p-8">
+        <div className="mx-auto flex min-h-[70vh] max-w-lg items-center">
+          <Card className="w-full border-white/10 bg-card text-center">
+            <CardHeader>
+              <CardTitle className="text-xl text-white">Acesso de consulta indisponível</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-4 text-sm text-gray-300">
+              <p>Este perfil deixou de estar ativo nesta localização. Não foi apresentada informação protegida.</p>
+              <Button variant="outline" onClick={handleLogout}><LogOut className="mr-2 h-4 w-4" /> Sair</Button>
+            </CardContent>
+          </Card>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div className="admin-shell min-h-screen overflow-x-hidden bg-background text-foreground font-body p-4 md:p-8">
       <div className="container mx-auto max-w-full overflow-x-hidden">
@@ -3781,12 +3975,28 @@ export default function Admin() {
                 className="h-12 w-12 shrink-0 rounded-full object-contain"
               />
               <h1 className="text-2xl md:text-3xl font-display font-bold">Painel Administrativo</h1>
+              {user.consultationMode && (
+                <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary" data-testid="consultation-mode-badge">
+                  Modo de consulta
+                </span>
+              )}
               <div className="flex items-center gap-2">
+                {canManageAppointmentRequests && notificationLocationId && (
+                  <AdminRequestNotificationBell
+                    locationId={notificationLocationId}
+                    timeZone={activeLocation?.timezone || "Europe/Lisbon"}
+                    feed={requestNotificationFeed}
+                    loading={isLoadingRequestNotifications}
+                    onOpenRequest={openRequestFromNotification}
+                  />
+                )}
                 <Link href="/"><Button variant="outline" size="sm" className="text-primary border-primary/20 hover:bg-primary/10 h-8">Ver Site</Button></Link>
                 <Button variant="ghost" size="sm" onClick={handleLogout} className="text-gray-500 hover:text-white w-fit px-0 sm:px-3"><LogOut className="w-4 h-4 mr-2" /> Sair</Button>
               </div>
             </div>
-            <p className="text-gray-400 text-sm">Faça a gestão das marcações, da equipa e dos serviços.</p>
+            <p className="text-gray-400 text-sm">{user.consultationMode
+              ? "Consulte a agenda, as marcações, a equipa e os serviços."
+              : "Faça a gestão das marcações, da equipa e dos serviços."}</p>
           </div>
           {multiLocationConfig?.enabled && availableLocations.length > 0 && (
             <div className="w-full lg:w-80">
@@ -4177,6 +4387,11 @@ export default function Admin() {
           canManageCustomerNotes={canManageSelectedAppointmentNotes}
           canChangeStatus={canChangeSelectedAppointmentStatus}
           canCancelAppointment={canEditSelectedAppointment || canChangeSelectedAppointmentStatus}
+          canManageCommunicationFollowups={canManageTeamAppointments
+            && canViewTeamCustomers
+            && beautyV2Features?.notificationDeliveryStatus === true}
+          canManageInternalCosts={canManageExpenses}
+          canManageAppointmentTerms={canManageAppointmentTerms}
         />
 
         <Dialog
@@ -4322,6 +4537,7 @@ export default function Admin() {
           bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
           isCheckingAvailability={Boolean(blockData.barberId) && !hasLoadedBlockAppointments}
           canCreateAsCompleted={canCreateManualBookingAsCompleted}
+          canManageSpecialTerms={canManageAppointmentTerms}
           onSubmit={handleBlockTime}
           isSubmitting={isSubmittingBlock}
           locationLogoUrl={blockLocation?.logoUrl}
@@ -4335,8 +4551,20 @@ export default function Admin() {
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           <div className="sticky top-2 z-[var(--layer-sticky)] w-full max-w-full md:static">
           <TabsList overflow="scroll" aria-label="Secções de administração">
-            <TabsTrigger value="dashboard"><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>
-            <TabsTrigger value="appointments"><Clock className="w-4 h-4" /> Marcações</TabsTrigger>
+            {canViewTeamAgenda && <TabsTrigger value="dashboard"><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>}
+            {canViewTeamAgenda && <TabsTrigger value="appointments"><Clock className="w-4 h-4" /> Marcações</TabsTrigger>}
+            {canViewAppointmentRequests && <TabsTrigger value="appointment-requests">
+              <Inbox className="w-4 h-4" /> Pedidos
+              {(requestNotificationFeed?.pendingDecisionCount ?? 0) > 0 && (
+                <span
+                  className="ml-1 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary"
+                  aria-label={`${requestNotificationFeed!.pendingDecisionCount} pedidos por analisar`}
+                  data-testid="pending-request-count"
+                >
+                  {requestNotificationFeed!.pendingDecisionCount > 99 ? "99+" : requestNotificationFeed!.pendingDecisionCount}
+                </span>
+              )}
+            </TabsTrigger>}
             {canOpenTeamManagement && <TabsTrigger value="barbers"><Users className="w-4 h-4" /> {adminCopy.team.tabLabel}</TabsTrigger>}
             {canOpenCatalogManagement && <TabsTrigger value="services"><ServiceIcon className="w-4 h-4" /> {adminCopy.services.tabLabel}</TabsTrigger>}
             {canManageExtras && <TabsTrigger value="extras"><Sparkles className="w-4 h-4" /> {adminCopy.extras.tabLabel}</TabsTrigger>}
@@ -4347,6 +4575,9 @@ export default function Admin() {
             )}
             {usesCanonicalAuth && canManageUsers && (
               <TabsTrigger value="users"><Users className="w-4 h-4" /> Utilizadores</TabsTrigger>
+            )}
+            {canManageBeautyV2Features && notificationLocationId && (
+              <TabsTrigger value="features"><Settings2 className="w-4 h-4" /> Funcionalidades</TabsTrigger>
             )}
             {canBlockCustomers && <TabsTrigger value="blacklist"><User className="w-4 h-4" /> Bloqueados</TabsTrigger>}
             {canUseOwnOrTeamReports && (
@@ -4373,14 +4604,16 @@ export default function Admin() {
               canFilterBarbers={canViewTeamAgenda}
               canManageSchedule={canMoveAppointments}
               canCreateManualAppointment={canCreateManualAppointment}
-              canBlockTime={canBlockTime}
+              canBlockTime={canBlockTime || canBlockOwnTime}
               onBarberFilterChange={setSelectedBarberFilter}
               onStatusFilterChange={setSelectedAgendaStatusFilter}
               onException={openAgendaExceptionDialog}
               onManualBooking={openManualBookingDialog}
               onCreateAtSlot={openManualBookingAtSlot}
               onMoveAppointment={handleMoveAppointment}
-              onSelectAppointment={setSelectedAppointment}
+              onSelectAppointment={(appointment) => setSelectedAppointment(
+                agendaAppointmentList.find((candidate) => candidate.id === appointment.id) ?? appointment,
+              )}
               getStatusLabel={getStatusLabel}
             />
 
@@ -4459,6 +4692,7 @@ export default function Admin() {
               dayAppointmentSummary={dayAppointmentSummary}
               canFilterProfessionals={canViewTeamAgenda}
               canCreateManualAppointment={canCreateManualAppointment}
+              consultationMode={user.consultationMode}
               onOpenManualBooking={() => openManualBookingDialog()}
               onSelectAppointment={(appointment) => setSelectedAppointment(appointment)}
               getBarberName={getBarberName}
@@ -4468,7 +4702,20 @@ export default function Admin() {
             />
           </TabsContent>
 
-          <TabsContent value="barbers">
+          {canViewAppointmentRequests && activeLocation && (
+            <TabsContent value="appointment-requests" className="space-y-6 outline-none">
+              <AppointmentRequestsManager
+                locationId={activeLocation.id}
+                timeZone={activeLocation.timezone || "Europe/Lisbon"}
+                openRequestId={notificationRequestId}
+                onOpenRequestHandled={() => setNotificationRequestId(null)}
+                canManageNotificationSettings={canManageRequestNotificationSettings}
+                readOnly={!canManageAppointmentRequests}
+              />
+            </TabsContent>
+          )}
+
+          <TabsContent value="barbers" className="outline-none">
             <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-xl font-bold text-white">{adminCopy.team.heading}</h2>
@@ -4643,15 +4890,20 @@ export default function Admin() {
                         )}
                       </div>
                     )}
-                    {multiLocationConfig?.enabled && activeLocation
-                      && (canManageTeamHours || (canManageOwnHours && operationalProfessionalId === barber.id)) && (
+                    {activeLocation
+                      && ((canViewTeamHours && !canManageTeamHours && !canManageOwnHours) || (multiLocationConfig?.enabled
+                        && (canManageTeamHours || (canManageOwnHours && operationalProfessionalId === barber.id)))) && (
                       <BarberLocationScheduleDialog
                         key={`${activeLocation.id}:${barber.id}`}
                         barber={barber}
                         location={activeLocation}
+                        readOnly={!(canManageTeamHours || (canManageOwnHours && operationalProfessionalId === barber.id))}
                       />
                     )}
                     <div className="flex flex-wrap gap-2">
+                      {canManageTeamGlobal && beautyV2Features?.teamProfiles === true && (
+                        <TeamProfileManager professionalId={barber.id} professionalName={barber.name} />
+                      )}
                       {canEditProfessional && <Dialog open={editingBarberId === barber.id} onOpenChange={(open) => {
                         if (!open && savingBarberIdRef.current === barber.id) return;
                         setEditingBarberId(open ? barber.id : null);
@@ -5176,6 +5428,13 @@ export default function Admin() {
                 </Dialog>}
               </div>
             </div>
+            {canManageCatalogLocation && beautyV2Features?.enabled && beautyV2Features.multiServiceAppointments && (
+              <ParallelServiceCompatibilityManager
+                locationId={activeLocation?.id ?? activeLocationId}
+                services={services ?? []}
+                canManage={canManageCatalogLocation}
+              />
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {services?.map(service => {
                 const assignedCategory = serviceCategories.find((category) => category.id === service.categoryId);
@@ -5219,7 +5478,7 @@ export default function Admin() {
                       </Alert>
                     )}
                     <div className="flex flex-wrap gap-2">
-                      <Dialog open={editingServiceId === service.id} onOpenChange={(open) => {
+                      {(canManageCatalogGlobal || canManageCatalogLocation) && <Dialog open={editingServiceId === service.id} onOpenChange={(open) => {
                         if (!open && savingServiceIdRef.current === service.id) return;
                         setEditingServiceId(open ? service.id : null);
                         if (open) {
@@ -5360,7 +5619,7 @@ export default function Admin() {
                             </Button>
                           </div>
                         </DialogContent>
-                      </Dialog>
+                      </Dialog>}
                       {(multiLocationConfig?.enabled ? canManageCatalogLocation : canManageCatalogGlobal && canManageCatalogLocation) && <ConfirmAction
                         title={multiLocationConfig?.enabled
                           ? formatBusinessCopy(adminCopy.services.removeFromLocationTitle, { service: service.name })
@@ -5634,6 +5893,9 @@ export default function Admin() {
                 maxLocations={multiLocationConfig?.maxLocations ?? 1}
                 mode={multiLocationConfig?.enabled ? "multiple" : "single"}
               />
+              {beautyV2Features?.googleReviews === true && notificationLocationId ? (
+                <GoogleReviewsSettings locationId={notificationLocationId} />
+              ) : null}
             </TabsContent>
           )}
 
@@ -5649,6 +5911,10 @@ export default function Admin() {
                   name: barber.name,
                   userId: barber.userId,
                 }))}
+                consultationEnabledLocationIds={beautyV2Features?.consultationRole && notificationLocationId
+                  ? [notificationLocationId]
+                  : []}
+                professionalPresetProfile={beautyV2Features?.enabled ? "beauty-v2" : "default"}
               />
               {!canManageAccess && (
                 <p className="mt-3 text-xs text-amber-200">
@@ -5658,7 +5924,16 @@ export default function Admin() {
             </TabsContent>
           )}
 
-          <TabsContent value="reports" className="space-y-6">
+          {canManageBeautyV2Features && notificationLocationId && activeLocation && (
+            <TabsContent value="features" className="outline-none">
+              <BeautyV2FeatureSettings
+                locationId={notificationLocationId}
+                locationName={activeLocation.name}
+              />
+            </TabsContent>
+          )}
+
+          <TabsContent value="reports" className="outline-none space-y-6">
             <div
               className={cn(
                 "grid grid-cols-1 gap-6",

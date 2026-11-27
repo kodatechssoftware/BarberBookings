@@ -35,6 +35,26 @@ export const appointmentNotificationEventsEnabled =
 export const appointmentNotificationWorkerEnabled =
   explicitBoolean("NOTIFICATION_OUTBOX_WORKER_ENABLED") ?? isDevelopmentDeployment;
 
+// Staff-facing request emails are separately gated and always fail closed.
+// In-app notifications do not depend on this switch.
+export const staffRequestEmailsEnabled =
+  explicitBoolean("STAFF_REQUEST_EMAILS_ENABLED") ?? false;
+
+// Client-facing proposal emails are independent from staff alerts and from
+// confirmed-appointment notifications. They remain fail-closed everywhere.
+export const appointmentRequestProposalEmailsEnabled =
+  explicitBoolean("APPOINTMENT_REQUEST_PROPOSAL_EMAILS_ENABLED") ?? false;
+
+// Client-facing lifecycle emails (request received, refused and expired) are
+// independent from proposal links and remain fail-closed in every environment.
+export const appointmentRequestClientEmailsEnabled =
+  explicitBoolean("APPOINTMENT_REQUEST_CLIENT_EMAILS_ENABLED") ?? false;
+
+// Delivery can be paused independently while events continue to be recorded.
+// This is useful for controlled rollouts and keeps external providers off in QA.
+export const appointmentRequestClientEmailWorkerEnabled =
+  explicitBoolean("APPOINTMENT_REQUEST_CLIENT_EMAIL_WORKER_ENABLED") ?? false;
+
 export const recurringWhatsappNotificationsEnabled =
   explicitBoolean("META_WHATSAPP_RECURRING_NOTIFICATIONS_ENABLED") ?? false;
 
@@ -58,6 +78,26 @@ export function validateRuntimeConfiguration() {
       console.warn(`[runtime-config] ${warning}`);
     });
     businessRuntimeWarningsLogged = true;
+  }
+
+  if (staffRequestEmailsEnabled
+    && (!process.env.RESEND_API_KEY?.trim() || !process.env.RESEND_FROM_EMAIL?.trim())) {
+    throw new Error("STAFF_REQUEST_EMAILS_ENABLED requires RESEND_API_KEY and RESEND_FROM_EMAIL.");
+  }
+  if (appointmentRequestProposalEmailsEnabled
+    && (!process.env.RESEND_API_KEY?.trim() || !process.env.RESEND_FROM_EMAIL?.trim())) {
+    throw new Error("APPOINTMENT_REQUEST_PROPOSAL_EMAILS_ENABLED requires RESEND_API_KEY and RESEND_FROM_EMAIL.");
+  }
+  if (appointmentRequestClientEmailWorkerEnabled && !appointmentRequestClientEmailsEnabled) {
+    throw new Error("APPOINTMENT_REQUEST_CLIENT_EMAIL_WORKER_ENABLED requires APPOINTMENT_REQUEST_CLIENT_EMAILS_ENABLED.");
+  }
+  if (appointmentRequestClientEmailWorkerEnabled
+    && (!process.env.RESEND_API_KEY?.trim() || !process.env.RESEND_FROM_EMAIL?.trim())) {
+    throw new Error("APPOINTMENT_REQUEST_CLIENT_EMAIL_WORKER_ENABLED requires RESEND_API_KEY and RESEND_FROM_EMAIL.");
+  }
+  if (appointmentRequestProposalEmailsEnabled
+    && !(process.env.PUBLIC_URL?.trim() || process.env.APP_BASE_URL?.trim())) {
+    throw new Error("APPOINTMENT_REQUEST_PROPOSAL_EMAILS_ENABLED requires PUBLIC_URL (or APP_BASE_URL).");
   }
 
   if (!isProductionDeployment) return;

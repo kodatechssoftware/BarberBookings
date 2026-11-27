@@ -16,6 +16,7 @@ import { useBusinessServiceIcon } from "@/business/use-business-service-icon";
 import { getProfessionalColorOptions, normalizeProfessionalColor } from "@/lib/professional-presentation";
 import { getAgendaServiceLabel } from "@shared/agenda-service-label";
 import { getOperationalAppointmentBounds } from "@shared/appointment-occupancy";
+import type { AppointmentCommunicationFailure } from "@shared/appointment-communications";
 
 export type WeeklyAgendaAppointment = {
   id: number;
@@ -36,6 +37,23 @@ export type WeeklyAgendaAppointment = {
   depositReason?: string | null;
   canManage?: boolean;
   availabilityWindows?: Array<{ startTime: string; endTime: string }>;
+  serviceSegments?: Array<{
+    id: number;
+    appointmentId: number;
+    position: number;
+    executionStage: number;
+    serviceId: number;
+    barberId: number;
+    startTime: string;
+    durationMinutes: number;
+    bufferBeforeMinutesSnapshot: number;
+    bufferAfterMinutesSnapshot: number;
+    serviceNameSnapshot: string;
+    servicePriceCentsSnapshot: number;
+  }>;
+  agendaEntryKey?: string;
+  multiServiceSegmentPosition?: number;
+  communicationFailures?: AppointmentCommunicationFailure[];
 };
 
 type AppointmentStatusFilter = AppointmentStatus | "all";
@@ -262,6 +280,10 @@ type WeeklyAgendaAppointmentLayout = {
   laneCount: number;
 };
 
+function getWeeklyAppointmentKey(appointment: WeeklyAgendaAppointment) {
+  return appointment.agendaEntryKey ?? String(appointment.id);
+}
+
 type WeeklyAgendaCrowdedGroup = {
   id: string;
   appointments: WeeklyAgendaAppointment[];
@@ -297,7 +319,7 @@ function createAppointmentLayouts(
   startMinutes: number,
   endMinutes: number,
 ) {
-  const layouts = new Map<number, WeeklyAgendaAppointmentLayout>();
+  const layouts = new Map<string, WeeklyAgendaAppointmentLayout>();
   const sortedAppointments = appointments
     .map((appointment) => ({
       appointment,
@@ -313,18 +335,18 @@ function createAppointmentLayouts(
 
   const commitCluster = (cluster: typeof sortedAppointments) => {
     const laneEndMinutes: number[] = [];
-    const clusterLayouts = new Map<number, WeeklyAgendaAppointmentLayout>();
+    const clusterLayouts = new Map<string, WeeklyAgendaAppointmentLayout>();
 
     cluster.forEach((item) => {
       const laneIndex = laneEndMinutes.findIndex((laneEnd) => laneEnd <= item.startMinutes);
       const resolvedLaneIndex = laneIndex === -1 ? laneEndMinutes.length : laneIndex;
       laneEndMinutes[resolvedLaneIndex] = item.endMinutes;
-      clusterLayouts.set(item.appointment.id, { laneIndex: resolvedLaneIndex, laneCount: 1 });
+      clusterLayouts.set(getWeeklyAppointmentKey(item.appointment), { laneIndex: resolvedLaneIndex, laneCount: 1 });
     });
 
     const laneCount = Math.max(1, laneEndMinutes.length);
-    clusterLayouts.forEach((layout, appointmentId) => {
-      layouts.set(appointmentId, { ...layout, laneCount });
+    clusterLayouts.forEach((layout, appointmentKey) => {
+      layouts.set(appointmentKey, { ...layout, laneCount });
     });
   };
 
@@ -524,8 +546,8 @@ function getDailyAppointmentLabel(count: number) {
   return `${count} no dia`;
 }
 
-export function getAppointmentContactLinks(phone: string) {
-  const trimmedPhone = phone.trim();
+export function getAppointmentContactLinks(phone?: string | null) {
+  const trimmedPhone = phone?.trim() ?? "";
   const digits = trimmedPhone.replace(/\D/g, "");
   const normalizedDigits = digits.length === 9 && digits.startsWith("9") ? `351${digits}` : digits;
   const displayPhone = normalizedDigits ? `+${normalizedDigits}` : trimmedPhone;
@@ -533,7 +555,27 @@ export function getAppointmentContactLinks(phone: string) {
   return {
     displayPhone,
     tel: normalizedDigits ? `tel:+${normalizedDigits}` : "",
+    sms: normalizedDigits ? `sms:+${normalizedDigits}` : "",
   };
+}
+
+export function hasPendingCommunicationFailure(appointment: WeeklyAgendaAppointment) {
+  return (appointment.communicationFailures ?? []).some((failure) => failure.contactedAt === null);
+}
+
+function CommunicationFailureBadge({ compact = false }: { compact?: boolean }) {
+  return (
+    <span
+      className={cn(
+        "inline-flex max-w-full items-center gap-1 rounded-full border border-rose-400/40 bg-rose-200/30 font-semibold text-rose-800",
+        compact ? "h-4 px-1 text-[8px]" : "px-2 py-0.5 text-[10px]",
+      )}
+      data-testid="appointment-whatsapp-failure-badge"
+    >
+      <AlertTriangle className={compact ? "h-2.5 w-2.5 shrink-0" : "h-3 w-3 shrink-0"} />
+      {!compact && <span className="truncate">WhatsApp não entregue</span>}
+    </span>
+  );
 }
 
 export function WeeklyAgenda({
@@ -735,7 +777,7 @@ export function WeeklyAgenda({
 
     return (
       <button
-        key={appointment.id}
+        key={getWeeklyAppointmentKey(appointment)}
         type="button"
         aria-label={appointmentLabel}
         title={appointmentLabel}
@@ -761,6 +803,9 @@ export function WeeklyAgenda({
             </span>
           </div>
           <p className="mt-1 text-[11px] uppercase tracking-wide text-gray-500">{getStatusLabel(appointment.status)}</p>
+          {hasPendingCommunicationFailure(appointment) && (
+            <span className="mt-1 inline-flex"><CommunicationFailureBadge /></span>
+          )}
           {Boolean((appointment.bufferBeforeMinutesSnapshot ?? 0) || (appointment.bufferAfterMinutesSnapshot ?? 0)) && (
             <p className="mt-1 text-[11px] text-gray-500">
               Ocupação: -{appointment.bufferBeforeMinutesSnapshot ?? 0} / +{appointment.bufferAfterMinutesSnapshot ?? 0} min
@@ -780,7 +825,7 @@ export function WeeklyAgenda({
 
     return (
       <button
-        key={appointment.id}
+        key={getWeeklyAppointmentKey(appointment)}
         type="button"
         className="grid w-full grid-cols-[72px_minmax(0,1fr)] gap-3 rounded-lg border border-white/10 bg-background/70 p-3 text-left transition hover:bg-white/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         onClick={() => {
@@ -798,6 +843,9 @@ export function WeeklyAgenda({
             <p className="truncate text-sm font-semibold text-white">{appointment.customerName}</p>
           </div>
           <p className="mt-1 truncate text-xs text-gray-400">{barber?.name || agendaCopy.professional.fallbackName} · {getAgendaServiceLabel(service, appointment.serviceNameSnapshot)}</p>
+          {hasPendingCommunicationFailure(appointment) && (
+            <span className="mt-1 inline-flex"><CommunicationFailureBadge /></span>
+          )}
         </div>
       </button>
     );
@@ -934,7 +982,7 @@ export function WeeklyAgenda({
                                       const barber = barbersById.get(appointment.barberId);
                                       return (
                                         <span
-                                          key={appointment.id}
+                                          key={getWeeklyAppointmentKey(appointment)}
                                           className="h-3 w-3 rounded-full border border-background"
                                           style={{ backgroundColor: normalizeActiveColor(barber?.color) }}
                                         />
@@ -1000,7 +1048,7 @@ export function WeeklyAgenda({
                               const barber = barbersById.get(appointment.barberId);
                               return (
                                 <span
-                                  key={appointment.id}
+                                  key={getWeeklyAppointmentKey(appointment)}
                                   className="h-3 w-3 rounded-full border border-background"
                                   style={{ backgroundColor: normalizeActiveColor(barber?.color) }}
                                 />
@@ -1130,7 +1178,7 @@ export function WeeklyAgenda({
                                   );
                                   const top = getAgendaTopPx(startMinutes, selectedDayAgendaStartMinutes);
                                   const height = getAgendaHeightPx(startMinutes, endMinutes);
-                                  const layout = appointmentLayouts.get(appointment.id) || { laneIndex: 0, laneCount: 1 };
+                                  const layout = appointmentLayouts.get(getWeeklyAppointmentKey(appointment)) || { laneIndex: 0, laneCount: 1 };
                                   const laneWidth = 100 / layout.laneCount;
                                   const service = appointment.serviceId ? servicesById.get(appointment.serviceId) : undefined;
                                   const color = normalizeActiveColor(barber.color);
@@ -1141,7 +1189,7 @@ export function WeeklyAgenda({
 
                                   return (
                                     <button
-                                      key={appointment.id}
+                                      key={getWeeklyAppointmentKey(appointment)}
                                       type="button"
                                       draggable={Boolean(canManageSchedule && appointment.canManage !== false && appointment.status === "booked")}
                                       aria-label={appointmentLabel}
@@ -1169,7 +1217,10 @@ export function WeeklyAgenda({
                                         <span className={cn("min-w-0 truncate font-bold text-white", isTiny ? "text-[10px] leading-none" : "text-xs")}>
                                           {format(start, "HH:mm")} - {appointment.customerName}
                                         </span>
-                                        <span className={cn("shrink-0 rounded-full", isTiny ? "h-2 w-2" : "h-2.5 w-2.5")} style={{ backgroundColor: color }} />
+                                        <span className="flex shrink-0 items-center gap-1">
+                                          {hasPendingCommunicationFailure(appointment) && <CommunicationFailureBadge compact />}
+                                          <span className={cn("rounded-full", isTiny ? "h-2 w-2" : "h-2.5 w-2.5")} style={{ backgroundColor: color }} />
+                                        </span>
                                       </div>
                                       {!isCompact && (
                                         <div className="mt-1 flex min-w-0 items-center gap-1 text-[10px] font-semibold uppercase text-gray-200">
@@ -1319,7 +1370,7 @@ export function WeeklyAgenda({
                                           const barber = barbersById.get(appointment.barberId);
                                           return (
                                             <span
-                                              key={appointment.id}
+                                              key={getWeeklyAppointmentKey(appointment)}
                                               className="h-3 w-3 rounded-full border border-background"
                                               style={{ backgroundColor: normalizeActiveColor(barber?.color) }}
                                             />
@@ -1334,7 +1385,7 @@ export function WeeklyAgenda({
                                           const barberColor = normalizeActiveColor(barber?.color);
                                           return (
                                             <span
-                                              key={appointment.id}
+                                              key={getWeeklyAppointmentKey(appointment)}
                                               className="flex min-w-0 items-center gap-1 text-[10px] font-semibold leading-tight text-gray-100"
                                             >
                                               <span
@@ -1408,7 +1459,7 @@ export function WeeklyAgenda({
                                         const barberColor = normalizeActiveColor(barber?.color);
                                         return (
                                           <span
-                                            key={appointment.id}
+                                            key={getWeeklyAppointmentKey(appointment)}
                                             className="flex min-w-0 items-center gap-1 text-[10px] font-semibold leading-tight text-gray-100"
                                           >
                                             <span
@@ -1433,7 +1484,7 @@ export function WeeklyAgenda({
                                         const barber = barbersById.get(appointment.barberId);
                                         return (
                                           <span
-                                            key={appointment.id}
+                                            key={getWeeklyAppointmentKey(appointment)}
                                             className="h-3 w-3 rounded-full border border-background"
                                             style={{ backgroundColor: normalizeActiveColor(barber?.color) }}
                                           />
@@ -1455,7 +1506,7 @@ export function WeeklyAgenda({
                             );
                             const top = getAgendaTopPx(startMinutes, globalAgendaStartMinutes);
                             const height = getAgendaHeightPx(startMinutes, endMinutes);
-                            const layout = appointmentLayouts.get(appointment.id) || { laneIndex: 0, laneCount: 1 };
+                            const layout = appointmentLayouts.get(getWeeklyAppointmentKey(appointment)) || { laneIndex: 0, laneCount: 1 };
                             const laneIndex = layout.laneIndex;
                             const laneWidth = 100 / layout.laneCount;
                             const isCompact = height < 34 || laneWidth < 52;
@@ -1468,7 +1519,7 @@ export function WeeklyAgenda({
 
                             return (
                               <button
-                                key={appointment.id}
+                                key={getWeeklyAppointmentKey(appointment)}
                                 type="button"
                                 draggable={Boolean(canManageSchedule && appointment.canManage !== false && appointment.status === "booked")}
                                 aria-label={appointmentLabel}
@@ -1511,6 +1562,7 @@ export function WeeklyAgenda({
                                 >
                                   {appointment.customerName}
                                 </span>
+                                {hasPendingCommunicationFailure(appointment) && <CommunicationFailureBadge compact />}
                               </button>
                             );
                           })}

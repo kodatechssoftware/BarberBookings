@@ -1,0 +1,627 @@
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { format, parseISO, startOfToday } from "date-fns";
+import { pt } from "date-fns/locale";
+import {
+  AlertCircle,
+  CalendarDays,
+  Check,
+  ChevronLeft,
+  Clock,
+  Loader2,
+  Plus,
+  Scissors,
+  Sparkles,
+  Trash2,
+  UserRound,
+} from "lucide-react";
+import { Link } from "wouter";
+import { Button } from "@/components/ui/button";
+import { Calendar } from "@/components/ui/calendar";
+import { Card, CardContent } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { InternationalPhoneInput } from "@/components/InternationalPhoneInput";
+import { useLocations } from "@/hooks/use-locations";
+import { useServices } from "@/hooks/use-services";
+import { useBarbers } from "@/hooks/use-barbers";
+import { usePublicBookingWindow } from "@/hooks/use-public-booking-window";
+import { useToast } from "@/hooks/use-toast";
+import { apiFetch } from "@/lib/api";
+import { apiRequest } from "@/lib/queryClient";
+import { locationHeaders, setActiveLocationId } from "@/lib/location-context";
+import { canBarberPerformService } from "@/lib/availability";
+import { cn } from "@/lib/utils";
+import { DEFAULT_PHONE_COUNTRY, isValidPhoneForCountry, toStoredPhone, type PhoneCountryCode } from "@shared/phone-countries";
+import { useBeautyV2Features, type BeautyV2PublicFeatures } from "@/hooks/use-beauty-v2";
+import {
+  APPOINTMENT_REQUEST_PUBLIC_COPY as requestCopy,
+  requestReviewText,
+} from "@shared/business/copy/appointment-request.pt";
+
+type Selection = { serviceId: number; barberId: number | null };
+type ExecutionMode = "sequential" | "parallel";
+type AvailabilityPreview = {
+  date: string;
+  timeZone: string;
+  starts: string[];
+  executionMode: ExecutionMode;
+  parallelEligible: boolean;
+  sequentialDurationMinutes: number;
+  parallelDurationMinutes: number | null;
+  durationMinutes: number;
+  totalPriceCents: number;
+  segments: Array<{
+    position: number;
+    executionStage: number;
+    serviceId: number;
+    barberId: number;
+    startOffsetMinutes: number;
+    durationMinutes: number;
+    serviceName: string;
+    priceCents: number;
+  }>;
+};
+
+function money(cents: number) {
+  return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(cents / 100);
+}
+
+function publicSubmissionError(error: unknown) {
+  const candidate = error as { code?: unknown; message?: unknown } | null;
+  if (!candidate || typeof candidate.code !== "string") return requestCopy.submitErrorDescription;
+  const publicMessages: Record<string, string> = {
+    APPOINTMENT_REQUEST_RATE_LIMITED: requestCopy.submitErrors.rateLimited,
+    APPOINTMENT_REQUEST_TIME_INVALID: requestCopy.submitErrors.invalidTime,
+    APPOINTMENT_REQUEST_TIME_UNAVAILABLE: requestCopy.submitErrors.unavailableTime,
+    MULTI_SERVICE_APPOINTMENT_CONFLICT: requestCopy.submitErrors.conflict,
+    MULTI_SERVICE_SCOPE_INVALID: requestCopy.submitErrors.unavailableSelection,
+    MULTI_SERVICE_APPOINTMENTS_DISABLED: requestCopy.submitErrors.featureUnavailable,
+    MULTI_SERVICE_PARALLEL_COMPATIBILITY_INVALID: requestCopy.submitErrors.parallelUnavailable,
+    MULTI_SERVICE_PARALLEL_BARBER_CONFLICT: requestCopy.submitErrors.parallelUnavailable,
+  };
+  return publicMessages[candidate.code] ?? requestCopy.submitErrorDescription;
+}
+
+function StepHeading({
+  number,
+  title,
+  description,
+  icon,
+}: {
+  number: number;
+  title: string;
+  description: string;
+  icon: ReactNode;
+}) {
+  return <div className="flex items-start gap-3">
+    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground shadow-sm">
+      {number}
+    </span>
+    <div className="min-w-0">
+      <h2 className="flex items-center gap-2 text-lg font-bold leading-tight text-foreground sm:text-xl">
+        <span className="text-primary" aria-hidden="true">{icon}</span>
+        {title}
+      </h2>
+      <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{description}</p>
+    </div>
+  </div>;
+}
+
+function PanelMessage({
+  icon,
+  title,
+  description,
+  tone = "neutral",
+}: {
+  icon: ReactNode;
+  title: string;
+  description: string;
+  tone?: "neutral" | "error";
+}) {
+  return <div
+    className={cn(
+      "flex min-h-32 flex-col items-center justify-center rounded-2xl border px-5 py-6 text-center",
+      tone === "error"
+        ? "border-destructive/30 bg-destructive/5"
+        : "border-dashed border-border bg-secondary/35",
+    )}
+    role={tone === "error" ? "alert" : "status"}
+  >
+    <span className={cn("mb-2", tone === "error" ? "text-destructive" : "text-primary")} aria-hidden="true">{icon}</span>
+    <p className="font-semibold text-foreground">{title}</p>
+    <p className="mt-1 max-w-md text-sm leading-relaxed text-muted-foreground">{description}</p>
+  </div>;
+}
+
+export default function BeautyV2Booking({ features }: { features: BeautyV2PublicFeatures }) {
+  const { toast } = useToast();
+  const preferredProfessionalId = useMemo(() => {
+    const value = new URLSearchParams(window.location.search).get("barberId");
+    const parsed = value ? Number(value) : NaN;
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }, []);
+  const [locationId, setLocationId] = useState<number | null>(null);
+  const [selections, setSelections] = useState<Selection[]>([]);
+  const [date, setDate] = useState<Date | undefined>(startOfToday());
+  const [startTime, setStartTime] = useState<string | null>(null);
+  const [executionMode, setExecutionMode] = useState<ExecutionMode>("sequential");
+  const [parallelOption, setParallelOption] = useState<{
+    contextKey: string;
+    sequentialDurationMinutes: number;
+    parallelDurationMinutes: number;
+  } | null>(null);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [phone, setPhone] = useState("");
+  const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(DEFAULT_PHONE_COUNTRY.code);
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [submitted, setSubmitted] = useState<{ id: number } | null>(null);
+  const idempotencyKey = useRef(crypto.randomUUID());
+  const { data: locations = [], isLoading: loadingLocations } = useLocations({ purpose: "booking" });
+  const activeLocation = locations.find((location) => location.id === locationId);
+  const { data: locationFeatures } = useBeautyV2Features({ enabled: locationId !== null, locationId });
+  const effectiveFeatures = locationFeatures ?? features;
+
+  useEffect(() => {
+    if (locations.length === 1 && locationId !== locations[0].id) {
+      setLocationId(locations[0].id);
+      setActiveLocationId(locations[0].id);
+    }
+  }, [locationId, locations]);
+
+  const { data: services = [], isLoading: loadingServices } = useServices({ enabled: Boolean(locationId), locationId: locationId ?? undefined });
+  const { data: barbers = [], isLoading: loadingBarbers } = useBarbers({ enabled: Boolean(locationId), locationId: locationId ?? undefined });
+  const { data: bookingWindow } = usePublicBookingWindow();
+  const visibleServices = services.filter((service) => service.isVisible);
+  const visibleBarbers = barbers.filter((barber) => barber.isVisible);
+  const completeSelections = selections.filter((selection): selection is { serviceId: number; barberId: number } => selection.barberId !== null);
+  const dateKey = date ? format(date, "yyyy-MM-dd") : null;
+  const selectionKey = completeSelections.map((item) => `${item.serviceId}:${item.barberId}`).join(",");
+  const executionContextKey = `${locationId ?? "none"}:${selections
+    .map((item) => `${item.serviceId}:${item.barberId ?? "pending"}`)
+    .join(",")}`;
+  const requestedExecutionMode: ExecutionMode = executionMode === "parallel"
+    && parallelOption?.contextKey === executionContextKey
+    ? "parallel"
+    : "sequential";
+  const previewEnabled = Boolean(locationId && dateKey && selections.length > 0 && completeSelections.length === selections.length);
+  const { data: preview, isFetching: loadingPreview, isError: previewError } = useQuery<AvailabilityPreview>({
+    queryKey: ["/api/appointment-requests/availability", dateKey, selectionKey, requestedExecutionMode, { locationId }],
+    enabled: previewEnabled,
+    queryFn: async () => {
+      const response = await apiFetch("/api/appointment-requests/availability", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...locationHeaders(locationId) },
+        body: JSON.stringify({ date: dateKey, executionMode: requestedExecutionMode, services: completeSelections }),
+      });
+      if (!response.ok) throw new Error("Não foi possível consultar a disponibilidade conjunta.");
+      return response.json();
+    },
+  });
+
+  useEffect(() => {
+    setExecutionMode("sequential");
+    setParallelOption(null);
+  }, [executionContextKey]);
+  useEffect(() => {
+    if (preview?.parallelEligible && preview.parallelDurationMinutes !== null) {
+      setParallelOption({
+        contextKey: executionContextKey,
+        sequentialDurationMinutes: preview.sequentialDurationMinutes,
+        parallelDurationMinutes: preview.parallelDurationMinutes,
+      });
+    }
+  }, [executionContextKey, preview]);
+  useEffect(() => setStartTime(null), [dateKey, selectionKey, locationId, requestedExecutionMode]);
+  const selectedStart = preview?.starts.find((candidate) => candidate === startTime) ?? null;
+  const previewStages = useMemo(() => {
+    const grouped = new Map<number, AvailabilityPreview["segments"]>();
+    for (const segment of preview?.segments ?? []) {
+      const entries = grouped.get(segment.executionStage) ?? [];
+      entries.push(segment);
+      grouped.set(segment.executionStage, entries);
+    }
+    return Array.from(grouped.entries()).sort(([left], [right]) => left - right);
+  }, [preview]);
+  const hasParallelStage = previewStages.some(([, segments]) => segments.length > 1);
+  const canAddService = effectiveFeatures.multiServiceAppointments && selections.length < 12;
+  const selectedIds = new Set(selections.map((selection) => selection.serviceId));
+  const isDateAllowed = (candidate: Date) => Boolean(bookingWindow
+    && format(candidate, "yyyy-MM-dd") >= bookingWindow.today
+    && format(candidate, "yyyy-MM-dd") <= bookingWindow.maxDate);
+
+  const addService = (serviceId: number) => {
+    const preferredBarberId = preferredProfessionalId !== null
+      && canBarberPerformService(visibleBarbers.find((barber) => barber.id === preferredProfessionalId), serviceId)
+      ? preferredProfessionalId
+      : null;
+    if (!effectiveFeatures.multiServiceAppointments) {
+      setSelections([{ serviceId, barberId: preferredBarberId }]);
+    } else if (!selectedIds.has(serviceId)) {
+      setSelections((current) => [...current, { serviceId, barberId: preferredBarberId }]);
+    }
+  };
+
+  const submit = async () => {
+    if (!locationId || !selectedStart || completeSelections.length !== selections.length || !name.trim() || !isValidPhoneForCountry(phone, phoneCountry)) {
+      toast({
+        title: requestCopy.validationTitle,
+        description: requestCopy.validationDescription,
+        variant: "destructive",
+      });
+      return;
+    }
+    setSubmitting(true);
+    try {
+      const response = await apiRequest("POST", "/api/appointment-requests", {
+        startTime: selectedStart,
+        customerName: name.trim(),
+        customerEmail: email.trim() || null,
+        customerPhone: toStoredPhone(phone, phoneCountry),
+        whatsappOptIn,
+        idempotencyKey: idempotencyKey.current,
+        executionMode: requestedExecutionMode,
+        services: completeSelections,
+      }, { headers: locationHeaders(locationId) });
+      const result = await response.json();
+      setSubmitted({ id: result.request.id });
+    } catch (error) {
+      toast({
+        title: requestCopy.submitErrorTitle,
+        description: publicSubmissionError(error),
+        variant: "destructive",
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  if (loadingLocations) return <div className="booking-shell flex min-h-screen items-center justify-center bg-background text-foreground">
+    <div className="flex items-center gap-3 rounded-2xl border border-border bg-card px-5 py-4 shadow-sm" role="status">
+      <Loader2 className="h-5 w-5 animate-spin text-primary" />
+      <span className="font-medium">{requestCopy.loadingForm}</span>
+    </div>
+  </div>;
+
+  if (submitted) return <main className="booking-shell flex min-h-screen items-center justify-center bg-background p-5 text-foreground">
+    <Card className="w-full max-w-lg border-primary/30 bg-card shadow-xl shadow-primary/10">
+      <CardContent className="space-y-5 p-7 text-center sm:p-9">
+        <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
+          <Check className="h-8 w-8 text-primary" />
+        </div>
+        <div>
+          <h1 className="font-display text-2xl font-bold text-foreground sm:text-3xl">{requestCopy.success.title}</h1>
+          <p className="mt-3 leading-relaxed text-foreground">
+            {requestCopy.success.description}
+          </p>
+          <p className="mt-2 rounded-xl bg-secondary/60 px-4 py-3 text-sm font-medium leading-relaxed text-secondary-foreground">
+            {requestCopy.success.notice}
+          </p>
+        </div>
+        <Button asChild variant="outline"><Link href="/">{requestCopy.success.backHome}</Link></Button>
+      </CardContent>
+    </Card>
+  </main>;
+
+  return <div className="booking-shell beauty-v2-booking min-h-screen bg-background pb-10 text-foreground" data-testid="beauty-v2-booking">
+    <header className="border-b border-border/80 bg-card/95 shadow-sm backdrop-blur">
+      <div className="mx-auto flex max-w-5xl items-start gap-2 px-3 py-3 sm:items-center sm:gap-3 sm:px-4 sm:py-4">
+        <Button asChild variant="ghost" size="sm" className="shrink-0"><Link href="/"><ChevronLeft className="mr-1 h-4 w-4" />Voltar</Link></Button>
+        <div className="min-w-0 border-l border-border pl-3">
+          <h1 className="font-display text-lg font-bold leading-tight text-foreground sm:text-2xl">{requestCopy.pageTitle}</h1>
+          <p className="mt-0.5 text-xs text-muted-foreground sm:text-sm">{requestCopy.pageIntroduction}</p>
+        </div>
+      </div>
+    </header>
+
+    <main className="mx-auto max-w-5xl space-y-5 px-4 py-5 sm:space-y-6 sm:py-7">
+      {locations.length > 1 && <section className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-5">
+        <h2 className="font-semibold text-foreground">Estabelecimento</h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2">{locations.map((location) => <button
+          key={location.id}
+          type="button"
+          aria-pressed={locationId === location.id}
+          onClick={() => { setLocationId(location.id); setActiveLocationId(location.id); setSelections([]); }}
+          className={cn(
+            "rounded-2xl border p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+            locationId === location.id
+              ? "border-primary bg-primary/10 shadow-sm"
+              : "border-border bg-background hover:border-primary/60 hover:bg-secondary/35",
+          )}
+        >
+          <strong className="block text-foreground">{location.name}</strong>
+          <small className="mt-1 block text-muted-foreground">{location.address}</small>
+        </button>)}</div>
+      </section>}
+
+      {!effectiveFeatures.appointmentRequests ? <div className="rounded-2xl border border-amber-600/30 bg-amber-50 p-4 text-sm font-medium text-amber-900" role="status">
+        {requestCopy.unavailable}
+      </div> : null}
+
+      <section className={cn(
+        "rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-6",
+        !effectiveFeatures.appointmentRequests && "pointer-events-none opacity-60",
+      )}>
+        <StepHeading
+          number={1}
+          title={effectiveFeatures.multiServiceAppointments ? requestCopy.services.titleMultiple : requestCopy.services.titleSingle}
+          description={effectiveFeatures.multiServiceAppointments
+            ? requestCopy.services.instructionMultiple
+            : requestCopy.services.instructionSingle}
+          icon={<Sparkles className="h-5 w-5" />}
+        />
+
+        {selections.length > 0 && <div className="mt-5 grid gap-3 md:grid-cols-2">{selections.map((selection, index) => {
+          const service = visibleServices.find((item) => item.id === selection.serviceId);
+          const professionals = visibleBarbers.filter((barber) => canBarberPerformService(barber, selection.serviceId));
+          return <Card key={`${selection.serviceId}-${index}`} className="border-primary/45 bg-primary/5 shadow-none">
+            <CardContent className="space-y-4 p-4">
+              <div className="flex items-start gap-3">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">{index + 1}</span>
+                <div className="min-w-0 flex-1">
+                  <strong className="block text-base leading-tight text-foreground">{service?.name}</strong>
+                  <div className="mt-2 flex flex-wrap gap-2 text-xs font-medium text-muted-foreground">
+                    <span className="rounded-full border border-border bg-card px-2.5 py-1">{service?.duration} min</span>
+                    <span className="rounded-full border border-border bg-card px-2.5 py-1">{service ? money(service.price) : ""}</span>
+                  </div>
+                </div>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  aria-label={`Remover ${service?.name ?? "serviço"}`}
+                  onClick={() => setSelections((current) => current.filter((_, position) => position !== index))}
+                ><Trash2 className="h-4 w-4" /></Button>
+              </div>
+              <div className="space-y-2">
+                <Label className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                  <UserRound className="h-4 w-4 text-primary" /> {requestCopy.services.professionalLabel}
+                </Label>
+                <Select
+                  value={selection.barberId ? String(selection.barberId) : ""}
+                  onValueChange={(value) => setSelections((current) => current.map((item, position) => position === index ? { ...item, barberId: Number(value) } : item))}
+                >
+                  <SelectTrigger className="h-11 border-border bg-card text-foreground" aria-label={`Profissional para ${service?.name ?? "serviço"}`}>
+                    <SelectValue placeholder={requestCopy.services.professionalPlaceholder} />
+                  </SelectTrigger>
+                  <SelectContent>{professionals.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}</SelectContent>
+                </Select>
+              </div>
+            </CardContent>
+          </Card>;
+        })}</div>}
+
+        <div className="mt-5 border-t border-border pt-5">
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <p className="text-sm font-semibold text-foreground">{selections.length > 0 ? requestCopy.services.addAnother : requestCopy.services.chooseSingle}</p>
+            {effectiveFeatures.multiServiceAppointments && <span className="rounded-full bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground">{selections.length}/12 selecionados</span>}
+          </div>
+          {(loadingServices || loadingBarbers) ? <div className="flex min-h-28 items-center justify-center gap-2 text-muted-foreground" role="status">
+            <Loader2 className="h-5 w-5 animate-spin text-primary" /> {requestCopy.services.loading}
+          </div> : visibleServices.filter((service) => !selectedIds.has(service.id)).length === 0 ? <PanelMessage
+            icon={<Check className="h-5 w-5" />}
+            title={selections.length === 1 ? requestCopy.services.selectedSingle : requestCopy.services.selectedMultiple}
+            description={requestCopy.services.allSelectedDescription}
+          /> : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{visibleServices.filter((service) => !selectedIds.has(service.id)).map((service) => <button
+            key={service.id}
+            type="button"
+            disabled={!canAddService && selections.length > 0}
+            onClick={() => addService(service.id)}
+            className="group flex min-h-28 items-start justify-between gap-3 rounded-2xl border border-border bg-background p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary/70 hover:bg-primary/5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0"
+          >
+            <span className="min-w-0">
+              <strong className="block text-base leading-tight text-foreground">{service.name}</strong>
+              {service.description && <small className="mt-1 line-clamp-2 block text-sm leading-snug text-muted-foreground">{service.description}</small>}
+              <span className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold text-foreground">
+                <span>{service.duration} min</span><span>{money(service.price)}</span>
+              </span>
+            </span>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/10 text-primary transition group-hover:bg-primary group-hover:text-primary-foreground" aria-hidden="true">
+              <Plus className="h-4 w-4" />
+            </span>
+          </button>)}</div>}
+        </div>
+      </section>
+
+      <section className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-6">
+        <StepHeading
+          number={2}
+          title={requestCopy.schedule.title}
+          description={requestCopy.schedule.instruction}
+          icon={<CalendarDays className="h-5 w-5" />}
+        />
+        {effectiveFeatures.parallelServiceScheduling
+          && completeSelections.length > 1
+          && completeSelections.length === selections.length
+          && parallelOption?.contextKey === executionContextKey
+          ? <fieldset className="mt-5 rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="execution-mode-selector">
+              <legend className="px-1 text-sm font-bold text-foreground">{requestCopy.schedule.execution.title}</legend>
+              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{requestCopy.schedule.execution.description}</p>
+              <div className="mt-3 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label={requestCopy.schedule.execution.title}>
+                {([
+                  {
+                    mode: "sequential" as const,
+                    label: requestCopy.schedule.execution.sequential,
+                    description: requestCopy.schedule.execution.sequentialDescription,
+                    duration: parallelOption.sequentialDurationMinutes,
+                  },
+                  {
+                    mode: "parallel" as const,
+                    label: requestCopy.schedule.execution.parallel,
+                    description: requestCopy.schedule.execution.parallelDescription,
+                    duration: parallelOption.parallelDurationMinutes,
+                  },
+                ]).map((option) => <button
+                  key={option.mode}
+                  type="button"
+                  role="radio"
+                  aria-checked={executionMode === option.mode}
+                  onClick={() => setExecutionMode(option.mode)}
+                  className={cn(
+                    "rounded-2xl border p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+                    executionMode === option.mode
+                      ? "border-primary bg-card shadow-sm"
+                      : "border-border bg-background hover:border-primary/60 hover:bg-card",
+                  )}
+                >
+                  <span className="flex items-center justify-between gap-3">
+                    <strong className="text-foreground">{option.label}</strong>
+                    <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-bold text-secondary-foreground">{option.duration} min</span>
+                  </span>
+                  <span className="mt-1 block text-sm text-muted-foreground">{option.description}</span>
+                </button>)}
+              </div>
+            </fieldset>
+          : null}
+        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(290px,340px)_1fr] lg:items-start">
+          <div className="booking-calendar-card overflow-hidden rounded-2xl border bg-card p-2 sm:p-3">
+            <Calendar
+              mode="single"
+              selected={date}
+              onSelect={setDate}
+              disabled={(candidate) => !isDateAllowed(candidate)}
+              fromMonth={startOfToday()}
+              locale={pt}
+              className="w-full p-1 sm:p-2"
+              classNames={{
+                months: "w-full",
+                month: "w-full space-y-3",
+                caption: "relative flex items-center justify-center px-10 py-1",
+                caption_label: "beauty-v2-calendar-caption text-base font-bold capitalize text-foreground",
+                nav: "flex items-center",
+                nav_button: "h-9 w-9 rounded-full border border-border bg-background p-0 text-foreground opacity-100 transition hover:border-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                nav_button_previous: "absolute left-0",
+                nav_button_next: "absolute right-0",
+                table: "w-full border-collapse",
+                head_row: "grid grid-cols-7",
+                row: "mt-1 grid w-full grid-cols-7",
+                head_cell: "w-auto rounded-md py-1 text-center text-xs font-semibold uppercase text-muted-foreground",
+                cell: "relative h-10 w-full p-0 text-center text-sm",
+                day: "booking-calendar-day mx-auto h-9 w-9 rounded-lg p-0 font-medium aria-selected:opacity-100",
+                day_selected: "booking-calendar-day-selected",
+                day_today: "booking-calendar-day-today",
+                day_outside: "booking-calendar-day-outside day-outside",
+                day_disabled: "booking-calendar-day-disabled",
+              }}
+            />
+          </div>
+
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 font-bold text-foreground"><Clock className="h-5 w-5 text-primary" />{requestCopy.schedule.availableTimes}</h3>
+              <div className="flex gap-3 text-xs font-medium text-muted-foreground" aria-label="Legenda dos horários">
+                <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full border border-primary bg-card" />{requestCopy.schedule.available}</span>
+                <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-primary" />{requestCopy.schedule.selected}</span>
+              </div>
+            </div>
+            <div className="rounded-2xl border border-border bg-background p-3 sm:p-4" aria-live="polite">
+              {selections.length === 0 ? <PanelMessage
+                icon={<Sparkles className="h-5 w-5" />}
+                title={requestCopy.schedule.chooseServiceTitle}
+                description={requestCopy.schedule.chooseServiceDescription}
+              /> : completeSelections.length !== selections.length ? <PanelMessage
+                icon={<UserRound className="h-5 w-5" />}
+                title={requestCopy.schedule.chooseProfessionalsTitle}
+                description={requestCopy.schedule.chooseProfessionalsDescription}
+              /> : loadingPreview ? <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+                <Loader2 className="h-6 w-6 animate-spin text-primary" /> {requestCopy.schedule.loading}
+              </div> : previewError ? <PanelMessage
+                icon={<AlertCircle className="h-5 w-5" />}
+                title={requestCopy.schedule.errorTitle}
+                description={requestCopy.schedule.errorDescription}
+                tone="error"
+              /> : preview?.starts.length === 0 ? <PanelMessage
+                icon={<Clock className="h-5 w-5" />}
+                title={requestCopy.schedule.emptyTitle}
+                description={requestCopy.schedule.emptyDescription}
+              /> : <div className="grid grid-cols-3 gap-2 sm:grid-cols-4 xl:grid-cols-5">{preview?.starts.map((instant) => {
+                const isSelected = startTime === instant;
+                return <button
+                  key={instant}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => setStartTime(instant)}
+                  className={cn(
+                    "booking-time-slot rounded-xl border px-2 py-3 text-sm font-bold",
+                    isSelected ? "booking-time-slot-selected" : "booking-time-slot-available",
+                  )}
+                >{new Intl.DateTimeFormat("pt-PT", { timeZone: preview.timeZone, hour: "2-digit", minute: "2-digit" }).format(parseISO(instant))}</button>;
+              })}</div>}
+            </div>
+            {preview && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
+              <span>{requestCopy.schedule.totalDuration}: <strong>{preview.durationMinutes} min</strong></span>
+              <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>
+            </div>}
+            {hasParallelStage && <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="parallel-service-plan">
+              <h4 className="font-semibold text-foreground">Como serão realizados</h4>
+              <div className="mt-3 space-y-2">{previewStages.map(([stage, segments]) => <div key={stage} className="rounded-xl bg-card px-3 py-2.5 text-sm">
+                <p className="text-xs font-semibold uppercase tracking-wide text-primary">
+                  {segments.length > 1 ? "Ao mesmo tempo" : stage === 0 ? "Primeiro serviço" : "Serviço seguinte"}
+                </p>
+                <p className="mt-1 text-foreground">{segments.map((segment) => segment.serviceName).join(" + ")}</p>
+              </div>)}</div>
+              <p className="mt-3 text-xs leading-relaxed text-muted-foreground">A duração apresentada já considera os serviços que decorrem em simultâneo.</p>
+            </div>}
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-6">
+        <StepHeading
+          number={3}
+          title={requestCopy.customer.title}
+          description={requestCopy.customer.instruction}
+          icon={<UserRound className="h-5 w-5" />}
+        />
+        <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+          <div className="space-y-2">
+            <Label htmlFor="request-name" className="text-sm font-semibold text-foreground">{requestCopy.customer.name} <span aria-hidden="true">*</span></Label>
+            <Input id="request-name" className="h-11 border-border bg-background text-foreground shadow-sm" autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+          </div>
+          <div className="space-y-2">
+            <Label htmlFor="request-email" className="text-sm font-semibold text-foreground">{requestCopy.customer.email} <span className="font-normal text-muted-foreground">({requestCopy.customer.optional})</span></Label>
+            <Input id="request-email" className="h-11 border-border bg-background text-foreground shadow-sm" type="email" autoComplete="email" maxLength={120} value={email} onChange={(event) => setEmail(event.target.value)} />
+          </div>
+          <div className="space-y-2 md:col-span-2 lg:col-span-1">
+            <Label htmlFor="request-phone" className="text-sm font-semibold text-foreground">{requestCopy.customer.phone} <span aria-hidden="true">*</span></Label>
+            <InternationalPhoneInput id="request-phone" value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
+          </div>
+        </div>
+        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-background p-4 text-sm">
+          <Checkbox
+            checked={whatsappOptIn}
+            onCheckedChange={(checked) => setWhatsappOptIn(checked === true)}
+            aria-describedby="request-whatsapp-help"
+          />
+          <span className="leading-relaxed text-foreground">
+            <strong className="block font-semibold">Aceito receber atualizações deste pedido por WhatsApp.</strong>
+            <span id="request-whatsapp-help" className="mt-1 block text-xs text-muted-foreground">
+              Opcional. Este consentimento aplica-se apenas a comunicações operacionais sobre esta marcação e não autoriza publicidade.
+            </span>
+          </span>
+        </label>
+      </section>
+
+      <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center">
+        <div className="space-y-1">
+          <p className="text-sm font-medium leading-relaxed text-foreground">{requestReviewText(selections.length)}</p>
+          <p className="text-xs leading-relaxed text-muted-foreground">{requestCopy.approvalNotice}</p>
+        </div>
+        <Button
+          variant="brand"
+          className="h-11 w-full px-6 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-secondary disabled:text-foreground disabled:opacity-100 sm:w-auto"
+          disabled={submitting || !selectedStart}
+          onClick={submit}
+        >
+          {submitting
+            ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{requestCopy.submitting}</>
+            : <><Scissors className="mr-2 h-4 w-4" />{requestCopy.submit}</>}
+        </Button>
+      </div>
+    </main>
+  </div>;
+}

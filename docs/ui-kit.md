@@ -4,6 +4,12 @@ Implementation started: 2026-10-28. Last validation: 2026-10-30. Baseline: [UI a
 
 This is a working foundation with validated feature migrations, **not a claim that every feature composition has been migrated**. The shared control implementations are canonical; existing feature-level overrides and several audited compositions remain. The tracker below is the removal plan for those exceptions.
 
+## Beauty v2 integration
+
+The Beauty v2 source is integrated alongside the existing shared tokens, controls, fields, dialogs, cards and confirmations. V2's appointment requests, public team and reviews, feature settings, operational and consultation access, multi-service rescheduling, migrations and QA communication suppression retain their own workflows; new v2 screens have not been comprehensively redesigned around kit compositions. The existing saved-absence editing and customer-token rescheduling eligibility behavior is retained.
+
+The validation dates and results elsewhere in this document describe earlier work, not a fresh verification of this integration. Re-run the relevant v2, scheduling, UI-kit and browser gates against the integrated checkout before recording new results.
+
 ## Architecture
 
 Keep React 18, Tailwind 3, CVA and the existing Radix primitives. No dependencies were added or upgraded. UI code remains under `client/src/components/ui`; there is no second UI Kit directory, universal barrel, theme provider dependency or form-library migration. Routes remain lazy. The development showcase at **`/__ui`** is guarded by `import.meta.env.DEV`; its page module is absent from the production JavaScript build.

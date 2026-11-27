@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
-import { AlertTriangle, CheckCircle, ChevronDown, Pencil, Phone, Plus, User, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle, ChevronDown, Copy, MessageSquareText, Pencil, Phone, Plus, User, XCircle } from "lucide-react";
 import {
+  useAdminMultiServiceRescheduleAvailability,
   type AppointmentExtraSnapshot,
   type AppointmentInternalCostSnapshot,
   type AppointmentPaymentMethod,
@@ -66,6 +67,11 @@ import {
 import { getAppointmentCompletionTimingError } from "@shared/appointment-completion";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import { useBusinessConfig } from "@/business/use-business-config";
+import type {
+  AppointmentCommunicationEventType,
+  AppointmentCommunicationFailure,
+  AppointmentManualContactMethod,
+} from "@shared/appointment-communications";
 
 type AdminAppointment = {
   id: number;
@@ -91,7 +97,23 @@ type AdminAppointment = {
   internalCosts?: AppointmentInternalCostSnapshot[];
   availabilityWindows?: Array<{ startTime: string; endTime: string }>;
   notificationRevision?: number;
+  rescheduleRevision?: number;
   seriesId?: string | null;
+  serviceSegments?: Array<{
+    id: number;
+    appointmentId: number;
+    position: number;
+    executionStage: number;
+    serviceId: number;
+    barberId: number;
+    startTime: string;
+    durationMinutes: number;
+    bufferBeforeMinutesSnapshot: number;
+    bufferAfterMinutesSnapshot: number;
+    serviceNameSnapshot: string;
+    servicePriceCentsSnapshot: number;
+  }>;
+  communicationFailures?: AppointmentCommunicationFailure[];
 };
 
 export type AppointmentMutationPendingAction = {
@@ -104,7 +126,7 @@ export type AppointmentCompletionPayload = {
   expectedRevision: number;
   paymentMethod: Exclude<AppointmentPaymentMethod, "pending">;
   extras: Array<{ extraId: number; amountCents?: number; quantity?: number }>;
-  internalCosts: Array<{ internalCostId: number; unitCostCents?: number; quantity?: number }>;
+  internalCosts?: Array<{ internalCostId: number; unitCostCents?: number; quantity?: number }>;
 };
 
 type ServiceListItem = {
@@ -178,6 +200,8 @@ function EditAppointmentDialog({
   bookingSlotIntervalMinutes,
   toast,
   disabled = false,
+  canManageInternalCosts = false,
+  canManageAppointmentTerms = false,
   locationLogoUrl,
 }: {
   appointment: AdminAppointment;
@@ -189,6 +213,8 @@ function EditAppointmentDialog({
   bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
   toast: ReturnType<typeof useToast>["toast"];
   disabled?: boolean;
+  canManageInternalCosts?: boolean;
+  canManageAppointmentTerms?: boolean;
   locationLogoUrl?: string | null;
 }) {
   const businessCopy = useBusinessCopy();
@@ -196,12 +222,16 @@ function EditAppointmentDialog({
   const extrasCopy = businessCopy.admin.extras;
   const internalCostsCopy = businessCopy.admin.internalCosts;
   const businessConfig = useBusinessConfig();
+  const multiServiceSegments = [...(appointment.serviceSegments ?? [])]
+    .sort((left, right) => left.position - right.position);
+  const isMultiServiceAppointment = multiServiceSegments.length >= 2;
   const isCustomAppointment = appointment.serviceId === null
     && appointment.serviceNameSnapshot != null
     && appointment.servicePriceCentsSnapshot != null;
   const [open, setOpen] = useState(false);
   const [dateValue, setDateValue] = useState(format(parseISO(appointment.startTime), "yyyy-MM-dd"));
   const [timeValue, setTimeValue] = useState(format(parseISO(appointment.startTime), "HH:mm"));
+  const [multiServiceStartTime, setMultiServiceStartTime] = useState(appointment.startTime);
   const [barberId, setBarberId] = useState(String(appointment.barberId));
   const [serviceId, setServiceId] = useState(
     isCustomAppointment ? "custom" : appointment.serviceId ? String(appointment.serviceId) : "none",
@@ -233,7 +263,7 @@ function EditAppointmentDialog({
     locationId: appointment.locationId,
   });
   const { data: internalCostDefinitions = [], isLoading: isLoadingInternalCosts } = useInternalCosts({
-    enabled: open,
+    enabled: open && canManageInternalCosts,
     locationId: appointment.locationId,
   });
   const originalTime = format(parseISO(appointment.startTime), "HH:mm");
@@ -241,6 +271,26 @@ function EditAppointmentDialog({
     currentTime: originalTime,
     intervalMinutes: bookingSlotIntervalMinutes,
   }), [bookingSlotIntervalMinutes, originalTime]);
+  const {
+    data: multiServiceAvailability,
+    isLoading: isLoadingMultiServiceAvailability,
+    isError: isMultiServiceAvailabilityError,
+  } = useAdminMultiServiceRescheduleAvailability({
+    appointmentId: appointment.id,
+    locationId: appointment.locationId,
+    date: dateValue,
+    expectedRevision: appointment.rescheduleRevision,
+    enabled: open && isMultiServiceAppointment,
+  });
+  const multiServiceTimeOptions = useMemo(() => (multiServiceAvailability?.starts ?? []).map((startTime) => ({
+    value: startTime,
+    label: new Intl.DateTimeFormat("pt-PT", {
+      timeZone: multiServiceAvailability?.timeZone,
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).format(new Date(startTime)),
+  })), [multiServiceAvailability?.starts, multiServiceAvailability?.timeZone]);
   const serviceList = (services || []).filter((service) =>
     service.isVisible !== false || service.id === appointment.serviceId,
   );
@@ -462,6 +512,7 @@ function EditAppointmentDialog({
   const resetForm = () => {
     setDateValue(format(parseISO(appointment.startTime), "yyyy-MM-dd"));
     setTimeValue(format(parseISO(appointment.startTime), "HH:mm"));
+    setMultiServiceStartTime(appointment.startTime);
     setBarberId(String(appointment.barberId));
     setServiceId(isCustomAppointment ? "custom" : appointment.serviceId ? String(appointment.serviceId) : "none");
     setCustomServiceName(appointment.serviceNameSnapshot || "");
@@ -486,20 +537,25 @@ function EditAppointmentDialog({
 
   const handleSave = async () => {
     if (isSavingRef.current) return;
-    const newStartTime = new Date(`${dateValue}T${timeValue}`);
+    const newStartTime = isMultiServiceAppointment
+      ? new Date(multiServiceStartTime)
+      : new Date(`${dateValue}T${timeValue}`);
     const parsedBarberId = Number(barberId);
     const parsedServiceId = serviceId === "none" || serviceId === "custom" ? null : Number(serviceId);
     const keepsExistingNoService = serviceId === "none" && appointment.serviceId === null && !isCustomAppointment;
     const priceCents = parseAppointmentPriceInput(priceValue);
 
-    if (Number.isNaN(newStartTime.getTime()) || !Number.isFinite(parsedBarberId)) {
+    if (Number.isNaN(newStartTime.getTime()) || (!isMultiServiceAppointment && !Number.isFinite(parsedBarberId))) {
       toast({ title: "Erro", description: agendaCopy.professional.invalidAppointment, variant: "destructive" });
       return;
     }
 
     const originalDate = format(parseISO(appointment.startTime), "yyyy-MM-dd");
-    const startTimeChanged = dateValue !== originalDate || timeValue !== originalTime;
-    if (startTimeChanged && !isClockTimeAligned(timeValue, bookingSlotIntervalMinutes)) {
+    const startTimeChanged = newStartTime.getTime() !== parseISO(appointment.startTime).getTime();
+    const selectedClockTime = isMultiServiceAppointment
+      ? multiServiceTimeOptions.find((option) => option.value === multiServiceStartTime)?.label ?? ""
+      : timeValue;
+    if (startTimeChanged && !isClockTimeAligned(selectedClockTime, bookingSlotIntervalMinutes)) {
       toast({
         title: "Hora não permitida",
         description: bookingSlotIntervalMinutes === 60
@@ -510,11 +566,39 @@ function EditAppointmentDialog({
       return;
     }
 
+    if (isMultiServiceAppointment) {
+      isSavingRef.current = true;
+      setIsSaving(true);
+      try {
+        await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
+          startTime: newStartTime,
+          expectedRevision: appointment.rescheduleRevision,
+        }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }),
+          queryClient.invalidateQueries({ queryKey: ["/api/appointments/public"] }),
+          queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] }),
+        ]);
+        toast({ title: "Marcação reagendada", description: "Todos os serviços e profissionais foram atualizados em conjunto." });
+        setOpen(false);
+      } catch (err: any) {
+        toast({
+          title: "Não foi possível reagendar",
+          description: err.message || "Escolha outro horário e tente novamente.",
+          variant: "destructive",
+        });
+      } finally {
+        isSavingRef.current = false;
+        setIsSaving(false);
+      }
+      return;
+    }
+
     if (!hasCompatibleService) {
       toast({ title: "Serviço inválido", description: agendaCopy.professional.incompatibleService, variant: "destructive" });
       return;
     }
-    if (serviceId === "custom") {
+    if (canManageAppointmentTerms && serviceId === "custom") {
       if (!customServiceName.trim() || customServiceName.trim().length > 100) {
         toast({ title: "Serviço inválido", description: "Indique uma descrição até 100 caracteres.", variant: "destructive" });
         return;
@@ -524,7 +608,7 @@ function EditAppointmentDialog({
         return;
       }
     }
-    if ((serviceId === "custom" || showExistingPriceTerms) && priceCents === null) {
+    if (canManageAppointmentTerms && (serviceId === "custom" || showExistingPriceTerms) && priceCents === null) {
       toast({ title: "Preço inválido", description: "Indique o preço final desta marcação.", variant: "destructive" });
       return;
     }
@@ -592,17 +676,17 @@ function EditAppointmentDialog({
           serviceId: parsedServiceId,
           serviceMode: serviceId === "custom" ? "custom" : "existing",
         } : {}),
-        allowOutsideHours: allowOutsideHours && selectedIsOutsideHours,
+        ...(canManageAppointmentTerms ? { allowOutsideHours: allowOutsideHours && selectedIsOutsideHours } : {}),
         extras: extrasPayload,
-        internalCosts: internalCostsPayload,
+        ...(canManageInternalCosts ? { internalCosts: internalCostsPayload } : {}),
         ...(businessConfig.features.appointmentAvailabilityWindows ? {
           availabilityWindows: requestedAvailabilityWindows,
         } : {}),
-        ...(serviceId === "custom" ? {
+        ...(canManageAppointmentTerms && serviceId === "custom" ? {
           customServiceName: customServiceName.trim(),
           customDurationMinutes: parsedCustomDuration,
           servicePriceCents: priceCents,
-        } : showExistingPriceTerms ? {
+        } : canManageAppointmentTerms && showExistingPriceTerms ? {
           servicePriceCents: priceCents,
         } : {}),
       }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
@@ -642,11 +726,23 @@ function EditAppointmentDialog({
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Data</Label>
-              <Input type="date" value={dateValue} onChange={(event) => setDateValue(event.target.value)} className="bg-background border-white/10 text-white" />
+              <Input
+                type="date"
+                value={dateValue}
+                onChange={(event) => {
+                  setDateValue(event.target.value);
+                  if (isMultiServiceAppointment) setMultiServiceStartTime("");
+                }}
+                className="bg-background border-white/10 text-white"
+              />
             </div>
             <div className="space-y-2">
               <Label>Hora</Label>
-              <Select value={timeValue} onValueChange={setTimeValue}>
+              <Select
+                value={isMultiServiceAppointment ? multiServiceStartTime : timeValue}
+                onValueChange={isMultiServiceAppointment ? setMultiServiceStartTime : setTimeValue}
+                disabled={isMultiServiceAppointment && (isLoadingMultiServiceAvailability || isMultiServiceAvailabilityError)}
+              >
                 <SelectTrigger
                   aria-label="Hora"
                   className="border-white/10 bg-background text-white focus:ring-primary"
@@ -654,15 +750,56 @@ function EditAppointmentDialog({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="z-[70] max-h-[min(20rem,70dvh)] border-white/10 bg-card text-white">
-                  {timeOptions.map((option) => (
+                  {(isMultiServiceAppointment ? multiServiceTimeOptions : timeOptions).map((option) => (
                     <SelectItem key={option.value} value={option.value}>
                       {option.label}
                     </SelectItem>
                   ))}
                 </SelectContent>
               </Select>
+              {isMultiServiceAppointment && isLoadingMultiServiceAvailability && (
+                <p className="text-xs text-gray-400">A confirmar a disponibilidade de todos os profissionais...</p>
+              )}
+              {isMultiServiceAppointment && !isLoadingMultiServiceAvailability && isMultiServiceAvailabilityError && (
+                <p role="alert" className="text-xs text-red-300">Não foi possível carregar os horários válidos. Atualize e tente novamente.</p>
+              )}
+              {isMultiServiceAppointment && !isLoadingMultiServiceAvailability && !isMultiServiceAvailabilityError
+                && multiServiceTimeOptions.length === 0 && (
+                  <p className="text-xs text-amber-300">Não existe um horário em que todos os profissionais estejam disponíveis neste dia.</p>
+                )}
             </div>
           </div>
+          {isMultiServiceAppointment && (
+            <div className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-3" data-testid="multi-service-reschedule-editor">
+              <div>
+                <p className="font-semibold text-white">Reagendar a marcação completa</p>
+                <p className="mt-1 text-xs leading-relaxed text-gray-300">
+                  Os serviços, profissionais, preços, durações e grupos simultâneos serão preservados.
+                </p>
+              </div>
+              {Array.from(new Set(multiServiceSegments.map((segment) => segment.executionStage)))
+                .sort((left, right) => left - right)
+                .map((stage, stageIndex) => {
+                  const segments = multiServiceSegments.filter((segment) => segment.executionStage === stage);
+                  return <div key={stage} className="rounded-lg border border-white/10 bg-background/50 px-3 py-2">
+                    <p className="text-[11px] font-bold uppercase tracking-wider text-primary">
+                      {segments.length > 1 ? "Em simultâneo" : stageIndex === 0 ? "Primeiro serviço" : "Serviço seguinte"}
+                    </p>
+                    {segments.map((segment) => {
+                      const professional = barbers?.find((candidate) => candidate.id === segment.barberId)?.name || "Profissional";
+                      return <p key={segment.id} className="mt-1 text-sm text-gray-200">
+                        <strong className="text-white">{segment.serviceNameSnapshot}</strong> · {professional} · {segment.durationMinutes} min
+                      </p>;
+                    })}
+                  </div>;
+                })}
+              <div className="flex flex-wrap justify-between gap-2 border-t border-white/10 pt-2 text-sm">
+                <span className="text-gray-300">Duração real: <strong className="text-white">{appointment.durationMinutes} min</strong></span>
+                <span className="text-gray-300">Total: <strong className="text-primary">{formatAppointmentPrice(appointment.servicePriceCentsSnapshot ?? 0)}</strong></span>
+              </div>
+            </div>
+          )}
+          {!isMultiServiceAppointment && <>
           <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-background/50 px-3 py-3">
             <div>
               <Label htmlFor="edit-outside-hours" className="cursor-pointer text-sm font-medium">Permitir horários fora do horário normal</Label>
@@ -711,7 +848,7 @@ function EditAppointmentDialog({
               <p className="text-xs text-red-300">{agendaCopy.professional.noCompatibleServices}</p>
             )}
           </div>
-          {serviceId === "custom" && (
+          {canManageAppointmentTerms && serviceId === "custom" && (
             <div className="grid gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 sm:grid-cols-2">
               <div className="space-y-2 sm:col-span-2">
                 <Label htmlFor="edit-custom-service-name">Descrição do serviço</Label>
@@ -748,7 +885,7 @@ function EditAppointmentDialog({
               </div>
             </div>
           )}
-          {showExistingPriceTerms && (
+          {canManageAppointmentTerms && showExistingPriceTerms && (
             <div className="space-y-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3">
               <div>
                 <p className="font-semibold text-amber-100">Preço específico desta marcação</p>
@@ -851,7 +988,7 @@ function EditAppointmentDialog({
               )}
             </div>
           )}
-          <Collapsible
+          {canManageInternalCosts && <Collapsible
             open={isExtrasOpen}
             onOpenChange={setIsExtrasOpen}
             className={cn(
@@ -997,7 +1134,7 @@ function EditAppointmentDialog({
                 </div>
               )}
             </CollapsibleContent>
-          </Collapsible>
+          </Collapsible>}
           <Collapsible
             open={areInternalCostsOpen}
             onOpenChange={setAreInternalCostsOpen}
@@ -1073,14 +1210,17 @@ function EditAppointmentDialog({
               </div>
             </div>
           )}
+          </>}
           <Button
             data-testid="edit-appointment-save"
             variant="brand"
             className="w-full"
-            disabled={isSaving || !hasCompatibleService || availableBarbers.length === 0}
+            disabled={isSaving || (isMultiServiceAppointment
+              ? !multiServiceStartTime || isLoadingMultiServiceAvailability || isMultiServiceAvailabilityError
+              : !hasCompatibleService || availableBarbers.length === 0)}
             onClick={handleSave}
           >
-            {isSaving ? "A guardar..." : "Guardar alterações"}
+            {isSaving ? "A guardar..." : isMultiServiceAppointment ? "Reagendar marcação completa" : "Guardar alterações"}
           </Button>
         </div>
         <BrandedPendingOverlay active={isSaving} label="A guardar marcação..." logoUrl={locationLogoUrl} />
@@ -1116,6 +1256,28 @@ function getStatusTimingMessage(appointment: AdminAppointment, status: Appointme
 }
 
 
+const communicationEventLabels: Record<AppointmentCommunicationEventType, string> = {
+  appointment_confirmation: "Confirmação da marcação",
+  appointment_rescheduled: "Reagendamento da marcação",
+  appointment_updated: "Alteração da marcação",
+  appointment_cancelled: "Cancelamento da marcação",
+  appointment_reminder_day_before: "Lembrete da marcação",
+};
+
+const manualContactMethodLabels: Record<AppointmentManualContactMethod, string> = {
+  sms: "SMS",
+  phone: "telefone",
+  other: "outro meio",
+};
+
+function getAlternativeEmailLabel(failure: AppointmentCommunicationFailure) {
+  if (failure.emailStatus === "sent") return "Email alternativo enviado";
+  if (failure.emailStatus === "failed") return "O email alternativo também falhou";
+  if (failure.emailStatus === "pending") return "Email alternativo pendente";
+  if (failure.emailStatus === "skipped") return "Email alternativo não enviado";
+  return "Sem email alternativo";
+}
+
 export function AppointmentDetailsDialog({
   appointment,
   open,
@@ -1143,6 +1305,9 @@ export function AppointmentDetailsDialog({
   canManageCustomerNotes = canManageAppointment,
   canChangeStatus = canManageAppointment,
   canCancelAppointment = canManageAppointment,
+  canManageCommunicationFollowups = false,
+  canManageInternalCosts = false,
+  canManageAppointmentTerms = false,
   pendingAction = null,
   locationLogoUrl,
 }: {
@@ -1180,6 +1345,9 @@ export function AppointmentDetailsDialog({
   canManageCustomerNotes?: boolean;
   canChangeStatus?: boolean;
   canCancelAppointment?: boolean;
+  canManageCommunicationFollowups?: boolean;
+  canManageInternalCosts?: boolean;
+  canManageAppointmentTerms?: boolean;
   pendingAction?: AppointmentMutationPendingAction | null;
   locationLogoUrl?: string | null;
 }) {
@@ -1196,6 +1364,7 @@ export function AppointmentDetailsDialog({
   const [completionPaymentMethod, setCompletionPaymentMethod] = useState<Exclude<AppointmentPaymentMethod, "pending"> | null>(null);
   const [completionExtras, setCompletionExtras] = useState<AppointmentExtraSelection[]>([]);
   const [isCompletionExtrasOpen, setIsCompletionExtrasOpen] = useState(false);
+  const [pendingCommunicationEventId, setPendingCommunicationEventId] = useState<number | null>(null);
   const isBeautyCompletion = businessConfig.vertical === "beauty";
   const { data: completionExtraDefinitions = [], isLoading: isLoadingCompletionExtras } = useExtras({
     enabled: Boolean(open && isPaymentDialogOpen && isBeautyCompletion),
@@ -1313,6 +1482,16 @@ export function AppointmentDetailsDialog({
   const end = getWeeklyAppointmentEnd(appointment);
   const contactLinks = getAppointmentContactLinks(appointment.customerPhone);
   const serviceName = appointment.serviceNameSnapshot?.trim() || getServiceName(appointment.serviceId);
+  const serviceSegments = [...(appointment.serviceSegments ?? [])]
+    .sort((left, right) => left.position - right.position);
+  const isMultiServiceAppointment = serviceSegments.length >= 2;
+  const multiServiceProfessionals = Array.from(new Set(serviceSegments.map((segment) => getBarberName(segment.barberId))));
+  const multiServiceStages = Array.from(new Set(serviceSegments.map((segment) => segment.executionStage)))
+    .map((stage) => ({
+      stage,
+      segments: serviceSegments.filter((segment) => segment.executionStage === stage),
+    }))
+    .sort((left, right) => left.stage - right.stage);
   const finalPrice = appointment.servicePriceCentsSnapshot
     ?? services?.find((service) => service.id === appointment.serviceId)?.price
     ?? 0;
@@ -1375,11 +1554,11 @@ export function AppointmentDetailsDialog({
         quantity: selection.quantity,
       };
     });
-    const internalCosts = (appointment.internalCosts ?? []).map((cost) => ({
+    const internalCosts = canManageInternalCosts ? (appointment.internalCosts ?? []).map((cost) => ({
       internalCostId: cost.internalCostDefinitionId,
       unitCostCents: cost.unitCostCentsSnapshot,
       quantity: cost.quantity,
-    }));
+    })) : undefined;
 
     onComplete(appointment.id, {
       expectedRevision: appointment.notificationRevision ?? 0,
@@ -1401,6 +1580,64 @@ export function AppointmentDetailsDialog({
     }
   };
 
+  const handleCopyPhone = async () => {
+    const phone = contactLinks.displayPhone || appointment.customerPhone;
+    if (!phone) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(phone);
+      } else {
+        const input = document.createElement("textarea");
+        input.value = phone;
+        input.style.position = "fixed";
+        input.style.opacity = "0";
+        document.body.appendChild(input);
+        input.select();
+        const copied = document.execCommand("copy");
+        input.remove();
+        if (!copied) throw new Error("COPY_NOT_AVAILABLE");
+      }
+      toast({ title: "Número copiado", description: "O número da cliente foi copiado." });
+    } catch {
+      toast({
+        title: "Não foi possível copiar",
+        description: "Selecione o número apresentado na marcação e copie-o manualmente.",
+        variant: "destructive",
+      });
+    }
+  };
+
+  const handleMarkCommunicationContacted = async (
+    failure: AppointmentCommunicationFailure,
+    contactMethod: AppointmentManualContactMethod,
+  ) => {
+    setPendingCommunicationEventId(failure.eventId);
+    try {
+      const response = await apiRequest(
+        "POST",
+        `/api/admin/appointments/${appointment.id}/communication-failures/${failure.eventId}/contacted`,
+        { contactMethod },
+        appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined,
+      );
+      const result = await response.json() as { created?: boolean };
+      await queryClient.invalidateQueries({ queryKey: ["/api/appointments"] });
+      toast({
+        title: "Contacto registado",
+        description: result.created === false
+          ? "Este contacto já tinha sido registado."
+          : `A cliente ficou assinalada como contactada por ${manualContactMethodLabels[contactMethod]}.`,
+      });
+    } catch (error: any) {
+      toast({
+        title: "Não foi possível registar o contacto",
+        description: error?.message || "Volte a tentar.",
+        variant: "destructive",
+      });
+    } finally {
+      setPendingCommunicationEventId(null);
+    }
+  };
+
   return (
     <Dialog
       open={open}
@@ -1417,7 +1654,7 @@ export function AppointmentDetailsDialog({
         <DialogHeader>
           <DialogTitle>Detalhes da marcação</DialogTitle>
           <DialogDescription className="text-gray-400">
-            {format(start, "dd/MM/yyyy", { locale: pt })} · {format(start, "HH:mm")} - {format(end, "HH:mm")}
+            {format(start, "dd/MM/yyyy", { locale: pt })} · {format(start, "HH:mm")}–{format(end, "HH:mm")} · {appointment.durationMinutes} min
           </DialogDescription>
         </DialogHeader>
 
@@ -1440,12 +1677,20 @@ export function AppointmentDetailsDialog({
 
             <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
               <div className="rounded-xl border border-white/10 bg-card px-3 py-2">
-                <p className="text-xs uppercase tracking-widest text-gray-500">{agendaCopy.professional.label}</p>
-                <p className="mt-1 font-semibold text-white">{getBarberName(appointment.barberId)}</p>
+                <p className="text-xs uppercase tracking-widest text-gray-500">
+                  {isMultiServiceAppointment ? "Profissionais" : agendaCopy.professional.label}
+                </p>
+                <p className="mt-1 font-semibold text-white">
+                  {isMultiServiceAppointment ? multiServiceProfessionals.join(" · ") : getBarberName(appointment.barberId)}
+                </p>
               </div>
               <div className="rounded-xl border border-white/10 bg-card px-3 py-2">
-                <p className="text-xs uppercase tracking-widest text-gray-500">Serviço</p>
-                <p className="mt-1 font-semibold text-white">{serviceName}</p>
+                <p className="text-xs uppercase tracking-widest text-gray-500">
+                  {isMultiServiceAppointment ? "Serviços" : "Serviço"}
+                </p>
+                <p className="mt-1 font-semibold text-white">
+                  {isMultiServiceAppointment ? `${serviceSegments.length} serviços` : serviceName}
+                </p>
                 <p className="mt-1 text-xs text-gray-400">
                   {appointmentExtras.length > 0 ? "Preço do serviço" : "Preço final"}: {formatAppointmentPrice(finalPrice)}
                 </p>
@@ -1462,6 +1707,32 @@ export function AppointmentDetailsDialog({
                 </div>
               )}
             </div>
+            {isMultiServiceAppointment && (
+              <div className="mt-3 space-y-3 rounded-xl border border-primary/20 bg-primary/5 px-3 py-3" data-testid="appointment-multi-service-summary">
+                {multiServiceStages.map(({ stage, segments }) => (
+                  <div key={stage}>
+                    <p className="text-[11px] font-bold uppercase tracking-widest text-primary">
+                      {segments.length > 1 ? "Em simultâneo" : stage === 0 ? "Primeiro serviço" : "Serviço seguinte"}
+                    </p>
+                    <div className="mt-1.5 space-y-1.5">
+                      {segments.map((segment) => {
+                        const segmentStart = parseISO(segment.startTime);
+                        const segmentEnd = new Date(segmentStart.getTime() + segment.durationMinutes * 60000);
+                        return (
+                          <div key={segment.id} className="flex flex-col gap-0.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                            <span className="font-semibold text-white">{segment.serviceNameSnapshot} · {getBarberName(segment.barberId)}</span>
+                            <span className="shrink-0 text-xs text-gray-300 sm:text-right">
+                              <span className="block">{format(segmentStart, "HH:mm")}–{format(segmentEnd, "HH:mm")} · {segment.durationMinutes} min</span>
+                              <span className="mt-0.5 block font-semibold text-primary">{formatAppointmentPrice(segment.servicePriceCentsSnapshot)}</span>
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
             {(appointment.availabilityWindows?.length ?? 0) > 0 && (
               <div
                 className="mt-3 rounded-xl border border-primary/20 bg-primary/5 px-3 py-3 text-sm"
@@ -1486,10 +1757,17 @@ export function AppointmentDetailsDialog({
               </div>
             )}
             <div className="mt-3 space-y-2 rounded-xl border border-white/10 bg-card px-3 py-3 text-sm" data-testid="appointment-price-breakdown">
-              <div className="flex items-start justify-between gap-4">
-                <span className="min-w-0 break-words text-gray-300">Serviço</span>
-                <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(finalPrice)}</span>
-              </div>
+              {isMultiServiceAppointment ? serviceSegments.map((segment) => (
+                <div key={segment.id} className="flex items-start justify-between gap-4">
+                  <span className="min-w-0 break-words text-gray-300">{segment.serviceNameSnapshot}</span>
+                  <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(segment.servicePriceCentsSnapshot)}</span>
+                </div>
+              )) : (
+                <div className="flex items-start justify-between gap-4">
+                  <span className="min-w-0 break-words text-gray-300">Serviço</span>
+                  <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(finalPrice)}</span>
+                </div>
+              )}
               {appointmentExtras.length > 0 && (
                 <>
                   <p className="pt-1 text-xs uppercase tracking-widest text-gray-500">{extrasCopy.tabLabel}</p>
@@ -1506,7 +1784,7 @@ export function AppointmentDetailsDialog({
                 <span className="shrink-0 text-primary">{formatAppointmentPrice(appointmentTotal)}</span>
               </div>
             </div>
-            {appointmentInternalCosts.length > 0 && (
+            {canManageInternalCosts && appointmentInternalCosts.length > 0 && (
               <div className="mt-3 space-y-2 rounded-xl border border-amber-300/20 bg-amber-300/5 px-3 py-3 text-sm" data-testid="appointment-internal-costs-breakdown">
                 <p className="text-xs uppercase tracking-widest text-amber-200">{internalCostsCopy.title}</p>
                 {appointmentInternalCosts.map((cost) => <div key={cost.id} className="flex justify-between gap-4">
@@ -1518,6 +1796,115 @@ export function AppointmentDetailsDialog({
               </div>
             )}
           </div>
+
+          {(appointment.communicationFailures?.length ?? 0) > 0 && (
+            <section className="space-y-3" data-testid="appointment-communication-failures">
+              <div>
+                <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+                  <MessageSquareText className="h-4 w-4 text-rose-700" /> Comunicação com a cliente
+                </h3>
+                <p className="mt-1 text-xs text-gray-400">
+                  Falhas definitivas de WhatsApp associadas à versão atual desta marcação.
+                </p>
+              </div>
+              {(appointment.communicationFailures ?? []).map((failure) => {
+                const isPending = failure.contactedAt === null;
+                const isSaving = pendingCommunicationEventId === failure.eventId;
+                return (
+                  <article
+                    key={failure.eventId}
+                    className={cn(
+                      "rounded-2xl border p-4",
+                      isPending
+                        ? "border-rose-300/30 bg-rose-400/10"
+                        : "border-emerald-300/25 bg-emerald-400/5",
+                    )}
+                    data-testid={`appointment-communication-failure-${failure.eventId}`}
+                  >
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                      <div>
+                        <p className={cn("font-semibold", isPending ? "text-rose-800" : "text-emerald-800")}>
+                          {isPending ? "WhatsApp não entregue — contactar cliente" : "Cliente contactada manualmente"}
+                        </p>
+                        <p className="mt-1 text-sm text-white">{communicationEventLabels[failure.eventType]}</p>
+                        <p className="mt-1 text-xs text-gray-300">
+                          Falha em {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
+                        </p>
+                      </div>
+                      <span className={cn(
+                        "w-fit rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide",
+                        isPending
+                          ? "border-rose-400/40 bg-rose-200/25 text-rose-800"
+                          : "border-emerald-400/40 bg-emerald-200/25 text-emerald-800",
+                      )}>
+                        {isPending ? "Ação pendente" : "Resolvido"}
+                      </span>
+                    </div>
+                    <p className="mt-3 text-xs text-gray-300">{getAlternativeEmailLabel(failure)}</p>
+
+                    {isPending && canViewCustomer && (
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        {contactLinks.sms && (
+                          <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
+                            <a href={contactLinks.sms} data-testid="appointment-open-sms">
+                              <MessageSquareText className="mr-1 h-3.5 w-3.5" /> Abrir SMS
+                            </a>
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-9 border-white/15 text-xs"
+                          onClick={() => void handleCopyPhone()}
+                          data-testid="appointment-copy-phone"
+                        >
+                          <Copy className="mr-1 h-3.5 w-3.5" /> Copiar número
+                        </Button>
+                        {contactLinks.tel && (
+                          <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
+                            <a href={contactLinks.tel}>
+                              <Phone className="mr-1 h-3.5 w-3.5" /> Ligar
+                            </a>
+                          </Button>
+                        )}
+                      </div>
+                    )}
+
+                    {isPending && canManageCommunicationFollowups && (
+                      <div className="mt-4 border-t border-white/10 pt-3">
+                        <p className="text-xs font-semibold text-white">Assinalar como contactada</p>
+                        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
+                          {(["sms", "phone", "other"] as const).map((method) => (
+                            <Button
+                              key={method}
+                              type="button"
+                              size="sm"
+                              variant={method === "sms" ? "brand" : "outline"}
+                              disabled={isSaving}
+                              onClick={() => void handleMarkCommunicationContacted(failure, method)}
+                              className="h-9 text-xs"
+                              data-testid={`appointment-mark-contacted-${method}`}
+                            >
+                              {isSaving ? "A guardar..." : method === "sms" ? "Por SMS" : method === "phone" ? "Por telefone" : "Outro contacto"}
+                            </Button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {!isPending && failure.contactedAt && (
+                      <p className="mt-3 text-xs font-medium text-emerald-800" data-testid="appointment-manual-contact-summary">
+                        Contactada por {manualContactMethodLabels[failure.contactMethod ?? "other"]} em{" "}
+                        {format(parseISO(failure.contactedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
+                        {failure.contactedByName ? ` por ${failure.contactedByName}` : ""}.
+                      </p>
+                    )}
+                  </article>
+                );
+              })}
+            </section>
+          )}
 
           {canViewCustomer ? (
           <div className="rounded-2xl border border-white/10 bg-background/50 p-4">
@@ -1643,6 +2030,8 @@ export function AppointmentDetailsDialog({
                       bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
                       toast={toast}
                       disabled={isAppointmentMutationPending}
+                      canManageInternalCosts={canManageInternalCosts}
+                      canManageAppointmentTerms={canManageAppointmentTerms}
                       locationLogoUrl={locationLogoUrl}
                     />
                 )}
