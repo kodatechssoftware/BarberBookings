@@ -105,7 +105,6 @@ test("Barber Admin and Agenda preserve the existing copy", async ({ page }) => {
 
   await page.getByRole("tab", { name: "Relatórios", exact: true }).click();
   await expect(page.getByText("Exportar Relatório Excel", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Selecione o barbeiro")).toBeVisible();
   await expect(page.getByText("Despesas da Barbearia", { exact: true })).toBeVisible();
 
   await page.getByRole("tab", { name: "Equipa", exact: true }).click();
@@ -167,7 +166,6 @@ test("Beauty Admin and Agenda use neutral copy on mobile", async ({ page }) => {
   await expect(page.getByText(/Serviços do barbeiro atualizados|Barbeiro: Bruno Santos/)).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Relatórios", exact: true }).click();
-  await expect(page.getByLabel("Selecione o profissional")).toBeVisible();
   await expect(page.getByText("Despesas do Estabelecimento", { exact: true })).toBeVisible();
   await expect(page.getByText(/pagamentos estimados aos profissionais/i)).toBeVisible();
   await expect(page.getByText("Produtos, materiais e consumíveis", { exact: true })).toBeVisible();

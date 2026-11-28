@@ -16,6 +16,10 @@ export default defineConfig({
     env: {
       TZ: "UTC",
       APP_ENV: "development",
+      AUTH_RUNTIME_MODE: "legacy",
+      BUSINESS_VERTICAL: "barber",
+      BUSINESS_THEME: "classic-gold",
+      BUSINESS_BRANDING_PROFILE: "",
       USE_MEMORY_STORAGE: "true",
       MULTI_LOCATION_ENABLED: "false",
       BOOKING_SLOT_INTERVAL_MINUTES: "60",

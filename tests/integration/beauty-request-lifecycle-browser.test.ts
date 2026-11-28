@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
 import { mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
@@ -33,6 +33,53 @@ async function runCommand(command: string, args: string[], environment: NodeJS.P
     child.stderr.on("data", (chunk) => { output += chunk; });
     child.once("error", reject);
     child.once("exit", (code) => code === 0 ? resolve() : reject(new Error(`${command} exited with ${code}:\n${output}`)));
+  });
+}
+
+// pg-pool removes clients from its count before their sockets have closed, so
+// pool.end() can resolve before its "remove" events. PostgreSQL fast shutdown
+// must wait for those events or it can terminate a still-closing client.
+function trackPool(pool: pg.Pool) {
+  const clients = new Set<pg.PoolClient>();
+  let onDrained: (() => void) | undefined;
+  pool.on("connect", (client) => clients.add(client));
+  pool.on("remove", (client) => {
+    clients.delete(client);
+    if (clients.size === 0) onDrained?.();
+  });
+  return async () => {
+    await pool.end();
+    if (clients.size > 0) await new Promise<void>((resolve) => { onDrained = resolve; });
+  };
+}
+
+async function stopServer(child: ChildProcess) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  await new Promise<void>((resolve, reject) => {
+    let terminationError: unknown;
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.removeListener("exit", onExit);
+      child.removeListener("error", onError);
+    };
+    const onExit = () => { cleanup(); resolve(); };
+    const onError = (error: Error) => { cleanup(); reject(error); };
+    // This bounds real OS process termination; the success path waits for exit.
+    const timer = setTimeout(() => onError(new Error(
+      `Timed out stopping server process ${child.pid}`, { cause: terminationError },
+    )), 10_000);
+    child.once("exit", onExit);
+    child.once("error", onError);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      onExit();
+    } else if (process.platform === "win32" && child.pid) {
+      void runCommand("taskkill", ["/PID", String(child.pid), "/T", "/F"], process.env).catch((error) => {
+        if (child.exitCode !== null || child.signalCode !== null) onExit();
+        else terminationError = error;
+      });
+    } else {
+      child.kill("SIGKILL");
+    }
   });
 }
 
@@ -74,7 +121,8 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
   });
   let postgresStarted = false;
   let databasePool: pg.Pool | undefined;
-  let applicationPool: pg.Pool | undefined;
+  let closeDatabasePool: (() => Promise<void>) | undefined;
+  let closeApplicationPool: (() => Promise<void>) | undefined;
   let serverProcess: ReturnType<typeof spawn> | undefined;
   let serverOutput = "";
   let browser: Browser | undefined;
@@ -85,10 +133,14 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     postgresStarted = true;
     const postgresServerUrl = `postgresql://postgres:${password}@127.0.0.1:${postgresPort}/`;
     const bootstrapPool = new pg.Pool({ connectionString: `${postgresServerUrl}postgres` });
-    await bootstrapPool.query(
-      "CREATE DATABASE beauty_request_browser_test ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0",
-    );
-    await bootstrapPool.end();
+    const closeBootstrapPool = trackPool(bootstrapPool);
+    try {
+      await bootstrapPool.query(
+        "CREATE DATABASE beauty_request_browser_test ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0",
+      );
+    } finally {
+      await closeBootstrapPool();
+    }
     const databaseUrl = `${postgresServerUrl}beauty_request_browser_test`;
     const baseUrl = `http://127.0.0.1:${applicationPort}`;
     const environment = {
@@ -129,8 +181,12 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       MIGRATION_DEFAULT_LOCATION_TIME_ZONE: "Europe/Lisbon",
     } satisfies NodeJS.ProcessEnv;
     Object.assign(process.env, environment);
+    // The application pool reads DATABASE_URL at module load.
+    const applicationPool = (await import("../../server/db")).pool;
+    closeApplicationPool = trackPool(applicationPool);
 
     databasePool = new pg.Pool({ connectionString: databaseUrl, max: 8 });
+    closeDatabasePool = trackPool(databasePool);
     await runDatabaseBootstrap(databasePool, { schemaName: "public", environment });
     const location = await databasePool.query<{ id: number }>("SELECT id FROM locations WHERE is_default");
     const locationId = Number(location.rows[0].id);
@@ -757,7 +813,6 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     const qaStaff = await import("../../server/admin-notification-worker");
     const qaProposals = await import("../../server/appointment-request-proposal-emails");
     const { DatabaseStorage } = await import("../../server/storage");
-    applicationPool = (await import("../../server/db")).pool;
     const dbStorage = new DatabaseStorage();
     assert.ok(await dbStorage.isAppointmentNotificationSuppressed(qaEventId));
     assert.equal(await dbStorage.claimAppointmentNotificationEvent(qaEventId), undefined);
@@ -931,12 +986,11 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       assert.deepEqual(directDeliveries, ["ordinary-booking@example.test"]);
       assert.equal((await databasePool.query("SELECT count(*)::int AS count FROM beauty_qa_subjects WHERE appointment_id=$1", [qaAppointment])).rows[0].count, 1);
     } finally {
-      if (process.platform === "win32" && directProcess.pid && directProcess.exitCode === null) {
-        await runCommand("taskkill", ["/PID", String(directProcess.pid), "/T", "/F"], process.env).catch(() => undefined);
-      } else {
-        directProcess.kill();
+      try {
+        await stopServer(directProcess);
+      } finally {
+        await new Promise<void>(resolve => resendMock.close(() => resolve()));
       }
-      await new Promise<void>(resolve => resendMock.close(() => resolve()));
     }
 
     console.log(`QA external deliveries: 0. Legitimate mock deliveries through workers: ${externalCalls.length}. Legitimate direct legacy deliveries: ${directDeliveries.length}.`);
@@ -946,19 +1000,9 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     await professionalContext.close();
   } finally {
     if (browser) await browser.close().catch(() => undefined);
-    if (serverProcess) {
-      if (process.platform === "win32" && serverProcess.pid && serverProcess.exitCode === null) {
-        await runCommand("taskkill", ["/PID", String(serverProcess.pid), "/T", "/F"], process.env).catch(() => undefined);
-      } else {
-        serverProcess.kill("SIGKILL");
-      }
-      await Promise.race([
-        new Promise<void>((resolve) => serverProcess?.once("exit", () => resolve())),
-        new Promise<void>((resolve) => setTimeout(resolve, 5_000)),
-      ]);
-    }
-    if (applicationPool) await applicationPool.end().catch(() => undefined);
-    if (databasePool) await databasePool.end().catch(() => undefined);
+    if (serverProcess) await stopServer(serverProcess);
+    if (closeApplicationPool) await closeApplicationPool();
+    if (closeDatabasePool) await closeDatabasePool();
     if (postgresStarted) await stopEmbeddedPostgres(postgres, databaseDirectory);
     await rm(databaseDirectory, { recursive: true, force: true });
   }

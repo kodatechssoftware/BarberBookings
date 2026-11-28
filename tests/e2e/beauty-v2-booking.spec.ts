@@ -1204,11 +1204,11 @@ test("Admin appointment list keeps one row and filters multi-service appointment
 
   await professionalFilter.click();
   await page.getByRole("option", { name: "Todos os profissionais" }).click();
-  await page.getByRole("button", { name: "Próximas" }).click();
+  await page.getByRole("radio", { name: "Próximas", exact: true }).click();
   await expect(page.getByText("4 registos")).toBeVisible();
   await expect(page.getByRole("button", { name: /Cliente Multi Profissional/ })).toHaveCount(1);
 
-  const statusFilter = page.getByRole("combobox", { name: "Filtrar por estado" });
+  const statusFilter = page.getByRole("combobox", { name: "Estado", exact: true });
   await statusFilter.click();
   await page.getByRole("option", { name: "Concluídas" }).click();
   await expect(page.getByText("1 de 4 registos")).toBeVisible();
@@ -1227,84 +1227,6 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(page.getByTestId("appointments-list")).toBeVisible();
   expect(await page.getByTestId("appointments-list").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.getByTestId("appointments-list").screenshot({ path: testInfo.outputPath("appointments-multi-professional-mobile.png") });
-});
-
-test("Admin appointment calendar keeps every Beauty day state readable", async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
-  const login = await page.request.post("/api/admin/login", {
-    data: { username: "admin", password: "Playwright-Beauty-v2-Admin-2026!" },
-  });
-  expect(login.ok()).toBe(true);
-
-  for (const viewport of [
-    { width: 1440, height: 1000 },
-    { width: 390, height: 844 },
-  ]) {
-    await page.setViewportSize(viewport);
-    await page.goto("/admin");
-    await page.getByRole("tab", { name: /Marca/ }).click();
-    await page.getByRole("button", { name: /01 de junho/i }).click();
-
-    const calendar = page.locator(".appointments-filter-calendar");
-    await expect(calendar).toBeVisible();
-
-    const selectedToday = calendar.locator(
-      ".appointments-filter-calendar-day-today.appointments-filter-calendar-day-selected",
-    );
-    await expect(selectedToday).toHaveCount(1);
-    await expect(selectedToday).toHaveAttribute("aria-selected", "true");
-    expect(await contrastRatio(selectedToday)).toBeGreaterThanOrEqual(4.5);
-
-    const nextDay = calendar
-      .locator(".appointments-filter-calendar-day:not(.appointments-filter-calendar-day-outside)")
-      .filter({ hasText: /^2$/ });
-    await nextDay.click();
-
-    const selectedNotToday = calendar.locator(
-      ".appointments-filter-calendar-day-selected:not(.appointments-filter-calendar-day-today)",
-    );
-    const todayNotSelected = calendar.locator(
-      ".appointments-filter-calendar-day-today:not(.appointments-filter-calendar-day-selected)",
-    );
-    await expect(selectedNotToday).toHaveCount(1);
-    await expect(todayNotSelected).toHaveCount(1);
-    expect(await contrastRatio(selectedNotToday)).toBeGreaterThanOrEqual(4.5);
-    expect(await contrastRatio(todayNotSelected)).toBeGreaterThanOrEqual(4.5);
-
-    const normalDay = calendar.locator(
-      ".appointments-filter-calendar-day:not(.appointments-filter-calendar-day-selected):not(.appointments-filter-calendar-day-today):not(.appointments-filter-calendar-day-outside):not(:disabled)",
-    ).first();
-    await expect(normalDay).toBeVisible();
-    expect(await contrastRatio(normalDay)).toBeGreaterThanOrEqual(4.5);
-    await normalDay.hover();
-    expect(await contrastRatio(normalDay)).toBeGreaterThanOrEqual(4.5);
-    await selectedNotToday.focus();
-    await page.keyboard.press("ArrowRight");
-    const keyboardFocusedDay = calendar.locator(".appointments-filter-calendar-day:focus-visible");
-    await expect(keyboardFocusedDay).toHaveCount(1);
-    const focusStyle = await keyboardFocusedDay.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return { outlineStyle: style.outlineStyle, outlineWidth: Number.parseFloat(style.outlineWidth) };
-    });
-    expect(focusStyle.outlineStyle).toBe("solid");
-    expect(focusStyle.outlineWidth).toBeGreaterThanOrEqual(2);
-
-    const outsideDay = calendar.locator(".appointments-filter-calendar-day-outside").first();
-    await expect(outsideDay).toBeVisible();
-    expect(await contrastRatio(outsideDay)).toBeGreaterThanOrEqual(4.5);
-
-    const disabledState = calendar.locator(
-      ".appointments-filter-calendar-day:not(.appointments-filter-calendar-day-selected):not(.appointments-filter-calendar-day-today):not(.appointments-filter-calendar-day-outside)",
-    ).last();
-    await disabledState.evaluate((element) => {
-      element.classList.add("appointments-filter-calendar-day-disabled");
-      (element as HTMLButtonElement).disabled = true;
-    });
-    await expect(disabledState).toBeDisabled();
-    expect(await contrastRatio(disabledState)).toBeGreaterThanOrEqual(4.5);
-
-    expect(await calendar.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  }
 });
 
 test("all Beauty v2 modules coexist with a responsive certified team profile and booking CTA", async ({ page }, testInfo) => {

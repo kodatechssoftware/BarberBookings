@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { Field } from "@/components/ui/field";
+import { FilterBar } from "@/components/ui/filter-bar";
 import { Alert } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Label } from "@/components/ui/label";
@@ -3927,14 +3928,12 @@ export default function Admin() {
           </CardHeader>
           <CardContent>
             <form onSubmit={handleLogin} className="space-y-4">
-              <div className="space-y-2">
-                <Label className="text-white">Email ou nome de utilizador</Label>
-                <Input value={loginData.username} onChange={(e) => setLoginData({...loginData, username: e.target.value})} className="bg-background border-white/10 text-white" placeholder="Introduza o email ou nome de utilizador" autoComplete="username" required />
-              </div>
-              <div className="space-y-2">
-                <Label className="text-white">Palavra-passe</Label>
-                <Input type="password" value={loginData.password} onChange={(e) => setLoginData({...loginData, password: e.target.value})} className="bg-background border-white/10 text-white" autoComplete="current-password" required />
-              </div>
+              <Field label="Email ou nome de utilizador">
+                <Input value={loginData.username} onChange={(e) => setLoginData({...loginData, username: e.target.value})} placeholder="Introduza o email ou nome de utilizador" autoComplete="username" required />
+              </Field>
+              <Field label="Palavra-passe">
+                <Input type="password" value={loginData.password} onChange={(e) => setLoginData({...loginData, password: e.target.value})} autoComplete="current-password" required />
+              </Field>
               <Button type="submit" variant="brand" className="w-full" disabled={isLoggingIn}>{isLoggingIn ? "A entrar..." : "Entrar"}</Button>
               <p className="text-[10px] text-gray-500 text-center">{adminCopy.auth.passwordInviteHelp}</p>
             </form>
@@ -3990,7 +3989,7 @@ export default function Admin() {
                     onOpenRequest={openRequestFromNotification}
                   />
                 )}
-                <Link href="/"><Button variant="outline" size="sm" className="text-primary border-primary/20 hover:bg-primary/10 h-8">Ver Site</Button></Link>
+                <Button asChild variant="outline" size="sm" className="text-primary border-primary/20 hover:bg-primary/10 h-8"><Link href="/">Ver Site</Link></Button>
                 <Button variant="ghost" size="sm" onClick={handleLogout} className="text-gray-500 hover:text-white w-fit px-0 sm:px-3"><LogOut className="w-4 h-4 mr-2" /> Sair</Button>
               </div>
             </div>
@@ -4630,12 +4629,14 @@ export default function Admin() {
                   {adminCopy.dashboard.sectionDescription}
                 </p>
               </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <FilterBar label="Filtros do painel" surface="plain">
                 <Select value={dashboardDays} onValueChange={handleDashboardDaysChange}>
-                  <SelectTrigger aria-label={adminCopy.dashboard.periodPlaceholder} className="h-11 border-white/10 bg-card text-white sm:w-[170px]">
-                    <SelectValue placeholder={adminCopy.dashboard.periodPlaceholder} />
-                  </SelectTrigger>
-                  <SelectContent className="bg-card border-white/10 text-white">
+                  <Field label={adminCopy.dashboard.periodPlaceholder} className="min-w-0 sm:w-[170px]">
+                    <SelectTrigger controlSize="md">
+                      <SelectValue placeholder={adminCopy.dashboard.periodPlaceholder} />
+                    </SelectTrigger>
+                  </Field>
+                  <SelectContent>
                     <SelectItem value="7">{adminCopy.dashboard.last7Days}</SelectItem>
                     <SelectItem value="30">{adminCopy.dashboard.last30Days}</SelectItem>
                     <SelectItem value="90">{adminCopy.dashboard.last90Days}</SelectItem>
@@ -4643,10 +4644,12 @@ export default function Admin() {
                 </Select>
                 {canViewTeamFinance ? (
                   <Select value={dashboardBarberFilter} onValueChange={handleDashboardBarberChange}>
-                    <SelectTrigger aria-label={adminCopy.dashboard.professionalFilterPlaceholder} className="h-11 border-white/10 bg-card text-white sm:w-[190px]">
-                      <SelectValue placeholder={adminCopy.dashboard.professionalFilterPlaceholder} />
-                    </SelectTrigger>
-                    <SelectContent className="bg-card border-white/10 text-white">
+                    <Field label={adminCopy.dashboard.professionalFilterPlaceholder} className="min-w-0 sm:w-[190px]">
+                      <SelectTrigger controlSize="md">
+                        <SelectValue placeholder={adminCopy.dashboard.professionalFilterPlaceholder} />
+                      </SelectTrigger>
+                    </Field>
+                    <SelectContent>
                       <SelectItem value="all">{adminCopy.dashboard.allProfessionals}</SelectItem>
                       {activeBarbers.map((barber) => (
                         <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>
@@ -4654,11 +4657,11 @@ export default function Admin() {
                     </SelectContent>
                   </Select>
                 ) : (
-                  <div className="flex h-11 items-center rounded-md border border-white/10 bg-card px-3 text-sm font-semibold text-primary">
+                  <div className="flex h-11 items-center rounded-control border border-border bg-card px-3 text-sm font-semibold text-foreground">
                     {user.name}
                   </div>
                 )}
-              </div>
+              </FilterBar>
             </div>
 
             {isLoadingDashboard || !dashboardData ? (
@@ -5957,45 +5960,42 @@ export default function Admin() {
                 </p>
               </CardHeader>
               <CardContent className="space-y-6">
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                  <div className="space-y-2">
-                    <Label className="text-white">{adminCopy.reports.startDate}</Label>
-                    <Popover>
+                <FilterBar label="Filtros de exportação" surface="plain" className="grid grid-cols-1 gap-4 sm:grid md:grid-cols-2">
+                  <Popover>
+                    <Field label={adminCopy.reports.startDate} className="min-w-0">
                       <PopoverTrigger asChild>
-                        <Button aria-label={adminCopy.reports.startDate} variant="outline" className="w-full justify-start border-white/10 bg-background text-white h-11">
-                          <CalendarIcon className="mr-2 h-4 w-4" />
+                        <Button type="button" aria-label={`${adminCopy.reports.startDate}: ${format(exportDates.start, "dd/MM/yyyy")}`} variant="outline" size="md" className="w-full justify-start">
+                          <CalendarIcon aria-hidden="true" className="mr-2 h-4 w-4" />
                           {format(exportDates.start, "dd/MM/yyyy")}
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0 bg-card border-white/10">
-                        <Calendar mode="single" selected={exportDates.start} onSelect={(d) => d && setExportDates({...exportDates, start: d})} locale={pt} initialFocus />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                  <div className="space-y-2">
-                    <Label className="text-white">{adminCopy.reports.endDate}</Label>
-                    <Popover>
+                    </Field>
+                    <PopoverContent className="w-auto p-0 bg-card border-white/10">
+                      <Calendar mode="single" selected={exportDates.start} defaultMonth={exportDates.start} onSelect={(d) => d && setExportDates({...exportDates, start: d})} locale={pt} initialFocus />
+                    </PopoverContent>
+                  </Popover>
+                  <Popover>
+                    <Field label={adminCopy.reports.endDate} className="min-w-0">
                       <PopoverTrigger asChild>
-                        <Button aria-label={adminCopy.reports.endDate} variant="outline" className="w-full justify-start border-white/10 bg-background text-white h-11">
-                          <CalendarIcon className="mr-2 h-4 w-4" />
+                        <Button type="button" aria-label={`${adminCopy.reports.endDate}: ${format(exportDates.end, "dd/MM/yyyy")}`} variant="outline" size="md" className="w-full justify-start">
+                          <CalendarIcon aria-hidden="true" className="mr-2 h-4 w-4" />
                           {format(exportDates.end, "dd/MM/yyyy")}
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0 bg-card border-white/10">
-                        <Calendar mode="single" selected={exportDates.end} onSelect={(d) => d && setExportDates({...exportDates, end: d})} locale={pt} initialFocus />
-                      </PopoverContent>
-                    </Popover>
-                  </div>
-                </div>
+                    </Field>
+                    <PopoverContent className="w-auto p-0 bg-card border-white/10">
+                      <Calendar mode="single" selected={exportDates.end} defaultMonth={exportDates.end} onSelect={(d) => d && setExportDates({...exportDates, end: d})} locale={pt} initialFocus />
+                    </PopoverContent>
+                  </Popover>
 
-                {canExportTeamReports ? (
-                  <div className="space-y-2">
-                    <Label className="text-white">{adminCopy.reports.professionalLabel}</Label>
+                  {canExportTeamReports ? (
                     <Select value={exportDates.barberId} onValueChange={(v) => setExportDates({...exportDates, barberId: v})}>
-                      <SelectTrigger aria-label={adminCopy.reports.selectProfessional} className="border-white/10 bg-background text-white h-11">
-                        <SelectValue placeholder={adminCopy.reports.selectProfessional} />
-                      </SelectTrigger>
-                      <SelectContent className="bg-card border-white/10 text-white">
+                      <Field label={adminCopy.reports.professionalLabel} className="min-w-0 md:col-span-2" help={(exportBarberOptions?.historical.length || 0) > 0 ? adminCopy.reports.historicalHelp : undefined}>
+                        <SelectTrigger controlSize="md">
+                          <SelectValue placeholder={adminCopy.reports.selectProfessional} />
+                        </SelectTrigger>
+                      </Field>
+                      <SelectContent>
                         <SelectItem value="all">{adminCopy.reports.allProfessionals}</SelectItem>
                         {(exportBarberOptions?.active || []).map((barber) => (
                           <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>
@@ -6012,21 +6012,15 @@ export default function Admin() {
                         ))}
                       </SelectContent>
                     </Select>
-                    {(exportBarberOptions?.historical.length || 0) > 0 && (
-                      <p className="text-xs text-gray-400">
-                        {adminCopy.reports.historicalHelp}
-                      </p>
-                    )}
-                  </div>
-                ) : (
-                  <div className="space-y-2">
-                    <Label className="text-white">{adminCopy.reports.professionalLabel}</Label>
-                    <div className="flex h-11 items-center rounded-md border border-white/10 bg-background px-3 text-sm font-semibold text-primary">
-                      {user.name}
+                  ) : (
+                    <div className="space-y-2 md:col-span-2">
+                      <p className="text-sm font-medium text-foreground">{adminCopy.reports.professionalLabel}</p>
+                      <div className="flex h-11 items-center rounded-md border border-white/10 bg-background px-3 text-sm font-semibold text-primary">
+                        {user.name}
+                      </div>
                     </div>
-                  </div>
-                )}
-
+                  )}
+                </FilterBar>
                 <Button variant="brand" className="h-12 min-h-12 w-full gap-2 text-base font-bold" onClick={handleExport} disabled={isExporting}>
                   {isExporting ? <Loader2 className="w-5 h-5 animate-spin" /> : <FileDown className="w-5 h-5" />}
                   {adminCopy.reports.generate}

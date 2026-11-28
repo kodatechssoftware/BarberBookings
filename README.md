@@ -91,10 +91,17 @@ npm run dev
 
 ### Testes automaticos
 
-Os testes E2E arrancam a aplicacao numa porta propria com `USE_MEMORY_STORAGE=true`, por isso nao escrevem na base de dados real.
+Os projetos sintéticos da matriz E2E arrancam a aplicação em portas próprias, com `USE_MEMORY_STORAGE=true` e autenticação legada explícita. A campanha canónica multi-localização usa PostgreSQL descartável. As fixtures isolam o branding e a autenticação da configuração local em `.env`; não devem ser apontadas para uma base de dados ou fornecedores de produção.
 
 ```powershell
 npm run test:e2e
+```
+
+A matriz inclui Barber, Beauty, o projeto de UI Beauty v2, a campanha canónica multi-localização e as composições específicas do UI-Kit. O smoke partilhado de Barber corre no projeto Barber, não na fixture Beauty. Os projetos adicionais também podem ser executados separadamente:
+
+```powershell
+npm run test:beauty-v2-request-lifecycle-browser
+npm run test:e2e:ui-kit
 ```
 
 Para abrir o runner visual do Playwright:
@@ -424,6 +431,23 @@ Para publicar o frontend na Cloudflare e a API no Render:
 
 Se precisares de aceitar mais do que uma origem no backend, usa `ALLOWED_ORIGINS` com valores separados por virgula.
 Se estiveres a testar com dominios diferentes do fornecedor, como `pages.dev` e `onrender.com`, usa `SESSION_SAME_SITE=none`.
+
+## Preview UI-Kit no Render
+
+A branch `feat/centralized-ui-kit` tem um deployment de validação separado da Beauty DEV:
+
+- Web service: `beauty-ui-kit-dev`, plano Free, região Frankfurt, projeto Beauty Salon / Development.
+- PostgreSQL isolado: `beauty-ui-kit-dev-db`, plano Free, Frankfurt. Não reutilizar a base de dados Beauty DEV.
+- Build: `npm ci --include=dev && npm run build && npm run db:bootstrap`.
+- Start: `npm start`. Os deploys são manuais; publicar a branch não altera a Beauty DEV.
+- Runtime: `APP_ENV=development`, `BUSINESS_VERTICAL=beauty`, `BUSINESS_THEME=beauty-clean`, `BUSINESS_BRANDING_PROFILE=ana-isabel`, `AUTH_RUNTIME_MODE=canonical` e `USE_MEMORY_STORAGE=false`.
+- Configurar `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL` e `ALLOWED_ORIGINS` diretamente no Render; nunca guardar credenciais no Git.
+- O administrador inicial usa o fluxo `/setup` protegido por `BOOTSTRAP_ADMIN_TOKEN`. Remover esse token da configuração depois da criação.
+- As credenciais de fornecedores e os workers de email/WhatsApp ficam desligados neste preview. Os dados de demonstração são sintéticos e a seed é uma operação explícita, nunca parte do startup.
+
+O PostgreSQL Free criado para este preview expira em **2026-12-28**. Exportar os dados ou escolher outro alojamento antes dessa data; não existe upgrade pago automático configurado por este deployment. O web service pode adormecer após 15 minutos sem tráfego e partilha a quota mensal de horas Free do workspace.
+
+Depois de publicar alterações validadas, usar `render deploys create <service-id> --wait --output json --confirm` para atualizar o preview. Confirmar o deploy e testar `/health`, login administrativo e o fluxo público antes de o considerar pronto.
 
 ## Dados sintéticos Beauty DEV
 

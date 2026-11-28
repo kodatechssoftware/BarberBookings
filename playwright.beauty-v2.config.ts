@@ -15,6 +15,7 @@ export default defineConfig({
   webServer: {
     env: {
       TZ: "UTC", APP_ENV: "development", BUSINESS_VERTICAL: "beauty", BUSINESS_THEME: "beauty-clean",
+      AUTH_RUNTIME_MODE: "legacy",
       USE_MEMORY_STORAGE: "true", MULTI_LOCATION_ENABLED: "false", PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
       BEAUTY_V2_FEATURES_ENABLED: "true", APPOINTMENT_NOTIFICATION_EVENTS_ENABLED: "false",
       NOTIFICATION_OUTBOX_WORKER_ENABLED: "false", WHATSAPP_NOTIFICATIONS_ENABLED: "false", MESSAGING_PROVIDER: "none",

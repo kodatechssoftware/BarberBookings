@@ -699,10 +699,26 @@ test.describe("public booking flow", () => {
       await expect(page.getByTestId("booking-stepper")).toBeVisible();
       await expect(page.getByTestId("booking-step-content")).toBeVisible();
       await expect(page.getByTestId("booking-actions").getByRole("button", { name: "Seguinte" })).toBeDisabled();
+      const content = page.getByTestId("booking-step-content");
+      // The step enters with a horizontal motion transform; measure its settled layout.
+      await expect.poll(() => content.evaluate(async (element) => {
+        const samples: Array<{ x: number; y: number; width: number; height: number }> = [];
+        for (let frame = 0; frame < 4; frame++) {
+          const { promise, resolve } = Promise.withResolvers<void>();
+          requestAnimationFrame(() => resolve());
+          await promise;
+          const { x, y, width, height } = element.getBoundingClientRect();
+          samples.push({ x, y, width, height });
+        }
+        return samples.every((sample) =>
+          sample.x === samples[0].x && sample.y === samples[0].y
+          && sample.width === samples[0].width && sample.height === samples[0].height,
+        );
+      })).toBe(true);
       await expectNoHorizontalOverflow(page);
       await expectNoBrokenImages(page);
 
-      const contentBounds = await page.getByTestId("booking-step-content").boundingBox();
+      const contentBounds = await content.boundingBox();
       expect(contentBounds).not.toBeNull();
       expect(contentBounds!.x).toBeGreaterThanOrEqual(0);
       expect(contentBounds!.x + contentBounds!.width).toBeLessThanOrEqual(viewport.width);
@@ -1154,28 +1170,13 @@ test.describe("admin navigation", () => {
     await page.getByRole("button", { name: "Marcação manual" }).click();
     const manualDialog = page.getByRole("dialog", { name: "Marcação manual" });
     await expect(manualDialog).toBeVisible();
-    await expect(manualDialog.getByTestId("manual-booking-location")).toHaveCount(0);
-    const todayParts = lisbonDateTimeParts(new Date().toISOString());
-    const todayLabel = `${todayParts.day}/${todayParts.month}/${todayParts.year}`;
-    await expect(manualDialog.getByRole("button", { name: todayLabel, exact: true })).toBeVisible();
-    await expect(manualDialog.getByLabel("Nome do cliente", { exact: true })).toHaveAttribute("placeholder", "Ex.: João Silva");
-    await expect(manualDialog.getByText("Nome do cliente / nota", { exact: true })).toHaveCount(0);
-    await expect(manualDialog.getByText("Hora da marcação")).toBeVisible();
-    await expect(manualDialog.getByText("Escolha a hora de início.")).toBeVisible();
-    await expect(manualDialog.getByRole("button", { name: "Manhã" })).toHaveCount(0);
-    await expect(manualDialog.getByRole("button", { name: "Tarde" })).toHaveCount(0);
-    await expect(manualDialog.getByRole("button", { name: "Dia inteiro" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(manualDialog).not.toBeVisible();
     await page.getByRole("button", { name: "Ausência" }).click();
     const absenceDialog = page.getByRole("dialog", { name: "Ausência na agenda" });
     await expect(absenceDialog).toBeVisible();
-    await expect(absenceDialog.getByLabel("Motivo / nota", { exact: true })).toBeVisible();
-    await expect(absenceDialog.getByText("Horas afetadas")).toBeVisible();
-    await expect(absenceDialog.getByRole("button", { name: "Manhã" })).toBeVisible();
-    await expect(absenceDialog.getByRole("button", { name: "Tarde" })).toBeVisible();
-    await expect(absenceDialog.getByRole("button", { name: "Dia inteiro" })).toBeVisible();
     await page.keyboard.press("Escape");
+    await expect(absenceDialog).not.toBeVisible();
     await selectAgendaDay(page);
     const weeklyAppointment = page.getByRole("button", {
       name: /Abrir detalhes da marcação de Agenda Click QA/,

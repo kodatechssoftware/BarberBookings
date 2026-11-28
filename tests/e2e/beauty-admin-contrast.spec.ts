@@ -250,23 +250,27 @@ test.describe("Beauty Admin contrast", () => {
       await page.getByRole("button", { name: /Marca.*o manual/ }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Marca.*o manual/ }));
       await page.keyboard.press("Escape");
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
       await page.getByRole("tab", { name: /Marca/ }).click();
       await page.getByRole("radio", { name: "Próximas", exact: true }).click();
       await page.getByRole("button", { name: new RegExp(`Abrir detalhes da marca.*o de ${appointmentName}`) }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Detalhes da marca/i }));
       await page.keyboard.press("Escape");
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
       await page.getByRole("tab", { name: "Serviços", exact: true }).click();
       await page.getByRole("button", { name: /Adicionar Servi/, exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Novo Servi/ }));
       await page.keyboard.press("Escape");
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
       const serviceCard = page.locator('[data-testid^="admin-service-card-"]').first();
       if (await serviceCard.count()) {
         await serviceCard.getByRole("button", { name: "Editar", exact: true }).click();
         await expectFormSurfaceLegible(page.getByRole("dialog", { name: "Editar Serviço" }));
         await page.keyboard.press("Escape");
+        await expect(page.locator('[role="dialog"]')).toHaveCount(0);
       }
 
       await page.getByRole("button", { name: "Gerir categorias", exact: true }).click();
@@ -278,23 +282,26 @@ test.describe("Beauty Admin contrast", () => {
       await categoriesDialog.evaluate(element => Promise.all(element.getAnimations().map(animation => animation.finished)));
       await page.screenshot({ path: testInfo.outputPath(`beauty-categories-${viewport.width}.png`), animations: "disabled" });
       await page.keyboard.press("Escape");
-      await expect(categoriesDialog).toBeHidden();
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
       await page.getByRole("tab", { name: "Complementos / Extras", exact: true }).click();
       await page.getByRole("button", { name: "Novo Complemento / Extra", exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: "Novo Complemento / Extra" }));
       await page.screenshot({ path: testInfo.outputPath(`beauty-extras-${viewport.width}.png`), animations: "disabled" });
       await page.keyboard.press("Escape");
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
       await page.getByRole("tab", { name: "Consumos por Serviço", exact: true }).click();
       await page.getByRole("button", { name: "Novo custo", exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: "Novo custo/consumo" }));
       await page.keyboard.press("Escape");
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
       await page.getByRole("tab", { name: "Equipa", exact: true }).click();
       await page.getByRole("button", { name: "Adicionar Profissional", exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Adicionar Profissional/ }));
       await page.keyboard.press("Escape");
+      await expect(page.locator('[role="dialog"]')).toHaveCount(0);
 
       await page.getByRole("tab", { name: "Horário", exact: true }).click();
       const schedule = page.getByRole("tabpanel");
@@ -308,6 +315,7 @@ test.describe("Beauty Admin contrast", () => {
         await page.getByRole("button", { name: /Nova localiza/ }).click();
         await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Nova localiza/ }));
         await page.keyboard.press("Escape");
+        await expect(page.locator('[role="dialog"]')).toHaveCount(0);
       }
 
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);

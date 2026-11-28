@@ -1,11 +1,78 @@
 import { expect, test } from "@playwright/test";
 
-function futureThursdayIso(weeksAhead: number, hour: number, minute = 0) {
-  const date = new Date();
+const lisbonDateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Lisbon",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+function lisbonParts(instant: Date) {
+  const parts = lisbonDateTimeFormatter.formatToParts(instant);
+  const value = (type: string) => Number(parts.find((part) => part.type === type)?.value);
+  return {
+    year: value("year"),
+    month: value("month"),
+    day: value("day"),
+    hour: value("hour"),
+    minute: value("minute"),
+  };
+}
+
+function lisbonDateTimeIso(date: Date, hour: number, minute = 0) {
+  const localTimeAsUtc = Date.UTC(
+    date.getUTCFullYear(),
+    date.getUTCMonth(),
+    date.getUTCDate(),
+    hour,
+    minute,
+  );
+  let instant = localTimeAsUtc;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const local = lisbonParts(new Date(instant));
+    const representedLocalAsUtc = Date.UTC(
+      local.year,
+      local.month - 1,
+      local.day,
+      local.hour,
+      local.minute,
+    );
+    instant += localTimeAsUtc - representedLocalAsUtc;
+  }
+  return new Date(instant).toISOString();
+}
+
+function futureThursdayDate(weeksAhead: number) {
+  const today = lisbonParts(new Date());
+  const date = new Date(Date.UTC(today.year, today.month - 1, today.day));
   const daysUntilThursday = (4 - date.getUTCDay() + 7) % 7 || 7;
   date.setUTCDate(date.getUTCDate() + daysUntilThursday + weeksAhead * 7);
-  date.setUTCHours(hour, minute, 0, 0);
-  return date.toISOString();
+  return date;
+}
+
+function futureThursdayIso(weeksAhead: number, hour: number, minute = 0) {
+  return lisbonDateTimeIso(futureThursdayDate(weeksAhead), hour, minute);
+}
+
+function futureSummerThursdayDate(maxDate: string) {
+  const today = lisbonParts(new Date());
+  const todayDate = Date.UTC(today.year, today.month - 1, today.day);
+  const [maxYear, maxMonth, maxDay] = maxDate.split("-").map(Number);
+  const maxDateValue = Date.UTC(maxYear, maxMonth - 1, maxDay);
+  let summerThursday = new Date(Date.UTC(today.year, 6, 1));
+  summerThursday.setUTCDate(
+    summerThursday.getUTCDate() + (4 - summerThursday.getUTCDay() + 7) % 7,
+  );
+  if (summerThursday.getTime() <= todayDate) {
+    summerThursday = new Date(Date.UTC(today.year + 1, 6, 1));
+    summerThursday.setUTCDate(
+      summerThursday.getUTCDate() + (4 - summerThursday.getUTCDay() + 7) % 7,
+    );
+  }
+  return summerThursday.getTime() <= maxDateValue ? summerThursday : null;
 }
 
 test("60-minute runtime config governs public, Admin, customer-token reschedule UI and recurring temporal choices", async ({ page, request }) => {
@@ -157,6 +224,13 @@ test("60-minute runtime config governs public, Admin, customer-token reschedule 
   await expect(page.getByRole("button", { name: "15:30h", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /15:00h|16:00h/, exact: true }).first()).toBeVisible();
 
+  const bookingWindowResponse = await request.get("/api/public-booking-window");
+  expect(bookingWindowResponse.ok(), await bookingWindowResponse.text()).toBe(true);
+  const bookingWindow = await bookingWindowResponse.json();
+  const rescheduleDate = futureSummerThursdayDate(bookingWindow.maxDate) ?? futureThursdayDate(3);
+  const originalAppointmentStartUtc = lisbonDateTimeIso(rescheduleDate, 15);
+  const selectedRescheduleStartUtc = lisbonDateTimeIso(rescheduleDate, 16);
+  const occupiedAppointmentStartUtc = lisbonDateTimeIso(rescheduleDate, 17);
   const invalidPublic = await request.post("/api/appointments", { data: {
     barberId: barber.id,
     serviceId: service.id,
@@ -171,7 +245,7 @@ test("60-minute runtime config governs public, Admin, customer-token reschedule 
   const validPublic = await request.post("/api/appointments", { data: {
     barberId: barber.id,
     serviceId: service.id,
-    startTime: futureThursdayIso(3, 15),
+    startTime: originalAppointmentStartUtc,
     customerName: "Intervalo público válido",
     customerPhone: "+351912610002",
     customerEmail: "intervalo-valido@example.test",
@@ -181,7 +255,7 @@ test("60-minute runtime config governs public, Admin, customer-token reschedule 
   const conflictingAppointment = await request.post("/api/appointments", { data: {
     barberId: barber.id,
     serviceId: service.id,
-    startTime: futureThursdayIso(3, 17),
+    startTime: occupiedAppointmentStartUtc,
     customerName: "Conflito reagendamento QA",
     customerPhone: "+351912610007",
     customerEmail: "conflito-reagendamento@example.test",
@@ -208,7 +282,7 @@ test("60-minute runtime config governs public, Admin, customer-token reschedule 
   expect(uiReschedule.status(), await uiReschedule.text()).toBe(200);
   await expect(page.getByRole("heading", { name: "Marcação reagendada", exact: true })).toBeVisible();
   const persistedAppointment = await (await request.get(`/api/appointments/token/${publicAppointment.cancelToken}`)).json();
-  expect(new Date(persistedAppointment.startTime).getTime()).toBe(new Date(futureThursdayIso(3, 16)).getTime());
+  expect(new Date(persistedAppointment.startTime).getTime()).toBe(new Date(selectedRescheduleStartUtc).getTime());
 
   const invalidReschedule = await request.post(`/api/appointments/reschedule/${publicAppointment.cancelToken}`, {
     data: { startTime: futureThursdayIso(4, 15, 30) },

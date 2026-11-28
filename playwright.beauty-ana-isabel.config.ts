@@ -36,6 +36,7 @@ export default defineConfig({
       VITE_MANIFEST_DESCRIPTION: "",
       VITE_BRAND_THEME: "",
       VITE_USE_LEGACY_BARBER_AVATARS: "false",
+      AUTH_RUNTIME_MODE: "legacy",
       USE_MEMORY_STORAGE: "true",
       MULTI_LOCATION_ENABLED: "false",
       PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",

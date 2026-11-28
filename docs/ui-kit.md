@@ -1,18 +1,33 @@
 # UI Kit: architecture, usage and migration tracker
 
-Implementation started: 2026-10-28. Last validation: 2026-10-30. Baseline: [UI audit](ui-kit-audit.md).
+Implementation started: 2026-10-28. Historical migration checkpoints are retained below; current integration verification is recorded under Beauty v2 integration. Baseline: [UI audit](ui-kit-audit.md).
 
 This is a working foundation with validated feature migrations, **not a claim that every feature composition has been migrated**. The shared control implementations are canonical; existing feature-level overrides and several audited compositions remain. The tracker below is the removal plan for those exceptions.
 
 ## Beauty v2 integration
 
-The Beauty v2 source is integrated alongside the existing shared tokens, controls, fields, dialogs, cards and confirmations. V2's appointment requests, public team and reviews, feature settings, operational and consultation access, multi-service rescheduling, migrations and QA communication suppression retain their own workflows; new v2 screens have not been comprehensively redesigned around kit compositions. The existing saved-absence editing and customer-token rescheduling eligibility behavior is retained.
+The Beauty v2 source at `1ff9815` is integrated alongside the existing shared tokens, controls, fields, dialogs, cards and confirmations. V2's appointment requests, public team and reviews, feature settings, operational and consultation access, multi-service rescheduling, migrations and QA communication suppression retain their own workflows; new v2 screens have not been comprehensively redesigned around kit compositions. Their Button consumers now use the canonical `button` module and `brand` variant, not the removed `button-custom` module or a compatibility alias. The existing saved-absence editing and customer-token rescheduling eligibility behavior is retained.
 
-The validation dates and results elsewhere in this document describe earlier work, not a fresh verification of this integration. Re-run the relevant v2, scheduling, UI-kit and browser gates against the integrated checkout before recording new results.
+Current integration verification includes TypeScript and production builds in both worktrees, a real application/PostgreSQL/browser request-lifecycle campaign in each, the shared migration and database-bootstrap suites through migration 0036, authorization checks, and location-clock-aware token slot coverage. The dedicated v2 UI project passed 22 cases in the baseline and 21 in KIT; KIT removes the obsolete permanently visible calendar CSS-state test and retains date selection/keyboard behavior in its navigation suite.
+
+Interactive headed-browser checks used matching PostgreSQL-backed demo data and canonical first-admin setup; the generated administrator's email/password login was then exercised through both actual login forms. Both applications submitted a two-service public request without claiming immediate confirmation, registered an alternative time through Admin, accepted its secure fragment-token proposal, and persisted exactly one approved booking with both service segments. Admin agenda readback, recurring-expense loading, real XLSX responses and contained 390px report layouts were also exercised. Email/WhatsApp providers and delivery workers remained disabled; live certificate-provider storage, physical touch/soft-keyboard and screen-reader behavior were not exercised.
+
+`npm run test:e2e:matrix` includes the dedicated v2 UI project. In KIT it also includes `npm run test:e2e:ui-kit`: those Beauty-specific composition scenarios run in their own fixture, while the shared Barber booking smoke file stays in the Barber project. The Barber runner and server share explicitly pinned branding/auth settings, so dotenv imports in test workers cannot leak the local deployment profile into expectations. Responsive measurements wait for settled geometry; lazy team photos are scrolled into view individually before image/card measurements.
+
+Final browser-matrix coverage for the integrated checkouts:
+
+| Worktree | Passed | Expected profile/location-mode skips |
+| --- | --- | --- |
+| Beauty-Development | 328 | 0 |
+| Beauty-UI-Kit | 369 | 6 |
+
+KIT's full matrix command completed successfully. The baseline total combines its successful initial phases with the affected establishment fixture and remaining phases rerun after explicitly clearing local map overrides. KIT's multi-location composition cases run in the multi-location leg rather than the single-location project. Obsolete copy-only public-cycle assertions were removed, not re-pinned; cancellation retry, assisted-rescheduling guards, label activation and invalid-token status behavior remain covered.
+
+The standalone `npm run test:slot-interval` also passed eight unit/HTTP cases and one browser case in each worktree. Its HTTP and browser fixtures now explicitly select legacy auth and Barber identity instead of inheriting a local Beauty/canonical deployment configuration. The real canonical PostgreSQL lifecycle campaign remains a separate verification path.
 
 ## Architecture
 
-Keep React 18, Tailwind 3, CVA and the existing Radix primitives. No dependencies were added or upgraded. UI code remains under `client/src/components/ui`; there is no second UI Kit directory, universal barrel, theme provider dependency or form-library migration. Routes remain lazy. The development showcase at **`/__ui`** is guarded by `import.meta.env.DEV`; its page module is absent from the production JavaScript build.
+Keep React 18, Tailwind 3, CVA and the existing Radix primitives. The kit layer introduces no replacement UI dependencies; upstream Beauty v2 dependency and lockfile updates are retained. UI code remains under `client/src/components/ui`; there is no second UI Kit directory, universal barrel, theme provider dependency or form-library migration. Routes remain lazy. The development showcase at **`/__ui`** is guarded by `import.meta.env.DEV`; its page module is absent from the production JavaScript build.
 
 ```text
 client/src/
@@ -135,14 +150,14 @@ Statuses distinguish adopting the shared primitive from finishing every feature'
 | --- | --- | --- |
 | Foundations | Existing brand palettes moved into one theme file; layered token files imported once; Tailwind maps common typography, spacing, radii and semantic colors; portal inheritance and static breakpoints | Remove remaining literal roles in legacy feature repairs as their callers migrate; no new unreviewed theme combinations |
 | Competing Buttons | All 21 `button-custom` importers now use `button`; old file and both obsolete brand CSS recipes deleted. 48 Button variant attributes/conditional branches migrated from gold to brand; obsolete variant aliases removed. Calendar/AlertDialog/internal wrappers share the same recipe | Replace local height/color overrides screen by screen; migrate omitted/default 40px sizing and old icon-only buttons to explicit sizes/IconButton |
-| Fields | One control recipe for Input/Textarea/Select; 88 Field compositions across Setup, UserInvite, BarberInvite, InternalCostsManager, ServiceCategoriesManager, ExtrasManager, RecurringExpensesManager, Admin expense entry, service/professional create/edit, compensation, LocationsTab, both association dialogs, appointment filters and weekly-agenda filters; error panels/loading APIs adopted | Admin login and appointment forms still contain manual Label/help/error composition; preserve validation timing during adoption |
+| Fields | One control recipe for Input/Textarea/Select; Field compositions across Setup, UserInvite, BarberInvite, InternalCostsManager, ServiceCategoriesManager, ExtrasManager, RecurringExpensesManager, Admin login and expense entry, service/professional create/edit, compensation, LocationsTab, both association dialogs, appointment, weekly-agenda, dashboard and report-export filters; error panels/loading APIs adopted | Admin appointment forms still contain manual Label/help/error composition; preserve validation timing during adoption |
 | Choice controls | Shared checkbox/radio/switch tokens; mixed checkbox presentation; UserAccessManager radio cards retain capability restrictions. Booking service/professional cards use RadioCardGroup with keyboard navigation, semantic surfaces, names/descriptions and selected indicators; media variant and reduced-motion behavior covered. Extras pricing adopts the standard variant with its amount-reset contract preserved | Public location/payment actions have different contracts and remain distinct. Time-slot toggles retain their separate clearable selection policy |
 | Cards and feedback | Card variants/density; semantic Badge/Alert; named route Spinner; migrated auth/internal-cost/category/extras/recurring-expense/service-catalogue/location/professional-form colors; Toast dismissal name. Service categories use wrapping badges, association/global-edit notices use semantic alerts. Recurring series use inset cards, status badges and an explicit load-error/retry state. Inactive extras retain explicit status labels and enabled editing without whole-row opacity reducing readability | Custom status maps, result/empty states and most feature skeleton/spinner markup remain; finance summary rows retain legacy styling |
 | Dialogs | Shared sizes/surfaces/scroll API and larger named close target; existing viewport tracking preserved; internal costs/extras/recurring/service/professional/location/association editors adopt content scrolling, category manager adopts body scrolling and the edit dialog adopts a canonical size | Appointment dialogs continue their current inner/outer scroll classes. Move each to explicit body/content layout only after touch/soft-keyboard checks |
 | Confirmation | Two duplicate ConfirmAction functions, category-delete markup and recurring-series `window.confirm` replaced by one intent-based shared component in four feature modules. Cancellation/focus restoration and post-confirm mutation are covered | Richer payment/completion dialogs remain separate; async close-on-success requires an explicit future workflow contract |
 | Pending state | Both appointment consumers use BrandedPendingOverlay; pure UI primitive has no business imports; old business-coupled UI module deleted | Retain caller mutation locks and current delay; no further adapter needed for these two consumers |
 | Tables | Admin blacklist uses Table parts, semantic headers/name and existing removal behavior; local table recipe removed | Appointment whole-row record lists are deliberately not converted into tables; no speculative pagination abstraction |
-| Navigation / layouts | Canonical Radix Tabs with named panels, semantic selected states and horizontal overflow; FilterBar reused by appointment and weekly-agenda filters; persistent SegmentedControl for day/upcoming; explicit shared week-navigation buttons | Report/dashboard filters and ActionGroup/AuthLayout/PublicFlowLayout remain; introduce compositions only for demonstrated reuse; no new sidebar |
+| Navigation / layouts | Canonical Radix Tabs with named panels, semantic selected states and horizontal overflow; FilterBar reused by appointment, weekly-agenda, dashboard and report-export filters; persistent SegmentedControl for day/upcoming; explicit shared week-navigation buttons | ActionGroup/AuthLayout/PublicFlowLayout remain; introduce compositions only for demonstrated reuse; no new sidebar |
 | Calendar / rich fields / scheduling | Calendar buttons share canonical recipe; Select/Popover/Input consumers inherit tokens; existing time/phone/money algorithms retained | Calendar class maps, time-slot visuals, bounded picker, phone composition and schedule-row chrome remain specialized. Agenda geometry is a justified permanent exception |
 | Showcase / docs | `__ui`, this guide and linked audit status; real theme, portal, validation and interaction examples | Add states alongside each future adoption; do not list a dormant generated wrapper as supported simply because its file exists |
 
@@ -272,7 +287,7 @@ The darker inset surface exposed a secondary-text contrast gap: the previous 42%
 
 Validation completed across 2026-10-29/30: production client/server build and TypeScript passed; 13 checks passed in the combined recurrence, finance, showcase, Admin contrast and public visual-state suite, with one expected Barber-only skip. The existing Barber expense create/summarize/export/delete test also passed. All nine recurrence and money unit checks passed. Recurrence UI coverage includes load-error retry, pause/resume/end payloads and lower date bounds, occurrence-only restrictions, failed-save retry, duplicate submits, future-version editing, confirmation cancellation/focus restoration, filtering and keyboard history disclosure. The financial regression exercises the real synthetic-memory API; the detailed recurrence workflow uses controlled responses to inspect request contracts.
 
-Rendered pause and occurrence dialogs, the desktop series panel and the mobile expense-entry form were inspected. Native date formatting follows the browser locale. No real-device keyboard or screen-reader conformance is claimed. The report export filters and finance summary rows are still legacy compositions and remain on the tracker.
+Rendered pause and occurrence dialogs, the desktop series panel and the mobile expense-entry form were inspected. Native date formatting follows the browser locale. No real-device keyboard or screen-reader conformance is claimed. At that checkpoint report export filters and finance summary rows were still legacy compositions; the filter migration is described below, while summary rows remain on the tracker.
 
 ```bash
 npx playwright test --config=playwright.ui-kit.config.ts \
@@ -302,7 +317,7 @@ npx playwright test tests/e2e/service-categories.spec.ts tests/e2e/booking-smoke
 npx playwright test --config=playwright.multilocation.config.ts --grep 'o mesmo serviço usa preço'
 ```
 
-Remaining adoption covers report/dashboard filters, record/feedback compositions, professional archive/visibility/invitation actions and report summary rows. Appointment scrolling, calendar states and schedule rows follow their existing domain regression fixtures. A wholesale Admin/Booking rewrite is not required.
+Remaining adoption covers record/feedback compositions, professional archive/visibility/invitation actions and report summary rows. Appointment forms and scrolling, calendar states and schedule rows follow their existing domain regression fixtures. A wholesale Admin/Booking rewrite is not required.
 
 
 ### Location and association migration
@@ -355,7 +370,7 @@ The audit's reference to a second segmented selector in WeeklyAgenda is stale: t
 
 Validation on 2026-10-30: TypeScript and production client/server build passed. Twenty-six distinct browser checks passed, with one expected Barber-only skip. The navigation/form/showcase checks cover all three showcase palettes, 320/390/1440px widths, unclipped tab focus, Home/End/arrows, named panels, disabled options, re-selection, runtime palette/radius changes and reduced motion. The new appointment-filter scenario checks date/professional query parameters, status persistence, calendar keyboard selection, empty results and opening the manual appointment dialog without a mutation. Existing contrast, permission, appointment-time, scheduling/status, horizontal-panning, multi-location popup-layering and manual appointment workflows were also exercised. See the commands below for the focused sets; these use isolated synthetic memory stores and controlled responses, never production data.
 
-Rendered Admin tabs, desktop/mobile filters and the showcase were inspected. The new color comparisons poll settled computed values rather than capturing a transient CSS transition as an expected color. Existing upcoming-view test locators now target the explicit radio role. No contrast thresholds or domain bounds were relaxed. No new dependencies or backend changes were introduced. Appointment record chrome, calendar color maps, report filters, team actions and scheduling editors remain on the tracker; this tranche does not claim full-route, screen-reader or physical touch/soft-keyboard coverage.
+Rendered Admin tabs, desktop/mobile filters and the showcase were inspected. The new color comparisons poll settled computed values rather than capturing a transient CSS transition as an expected color. Existing upcoming-view test locators now target the explicit radio role. No contrast thresholds or domain bounds were relaxed. No new dependencies or backend changes were introduced. At that checkpoint appointment record chrome, calendar color maps, report filters, team actions and scheduling editors remained on the tracker; the later report-filter migration is described below. This tranche does not claim full-route, screen-reader or physical touch/soft-keyboard coverage.
 
 ```bash
 npx playwright test --config=playwright.ui-kit.config.ts \
@@ -369,3 +384,30 @@ npx playwright test --config=playwright.multilocation.config.ts --grep 'dropdown
 npx playwright test tests/e2e/manual-booking-extras.spec.ts tests/e2e/manual-outside-hours.spec.ts \
   --grep 'renders and edits snapshot Extras coherently|shows the agreed custom terms|reopens and edits a custom appointment'
 ```
+
+### Admin login and finance filters
+
+Admin login identity and password now use shared Fields, associating the visible labels with the required inputs without changing placeholders, password/autocomplete settings, form submission or failed-login recovery. The header's “Ver Site” action uses the existing slotted Button/Link composition, leaving one navigable anchor and preserving logout independently.
+
+Dashboard period/professional and report-export start/end/professional controls use named FilterBar groups and shared Fields. The date controls remain the existing portalled Popover/Calendar, with the field name and selected date in each trigger's accessible name. The report calendars now open on their selected month so initial keyboard focus reaches the selected day, correcting the previous current-month default. Professional filters remain Radix Selects; selected values, active/historical options, capability gates, location scope, date validation and export/query behavior remain feature-owned. Historical-professional help is associated with its selector. The self-only professional remains passive rather than an editable filter. Appointment forms and report/finance summary rows remain migration debt.
+
+Before the Beauty v2 integration, the parent recorded TypeScript and production client/server builds passing in both Beauty-Development and Beauty-UI-Kit, with these targeted browser results. They do not verify the integrated checkout:
+
+| Check | Result |
+| --- | --- |
+| Admin navigation, login-label activation/Enter retry, report calendar keyboard/date validation and export scope | 4 passed |
+| Existing Admin vertical/finance contracts | 5 passed |
+| Saved absence editing and public-cycle behavior | 4 passed |
+| Location-clock-aware 60-minute customer-token reschedule regression | 1 passed in each worktree |
+
+At that earlier checkpoint, the parent also exercised the running UI-Kit at 1440px and 390px: labels focused the login fields, an incorrect password could be retried with Enter, “Ver Site” rendered one anchor, the dashboard request retained the selected period/professional, and a real XLSX export returned HTTP 200 with the selected date range and professional. Report calendars opened on the selected month, focused the selected day and restored trigger focus on Escape; the mobile document remained within its viewport.
+
+```bash
+AUTH_RUNTIME_MODE=legacy BUSINESS_VERTICAL=beauty \
+  npx playwright test --config=playwright.ui-kit.config.ts tests/e2e/ui-kit-navigation.spec.ts
+# With the pinned Barber environment described above:
+npx playwright test tests/e2e/business-admin-copy.spec.ts
+npx playwright test --config=playwright.slot-interval.config.ts
+```
+
+These checks use isolated synthetic data, not a production database or outbound integrations. The memory-store report fixture still exposes the known SQL-backed recurring-series load error; this tranche does not establish recurring-expense persistence or an exhaustive capability/location matrix. Earlier validation records above remain separate, and physical touch/soft-keyboard and screen-reader coverage are still not claimed.

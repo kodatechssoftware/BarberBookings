@@ -50,4 +50,8 @@ Não são colocados eventos históricos em fila e não existe envio retroativo.
 
 ## Validação automatizada
 
-Além dos testes de motor PostgreSQL, existe uma campanha integrada que arranca uma aplicação real sobre PostgreSQL descartável, usa contextos Playwright isolados e percorre pedido público, idempotência, decisão administrativa, calendário persistido, proposta paralela e resposta pública. A campanha passou três execuções consecutivas. Os testes do motor cobrem ainda timeout real do PostgreSQL, rollback sem marcação parcial, concorrência e falha/retry do fornecedor simulado. Nenhum fornecedor externo é contactado.
+Além dos testes de motor PostgreSQL, existe uma campanha integrada que arranca uma aplicação real sobre PostgreSQL descartável, usa contextos Playwright isolados e percorre pedido público, idempotência, decisão administrativa, calendário persistido, proposta paralela e resposta pública. Os testes do motor cobrem ainda timeout real do PostgreSQL, rollback sem marcação parcial, concorrência e falha/retry do fornecedor simulado. Nenhum fornecedor externo é contactado.
+
+O encerramento da campanha aguarda a saída dos dois processos HTTP e o fecho efetivo dos clientes dos pools antes de parar o PostgreSQL. `pool.end()` pode resolver antes do evento `remove` do último cliente; o teste acompanha esse evento em vez de ignorar erros de shutdown ou introduzir uma pausa fixa. A campanha passou em ambos os worktrees após esta correção.
+
+O projeto de UI `playwright.beauty-v2.config.ts` fixa autenticação legada para a sua fixture sintética em memória. A campanha integrada usa autenticação canónica e PostgreSQL reais; uma configuração local em `.env` não deve alterar o modo de autenticação de nenhuma destas fixtures.
