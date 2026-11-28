@@ -436,14 +436,16 @@ Se estiveres a testar com dominios diferentes do fornecedor, como `pages.dev` e 
 
 A branch `feat/centralized-ui-kit` tem um deployment de validação separado da Beauty DEV:
 
-- Web service: `beauty-ui-kit-dev`, plano Free, região Frankfurt, projeto Beauty Salon / Development.
+- Web service: [`beauty-ui-kit-dev`](https://beauty-ui-kit-dev.onrender.com), plano Free, região Frankfurt, projeto Beauty Salon / Development.
 - PostgreSQL isolado: `beauty-ui-kit-dev-db`, plano Free, Frankfurt. Não reutilizar a base de dados Beauty DEV.
 - Build: `npm ci --include=dev && npm run build && npm run db:bootstrap`.
 - Start: `npm start`. Os deploys são manuais; publicar a branch não altera a Beauty DEV.
 - Runtime: `APP_ENV=development`, `BUSINESS_VERTICAL=beauty`, `BUSINESS_THEME=beauty-clean`, `BUSINESS_BRANDING_PROFILE=ana-isabel`, `AUTH_RUNTIME_MODE=canonical` e `USE_MEMORY_STORAGE=false`.
 - Configurar `DATABASE_URL`, `SESSION_SECRET`, `PUBLIC_URL` e `ALLOWED_ORIGINS` diretamente no Render; nunca guardar credenciais no Git.
-- O administrador inicial usa o fluxo `/setup` protegido por `BOOTSTRAP_ADMIN_TOKEN`. Remover esse token da configuração depois da criação.
+- Definir também `MIGRATION_DEFAULT_LOCATION_NAME`, `MIGRATION_DEFAULT_LOCATION_ADDRESS` e `MIGRATION_DEFAULT_LOCATION_TIME_ZONE=Europe/Lisbon`. O bootstrap exige nome e morada explícitos mesmo quando não há migrations novas; neste preview os valores identificam um ambiente sintético, não um estabelecimento real.
+- A criação do administrador inicial usa o bootstrap canónico protegido por `BOOTSTRAP_ADMIN_TOKEN`. O token é removido da configuração depois da criação; não deixar o setup público configurado.
 - As credenciais de fornecedores e os workers de email/WhatsApp ficam desligados neste preview. Os dados de demonstração são sintéticos e a seed é uma operação explícita, nunca parte do startup.
+- A base de dados só precisa de acesso privado a partir do web service. Para bootstrap/seed externos, permitir temporariamente apenas o IP do operador e usar TLS com verificação do certificado; remover essa permissão depois da validação.
 
 O PostgreSQL Free criado para este preview expira em **2026-12-28**. Exportar os dados ou escolher outro alojamento antes dessa data; não existe upgrade pago automático configurado por este deployment. O web service pode adormecer após 15 minutos sem tráfego e partilha a quota mensal de horas Free do workspace.
 
