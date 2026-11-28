@@ -447,6 +447,10 @@ A branch `feat/centralized-ui-kit` tem um deployment de validação separado da 
 - As credenciais de fornecedores e os workers de email/WhatsApp ficam desligados neste preview. Os dados de demonstração são sintéticos e a seed é uma operação explícita, nunca parte do startup.
 - A base de dados só precisa de acesso privado a partir do web service. Para bootstrap/seed externos, permitir temporariamente apenas o IP do operador e usar TLS com verificação do certificado; remover essa permissão depois da validação.
 
+Validação alojada em 2026-11-28: login canónico pelo formulário real, pedido público com dois serviços, proposta alternativa e aceitação pela cliente, 43 marcações persistidas, três séries de despesas recorrentes e exportação XLSX com HTTP 200. O setup inicial está fechado e o acesso externo temporário ao PostgreSQL foi removido.
+
+As credenciais administrativas geradas para este preview estão no ficheiro local `~/.config/beauty-ui-kit-dev/admin-credentials.json`, protegido com permissões `600` numa pasta `700`. Este ficheiro não pertence ao repositório e não deve ser publicado.
+
 O PostgreSQL Free criado para este preview expira em **2026-12-28**. Exportar os dados ou escolher outro alojamento antes dessa data; não existe upgrade pago automático configurado por este deployment. O web service pode adormecer após 15 minutos sem tráfego e partilha a quota mensal de horas Free do workspace.
 
 Depois de publicar alterações validadas, usar `render deploys create <service-id> --wait --output json --confirm` para atualizar o preview. Confirmar o deploy e testar `/health`, login administrativo e o fluxo público antes de o considerar pronto.
