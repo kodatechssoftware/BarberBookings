@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 function addDaysToDateKey(value: string, days: number) {
@@ -684,6 +685,112 @@ test("generic availability respects the service, professional and establishment 
 });
 
 
+test("generic story slots agree with public booking for a free gap, an absence and the shop pause", async ({ page, playwright, baseURL }) => {
+  const anonymous = await playwright.request.newContext({ baseURL });
+  const createdIds: number[] = [];
+  try {
+    const responses = await Promise.all([
+      anonymous.get("/api/barbers"),
+      anonymous.get("/api/services"),
+      anonymous.get("/api/public-booking-window"),
+    ]);
+    for (const response of responses) expect(response.ok(), await response.text()).toBe(true);
+    const [barbers, services, bookingWindow] = await Promise.all(responses.map((response) => response.json())) as [
+      Array<{ id: number; name: string; serviceIds: number[] }>,
+      Array<{ id: number; name: string; duration: number }>,
+      { today: string },
+    ];
+    const barber = barbers.find((entry) => [30, 60].every((duration) =>
+      services.some((service) => service.duration === duration && entry.serviceIds.includes(service.id)),
+    ))!;
+    expect(barber).toBeDefined();
+    const shortService = services.find((service) => service.duration === 30 && barber.serviceIds.includes(service.id))!;
+    const longService = services.find((service) => service.duration === 60 && barber.serviceIds.includes(service.id))!;
+    const date = nextDateMatching(addDaysToDateKey(bookingWindow.today, 14), (day) => day.getDay() === 4);
+    const startTime = (time: string) => page.evaluate(
+      ({ date, time }) => new Date(`${date}T${time}:00`).toISOString(),
+      { date, time },
+    );
+    const book = async (serviceId: number, time: string) => {
+      const response = await anonymous.post("/api/appointments", {
+        data: {
+          barberId: barber.id, serviceId, startTime: await startTime(time),
+          customerName: "Cliente QA Story", customerPhone: "+351911000015", customerEmail: null,
+        },
+      });
+      if (response.status() === 201) createdIds.push((await response.json()).id);
+      return response.status();
+    };
+
+    await loginAdmin(page);
+    const block = await page.request.post("/api/appointments/block", {
+      data: { barberId: barber.id, startTime: await startTime("10:30"), name: "AUSENCIA", isManualBooking: false },
+    });
+    expect(block.status(), await block.text()).toBe(201);
+    createdIds.push(...(await block.json()).appointments.map((appointment: { id: number }) => appointment.id));
+    await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+    await selectPromotionDate(page, date);
+    await page.locator("#promotion-barber").click();
+    await page.getByRole("option", { name: barber.name, exact: true }).click();
+    const slots = page.getByLabel("Vagas disponíveis");
+    const slot = (time: string) => slots.getByRole("checkbox", { name: `Selecionar ${time}` });
+    await expect(slot("10:00")).toBeVisible();
+    await expect(slot("10:30")).toHaveCount(0);
+    await expect(slot("12:30")).toBeVisible();
+    await expect(slot("13:00")).toHaveCount(0);
+
+    await page.locator("#promotion-service").click();
+    await page.getByRole("option", { name: `${longService.name} · 60 min`, exact: true }).click();
+    await expect(slot("09:00")).toBeVisible();
+    await expect(slot("10:00")).toHaveCount(0);
+    await expect(slot("12:30")).toHaveCount(0);
+
+    expect(await book(shortService.id, "10:30")).toBe(409);
+    expect(await book(longService.id, "10:00")).toBe(409);
+    expect(await book(longService.id, "12:30")).toBe(400);
+    expect(await book(shortService.id, "13:00")).toBe(400);
+    expect(await book(shortService.id, "10:00")).toBe(201);
+    expect(await book(shortService.id, "12:30")).toBe(201);
+  } finally {
+    for (const id of createdIds) {
+      const response = await page.request.patch(`/api/appointments/${id}/status`, { data: { status: "cancelled" } });
+      expect(response.ok(), await response.text()).toBe(true);
+    }
+    await anonymous.dispose();
+  }
+});
+
+test("today's slots disappear as their start passes even when the booking response stays the same", async ({ page }) => {
+  const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
+  const date = bookingWindow.today as string;
+  const beforeFirstSlot = await page.evaluate((day) => new Date(`${day}T08:58:50`).getTime(), date);
+  await page.clock.install();
+  await page.clock.setSystemTime(beforeFirstSlot);
+  await page.route((url) => url.pathname === "/api/shop/availability", (route) =>
+    route.fulfill({ json: [{ dayOfWeek: calendarDate(date).getDay(), startTime: "09:00", endTime: "13:00", isOpen: true }] }),
+  );
+  await page.route((url) => url.pathname === "/api/barbers/availability", (route) => route.fulfill({ json: [] }));
+  await page.route((url) => url.pathname === "/api/appointments/public", (route) => route.fulfill({ json: [] }));
+
+  await loginAdmin(page);
+  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await page.getByRole("button", { name: "Hoje", exact: true }).click();
+  const slots = page.getByLabel("Vagas disponíveis");
+  const firstSlot = slots.getByRole("checkbox", { name: "Selecionar 09:00" });
+  const nextSlot = slots.getByRole("checkbox", { name: "Selecionar 09:30" });
+  const download = page.getByRole("button", { name: "Descarregar PNG" });
+  await expect(firstSlot).toBeChecked();
+  await expect(nextSlot).toBeVisible();
+  await selectFirstSlots(slots.getByRole("checkbox"), 1);
+  await expect(download).toBeEnabled();
+
+  await page.clock.fastForward(70_000);
+  await expect(firstSlot).toHaveCount(0);
+  await expect(nextSlot).toBeVisible();
+  await expect(nextSlot).not.toBeChecked();
+  await expect(download).toBeDisabled();
+});
+
 test("service and generic stories download the same pixels as their previews", async ({ page }) => {
   const note = "Nem todos os horários estão disponíveis para todos os serviços.";
   const getCanvasText = () => page.evaluate(() => (window as Window & {
@@ -758,16 +865,33 @@ test("service and generic stories download the same pixels as their previews", a
     const png = await downloaded;
     const pngPath = await png.path();
     expect(pngPath).not.toBeNull();
-    expect(await pngDimensions(pngPath!)).toEqual({ width: 1080, height: 1920 });
-    expect((await readFile(pngPath!)).toString("base64")).toBe(preview);
+    const dimensions = await pngDimensions(pngPath!);
+    const downloadedBytes = await readFile(pngPath!);
+    const previewBytes = Buffer.from(preview, "base64");
+    expect(dimensions).toEqual({ width: 1080, height: 1920 });
+    expect(downloadedBytes.equals(previewBytes)).toBe(true);
     if (artifactDir) {
       await png.saveAs(join(artifactDir, label + ".png"));
+      await writeFile(join(artifactDir, label + "-canvas.png"), previewBytes);
       const hideToast = await page.addStyleTag({ content: '[role="region"][aria-label^="Notifications"] { display: none !important; }' });
       try {
         await canvas.screenshot({ path: join(artifactDir, label + "-preview.png") });
       } finally {
         await hideToast.evaluate((element) => element.remove());
       }
+      await writeFile(join(artifactDir, label + "-evidence.json"), JSON.stringify({
+        suggestedFilename: png.suggestedFilename(),
+        dimensions,
+        viewport: page.viewportSize(),
+        downloadBytes: downloadedBytes.length,
+        downloadSha256: createHash("sha256").update(downloadedBytes).digest("hex"),
+        previewSha256: createHash("sha256").update(previewBytes).digest("hex"),
+        identicalBytes: downloadedBytes.equals(previewBytes),
+        service: generic ? null : serviceName,
+        note: noteLines.map(({ text }) => text).join(" "),
+        slots: recorded.filter(({ text }) => /^\d{2}:\d{2}$/.test(text)).map(({ text, y }) => ({ text, y })),
+        noteAndAction: [...noteLines, ...(action ? [action] : [])],
+      }, null, 2) + "\n");
     }
   };
 

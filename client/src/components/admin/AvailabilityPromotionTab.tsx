@@ -27,7 +27,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAvailabilitySocialCustomization } from "@/hooks/use-availability-social-customization";
 import { usePublicAppointments } from "@/hooks/use-appointments";
 import { usePublicBookingWindow } from "@/hooks/use-public-booking-window";
-import { getPromotionAvailableTimes, type ServiceOption, type AvailabilityRow, type ShopAvailabilityRow } from "@/lib/availability";
+import { calendarTimeInTimeZone, dateKeyInTimeZone, getPromotionAvailableTimes, type ServiceOption, type AvailabilityRow, type ShopAvailabilityRow } from "@/lib/availability";
 import {
   AVAILABILITY_SOCIAL_FORMATS,
   AVAILABILITY_SOCIAL_TEMPLATES,
@@ -162,6 +162,7 @@ export default function AvailabilityPromotionTab({
   const [selectedServiceId, setSelectedServiceId] = useState(GENERIC_SERVICE);
   const [selectedBarberId, setSelectedBarberId] = useState("all");
   const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
+  const [lastSlotExpiry, setLastSlotExpiry] = useState(0);
   const [title, setTitle] = useState("Vagas disponíveis");
   const [imageFormat, setImageFormat] = useState<AvailabilitySocialFormat>("story");
   const [isRendering, setIsRendering] = useState(false);
@@ -249,8 +250,11 @@ export default function AvailabilityPromotionTab({
 
   const hasAvailabilityError = isAppointmentsError || isBookingWindowError || hasAvailabilityInputError;
   const hasAvailability = canQueryAvailability && inputsReady && !hasAvailabilityError && appointments !== undefined;
+  const availabilityAsOf = Math.max(lastSlotExpiry, dataUpdatedAt);
   const availableSlots = useMemo(() => {
     if (!hasAvailability || !selectedDate || appointments === undefined) return [];
+    const now = new Date();
+    if (selectedDateKey < dateKeyInTimeZone(now, timeZone)) return [];
     const candidates = selectedServiceId === GENERIC_SERVICE ? visibleServices : selectedService ? [selectedService] : [];
     const bookableServices: ServiceOption[] = candidates.map((service) => ({
       id: service.id,
@@ -265,10 +269,19 @@ export default function AvailabilityPromotionTab({
       availabilityRows,
       shopAvailabilityRows,
       existingAppointments: appointments,
+      now,
       timeZone,
       slotIntervalMinutes: bookingSlotIntervalMinutes,
     });
-  }, [appointments, availabilityRows, bookingSlotIntervalMinutes, hasAvailability, selectedBarberId, selectedDate, selectedService, selectedServiceId, shopAvailabilityRows, timeZone, visibleBarbers, visibleServices]);
+  }, [appointments, availabilityAsOf, availabilityRows, bookingSlotIntervalMinutes, hasAvailability, selectedBarberId, selectedDate, selectedDateKey, selectedService, selectedServiceId, shopAvailabilityRows, timeZone, visibleBarbers, visibleServices]);
+
+  const nextAvailableTime = availableSlots[0];
+  useEffect(() => {
+    if (!selectedDate || !nextAvailableTime || selectedDateKey !== dateKeyInTimeZone(new Date(), timeZone)) return;
+    const nextStart = calendarTimeInTimeZone(selectedDate, nextAvailableTime, timeZone).getTime();
+    const timer = window.setTimeout(() => setLastSlotExpiry(Date.now()), Math.max(0, nextStart - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [nextAvailableTime, selectedDate, selectedDateKey, timeZone]);
 
   useEffect(() => {
     if (!hasAvailability) return;
@@ -282,10 +295,10 @@ export default function AvailabilityPromotionTab({
     });
   }, [availableSlots, hasAvailability]);
 
-  const selectedAvailableSlots = useMemo(
-    () => selectedSlots.filter((slot) => availableSlots.includes(slot)),
-    [availableSlots, selectedSlots],
-  );
+  const selectedAvailableSlots = useMemo(() => {
+    const valid = selectedSlots.filter((slot) => availableSlots.includes(slot));
+    return valid.length === selectedSlots.length ? selectedSlots : valid;
+  }, [availableSlots, selectedSlots]);
   const isAvailabilitySelectionPending = !hasAvailabilityError && (
     isLoadingBookingWindow || (canQueryAvailability && (!inputsReady || isLoadingAppointments))
   );
@@ -382,10 +395,20 @@ export default function AvailabilityPromotionTab({
   };
 
   const getPng = async () => {
-    if (imageActionsDisabled) throw new Error("A pré-visualização ainda não está pronta.");
+    if (imageActionsDisabled || !selectedDate) throw new Error("A pré-visualização ainda não está pronta.");
+    const assertSlotsInFuture = () => {
+      const now = Date.now();
+      if (selectedAvailableSlots.some((slot) => calendarTimeInTimeZone(selectedDate, slot, timeZone).getTime() <= now)) {
+        setLastSlotExpiry(now);
+        throw new Error("Um dos horários selecionados já passou. Selecione outra vaga.");
+      }
+    };
+    assertSlotsInFuture();
     const canvas = document.createElement("canvas");
     await renderAvailabilitySocialImage(canvas, imageInput);
-    return availabilityCanvasToPng(canvas);
+    const png = await availabilityCanvasToPng(canvas);
+    assertSlotsInFuture();
+    return png;
   };
 
   const fileName = `${sanitizeAvailabilitySocialFileName(businessName)}-vagas-${selectedDateKey || "data"}-${imageFormat}.png`;
