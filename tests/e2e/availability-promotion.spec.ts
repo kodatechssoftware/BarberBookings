@@ -138,8 +138,13 @@ test("admin creates branded story and square PNGs from authoritative availabilit
   await selectPromotionDate(page, futureOpenDate);
 
   const serviceTrigger = page.locator("#promotion-service");
-  await expect(serviceTrigger).not.toContainText("Escolher serviço");
-  await expect(page.getByText(/A duração do serviço determina/)).toBeVisible();
+  await expect(serviceTrigger).toHaveText("Sem serviço específico");
+  await serviceTrigger.click();
+  const firstService = page.getByRole("option").filter({ hasText: /· \d+ min/ }).first();
+  const serviceName = (await firstService.textContent())?.split(" · ")[0] ?? "";
+  await firstService.click();
+  await expect(serviceTrigger).toContainText(serviceName);
+  await expect(page.getByText(/Com serviço, mostramos só as vagas compatíveis/)).toBeVisible();
 
   const barberTrigger = page.locator("#promotion-barber");
   await expect(barberTrigger).toContainText("Todos os barbeiros");
@@ -318,7 +323,7 @@ test("empty dates, mobile preview and download fallback remain safe", async ({ p
   expect(shareDownload.suggestedFilename()).toContain("-story.png");
 
   await selectPromotionDate(page, futureSunday);
-  await expect(page.getByText("Não existem vagas para esta combinação de data, serviço e profissional.")).toBeVisible();
+  await expect(page.getByText("Não existem vagas para os serviços reserváveis nesta data e para a seleção de profissionais.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Descarregar PNG" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Partilhar" })).toBeDisabled();
 });
@@ -328,7 +333,8 @@ test("visual date picker is localized, mobile safe and preserves only valid sele
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (url.pathname !== "/api/appointments/public") return;
-    const date = url.searchParams.get("date");
+    const startDate = url.searchParams.get("startDate");
+    const date = startDate && addDaysToDateKey(startDate, 1);
     if (date) appointmentRequests.set(date, (appointmentRequests.get(date) ?? 0) + 1);
   });
 
@@ -349,7 +355,11 @@ test("visual date picker is localized, mobile safe and preserves only valid sele
   const calendar = page.locator(".rdp").last();
   await expect(calendar).toBeVisible();
   await expect(calendar.getByText(formatCalendarMonth(bookingWindow.today), { exact: true })).toBeVisible();
-  await expect(calendarDay(calendar, yesterday, false)).toBeDisabled();
+  if (yesterday.slice(0, 7) === bookingWindow.today.slice(0, 7)) {
+    await expect(calendarDay(calendar, yesterday, false)).toBeDisabled();
+  } else {
+    await expect(calendar.getByRole("button", { name: /previous month/i })).toBeDisabled();
+  }
   const calendarBox = await calendar.boundingBox();
   expect(calendarBox).not.toBeNull();
   expect(calendarBox!.x).toBeGreaterThanOrEqual(0);
@@ -375,7 +385,7 @@ test("visual date picker is localized, mobile safe and preserves only valid sele
   await expect.poll(() => selectedSlotLabels(slotCheckboxes)).toEqual(firstSelection);
 
   await selectPromotionDate(page, futureSunday);
-  await expect(page.getByText("Não existem vagas para esta combinação de data, serviço e profissional.")).toBeVisible();
+  await expect(page.getByText("Não existem vagas para os serviços reserváveis nesta data e para a seleção de profissionais.")).toBeVisible();
   await expect.poll(() => selectedSlotLabels(slotCheckboxes)).toEqual([]);
 
   await selectPromotionDate(page, firstOpenDate);
@@ -571,4 +581,223 @@ test("the availability promotion tab is restricted to administrators", async ({ 
   await page.reload();
   await expect(page.getByRole("tab", { name: "Agenda" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Divulgar vagas" })).toHaveCount(0);
+});
+
+
+test("generic availability respects the service, professional and establishment scope after switching", async ({ page }) => {
+  const locationB = 902;
+  const makeService = (id: number, name: string, duration: number, isActive = true, bufferBeforeMinutes?: number) => ({
+    id, name, duration, isActive, isVisible: isActive, price: 1800, bufferBeforeMinutes,
+  });
+  const fixtures = [
+    makeService(30, "Corte QA", 30),
+    makeService(60, "Corte e barba QA", 60),
+    makeService(90, "Tratamento QA", 90),
+    makeService(31, "Barba QA", 30),
+    makeService(32, "Inativo QA", 15, false),
+    makeService(33, "Sem associação QA", 15),
+    makeService(34, "Margem QA", 30, true, 10),
+  ];
+  await page.route((url) => url.pathname === "/api/multi-location/config", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...await response.json(), enabled: true, bookingSlotIntervalMinutes: 30 } });
+  });
+  await page.route((url) => url.pathname === "/api/account/locations", async (route) => {
+    const response = await route.fetch();
+    const [first] = await response.json();
+    await route.fulfill({ json: [{ ...first, name: "Loja Norte QA" }, {
+      ...first, id: locationB, name: "Loja Sul QA", slug: "loja-sul-qa", isDefault: false, isActive: true,
+    }] });
+  });
+  const isSouth = (headers: Record<string, string>) => headers["x-location-id"] === String(locationB);
+  await page.route((url) => url.pathname === "/api/services", (route) => route.fulfill({
+    json: isSouth(route.request().headers()) ? [makeService(51, "Corte Sul QA", 30)] : fixtures,
+  }));
+  await page.route((url) => url.pathname === "/api/barbers", (route) => route.fulfill({
+    json: isSouth(route.request().headers())
+      ? [{ id: 21, name: "Rui Sul QA", isVisible: true, serviceIds: [51] }]
+      : [
+          { id: 11, name: "Rui Norte QA", isVisible: true, serviceIds: [30, 60, 90, 31, 32, 34] },
+          { id: 12, name: "Paulo QA", isVisible: true, serviceIds: [32] },
+        ],
+  }));
+  await page.route((url) => url.pathname === "/api/shop/availability", (route) => {
+    const south = isSouth(route.request().headers());
+    return route.fulfill({ json: Array.from({ length: 7 }, (_, dayOfWeek) => ({
+      dayOfWeek, startTime: south ? "14:00" : "09:00", endTime: south ? "14:30" : "09:30", isOpen: true,
+    })) });
+  });
+  await page.route((url) => url.pathname === "/api/barbers/availability", (route) => route.fulfill({ json: [] }));
+  const busyScopes: string[] = [];
+  await page.route((url) => url.pathname === "/api/appointments/public", (route) => {
+    busyScopes.push(route.request().headers()["x-location-id"]);
+    return route.fulfill({ json: [] });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginAdmin(page);
+  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
+  const future = addDaysToDateKey(bookingWindow.today, 1);
+  await selectPromotionDate(page, future);
+
+  const slots = page.getByLabel("Vagas disponíveis").getByRole("checkbox");
+  const download = page.getByRole("button", { name: "Descarregar PNG" });
+  await expect(slots).toHaveCount(1);
+  await expect(slots.first()).toHaveAccessibleName("Selecionar 09:00");
+  await expect(download).toBeEnabled();
+
+  const selectService = async (label: string) => {
+    await page.locator("#promotion-service").click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+  };
+  await selectService("Corte e barba QA · 60 min");
+  await expect(slots).toHaveCount(0);
+  await expect(download).toBeDisabled();
+  await selectService("Margem QA · 30 min");
+  await expect(slots).toHaveCount(0);
+  await expect(download).toBeDisabled();
+  await selectService("Sem associação QA · 15 min");
+  await expect(slots).toHaveCount(0);
+  await selectService("Sem serviço específico");
+  await expect(slots).toHaveCount(1);
+  await expect(download).toBeDisabled();
+  await slots.first().click();
+  await expect(download).toBeEnabled();
+
+  await page.locator("#promotion-barber").click();
+  await page.getByRole("option", { name: "Paulo QA" }).click();
+  await expect(slots).toHaveCount(0);
+  await expect(download).toBeDisabled();
+  await page.locator("#promotion-service").click();
+  await expect(page.getByRole("option", { name: /Inativo QA/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.locator("#managed-location").click();
+  await page.getByRole("option", { name: "Loja Sul QA" }).click();
+  await selectPromotionDate(page, future);
+  await expect(page.locator("#promotion-service")).toHaveText("Sem serviço específico");
+  await expect(page.locator("#promotion-barber")).toHaveText("Todos os barbeiros");
+  await expect(slots).toHaveCount(1);
+  await expect(slots.first()).toHaveAccessibleName("Selecionar 14:00");
+  expect(busyScopes).toContain(String(locationB));
+});
+
+
+test("service and generic stories download the same pixels as their previews", async ({ page }) => {
+  const note = "Nem todos os horários estão disponíveis para todos os serviços.";
+  const getCanvasText = () => page.evaluate(() => (window as Window & {
+    promotionDrawnText: Array<{ text: string; x: number; y: number; width: number; align: CanvasTextAlign }>;
+  }).promotionDrawnText);
+  await page.addInitScript(() => {
+    type DrawnText = { text: string; x: number; y: number; width: number; align: CanvasTextAlign };
+    const nativeText = CanvasRenderingContext2D.prototype.fillText;
+    const nativeDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+    const surfaceText = new WeakMap<HTMLCanvasElement, DrawnText[]>();
+    const displayedText: DrawnText[] = [];
+    Object.defineProperty(window, "promotionDrawnText", { value: displayedText });
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      if (this.canvas.width === 1080 && this.canvas.height === 1920) {
+        const draws = surfaceText.get(this.canvas) ?? [];
+        draws.push({ text, x, y, width: this.measureText(text).width, align: this.textAlign });
+        surfaceText.set(this.canvas, draws);
+      }
+      if (maxWidth === undefined) nativeText.call(this, text, x, y);
+      else nativeText.call(this, text, x, y, maxWidth);
+    };
+    CanvasRenderingContext2D.prototype.drawImage = function (source, ...coordinates: number[]) {
+      Reflect.apply(nativeDrawImage, this, [source, ...coordinates]);
+      if (source instanceof HTMLCanvasElement && this.canvas.getAttribute("aria-label") === "Pré-visualização Story vertical") {
+        displayedText.splice(0, displayedText.length, ...(surfaceText.get(source) ?? []));
+      }
+    };
+  });
+
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await loginAdmin(page);
+  await configureActiveLocationBranding(page, "Barbearia Horizonte QA", "/images/demo-logo.svg");
+  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
+  await selectPromotionDate(page, nextDateMatching(bookingWindow.today, (date) => date.getDay() >= 2 && date.getDay() <= 5));
+  const service = page.locator("#promotion-service");
+  await service.click();
+  const specific = page.getByRole("option").filter({ hasText: /· \d+ min/ }).first();
+  const serviceName = (await specific.textContent())?.split(" · ")[0] ?? "";
+  expect(serviceName).not.toBe("");
+  await specific.click();
+
+  const canvas = page.getByLabel("Pré-visualização Story vertical");
+  const download = page.getByRole("button", { name: "Descarregar PNG" });
+  const slots = page.getByLabel("Vagas disponíveis").getByRole("checkbox");
+  const artifactDir = process.env.AVAILABILITY_SOCIAL_ARTIFACT_DIR;
+  if (artifactDir) await mkdir(artifactDir, { recursive: true });
+
+  const verifyExport = async (label: string, generic: boolean) => {
+    await expect(download).toBeEnabled();
+    await expect.poll(async () => (await getCanvasText()).some((entry) => entry.text.includes(serviceName))).toBe(!generic);
+    const recorded = await getCanvasText();
+    const noteLines = recorded.filter(({ text }) => text.length > 10 && note.includes(text));
+    expect(noteLines.map(({ text }) => text).join(" ")).toBe(generic ? note : "");
+    const action = recorded.find(({ text }) => text === "MARCA ONLINE");
+    expect(Boolean(action)).toBe(generic);
+    if (action) {
+      const lowestTime = Math.max(...recorded.filter(({ text }) => /^\d{2}:\d{2}$/.test(text)).map(({ y }) => y));
+      expect(Math.min(...noteLines.map(({ y }) => y))).toBeGreaterThan(lowestTime);
+      expect(Math.max(...noteLines.map(({ y }) => y))).toBeLessThan(action.y);
+      for (const { x, y, width, align } of [...noteLines, action]) {
+        expect(align).toBe("center");
+        expect(x - width / 2).toBeGreaterThanOrEqual(65);
+        expect(x + width / 2).toBeLessThanOrEqual(1015);
+        expect(y).toBeGreaterThanOrEqual(269);
+        expect(y).toBeLessThanOrEqual(1248);
+      }
+    }
+    const preview = await canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png").split(",")[1]);
+    const downloaded = page.waitForEvent("download");
+    await download.click();
+    const png = await downloaded;
+    const pngPath = await png.path();
+    expect(pngPath).not.toBeNull();
+    expect(await pngDimensions(pngPath!)).toEqual({ width: 1080, height: 1920 });
+    expect((await readFile(pngPath!)).toString("base64")).toBe(preview);
+    if (artifactDir) {
+      await png.saveAs(join(artifactDir, label + ".png"));
+      const hideToast = await page.addStyleTag({ content: '[role="region"][aria-label^="Notifications"] { display: none !important; }' });
+      try {
+        await canvas.screenshot({ path: join(artifactDir, label + "-preview.png") });
+      } finally {
+        await hideToast.evaluate((element) => element.remove());
+      }
+    }
+  };
+
+  await selectFirstSlots(slots, 4);
+  await page.getByRole("button", { name: /Premium/ }).click();
+  await page.getByTestId("availability-social-customizer").locator("summary").click();
+  const importField = page.getByLabel("Importar imagem de fundo");
+  await importField.setInputFiles(join(process.cwd(), "client/public/images/powerhouse-hero.jpg"));
+  await expect(canvas).toHaveAttribute("data-custom-background", "true");
+  await verifyExport("story-com-servico", false);
+
+  await service.click();
+  await page.getByRole("option", { name: "Sem serviço específico" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await verifyExport("story-sem-servico", true);
+
+  const lightPng = await page.evaluate(() => {
+    const lightCanvas = document.createElement("canvas");
+    lightCanvas.width = 1080;
+    lightCanvas.height = 1920;
+    const ctx = lightCanvas.getContext("2d")!;
+    ctx.fillStyle = "#fff9e8";
+    ctx.fillRect(0, 0, 1080, 1920);
+    return lightCanvas.toDataURL("image/png").split(",")[1];
+  });
+  await importField.setInputFiles({ name: "claro-qa.png", mimeType: "image/png", buffer: Buffer.from(lightPng, "base64") });
+  await expect(page.getByText("claro-qa.png", { exact: true })).toBeVisible();
+  await page.getByLabel("Escurecimento").press("Home");
+  await page.getByRole("button", { name: /Moderno/ }).click();
+  await selectFirstSlots(slots, 8);
+  await verifyExport("story-sem-servico-fundo-claro", true);
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });

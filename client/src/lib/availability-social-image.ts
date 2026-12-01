@@ -22,7 +22,7 @@ export type AvailabilitySocialImageInput = {
   logoUrl: string;
   title: string;
   dateLabel: string;
-  serviceName: string;
+  serviceName: string | null;
   professionalName: string;
   slots: string[];
   visual?: AvailabilitySocialVisualSettings & { backgroundImageUrl?: string };
@@ -39,7 +39,11 @@ export type AvailabilitySocialImageLayout = {
   slotLabel: AvailabilitySocialRect;
   slotRects: AvailabilitySocialRect[];
   slotFooter: AvailabilitySocialRect | null;
+  slotNote: AvailabilitySocialRect | null;
+  slotAction: AvailabilitySocialRect | null;
 };
+
+export const GENERIC_AVAILABILITY_NOTE = "Nem todos os horários estão disponíveis para todos os serviços.";
 
 export const AVAILABILITY_SOCIAL_FORMATS = {
   story: { width: 1080, height: 1920, label: "Story vertical", detail: "1080 × 1920 px" },
@@ -89,7 +93,7 @@ function getPalette(input: AvailabilitySocialImageInput): AvailabilitySocialPale
 
 const FORMAT_LAYOUTS: Record<
   AvailabilitySocialFormat,
-  Omit<AvailabilitySocialImageLayout, "slotLabel" | "slotRects" | "slotFooter">
+  Omit<AvailabilitySocialImageLayout, "slotLabel" | "slotRects" | "slotFooter" | "slotNote" | "slotAction">
 > = {
   story: {
     safeArea: { x: 60, y: 200, width: 960, height: 1460 },
@@ -105,6 +109,15 @@ const FORMAT_LAYOUTS: Record<
     meta: { x: 95, y: 390, width: 890, height: 105 },
     slots: { x: 95, y: 515, width: 890, height: 500 },
   },
+};
+
+// Match the reserved space for interface overlays in the Instagram Stories image guide.
+const GENERIC_STORY_LAYOUT: typeof FORMAT_LAYOUTS.story = {
+  safeArea: { x: 65, y: 269, width: 950, height: 979 },
+  header: { x: 110, y: 272, width: 860, height: 152 },
+  title: { x: 110, y: 433, width: 860, height: 126 },
+  meta: { x: 120, y: 565, width: 840, height: 93 },
+  slots: { x: 110, y: 661, width: 860, height: 587 },
 };
 
 const renderEpochs = new WeakMap<HTMLCanvasElement, number>();
@@ -422,18 +435,26 @@ function getSlotComposition(
   region: AvailabilitySocialRect,
   scheduleLayout: AvailabilitySocialScheduleLayout,
   template: AvailabilitySocialTemplate,
+  generic: boolean,
 ) {
   const count = Math.max(0, Math.min(8, slotCount));
   const isStory = format === "story";
   const labelHeight = isStory ? 32 : 26;
   const labelGap = isStory ? 26 : 22;
-  const footerHeight = count === 1 ? (isStory ? 26 : 20) : 0;
-  const footerGap = count === 1 ? (isStory ? 30 : 22) : 0;
+  const hasFooter = count === 1 && !generic;
+  const footerHeight = hasFooter ? (isStory ? 26 : 20) : 0;
+  const footerGap = hasFooter ? (isStory ? 30 : 22) : 0;
+  const noteHeight = generic ? (isStory ? 70 : 56) : 0;
+  const actionHeight = generic ? (isStory ? 52 : 42) : 0;
+  const noteGap = generic ? (isStory ? 24 : 15) : 0;
+  const actionGap = generic ? (isStory ? 14 : 10) : 0;
   if (count === 0) {
     return {
       slotLabel: { x: region.x, y: region.y, width: region.width, height: labelHeight },
       slotRects: [],
       slotFooter: null,
+      slotNote: null,
+      slotAction: null,
     };
   }
   const grid: AvailabilitySocialRect = {
@@ -476,16 +497,18 @@ function getSlotComposition(
         ? (count === 1 ? 130 : count === 2 ? 92 : count === 3 ? 82 : count <= 4 ? 94 : count <= 6 ? 78 : 66)
         : (count === 1 ? 125 : count === 2 ? 120 : count === 3 ? 108 : count <= 4 ? 98 : count <= 6 ? 82 : 70);
   const premiumSingleHeight = isStory ? 145 : 108;
-  const availableCardHeight = grid.height - labelHeight - labelGap - footerGap - footerHeight;
+  const afterCardsHeight = footerGap + footerHeight + noteGap + noteHeight + actionGap + actionHeight;
+  const availableCardHeight = grid.height - labelHeight - labelGap - afterCardsHeight;
   const slotHeight = Math.min(
     maxHeight,
     template === "premium" && count === 1 ? premiumSingleHeight : Number.POSITIVE_INFINITY,
     (availableCardHeight - gapY * (rows - 1)) / rows,
   );
   const cardsHeight = slotHeight * rows + gapY * (rows - 1);
-  const blockHeight = labelHeight + labelGap + cardsHeight + footerGap + footerHeight;
+  const blockHeight = labelHeight + labelGap + cardsHeight + afterCardsHeight;
   const blockY = grid.y + (grid.height - blockHeight) / 2;
   const firstY = blockY + labelHeight + labelGap;
+  const noteWidth = Math.min(grid.width, isStory ? 674 : 620);
   const slotRects = Array.from({ length: count }, (_, index) => {
     const row = Math.floor(index / columns);
     const column = index % columns;
@@ -497,8 +520,14 @@ function getSlotComposition(
   return {
     slotLabel: { x: region.x, y: blockY, width: region.width, height: labelHeight },
     slotRects,
-    slotFooter: count === 1
+    slotFooter: hasFooter
       ? { x: region.x, y: firstY + cardsHeight + footerGap, width: region.width, height: footerHeight }
+      : null,
+    slotNote: generic
+      ? { x: region.x + (region.width - noteWidth) / 2, y: firstY + cardsHeight + noteGap, width: noteWidth, height: noteHeight }
+      : null,
+    slotAction: generic
+      ? { x: region.x + (region.width - 252) / 2, y: firstY + cardsHeight + noteGap + noteHeight + actionGap, width: 252, height: actionHeight }
       : null,
   };
 }
@@ -508,9 +537,10 @@ export function getAvailabilitySocialImageLayout(
   slotCount: number,
   scheduleLayout: AvailabilitySocialScheduleLayout = "balanced",
   template: AvailabilitySocialTemplate = "classic",
+  generic = false,
 ): AvailabilitySocialImageLayout {
-  const base = FORMAT_LAYOUTS[format];
-  const slotComposition = getSlotComposition(format, slotCount, base.slots, scheduleLayout, template);
+  const base = generic && format === "story" ? GENERIC_STORY_LAYOUT : FORMAT_LAYOUTS[format];
+  const slotComposition = getSlotComposition(format, slotCount, base.slots, scheduleLayout, template, generic);
   return {
     safeArea: { ...base.safeArea }, header: { ...base.header }, title: { ...base.title }, meta: { ...base.meta },
     slots: { ...base.slots },
@@ -518,10 +548,8 @@ export function getAvailabilitySocialImageLayout(
   };
 }
 
-export function formatAvailabilitySocialServiceLine(serviceName: string, professionalName: string) {
-  const service = serviceName.trim();
-  const professional = professionalName.trim();
-  return professional ? `${service} · ${professional}` : service;
+export function formatAvailabilitySocialServiceLine(serviceName: string | null, professionalName: string) {
+  return [serviceName?.trim(), professionalName.trim()].filter(Boolean).join(" · ");
 }
 
 function drawHeader(
@@ -532,7 +560,8 @@ function drawHeader(
 ) {
   const isStory = input.format === "story";
   const modern = input.template === "modern";
-  const logoSize = modern ? (isStory ? 128 : 88) : (isStory ? 125 : 98);
+  const genericStory = isStory && input.serviceName === null;
+  const logoSize = genericStory ? 108 : modern ? (isStory ? 128 : 88) : (isStory ? 125 : 98);
   const logoX = modern ? layout.header.x + logoSize / 2 + 8 : layout.header.x + layout.header.width / 2;
   const logoY = modern ? layout.header.y + layout.header.height / 2 : layout.header.y + logoSize / 2 + 4;
   return drawLogo(context, input.logoUrl, logoX, logoY, logoSize, input.businessName, palette.accent).then(() => {
@@ -567,9 +596,10 @@ function drawTitleAndMeta(
 ) {
   const isStory = input.format === "story";
   const modern = input.template === "modern";
+  const compactStory = isStory && input.serviceName === null;
   context.fillStyle = COLORS.cream;
-  context.font = `700 ${isStory ? 78 : 54}px "Playfair Display", Georgia, serif`;
-  drawWrappedTextInRect(context, input.title, layout.title, isStory ? 88 : 62, 2, modern ? "left" : "center");
+  context.font = `700 ${compactStory ? 58 : isStory ? 78 : 54}px "Playfair Display", Georgia, serif`;
+  drawWrappedTextInRect(context, input.title, layout.title, compactStory ? 62 : isStory ? 88 : 62, 2, modern ? "left" : "center");
   if (input.template === "premium") {
     const centerX = layout.meta.x + layout.meta.width / 2;
     context.strokeStyle = `${palette.accent}8C`;
@@ -590,13 +620,13 @@ function drawTitleAndMeta(
   context.textBaseline = "middle";
   context.fillStyle = palette.accent;
   context.font = `800 ${isStory ? 32 : 25}px "DM Sans", Arial, sans-serif`;
-  context.fillText(ellipsizeText(context, input.dateLabel.toUpperCase(), layout.meta.width), textX, layout.meta.y + (isStory ? 40 : 30));
+  context.fillText(ellipsizeText(context, input.dateLabel.toUpperCase(), layout.meta.width), textX, layout.meta.y + (compactStory ? 34 : isStory ? 40 : 30));
   context.fillStyle = "rgba(247, 242, 232, 0.82)";
   context.font = `500 ${isStory ? 27 : 22}px "DM Sans", Arial, sans-serif`;
   context.fillText(
     ellipsizeText(context, formatAvailabilitySocialServiceLine(input.serviceName, input.professionalName), layout.meta.width),
     textX,
-    layout.meta.y + (isStory ? 94 : 75),
+    layout.meta.y + (compactStory ? 75 : isStory ? 94 : 75),
   );
 }
 
@@ -672,6 +702,24 @@ function drawSlots(
       layout.slotFooter.y + layout.slotFooter.height / 2,
     );
   }
+  const { slotNote, slotAction } = layout;
+  if (slotNote && slotAction) {
+    roundedRect(context, slotNote.x, slotNote.y, slotNote.width, slotNote.height, 18);
+    context.fillStyle = "rgba(9,9,9,0.88)";
+    context.fill();
+    context.fillStyle = COLORS.cream;
+    context.font = `500 ${isStory ? 29 : 25}px "DM Sans", Arial, sans-serif`;
+    drawWrappedTextInRect(context, GENERIC_AVAILABILITY_NOTE, {
+      ...slotNote, x: slotNote.x + 18, width: slotNote.width - 36,
+    }, isStory ? 33 : 27, 2, "center");
+
+    roundedRect(context, slotAction.x, slotAction.y, slotAction.width, slotAction.height, slotAction.height / 2);
+    context.fillStyle = palette.accent;
+    context.fill();
+    context.fillStyle = COLORS.ink;
+    context.font = `800 ${isStory ? 23 : 21}px "DM Sans", Arial, sans-serif`;
+    context.fillText("MARCA ONLINE", width / 2, slotAction.y + slotAction.height / 2);
+  }
 }
 
 export function getAvailabilitySocialImageDimensions(format: AvailabilitySocialFormat) {
@@ -700,7 +748,9 @@ export async function renderAvailabilitySocialImage(canvas: HTMLCanvasElement, i
   if (input.template === "premium") drawPremiumBackground(context, dimensions.width, dimensions.height);
   await drawImportedBackground(context, input, dimensions.width, dimensions.height);
   drawImportedBackgroundDecoration(context, input, dimensions.width, dimensions.height, palette);
-  const layout = getAvailabilitySocialImageLayout(input.format, input.slots.length, input.visual?.scheduleLayout, input.template);
+  const layout = getAvailabilitySocialImageLayout(
+    input.format, input.slots.length, input.visual?.scheduleLayout, input.template, input.serviceName === null,
+  );
   await drawHeader(context, input, layout, palette);
   drawTitleAndMeta(context, input, layout, palette);
   drawSlots(context, input, layout, palette);
