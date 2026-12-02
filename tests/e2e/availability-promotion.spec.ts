@@ -800,7 +800,7 @@ test("service and generic stories download the same pixels as their previews", a
   const getCanvasText = () => page.evaluate(() => (window as Window & {
     promotionDrawnText: DrawnText[];
   }).promotionDrawnText);
-  await page.addInitScript((noteText) => {
+  await page.addInitScript(() => {
     const nativeText = CanvasRenderingContext2D.prototype.fillText;
     const nativeDrawImage = CanvasRenderingContext2D.prototype.drawImage;
     const surfaceText = new WeakMap<HTMLCanvasElement, DrawnText[]>();
@@ -813,9 +813,7 @@ test("service and generic stories download the same pixels as their previews", a
         const top = y - metrics.actualBoundingBoxAscent;
         const bottom = y + metrics.actualBoundingBoxDescent;
         let contrast = null;
-        const isCaption = text.length > 10 && noteText.includes(text);
-        const isDate = /, \d{1,2} DE /u.test(text);
-        if ((isCaption || isDate) && typeof this.fillStyle === "string" && /^#[\da-f]{6}$/i.test(this.fillStyle)) {
+        if (text.trim() && typeof this.fillStyle === "string" && /^#[\da-f]{6}$/i.test(this.fillStyle)) {
           const luminance = (r: number, g: number, b: number) => {
             const linear = (value: number) => {
               const normalized = value / 255;
@@ -823,15 +821,25 @@ test("service and generic stories download the same pixels as their previews", a
             };
             return linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722;
           };
-          const left = Math.floor(x - metrics.actualBoundingBoxLeft);
-          const width = Math.ceil(x + metrics.actualBoundingBoxRight) - left;
-          const pixels = this.getImageData(left, Math.floor(top), width, Math.ceil(bottom) - Math.floor(top)).data;
-          let brightest = 0;
-          for (let i = 0; i < pixels.length; i += 4) {
-            brightest = Math.max(brightest, luminance(pixels[i], pixels[i + 1], pixels[i + 2]));
+          const left = Math.max(0, Math.floor(x - metrics.actualBoundingBoxLeft));
+          const right = Math.min(this.canvas.width, Math.ceil(x + metrics.actualBoundingBoxRight));
+          const yMin = Math.max(0, Math.floor(top));
+          const yMax = Math.min(this.canvas.height, Math.ceil(bottom));
+          if (left < right && yMin < yMax) {
+            const pixels = this.getImageData(left, yMin, right - left, yMax - yMin).data;
+            const [red, green, blue] = [1, 3, 5].map((offset) => Number.parseInt((this.fillStyle as string).slice(offset, offset + 2), 16));
+            const alpha = this.globalAlpha;
+            contrast = Number.POSITIVE_INFINITY;
+            for (let i = 0; i < pixels.length; i += 4) {
+              const background = luminance(pixels[i], pixels[i + 1], pixels[i + 2]);
+              const foreground = luminance(
+                red * alpha + pixels[i] * (1 - alpha),
+                green * alpha + pixels[i + 1] * (1 - alpha),
+                blue * alpha + pixels[i + 2] * (1 - alpha),
+              );
+              contrast = Math.min(contrast, (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05));
+            }
           }
-          const [red, green, blue] = [1, 3, 5].map((offset) => Number.parseInt((this.fillStyle as string).slice(offset, offset + 2), 16));
-          contrast = (luminance(red, green, blue) + 0.05) / (brightest + 0.05);
         }
         draws.push({ text, x, y, width: metrics.width, align: this.textAlign, top, bottom, contrast });
         surfaceText.set(this.canvas, draws);
@@ -845,7 +853,7 @@ test("service and generic stories download the same pixels as their previews", a
         displayedText.splice(0, displayedText.length, ...(surfaceText.get(source) ?? []));
       }
     };
-  }, note);
+  });
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await loginAdmin(page);
@@ -891,6 +899,10 @@ test("service and generic stories download the same pixels as their previews", a
     const drawnTimes = recorded.filter(isTime);
     const noteLines = recorded.filter(({ text }) => text.length > 10 && note.includes(text));
     const dateLine = recorded.find(({ text }) => /, \d{1,2} DE /u.test(text));
+    const copy = recorded.filter(({ text }) => text.trim() && !noteLines.some((line) => line.text === text));
+    for (const line of copy) {
+      expect(line.contrast, `${label}: contraste de "${line.text}"`).toBeGreaterThanOrEqual(4.5);
+    }
     expect(noteLines.map(({ text }) => text).join(" ")).toBe(generic ? note : "");
     const action = recorded.find(({ text }) => text === "MARCA ONLINE");
     expect(Boolean(action)).toBe(generic);
@@ -908,7 +920,6 @@ test("service and generic stories download the same pixels as their previews", a
       for (const line of noteLines) {
         expect(line.contrast, `${label}: ${line.text}`).toBeGreaterThanOrEqual(4.5);
       }
-      expect(dateLine?.contrast, `${label}: date contrast`).toBeGreaterThanOrEqual(3);
     }
     const preview = await canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png").split(",")[1]);
     const downloaded = page.waitForEvent("download");
@@ -944,6 +955,7 @@ test("service and generic stories download the same pixels as their previews", a
         slots: drawnTimes.map(({ text, y }) => ({ text, y })),
         noteAndAction: [...noteLines, ...(action ? [action] : [])],
         date: dateLine,
+        minimumCopyContrast: Math.min(...copy.map(({ contrast }) => contrast!)),
       }, null, 2) + "\n");
     }
   };
@@ -977,11 +989,39 @@ test("service and generic stories download the same pixels as their previews", a
   const dimming = page.getByRole("slider").and(page.locator('[aria-valuemin="45"][aria-valuemax="85"]'));
   await dimming.press("Home");
   await expect(dimming).toHaveAttribute("aria-valuenow", "45");
-  await page.getByRole("button", { name: /Moderno/ }).click();
   await selectFirstSlots(slots, 8);
-  await verifyExport("quadrado-sem-servico-oito-claro", true, 8, "square");
-  await page.getByRole("button", { name: /Story vertical/ }).click();
-  await verifyExport("story-sem-servico-oito-claro", true, 8);
+  for (const model of ["Premium", "Clássico", "Moderno"]) {
+    const label = model.toLowerCase();
+    await page.getByRole("button", { name: new RegExp(model) }).click();
+    await page.getByRole("button", { name: /Publicação quadrada/ }).click();
+    await verifyExport(`quadrado-sem-servico-claro-${label}`, true, 8, "square");
+    await page.getByRole("button", { name: /Story vertical/ }).click();
+    await verifyExport(`story-sem-servico-claro-${label}`, true, 8);
+  }
+
+  await page.getByRole("button", { name: /Premium/ }).click();
+  await service.click();
+  await page.getByRole("option", { name: new RegExp(serviceName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+  await selectFirstSlots(slots, 4);
+  await verifyExport("story-com-servico-claro-premium", false, 4);
+  await service.click();
+  await page.getByRole("option", { name: "Sem serviço específico" }).click();
+
+  const mixedPng = await page.evaluate(() => {
+    const mixed = document.createElement("canvas");
+    mixed.width = 1080;
+    mixed.height = 1920;
+    const ctx = mixed.getContext("2d")!;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, mixed.width, mixed.height);
+    ctx.fillStyle = "#fff";
+    for (let x = 0; x < mixed.width; x += 38) ctx.fillRect(x, 0, 16, mixed.height);
+    return mixed.toDataURL("image/png").split(",")[1];
+  });
+  await importField.setInputFiles({ name: "alto-contraste-qa.png", mimeType: "image/png", buffer: Buffer.from(mixedPng, "base64") });
+  await expect(page.getByText("alto-contraste-qa.png", { exact: true })).toBeVisible();
+  await selectFirstSlots(slots, 4);
+  await verifyExport("story-sem-servico-contraste-misto-premium", true, 4);
 
   await page.getByRole("button", { name: "Remover fundo" }).click();
   await expect(canvas).toHaveAttribute("data-custom-background", "false");

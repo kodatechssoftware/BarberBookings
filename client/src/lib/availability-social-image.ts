@@ -80,9 +80,15 @@ function linearColorChannel(value: number) {
   return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
 }
 
-function colorLuminance(color: string) {
-  const channels = [1, 3, 5].map((offset) => linearColorChannel(Number.parseInt(color.slice(offset, offset + 2), 16)));
-  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+const linearChannels = Array.from({ length: 256 }, (_, value) => linearColorChannel(value));
+
+function rgbLuminance(red: number, green: number, blue: number) {
+  return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+}
+
+function colorLuminance(color: string, opacity = 1) {
+  const [red, green, blue] = [1, 3, 5].map((offset) => linearColorChannel(Number.parseInt(color.slice(offset, offset + 2), 16) * opacity));
+  return rgbLuminance(red, green, blue);
 }
 
 function getPalette(input: AvailabilitySocialImageInput): AvailabilitySocialPalette {
@@ -194,6 +200,17 @@ function drawTrackingText(
   // Each glyph is positioned from its left edge. Inheriting `center` here shifts
   // every character by a different amount and creates apparently random gaps.
   context.textAlign = "left";
+  const bounds = glyphs.map(({ character, x }) => getTextBounds(context, character, x, y))
+    .filter(({ width, height }) => width > 0 && height > 0);
+  if (bounds.length > 0) {
+    const left = Math.min(...bounds.map((rect) => rect.x));
+    const top = Math.min(...bounds.map((rect) => rect.y));
+    applyTextContrast(context, {
+      x: left, y: top,
+      width: Math.max(...bounds.map((rect) => rect.x + rect.width)) - left,
+      height: Math.max(...bounds.map((rect) => rect.y + rect.height)) - top,
+    }, context.fillStyle as string);
+  }
   glyphs.forEach((glyph) => context.fillText(glyph.character, glyph.x, y));
   context.restore();
   return fittedValue;
@@ -237,14 +254,85 @@ function drawWrappedTextInRect(
   lineHeight: number,
   maxLines: number,
   align: CanvasTextAlign,
+  adaptContrast = true,
 ) {
   const lines = wrapText(context, value, rect.width, maxLines);
   const firstBaseline = rect.y + rect.height / 2 - ((lines.length - 1) * lineHeight) / 2;
   context.textAlign = align;
   context.textBaseline = "middle";
   const x = align === "left" ? rect.x : align === "right" ? rect.x + rect.width : rect.x + rect.width / 2;
-  lines.forEach((line, index) => context.fillText(line, x, firstBaseline + index * lineHeight));
+  lines.forEach((line, index) => {
+    const y = firstBaseline + index * lineHeight;
+    if (adaptContrast) drawReadableText(context, line, x, y, context.fillStyle as string);
+    else context.fillText(line, x, y);
+  });
   return lines.length;
+}
+
+function getTextBounds(context: CanvasRenderingContext2D, text: string, x: number, y: number): AvailabilitySocialRect {
+  const metrics = context.measureText(text);
+  return {
+    x: x - metrics.actualBoundingBoxLeft,
+    y: y - metrics.actualBoundingBoxAscent,
+    width: metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight,
+    height: metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent,
+  };
+}
+
+function applyTextContrast(
+  context: CanvasRenderingContext2D, rect: AvailabilitySocialRect, preferred: string, opacity = 1,
+) {
+  context.fillStyle = preferred;
+  const x = Math.max(0, Math.floor(rect.x));
+  const y = Math.max(0, Math.floor(rect.y));
+  const width = Math.min(context.canvas.width, Math.ceil(rect.x + rect.width)) - x;
+  const height = Math.min(context.canvas.height, Math.ceil(rect.y + rect.height)) - y;
+  if (width <= 0 || height <= 0) return;
+  const pixels = context.getImageData(x, y, width, height).data;
+  let darkest = 1;
+  let lightest = 0;
+  let brightestChannel = 0;
+  for (let index = 0; index < pixels.length; index += 4) {
+    const red = pixels[index];
+    const green = pixels[index + 1];
+    const blue = pixels[index + 2];
+    const luminance = rgbLuminance(linearChannels[red], linearChannels[green], linearChannels[blue]);
+    darkest = Math.min(darkest, luminance);
+    lightest = Math.max(lightest, luminance);
+    brightestChannel = Math.max(brightestChannel, red, green, blue);
+  }
+  // For translucent light copy, use its darkest possible composited color.
+  if ((colorLuminance(preferred, opacity) + 0.05) / (lightest + 0.05) >= 4.5) {
+    context.globalAlpha = opacity;
+  } else if (1.05 / (lightest + 0.05) >= 4.5) {
+    context.fillStyle = "#fff";
+  } else if ((darkest + 0.05) / (colorLuminance(COLORS.ink) + 0.05) >= 4.5) {
+    context.fillStyle = COLORS.ink;
+  } else {
+    // A photo can contain both extremes behind the same word. A feathered shade
+    // keeps white readable across the measured glyph bounds without a hard edge.
+    const alpha = 1 - 112 / brightestChannel;
+    context.save();
+    context.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    context.scale(rect.width * 0.68 + 8, rect.height * 1.15 + 8);
+    const shade = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+    shade.addColorStop(0.88, `rgba(0,0,0,${alpha})`);
+    shade.addColorStop(1, "rgba(0,0,0,0)");
+    context.fillStyle = shade;
+    context.fillRect(-1, -1, 2, 2);
+    context.restore();
+    context.fillStyle = "#fff";
+  }
+}
+
+function drawReadableText(
+  context: CanvasRenderingContext2D, text: string, x: number, y: number, preferred: string, opacity = 1,
+) {
+  if (!text) return;
+  context.save();
+  applyTextContrast(context, getTextBounds(context, text, x, y), preferred, opacity);
+  context.fillText(text, x, y);
+  context.restore();
 }
 
 function brightestBackgroundChannel(context: CanvasRenderingContext2D, rect: AvailabilitySocialRect) {
@@ -664,27 +752,15 @@ function drawTitleAndMeta(
   context.font = `800 ${isStory ? 32 : 25}px "DM Sans", Arial, sans-serif`;
   const date = ellipsizeText(context, input.dateLabel.toUpperCase(), layout.meta.width);
   const dateY = layout.meta.y + (compactStory ? 34 : isStory ? 40 : 30);
-  context.save();
-  context.fillStyle = palette.accent;
-  if (input.serviceName === null && date) {
-    const dateWidth = context.measureText(date).width;
-    const dateRect = { x: modern ? textX : textX - dateWidth / 2, y: dateY - 19, width: dateWidth, height: 38 };
-    const brightest = brightestBackgroundChannel(context, dateRect);
-    if ((colorLuminance(palette.accent) + 0.05) / (linearColorChannel(brightest) + 0.05) < 4.5) {
-      context.fillStyle = "#fff";
-      context.shadowColor = "rgba(0,0,0,0.65)";
-      context.shadowBlur = 5;
-      context.shadowOffsetY = 2;
-    }
-  }
-  context.fillText(date, textX, dateY);
-  context.restore();
-  context.fillStyle = "rgba(247, 242, 232, 0.82)";
+  drawReadableText(context, date, textX, dateY, palette.accent);
   context.font = `500 ${isStory ? 27 : 22}px "DM Sans", Arial, sans-serif`;
-  context.fillText(
+  drawReadableText(
+    context,
     ellipsizeText(context, formatAvailabilitySocialServiceLine(input.serviceName, input.professionalName), layout.meta.width),
     textX,
     layout.meta.y + (compactStory ? 75 : isStory ? 94 : 75),
+    COLORS.cream,
+    0.82,
   );
 }
 
@@ -713,9 +789,8 @@ function drawSlots(
     layout.slots.width - 40,
   );
   if (slots.length === 0) {
-    context.fillStyle = COLORS.muted;
     context.font = `600 ${isStory ? 42 : 34}px "DM Sans", Arial, sans-serif`;
-    context.fillText("Selecione os horários a divulgar", width / 2, layout.slots.y + layout.slots.height / 2);
+    drawReadableText(context, "Selecione os horários a divulgar", width / 2, layout.slots.y + layout.slots.height / 2, COLORS.muted);
     return;
   }
   layout.slotRects.forEach((rect, index) => {
@@ -749,18 +824,24 @@ function drawSlots(
       Math.round(rect.height * (isStory ? 0.52 : 0.64)),
       Math.round(rect.width / 3.25),
     )}px "DM Sans", Arial, sans-serif`;
-    context.fillText(slot, rect.x + rect.width / 2, rect.y + rect.height / 2 + 1);
+    const textX = rect.x + rect.width / 2;
+    const textY = rect.y + rect.height / 2 + 1;
+    // Modern's opaque cards already provide contrast for the fixed dark ink.
+    if (input.template === "modern") context.fillText(slot, textX, textY);
+    else drawReadableText(context, slot, textX, textY, COLORS.cream);
     context.restore();
   });
   if (slots.length === 1 && layout.slotFooter) {
-    context.fillStyle = "rgba(247, 242, 232, 0.68)";
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.font = `600 ${isStory ? 22 : 17}px "DM Sans", Arial, sans-serif`;
-    context.fillText(
+    drawReadableText(
+      context,
       "RESERVA ESTE HORÁRIO ANTES QUE FIQUE INDISPONÍVEL",
       width / 2,
       layout.slotFooter.y + layout.slotFooter.height / 2,
+      COLORS.cream,
+      0.68,
     );
   }
   if (noteText && slotAction) {
@@ -770,7 +851,7 @@ function drawSlots(
     context.shadowBlur = isStory ? 5 : 4;
     context.shadowOffsetY = isStory ? 2 : 1;
     context.font = `500 ${isStory ? 28 : 25}px "DM Sans", Arial, sans-serif`;
-    drawWrappedTextInRect(context, GENERIC_AVAILABILITY_NOTE, noteText, isStory ? 33 : 27, 2, "center");
+    drawWrappedTextInRect(context, GENERIC_AVAILABILITY_NOTE, noteText, isStory ? 33 : 27, 2, "center", false);
     context.restore();
 
     roundedRect(context, slotAction.x, slotAction.y, slotAction.width, slotAction.height, slotAction.height / 2);
@@ -797,7 +878,7 @@ export async function renderAvailabilitySocialImage(canvas: HTMLCanvasElement, i
   const surface = document.createElement("canvas");
   surface.width = dimensions.width;
   surface.height = dimensions.height;
-  const context = surface.getContext("2d");
+  const context = surface.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("O navegador não permite gerar esta imagem.");
   // Intrinsic dimensions are the final export pixels. CSS alone scales the preview.
   await ensureCanvasFonts();
