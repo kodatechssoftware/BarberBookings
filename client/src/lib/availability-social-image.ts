@@ -22,7 +22,7 @@ export type AvailabilitySocialImageInput = {
   logoUrl: string;
   title: string;
   dateLabel: string;
-  serviceName: string;
+  serviceName: string | null;
   professionalName: string;
   slots: string[];
   visual?: AvailabilitySocialVisualSettings & { backgroundImageUrl?: string };
@@ -39,7 +39,11 @@ export type AvailabilitySocialImageLayout = {
   slotLabel: AvailabilitySocialRect;
   slotRects: AvailabilitySocialRect[];
   slotFooter: AvailabilitySocialRect | null;
+  slotNote: AvailabilitySocialRect | null;
+  slotAction: AvailabilitySocialRect | null;
 };
+
+export const GENERIC_AVAILABILITY_NOTE = "Nem todos os horários estão disponíveis para todos os serviços.";
 
 export const AVAILABILITY_SOCIAL_FORMATS = {
   story: { width: 1080, height: 1920, label: "Story vertical", detail: "1080 × 1920 px" },
@@ -71,10 +75,20 @@ function safeHexColor(value: string | undefined, fallback: string) {
   return value && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 }
 
-function colorLuminance(color: string) {
-  const channels = [1, 3, 5].map((offset) => Number.parseInt(color.slice(offset, offset + 2), 16) / 255)
-    .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
-  return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
+function linearColorChannel(value: number) {
+  const channel = value / 255;
+  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+}
+
+const linearChannels = Array.from({ length: 256 }, (_, value) => linearColorChannel(value));
+
+function rgbLuminance(red: number, green: number, blue: number) {
+  return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+}
+
+function colorLuminance(color: string, opacity = 1) {
+  const [red, green, blue] = [1, 3, 5].map((offset) => linearColorChannel(Number.parseInt(color.slice(offset, offset + 2), 16) * opacity));
+  return rgbLuminance(red, green, blue);
 }
 
 function getPalette(input: AvailabilitySocialImageInput): AvailabilitySocialPalette {
@@ -89,7 +103,7 @@ function getPalette(input: AvailabilitySocialImageInput): AvailabilitySocialPale
 
 const FORMAT_LAYOUTS: Record<
   AvailabilitySocialFormat,
-  Omit<AvailabilitySocialImageLayout, "slotLabel" | "slotRects" | "slotFooter">
+  Omit<AvailabilitySocialImageLayout, "slotLabel" | "slotRects" | "slotFooter" | "slotNote" | "slotAction">
 > = {
   story: {
     safeArea: { x: 60, y: 200, width: 960, height: 1460 },
@@ -105,6 +119,16 @@ const FORMAT_LAYOUTS: Record<
     meta: { x: 95, y: 390, width: 890, height: 105 },
     slots: { x: 95, y: 515, width: 890, height: 500 },
   },
+};
+
+// Match the reserved space for interface overlays in the Instagram Stories image guide.
+const GENERIC_STORY_LAYOUT: typeof FORMAT_LAYOUTS.story = {
+  safeArea: { x: 65, y: 269, width: 950, height: 979 },
+  header: { x: 110, y: 272, width: 860, height: 152 },
+  title: { x: 110, y: 433, width: 860, height: 126 },
+  meta: { x: 120, y: 565, width: 840, height: 93 },
+  // Keep the bottom of the booking CTA 24 px above the safe-area edge.
+  slots: { x: 110, y: 661, width: 860, height: 563 },
 };
 
 const renderEpochs = new WeakMap<HTMLCanvasElement, number>();
@@ -176,6 +200,17 @@ function drawTrackingText(
   // Each glyph is positioned from its left edge. Inheriting `center` here shifts
   // every character by a different amount and creates apparently random gaps.
   context.textAlign = "left";
+  const bounds = glyphs.map(({ character, x }) => getTextBounds(context, character, x, y))
+    .filter(({ width, height }) => width > 0 && height > 0);
+  if (bounds.length > 0) {
+    const left = Math.min(...bounds.map((rect) => rect.x));
+    const top = Math.min(...bounds.map((rect) => rect.y));
+    applyTextContrast(context, {
+      x: left, y: top,
+      width: Math.max(...bounds.map((rect) => rect.x + rect.width)) - left,
+      height: Math.max(...bounds.map((rect) => rect.y + rect.height)) - top,
+    }, context.fillStyle as string);
+  }
   glyphs.forEach((glyph) => context.fillText(glyph.character, glyph.x, y));
   context.restore();
   return fittedValue;
@@ -219,14 +254,115 @@ function drawWrappedTextInRect(
   lineHeight: number,
   maxLines: number,
   align: CanvasTextAlign,
+  adaptContrast = true,
 ) {
   const lines = wrapText(context, value, rect.width, maxLines);
   const firstBaseline = rect.y + rect.height / 2 - ((lines.length - 1) * lineHeight) / 2;
   context.textAlign = align;
   context.textBaseline = "middle";
   const x = align === "left" ? rect.x : align === "right" ? rect.x + rect.width : rect.x + rect.width / 2;
-  lines.forEach((line, index) => context.fillText(line, x, firstBaseline + index * lineHeight));
+  lines.forEach((line, index) => {
+    const y = firstBaseline + index * lineHeight;
+    if (adaptContrast) drawReadableText(context, line, x, y, context.fillStyle as string);
+    else context.fillText(line, x, y);
+  });
   return lines.length;
+}
+
+function getTextBounds(context: CanvasRenderingContext2D, text: string, x: number, y: number): AvailabilitySocialRect {
+  const metrics = context.measureText(text);
+  return {
+    x: x - metrics.actualBoundingBoxLeft,
+    y: y - metrics.actualBoundingBoxAscent,
+    width: metrics.actualBoundingBoxLeft + metrics.actualBoundingBoxRight,
+    height: metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent,
+  };
+}
+
+function applyTextContrast(
+  context: CanvasRenderingContext2D, rect: AvailabilitySocialRect, preferred: string, opacity = 1,
+) {
+  context.fillStyle = preferred;
+  const x = Math.max(0, Math.floor(rect.x));
+  const y = Math.max(0, Math.floor(rect.y));
+  const width = Math.min(context.canvas.width, Math.ceil(rect.x + rect.width)) - x;
+  const height = Math.min(context.canvas.height, Math.ceil(rect.y + rect.height)) - y;
+  if (width <= 0 || height <= 0) return;
+  const pixels = context.getImageData(x, y, width, height).data;
+  let darkest = 1;
+  let lightest = 0;
+  let brightestChannel = 0;
+  for (let index = 0; index < pixels.length; index += 4) {
+    const red = pixels[index];
+    const green = pixels[index + 1];
+    const blue = pixels[index + 2];
+    const luminance = rgbLuminance(linearChannels[red], linearChannels[green], linearChannels[blue]);
+    darkest = Math.min(darkest, luminance);
+    lightest = Math.max(lightest, luminance);
+    brightestChannel = Math.max(brightestChannel, red, green, blue);
+  }
+  // For translucent light copy, use its darkest possible composited color.
+  if ((colorLuminance(preferred, opacity) + 0.05) / (lightest + 0.05) >= 4.5) {
+    context.globalAlpha = opacity;
+  } else if (1.05 / (lightest + 0.05) >= 4.5) {
+    context.fillStyle = "#fff";
+  } else if ((darkest + 0.05) / (colorLuminance(COLORS.ink) + 0.05) >= 4.5) {
+    context.fillStyle = COLORS.ink;
+  } else {
+    // A photo can contain both extremes behind the same word. A feathered shade
+    // keeps white readable across the measured glyph bounds without a hard edge.
+    const alpha = 1 - 112 / brightestChannel;
+    context.save();
+    context.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    context.scale(rect.width * 0.68 + 8, rect.height * 1.15 + 8);
+    const shade = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+    shade.addColorStop(0.88, `rgba(0,0,0,${alpha})`);
+    shade.addColorStop(1, "rgba(0,0,0,0)");
+    context.fillStyle = shade;
+    context.fillRect(-1, -1, 2, 2);
+    context.restore();
+    context.fillStyle = "#fff";
+  }
+}
+
+function drawReadableText(
+  context: CanvasRenderingContext2D, text: string, x: number, y: number, preferred: string, opacity = 1,
+) {
+  if (!text) return;
+  context.save();
+  applyTextContrast(context, getTextBounds(context, text, x, y), preferred, opacity);
+  context.fillText(text, x, y);
+  context.restore();
+}
+
+function brightestBackgroundChannel(context: CanvasRenderingContext2D, rect: AvailabilitySocialRect) {
+  const x = Math.floor(rect.x);
+  const y = Math.floor(rect.y);
+  const pixels = context.getImageData(x, y, Math.ceil(rect.x + rect.width) - x, Math.ceil(rect.y + rect.height) - y).data;
+  let brightest = 0;
+  for (let index = 0; index < pixels.length; index += 4) {
+    brightest = Math.max(brightest, pixels[index], pixels[index + 1], pixels[index + 2]);
+  }
+  return brightest;
+}
+
+function drawSoftTextShade(context: CanvasRenderingContext2D, rect: AvailabilitySocialRect, brightest: number) {
+  // Leave dark backgrounds as they are. Bring bright areas just below the
+  // brightness at which white text falls under a 4.5:1 contrast ratio.
+  const targetBrightness = 112;
+  if (brightest <= targetBrightness) return;
+  const opacity = 1 - targetBrightness / brightest;
+  context.save();
+  context.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  context.scale(rect.width / 2 + 155, rect.height / 2 + 36);
+  const shade = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+  shade.addColorStop(0, `rgba(0,0,0,${Math.min(1, opacity * 1.12)})`);
+  shade.addColorStop(0.77, `rgba(0,0,0,${opacity})`);
+  shade.addColorStop(0.9, `rgba(0,0,0,${opacity / 2})`);
+  shade.addColorStop(1, "rgba(0,0,0,0)");
+  context.fillStyle = shade;
+  context.fillRect(-1, -1, 2, 2);
+  context.restore();
 }
 
 function loadImage(source: string) {
@@ -422,18 +558,26 @@ function getSlotComposition(
   region: AvailabilitySocialRect,
   scheduleLayout: AvailabilitySocialScheduleLayout,
   template: AvailabilitySocialTemplate,
+  generic: boolean,
 ) {
   const count = Math.max(0, Math.min(8, slotCount));
   const isStory = format === "story";
   const labelHeight = isStory ? 32 : 26;
   const labelGap = isStory ? 26 : 22;
-  const footerHeight = count === 1 ? (isStory ? 26 : 20) : 0;
-  const footerGap = count === 1 ? (isStory ? 30 : 22) : 0;
+  const hasFooter = count === 1 && !generic;
+  const footerHeight = hasFooter ? (isStory ? 26 : 20) : 0;
+  const footerGap = hasFooter ? (isStory ? 30 : 22) : 0;
+  const noteHeight = generic ? (isStory ? 70 : 56) : 0;
+  const actionHeight = generic ? (isStory ? 52 : 42) : 0;
+  const noteGap = generic ? (isStory ? 24 : 15) : 0;
+  const actionGap = generic ? (isStory ? 14 : 10) : 0;
   if (count === 0) {
     return {
       slotLabel: { x: region.x, y: region.y, width: region.width, height: labelHeight },
       slotRects: [],
       slotFooter: null,
+      slotNote: null,
+      slotAction: null,
     };
   }
   const grid: AvailabilitySocialRect = {
@@ -476,16 +620,19 @@ function getSlotComposition(
         ? (count === 1 ? 130 : count === 2 ? 92 : count === 3 ? 82 : count <= 4 ? 94 : count <= 6 ? 78 : 66)
         : (count === 1 ? 125 : count === 2 ? 120 : count === 3 ? 108 : count <= 4 ? 98 : count <= 6 ? 82 : 70);
   const premiumSingleHeight = isStory ? 145 : 108;
-  const availableCardHeight = grid.height - labelHeight - labelGap - footerGap - footerHeight;
+  const afterCardsHeight = footerGap + footerHeight + noteGap + noteHeight + actionGap + actionHeight;
+  const availableCardHeight = grid.height - labelHeight - labelGap - afterCardsHeight;
   const slotHeight = Math.min(
     maxHeight,
     template === "premium" && count === 1 ? premiumSingleHeight : Number.POSITIVE_INFINITY,
     (availableCardHeight - gapY * (rows - 1)) / rows,
   );
   const cardsHeight = slotHeight * rows + gapY * (rows - 1);
-  const blockHeight = labelHeight + labelGap + cardsHeight + footerGap + footerHeight;
-  const blockY = grid.y + (grid.height - blockHeight) / 2;
+  const blockHeight = labelHeight + labelGap + cardsHeight + afterCardsHeight;
+  const freeHeight = grid.height - blockHeight;
+  const blockY = grid.y + freeHeight * (isStory && generic ? 0.88 : 0.5);
   const firstY = blockY + labelHeight + labelGap;
+  const noteWidth = Math.min(grid.width, isStory ? 530 : 470);
   const slotRects = Array.from({ length: count }, (_, index) => {
     const row = Math.floor(index / columns);
     const column = index % columns;
@@ -497,8 +644,14 @@ function getSlotComposition(
   return {
     slotLabel: { x: region.x, y: blockY, width: region.width, height: labelHeight },
     slotRects,
-    slotFooter: count === 1
+    slotFooter: hasFooter
       ? { x: region.x, y: firstY + cardsHeight + footerGap, width: region.width, height: footerHeight }
+      : null,
+    slotNote: generic
+      ? { x: region.x + (region.width - noteWidth) / 2, y: firstY + cardsHeight + noteGap, width: noteWidth, height: noteHeight }
+      : null,
+    slotAction: generic
+      ? { x: region.x + (region.width - 252) / 2, y: firstY + cardsHeight + noteGap + noteHeight + actionGap, width: 252, height: actionHeight }
       : null,
   };
 }
@@ -508,20 +661,26 @@ export function getAvailabilitySocialImageLayout(
   slotCount: number,
   scheduleLayout: AvailabilitySocialScheduleLayout = "balanced",
   template: AvailabilitySocialTemplate = "classic",
+  generic = false,
 ): AvailabilitySocialImageLayout {
-  const base = FORMAT_LAYOUTS[format];
-  const slotComposition = getSlotComposition(format, slotCount, base.slots, scheduleLayout, template);
+  const base = generic && format === "story" ? GENERIC_STORY_LAYOUT : FORMAT_LAYOUTS[format];
+  const slotComposition = getSlotComposition(format, slotCount, base.slots, scheduleLayout, template, generic);
+  // Follow the lower placement of sparse slot groups without enlarging type or cards.
+  const contentOffset = generic && format === "story"
+    ? Math.min(54, (slotComposition.slotLabel.y - base.slots.y) * 0.3)
+    : 0;
   return {
-    safeArea: { ...base.safeArea }, header: { ...base.header }, title: { ...base.title }, meta: { ...base.meta },
+    safeArea: { ...base.safeArea },
+    header: { ...base.header, y: base.header.y + contentOffset },
+    title: { ...base.title, y: base.title.y + contentOffset },
+    meta: { ...base.meta, y: base.meta.y + contentOffset },
     slots: { ...base.slots },
     ...slotComposition,
   };
 }
 
-export function formatAvailabilitySocialServiceLine(serviceName: string, professionalName: string) {
-  const service = serviceName.trim();
-  const professional = professionalName.trim();
-  return professional ? `${service} · ${professional}` : service;
+export function formatAvailabilitySocialServiceLine(serviceName: string | null, professionalName: string) {
+  return [serviceName?.trim(), professionalName.trim()].filter(Boolean).join(" · ");
 }
 
 function drawHeader(
@@ -532,7 +691,8 @@ function drawHeader(
 ) {
   const isStory = input.format === "story";
   const modern = input.template === "modern";
-  const logoSize = modern ? (isStory ? 128 : 88) : (isStory ? 125 : 98);
+  const genericStory = isStory && input.serviceName === null;
+  const logoSize = genericStory ? 108 : modern ? (isStory ? 128 : 88) : (isStory ? 125 : 98);
   const logoX = modern ? layout.header.x + logoSize / 2 + 8 : layout.header.x + layout.header.width / 2;
   const logoY = modern ? layout.header.y + layout.header.height / 2 : layout.header.y + logoSize / 2 + 4;
   return drawLogo(context, input.logoUrl, logoX, logoY, logoSize, input.businessName, palette.accent).then(() => {
@@ -567,9 +727,10 @@ function drawTitleAndMeta(
 ) {
   const isStory = input.format === "story";
   const modern = input.template === "modern";
+  const compactStory = isStory && input.serviceName === null;
   context.fillStyle = COLORS.cream;
-  context.font = `700 ${isStory ? 78 : 54}px "Playfair Display", Georgia, serif`;
-  drawWrappedTextInRect(context, input.title, layout.title, isStory ? 88 : 62, 2, modern ? "left" : "center");
+  context.font = `700 ${compactStory ? 58 : isStory ? 78 : 54}px "Playfair Display", Georgia, serif`;
+  drawWrappedTextInRect(context, input.title, layout.title, compactStory ? 62 : isStory ? 88 : 62, 2, modern ? "left" : "center");
   if (input.template === "premium") {
     const centerX = layout.meta.x + layout.meta.width / 2;
     context.strokeStyle = `${palette.accent}8C`;
@@ -588,15 +749,18 @@ function drawTitleAndMeta(
   const textX = modern ? layout.meta.x : layout.meta.x + layout.meta.width / 2;
   context.textAlign = modern ? "left" : "center";
   context.textBaseline = "middle";
-  context.fillStyle = palette.accent;
   context.font = `800 ${isStory ? 32 : 25}px "DM Sans", Arial, sans-serif`;
-  context.fillText(ellipsizeText(context, input.dateLabel.toUpperCase(), layout.meta.width), textX, layout.meta.y + (isStory ? 40 : 30));
-  context.fillStyle = "rgba(247, 242, 232, 0.82)";
+  const date = ellipsizeText(context, input.dateLabel.toUpperCase(), layout.meta.width);
+  const dateY = layout.meta.y + (compactStory ? 34 : isStory ? 40 : 30);
+  drawReadableText(context, date, textX, dateY, palette.accent);
   context.font = `500 ${isStory ? 27 : 22}px "DM Sans", Arial, sans-serif`;
-  context.fillText(
+  drawReadableText(
+    context,
     ellipsizeText(context, formatAvailabilitySocialServiceLine(input.serviceName, input.professionalName), layout.meta.width),
     textX,
-    layout.meta.y + (isStory ? 94 : 75),
+    layout.meta.y + (compactStory ? 75 : isStory ? 94 : 75),
+    COLORS.cream,
+    0.82,
   );
 }
 
@@ -609,6 +773,9 @@ function drawSlots(
   const { width } = AVAILABILITY_SOCIAL_FORMATS[input.format];
   const isStory = input.format === "story";
   const slots = input.slots.slice(0, 8);
+  const { slotNote, slotAction } = layout;
+  const noteText = slotNote && { ...slotNote, x: slotNote.x + 18, width: slotNote.width - 36 };
+  if (noteText) drawSoftTextShade(context, noteText, brightestBackgroundChannel(context, noteText));
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillStyle = input.template === "modern" ? COLORS.cream : palette.accent;
@@ -622,9 +789,8 @@ function drawSlots(
     layout.slots.width - 40,
   );
   if (slots.length === 0) {
-    context.fillStyle = COLORS.muted;
     context.font = `600 ${isStory ? 42 : 34}px "DM Sans", Arial, sans-serif`;
-    context.fillText("Selecione os horários a divulgar", width / 2, layout.slots.y + layout.slots.height / 2);
+    drawReadableText(context, "Selecione os horários a divulgar", width / 2, layout.slots.y + layout.slots.height / 2, COLORS.muted);
     return;
   }
   layout.slotRects.forEach((rect, index) => {
@@ -658,19 +824,42 @@ function drawSlots(
       Math.round(rect.height * (isStory ? 0.52 : 0.64)),
       Math.round(rect.width / 3.25),
     )}px "DM Sans", Arial, sans-serif`;
-    context.fillText(slot, rect.x + rect.width / 2, rect.y + rect.height / 2 + 1);
+    const textX = rect.x + rect.width / 2;
+    const textY = rect.y + rect.height / 2 + 1;
+    // Modern's opaque cards already provide contrast for the fixed dark ink.
+    if (input.template === "modern") context.fillText(slot, textX, textY);
+    else drawReadableText(context, slot, textX, textY, COLORS.cream);
     context.restore();
   });
   if (slots.length === 1 && layout.slotFooter) {
-    context.fillStyle = "rgba(247, 242, 232, 0.68)";
     context.textAlign = "center";
     context.textBaseline = "middle";
     context.font = `600 ${isStory ? 22 : 17}px "DM Sans", Arial, sans-serif`;
-    context.fillText(
+    drawReadableText(
+      context,
       "RESERVA ESTE HORÁRIO ANTES QUE FIQUE INDISPONÍVEL",
       width / 2,
       layout.slotFooter.y + layout.slotFooter.height / 2,
+      COLORS.cream,
+      0.68,
     );
+  }
+  if (noteText && slotAction) {
+    context.save();
+    context.fillStyle = "#fff";
+    context.shadowColor = "rgba(0,0,0,0.62)";
+    context.shadowBlur = isStory ? 5 : 4;
+    context.shadowOffsetY = isStory ? 2 : 1;
+    context.font = `500 ${isStory ? 28 : 25}px "DM Sans", Arial, sans-serif`;
+    drawWrappedTextInRect(context, GENERIC_AVAILABILITY_NOTE, noteText, isStory ? 33 : 27, 2, "center", false);
+    context.restore();
+
+    roundedRect(context, slotAction.x, slotAction.y, slotAction.width, slotAction.height, slotAction.height / 2);
+    context.fillStyle = palette.accent;
+    context.fill();
+    context.fillStyle = COLORS.ink;
+    context.font = `800 ${isStory ? 23 : 21}px "DM Sans", Arial, sans-serif`;
+    context.fillText("MARCA ONLINE", width / 2, slotAction.y + slotAction.height / 2);
   }
 }
 
@@ -689,7 +878,7 @@ export async function renderAvailabilitySocialImage(canvas: HTMLCanvasElement, i
   const surface = document.createElement("canvas");
   surface.width = dimensions.width;
   surface.height = dimensions.height;
-  const context = surface.getContext("2d");
+  const context = surface.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("O navegador não permite gerar esta imagem.");
   // Intrinsic dimensions are the final export pixels. CSS alone scales the preview.
   await ensureCanvasFonts();
@@ -700,7 +889,9 @@ export async function renderAvailabilitySocialImage(canvas: HTMLCanvasElement, i
   if (input.template === "premium") drawPremiumBackground(context, dimensions.width, dimensions.height);
   await drawImportedBackground(context, input, dimensions.width, dimensions.height);
   drawImportedBackgroundDecoration(context, input, dimensions.width, dimensions.height, palette);
-  const layout = getAvailabilitySocialImageLayout(input.format, input.slots.length, input.visual?.scheduleLayout, input.template);
+  const layout = getAvailabilitySocialImageLayout(
+    input.format, input.slots.length, input.visual?.scheduleLayout, input.template, input.serviceName === null,
+  );
   await drawHeader(context, input, layout, palette);
   drawTitleAndMeta(context, input, layout, palette);
   drawSlots(context, input, layout, palette);

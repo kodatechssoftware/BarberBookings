@@ -54,6 +54,8 @@ export type PublicAppointment = {
   serviceId: number | null;
   startTime: string;
   duration: number;
+  bufferBeforeMinutes?: number | null;
+  bufferAfterMinutes?: number | null;
 };
 
 export type AppointmentByToken = {

@@ -1707,7 +1707,7 @@ export default function Admin() {
     enabled: canViewAudit && !isLoadingAgenda,
     refetchInterval: 15000,
   });
-  const { data: multiLocationConfig } = useRuntimeConfig({ enabled: user?.authorized === true });
+  const { data: multiLocationConfig, isError: isRuntimeConfigError } = useRuntimeConfig({ enabled: user?.authorized === true });
   const canManageSingleLocation = canManageLocations
     && multiLocationConfig?.singleLocationManagementEnabled === true;
   const bookingSlotIntervalMinutes = multiLocationConfig?.bookingSlotIntervalMinutes
@@ -1734,11 +1734,11 @@ export default function Admin() {
     if (availableLocations.some((location) => location.id === activeLocationId)) return;
     setActiveLocationId(activeLocation.id);
   }, [activeLocation, activeLocationId, availableLocations]);
-  const { data: allAvailabilityRows } = useQuery<any[]>({
+  const { data: allAvailabilityRows, isError: isBarberAvailabilityError } = useQuery<AvailabilityRow[]>({
     queryKey: ["/api/barbers/availability", { locationId: activeLocationId }],
     enabled: user?.authorized === true,
   });
-  const { data: shopAvailabilityRows } = useShopAvailability();
+  const { data: shopAvailabilityRows, isError: isShopAvailabilityError } = useShopAvailability();
   const { data: dashboardData, isLoading: isLoadingDashboard } = useQuery<DashboardData>({
     queryKey: ["/api/admin/dashboard", dashboardDays, dashboardBarberFilter, user?.role, user?.professionalId ?? user?.id, { locationId: activeLocationId }],
     enabled: user?.authorized === true && canUseOwnOrTeamFinance && !isLoadingAgenda,
@@ -4369,11 +4369,12 @@ export default function Admin() {
                   key={activeLocation?.id ?? "no-location"}
                   location={activeLocation}
                   publicBaseUrl={multiLocationConfig?.publicUrl}
-                  barbers={activeBarbers}
+                  barbers={barbers}
                   services={services}
-                  availabilityRows={(allAvailabilityRows as AvailabilityRow[] | undefined) ?? []}
-                  shopAvailabilityRows={(shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? []}
-                  bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
+                  availabilityRows={allAvailabilityRows}
+                  shopAvailabilityRows={shopAvailabilityRows as ShopAvailabilityRow[] | undefined}
+                  hasAvailabilityInputError={isServicesError || isBarbersError || isBarberAvailabilityError || isShopAvailabilityError || isRuntimeConfigError}
+                  bookingSlotIntervalMinutes={multiLocationConfig ? bookingSlotIntervalMinutes : undefined}
                 />
               </Suspense>
             </TabsContent>

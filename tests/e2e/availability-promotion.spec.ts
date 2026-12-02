@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { mkdir, readFile } from "node:fs/promises";
+import { createHash } from "node:crypto";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 function addDaysToDateKey(value: string, days: number) {
@@ -138,8 +139,13 @@ test("admin creates branded story and square PNGs from authoritative availabilit
   await selectPromotionDate(page, futureOpenDate);
 
   const serviceTrigger = page.locator("#promotion-service");
-  await expect(serviceTrigger).not.toContainText("Escolher serviço");
-  await expect(page.getByText(/A duração do serviço determina/)).toBeVisible();
+  await expect(serviceTrigger).toHaveText("Sem serviço específico");
+  await serviceTrigger.click();
+  const firstService = page.getByRole("option").filter({ hasText: /· \d+ min/ }).first();
+  const serviceName = (await firstService.textContent())?.split(" · ")[0] ?? "";
+  await firstService.click();
+  await expect(serviceTrigger).toContainText(serviceName);
+  await expect(page.getByText(/Com serviço, mostramos só as vagas compatíveis/)).toBeVisible();
 
   const barberTrigger = page.locator("#promotion-barber");
   await expect(barberTrigger).toContainText("Todos os barbeiros");
@@ -318,7 +324,7 @@ test("empty dates, mobile preview and download fallback remain safe", async ({ p
   expect(shareDownload.suggestedFilename()).toContain("-story.png");
 
   await selectPromotionDate(page, futureSunday);
-  await expect(page.getByText("Não existem vagas para esta combinação de data, serviço e profissional.")).toBeVisible();
+  await expect(page.getByText("Não existem vagas para os serviços reserváveis nesta data e para a seleção de profissionais.")).toBeVisible();
   await expect(page.getByRole("button", { name: "Descarregar PNG" })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Partilhar" })).toBeDisabled();
 });
@@ -328,7 +334,8 @@ test("visual date picker is localized, mobile safe and preserves only valid sele
   page.on("request", (request) => {
     const url = new URL(request.url());
     if (url.pathname !== "/api/appointments/public") return;
-    const date = url.searchParams.get("date");
+    const startDate = url.searchParams.get("startDate");
+    const date = startDate && addDaysToDateKey(startDate, 1);
     if (date) appointmentRequests.set(date, (appointmentRequests.get(date) ?? 0) + 1);
   });
 
@@ -349,7 +356,11 @@ test("visual date picker is localized, mobile safe and preserves only valid sele
   const calendar = page.locator(".rdp").last();
   await expect(calendar).toBeVisible();
   await expect(calendar.getByText(formatCalendarMonth(bookingWindow.today), { exact: true })).toBeVisible();
-  await expect(calendarDay(calendar, yesterday, false)).toBeDisabled();
+  if (yesterday.slice(0, 7) === bookingWindow.today.slice(0, 7)) {
+    await expect(calendarDay(calendar, yesterday, false)).toBeDisabled();
+  } else {
+    await expect(calendar.getByRole("button", { name: /previous month/i })).toBeDisabled();
+  }
   const calendarBox = await calendar.boundingBox();
   expect(calendarBox).not.toBeNull();
   expect(calendarBox!.x).toBeGreaterThanOrEqual(0);
@@ -375,7 +386,7 @@ test("visual date picker is localized, mobile safe and preserves only valid sele
   await expect.poll(() => selectedSlotLabels(slotCheckboxes)).toEqual(firstSelection);
 
   await selectPromotionDate(page, futureSunday);
-  await expect(page.getByText("Não existem vagas para esta combinação de data, serviço e profissional.")).toBeVisible();
+  await expect(page.getByText("Não existem vagas para os serviços reserváveis nesta data e para a seleção de profissionais.")).toBeVisible();
   await expect.poll(() => selectedSlotLabels(slotCheckboxes)).toEqual([]);
 
   await selectPromotionDate(page, firstOpenDate);
@@ -571,4 +582,454 @@ test("the availability promotion tab is restricted to administrators", async ({ 
   await page.reload();
   await expect(page.getByRole("tab", { name: "Agenda" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Divulgar vagas" })).toHaveCount(0);
+});
+
+
+test("generic availability respects the service, professional and establishment scope after switching", async ({ page }) => {
+  const locationB = 902;
+  const makeService = (id: number, name: string, duration: number, isActive = true, bufferBeforeMinutes?: number) => ({
+    id, name, duration, isActive, isVisible: isActive, price: 1800, bufferBeforeMinutes,
+  });
+  const fixtures = [
+    makeService(30, "Corte QA", 30),
+    makeService(60, "Corte e barba QA", 60),
+    makeService(90, "Tratamento QA", 90),
+    makeService(31, "Barba QA", 30),
+    makeService(32, "Inativo QA", 15, false),
+    makeService(33, "Sem associação QA", 15),
+    makeService(34, "Margem QA", 30, true, 10),
+  ];
+  await page.route((url) => url.pathname === "/api/multi-location/config", async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ json: { ...await response.json(), enabled: true, bookingSlotIntervalMinutes: 30 } });
+  });
+  await page.route((url) => url.pathname === "/api/account/locations", async (route) => {
+    const response = await route.fetch();
+    const [first] = await response.json();
+    await route.fulfill({ json: [{ ...first, name: "Loja Norte QA" }, {
+      ...first, id: locationB, name: "Loja Sul QA", slug: "loja-sul-qa", isDefault: false, isActive: true,
+    }] });
+  });
+  const isSouth = (headers: Record<string, string>) => headers["x-location-id"] === String(locationB);
+  await page.route((url) => url.pathname === "/api/services", (route) => route.fulfill({
+    json: isSouth(route.request().headers()) ? [makeService(51, "Corte Sul QA", 30)] : fixtures,
+  }));
+  await page.route((url) => url.pathname === "/api/barbers", (route) => route.fulfill({
+    json: isSouth(route.request().headers())
+      ? [{ id: 21, name: "Rui Sul QA", isVisible: true, serviceIds: [51] }]
+      : [
+          { id: 11, name: "Rui Norte QA", isVisible: true, serviceIds: [30, 60, 90, 31, 32, 34] },
+          { id: 12, name: "Paulo QA", isVisible: true, serviceIds: [32] },
+        ],
+  }));
+  await page.route((url) => url.pathname === "/api/shop/availability", (route) => {
+    const south = isSouth(route.request().headers());
+    return route.fulfill({ json: Array.from({ length: 7 }, (_, dayOfWeek) => ({
+      dayOfWeek, startTime: south ? "14:00" : "09:00", endTime: south ? "14:30" : "09:30", isOpen: true,
+    })) });
+  });
+  await page.route((url) => url.pathname === "/api/barbers/availability", (route) => route.fulfill({ json: [] }));
+  const busyScopes: string[] = [];
+  await page.route((url) => url.pathname === "/api/appointments/public", (route) => {
+    busyScopes.push(route.request().headers()["x-location-id"]);
+    return route.fulfill({ json: [] });
+  });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await loginAdmin(page);
+  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
+  const future = addDaysToDateKey(bookingWindow.today, 1);
+  await selectPromotionDate(page, future);
+
+  const slots = page.getByLabel("Vagas disponíveis").getByRole("checkbox");
+  const download = page.getByRole("button", { name: "Descarregar PNG" });
+  await expect(slots).toHaveCount(1);
+  await expect(slots.first()).toHaveAccessibleName("Selecionar 09:00");
+  await expect(download).toBeEnabled();
+
+  const selectService = async (label: string) => {
+    await page.locator("#promotion-service").click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+  };
+  await selectService("Corte e barba QA · 60 min");
+  await expect(slots).toHaveCount(0);
+  await expect(download).toBeDisabled();
+  await selectService("Margem QA · 30 min");
+  await expect(slots).toHaveCount(0);
+  await expect(download).toBeDisabled();
+  await selectService("Sem associação QA · 15 min");
+  await expect(slots).toHaveCount(0);
+  await selectService("Sem serviço específico");
+  await expect(slots).toHaveCount(1);
+  await expect(download).toBeDisabled();
+  await slots.first().click();
+  await expect(download).toBeEnabled();
+
+  await page.locator("#promotion-barber").click();
+  await page.getByRole("option", { name: "Paulo QA" }).click();
+  await expect(slots).toHaveCount(0);
+  await expect(download).toBeDisabled();
+  await page.locator("#promotion-service").click();
+  await expect(page.getByRole("option", { name: /Inativo QA/ })).toHaveCount(0);
+  await page.keyboard.press("Escape");
+
+  await page.locator("#managed-location").click();
+  await page.getByRole("option", { name: "Loja Sul QA" }).click();
+  await selectPromotionDate(page, future);
+  await expect(page.locator("#promotion-service")).toHaveText("Sem serviço específico");
+  await expect(page.locator("#promotion-barber")).toHaveText("Todos os barbeiros");
+  await expect(slots).toHaveCount(1);
+  await expect(slots.first()).toHaveAccessibleName("Selecionar 14:00");
+  expect(busyScopes).toContain(String(locationB));
+});
+
+
+test("generic story slots agree with public booking for a free gap, an absence and the shop pause", async ({ page, playwright, baseURL }) => {
+  const anonymous = await playwright.request.newContext({ baseURL });
+  const createdIds: number[] = [];
+  try {
+    const responses = await Promise.all([
+      anonymous.get("/api/barbers"),
+      anonymous.get("/api/services"),
+      anonymous.get("/api/public-booking-window"),
+    ]);
+    for (const response of responses) expect(response.ok(), await response.text()).toBe(true);
+    const [barbers, services, bookingWindow] = await Promise.all(responses.map((response) => response.json())) as [
+      Array<{ id: number; name: string; serviceIds: number[] }>,
+      Array<{ id: number; name: string; duration: number }>,
+      { today: string },
+    ];
+    const barber = barbers.find((entry) => [30, 60].every((duration) =>
+      services.some((service) => service.duration === duration && entry.serviceIds.includes(service.id)),
+    ))!;
+    expect(barber).toBeDefined();
+    const shortService = services.find((service) => service.duration === 30 && barber.serviceIds.includes(service.id))!;
+    const longService = services.find((service) => service.duration === 60 && barber.serviceIds.includes(service.id))!;
+    const date = nextDateMatching(addDaysToDateKey(bookingWindow.today, 14), (day) => day.getDay() === 4);
+    const startTime = (time: string) => page.evaluate(
+      ({ date, time }) => new Date(`${date}T${time}:00`).toISOString(),
+      { date, time },
+    );
+    const book = async (serviceId: number, time: string) => {
+      const response = await anonymous.post("/api/appointments", {
+        data: {
+          barberId: barber.id, serviceId, startTime: await startTime(time),
+          customerName: "Cliente QA Story", customerPhone: "+351911000015", customerEmail: null,
+        },
+      });
+      if (response.status() === 201) createdIds.push((await response.json()).id);
+      return response.status();
+    };
+
+    await loginAdmin(page);
+    const block = await page.request.post("/api/appointments/block", {
+      data: { barberId: barber.id, startTime: await startTime("10:30"), name: "AUSENCIA", isManualBooking: false },
+    });
+    expect(block.status(), await block.text()).toBe(201);
+    createdIds.push(...(await block.json()).appointments.map((appointment: { id: number }) => appointment.id));
+    await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+    await selectPromotionDate(page, date);
+    await page.locator("#promotion-barber").click();
+    await page.getByRole("option", { name: barber.name, exact: true }).click();
+    const slots = page.getByLabel("Vagas disponíveis");
+    const slot = (time: string) => slots.getByRole("checkbox", { name: `Selecionar ${time}` });
+    await expect(slot("10:00")).toBeVisible();
+    await expect(slot("10:30")).toHaveCount(0);
+    await expect(slot("12:30")).toBeVisible();
+    await expect(slot("13:00")).toHaveCount(0);
+
+    await page.locator("#promotion-service").click();
+    await page.getByRole("option", { name: `${longService.name} · 60 min`, exact: true }).click();
+    await expect(slot("09:00")).toBeVisible();
+    await expect(slot("10:00")).toHaveCount(0);
+    await expect(slot("12:30")).toHaveCount(0);
+
+    expect(await book(shortService.id, "10:30")).toBe(409);
+    expect(await book(longService.id, "10:00")).toBe(409);
+    expect(await book(longService.id, "12:30")).toBe(400);
+    expect(await book(shortService.id, "13:00")).toBe(400);
+    expect(await book(shortService.id, "10:00")).toBe(201);
+    expect(await book(shortService.id, "12:30")).toBe(201);
+  } finally {
+    for (const id of createdIds) {
+      const response = await page.request.patch(`/api/appointments/${id}/status`, { data: { status: "cancelled" } });
+      expect(response.ok(), await response.text()).toBe(true);
+    }
+    await anonymous.dispose();
+  }
+});
+
+test("today's slots disappear as their start passes even when the booking response stays the same", async ({ page }) => {
+  const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
+  const date = bookingWindow.today as string;
+  const beforeFirstSlot = await page.evaluate((day) => new Date(`${day}T08:58:50`).getTime(), date);
+  await page.clock.install();
+  await page.clock.setSystemTime(beforeFirstSlot);
+  await page.route((url) => url.pathname === "/api/shop/availability", (route) =>
+    route.fulfill({ json: [{ dayOfWeek: calendarDate(date).getDay(), startTime: "09:00", endTime: "13:00", isOpen: true }] }),
+  );
+  await page.route((url) => url.pathname === "/api/barbers/availability", (route) => route.fulfill({ json: [] }));
+  await page.route((url) => url.pathname === "/api/appointments/public", (route) => route.fulfill({ json: [] }));
+
+  await loginAdmin(page);
+  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await page.getByRole("button", { name: "Hoje", exact: true }).click();
+  const slots = page.getByLabel("Vagas disponíveis");
+  const firstSlot = slots.getByRole("checkbox", { name: "Selecionar 09:00" });
+  const nextSlot = slots.getByRole("checkbox", { name: "Selecionar 09:30" });
+  const download = page.getByRole("button", { name: "Descarregar PNG" });
+  await expect(firstSlot).toBeChecked();
+  await expect(nextSlot).toBeVisible();
+  await selectFirstSlots(slots.getByRole("checkbox"), 1);
+  await expect(download).toBeEnabled();
+
+  await page.clock.fastForward(70_000);
+  await expect(firstSlot).toHaveCount(0);
+  await expect(nextSlot).toBeVisible();
+  await expect(nextSlot).not.toBeChecked();
+  await expect(download).toBeDisabled();
+});
+
+test("service and generic stories download the same pixels as their previews", async ({ page }) => {
+  const note = "Nem todos os horários estão disponíveis para todos os serviços.";
+  type DrawnText = {
+    text: string; x: number; y: number; width: number; align: CanvasTextAlign;
+    top: number; bottom: number; contrast: number | null;
+  };
+  const getCanvasText = () => page.evaluate(() => (window as Window & {
+    promotionDrawnText: DrawnText[];
+  }).promotionDrawnText);
+  await page.addInitScript(() => {
+    const nativeText = CanvasRenderingContext2D.prototype.fillText;
+    const nativeDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+    const surfaceText = new WeakMap<HTMLCanvasElement, DrawnText[]>();
+    const displayedText: DrawnText[] = [];
+    Object.defineProperty(window, "promotionDrawnText", { value: displayedText });
+    CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
+      if (this.canvas.width === 1080 && [1920, 1080].includes(this.canvas.height)) {
+        const draws = surfaceText.get(this.canvas) ?? [];
+        const metrics = this.measureText(text);
+        const top = y - metrics.actualBoundingBoxAscent;
+        const bottom = y + metrics.actualBoundingBoxDescent;
+        let contrast = null;
+        if (text.trim() && typeof this.fillStyle === "string" && /^#[\da-f]{6}$/i.test(this.fillStyle)) {
+          const luminance = (r: number, g: number, b: number) => {
+            const linear = (value: number) => {
+              const normalized = value / 255;
+              return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+            };
+            return linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722;
+          };
+          const left = Math.max(0, Math.floor(x - metrics.actualBoundingBoxLeft));
+          const right = Math.min(this.canvas.width, Math.ceil(x + metrics.actualBoundingBoxRight));
+          const yMin = Math.max(0, Math.floor(top));
+          const yMax = Math.min(this.canvas.height, Math.ceil(bottom));
+          if (left < right && yMin < yMax) {
+            const pixels = this.getImageData(left, yMin, right - left, yMax - yMin).data;
+            const [red, green, blue] = [1, 3, 5].map((offset) => Number.parseInt((this.fillStyle as string).slice(offset, offset + 2), 16));
+            const alpha = this.globalAlpha;
+            contrast = Number.POSITIVE_INFINITY;
+            for (let i = 0; i < pixels.length; i += 4) {
+              const background = luminance(pixels[i], pixels[i + 1], pixels[i + 2]);
+              const foreground = luminance(
+                red * alpha + pixels[i] * (1 - alpha),
+                green * alpha + pixels[i + 1] * (1 - alpha),
+                blue * alpha + pixels[i + 2] * (1 - alpha),
+              );
+              contrast = Math.min(contrast, (Math.max(foreground, background) + 0.05) / (Math.min(foreground, background) + 0.05));
+            }
+          }
+        }
+        draws.push({ text, x, y, width: metrics.width, align: this.textAlign, top, bottom, contrast });
+        surfaceText.set(this.canvas, draws);
+      }
+      if (maxWidth === undefined) nativeText.call(this, text, x, y);
+      else nativeText.call(this, text, x, y, maxWidth);
+    };
+    CanvasRenderingContext2D.prototype.drawImage = function (source, ...coordinates: number[]) {
+      Reflect.apply(nativeDrawImage, this, [source, ...coordinates]);
+      if (source instanceof HTMLCanvasElement && this.canvas.hasAttribute("data-format")) {
+        displayedText.splice(0, displayedText.length, ...(surfaceText.get(source) ?? []));
+      }
+    };
+  });
+
+  await page.setViewportSize({ width: 1440, height: 1000 });
+  await loginAdmin(page);
+  await configureActiveLocationBranding(page, "Barbearia Horizonte QA", "/images/demo-logo.svg");
+  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
+  await selectPromotionDate(page, nextDateMatching(bookingWindow.today, (date) => date.getDay() >= 2 && date.getDay() <= 5));
+  const service = page.locator("#promotion-service");
+  await service.click();
+  const specific = page.getByRole("option").filter({ hasText: /· \d+ min/ }).first();
+  const serviceName = (await specific.textContent())?.split(" · ")[0] ?? "";
+  expect(serviceName).not.toBe("");
+  await specific.click();
+
+  const canvas = page.locator("canvas[data-format]");
+  const download = page.getByRole("button", { name: "Descarregar PNG" });
+  const slots = page.getByLabel("Vagas disponíveis").getByRole("checkbox");
+  const artifactDir = process.env.AVAILABILITY_SOCIAL_ARTIFACT_DIR;
+  if (artifactDir) await mkdir(artifactDir, { recursive: true });
+
+  const verifyExport = async (label: string, generic: boolean, count: number, format: "story" | "square" = "story") => {
+    const height = format === "story" ? 1920 : 1080;
+    const chosenTimes = (await selectedSlotLabels(slots)).map((slot) => slot.replace("Selecionar ", ""));
+    expect(chosenTimes).toHaveLength(count);
+    await expect(canvas).toHaveAttribute("data-format", format);
+    await expect(download).toBeEnabled();
+    const viewport = page.viewportSize()!;
+    const bounds = await canvas.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
+    const prepareStory = page.getByRole("button", { name: "Preparar Story para Instagram" });
+    expect(await prepareStory.evaluate((button) => button.scrollWidth <= button.clientWidth + 1)).toBe(true);
+    const isTime = ({ text }: DrawnText) => /^\d{2}:\d{2}$/.test(text);
+    await expect.poll(async () => {
+      const entries = await getCanvasText();
+      return {
+        hasService: entries.some((entry) => entry.text.includes(serviceName)),
+        times: entries.filter(isTime).map(({ text }) => text),
+      };
+    }).toEqual({ hasService: !generic, times: chosenTimes });
+    const recorded = await getCanvasText();
+    const drawnTimes = recorded.filter(isTime);
+    const noteLines = recorded.filter(({ text }) => text.length > 10 && note.includes(text));
+    const dateLine = recorded.find(({ text }) => /, \d{1,2} DE /u.test(text));
+    const copy = recorded.filter(({ text }) => text.trim() && !noteLines.some((line) => line.text === text));
+    for (const line of copy) {
+      expect(line.contrast, `${label}: contraste de "${line.text}"`).toBeGreaterThanOrEqual(4.5);
+    }
+    expect(noteLines.map(({ text }) => text).join(" ")).toBe(generic ? note : "");
+    const action = recorded.find(({ text }) => text === "MARCA ONLINE");
+    expect(Boolean(action)).toBe(generic);
+    if (action) {
+      expect(Math.min(...noteLines.map(({ top }) => top))).toBeGreaterThan(Math.max(...drawnTimes.map(({ bottom }) => bottom)));
+      expect(Math.max(...noteLines.map(({ bottom }) => bottom))).toBeLessThan(action.top);
+      for (const { x, top, bottom, width, align } of [...noteLines, action]) {
+        const safe = format === "story" ? { left: 65, right: 1015, top: 269, bottom: 1248 } : { left: 50, right: 1030, top: 50, bottom: 1030 };
+        expect(align).toBe("center");
+        expect(x - width / 2).toBeGreaterThanOrEqual(safe.left);
+        expect(x + width / 2).toBeLessThanOrEqual(safe.right);
+        expect(top).toBeGreaterThanOrEqual(safe.top);
+        expect(bottom).toBeLessThanOrEqual(safe.bottom);
+      }
+      for (const line of noteLines) {
+        expect(line.contrast, `${label}: ${line.text}`).toBeGreaterThanOrEqual(4.5);
+      }
+    }
+    const preview = await canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png").split(",")[1]);
+    const downloaded = page.waitForEvent("download");
+    await download.click();
+    const png = await downloaded;
+    const pngPath = await png.path();
+    expect(pngPath).not.toBeNull();
+    const dimensions = await pngDimensions(pngPath!);
+    const downloadedBytes = await readFile(pngPath!);
+    const previewBytes = Buffer.from(preview, "base64");
+    expect(dimensions).toEqual({ width: 1080, height });
+    expect(downloadedBytes.equals(previewBytes)).toBe(true);
+    if (artifactDir) {
+      await png.saveAs(join(artifactDir, label + ".png"));
+      await writeFile(join(artifactDir, label + "-canvas.png"), previewBytes);
+      const hideToast = await page.addStyleTag({ content: '[role="region"][aria-label^="Notifications"] { display: none !important; }' });
+      try {
+        await canvas.screenshot({ path: join(artifactDir, label + "-preview.png") });
+      } finally {
+        await hideToast.evaluate((element) => element.remove());
+      }
+      await writeFile(join(artifactDir, label + "-evidence.json"), JSON.stringify({
+        suggestedFilename: png.suggestedFilename(),
+        dimensions,
+        viewport,
+        previewWidth: bounds!.width,
+        downloadBytes: downloadedBytes.length,
+        downloadSha256: createHash("sha256").update(downloadedBytes).digest("hex"),
+        previewSha256: createHash("sha256").update(previewBytes).digest("hex"),
+        identicalBytes: downloadedBytes.equals(previewBytes),
+        service: generic ? null : serviceName,
+        note: noteLines.map(({ text }) => text).join(" "),
+        slots: drawnTimes.map(({ text, y }) => ({ text, y })),
+        noteAndAction: [...noteLines, ...(action ? [action] : [])],
+        date: dateLine,
+        minimumCopyContrast: Math.min(...copy.map(({ contrast }) => contrast!)),
+      }, null, 2) + "\n");
+    }
+  };
+
+  await selectFirstSlots(slots, 4);
+  await page.getByRole("button", { name: /Premium/ }).click();
+  await page.getByTestId("availability-social-customizer").locator("summary").click();
+  const importField = page.getByLabel("Importar imagem de fundo");
+  await importField.setInputFiles(join(process.cwd(), "client/public/images/powerhouse-hero.jpg"));
+  await expect(canvas).toHaveAttribute("data-custom-background", "true");
+  await verifyExport("story-com-servico", false, 4);
+
+  await service.click();
+  await page.getByRole("option", { name: "Sem serviço específico" }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await verifyExport("story-sem-servico-quatro-fotografia", true, 4);
+  await page.getByRole("button", { name: /Publicação quadrada/ }).click();
+  await verifyExport("quadrado-sem-servico-quatro-fotografia", true, 4, "square");
+
+  const lightPng = await page.evaluate(() => {
+    const lightCanvas = document.createElement("canvas");
+    lightCanvas.width = 1080;
+    lightCanvas.height = 1920;
+    const ctx = lightCanvas.getContext("2d")!;
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, 1080, 1920);
+    return lightCanvas.toDataURL("image/png").split(",")[1];
+  });
+  await importField.setInputFiles({ name: "claro-qa.png", mimeType: "image/png", buffer: Buffer.from(lightPng, "base64") });
+  await expect(page.getByText("claro-qa.png", { exact: true })).toBeVisible();
+  const dimming = page.getByRole("slider").and(page.locator('[aria-valuemin="45"][aria-valuemax="85"]'));
+  await dimming.press("Home");
+  await expect(dimming).toHaveAttribute("aria-valuenow", "45");
+  await selectFirstSlots(slots, 8);
+  for (const model of ["Premium", "Clássico", "Moderno"]) {
+    const label = model.toLowerCase();
+    await page.getByRole("button", { name: new RegExp(model) }).click();
+    await page.getByRole("button", { name: /Publicação quadrada/ }).click();
+    await verifyExport(`quadrado-sem-servico-claro-${label}`, true, 8, "square");
+    await page.getByRole("button", { name: /Story vertical/ }).click();
+    await verifyExport(`story-sem-servico-claro-${label}`, true, 8);
+  }
+
+  await page.getByRole("button", { name: /Premium/ }).click();
+  await service.click();
+  await page.getByRole("option", { name: new RegExp(serviceName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")) }).click();
+  await selectFirstSlots(slots, 4);
+  await verifyExport("story-com-servico-claro-premium", false, 4);
+  await service.click();
+  await page.getByRole("option", { name: "Sem serviço específico" }).click();
+
+  const mixedPng = await page.evaluate(() => {
+    const mixed = document.createElement("canvas");
+    mixed.width = 1080;
+    mixed.height = 1920;
+    const ctx = mixed.getContext("2d")!;
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, mixed.width, mixed.height);
+    ctx.fillStyle = "#fff";
+    for (let x = 0; x < mixed.width; x += 38) ctx.fillRect(x, 0, 16, mixed.height);
+    return mixed.toDataURL("image/png").split(",")[1];
+  });
+  await importField.setInputFiles({ name: "alto-contraste-qa.png", mimeType: "image/png", buffer: Buffer.from(mixedPng, "base64") });
+  await expect(page.getByText("alto-contraste-qa.png", { exact: true })).toBeVisible();
+  await selectFirstSlots(slots, 4);
+  await verifyExport("story-sem-servico-contraste-misto-premium", true, 4);
+
+  await page.getByRole("button", { name: "Remover fundo" }).click();
+  await expect(canvas).toHaveAttribute("data-custom-background", "false");
+  await page.getByRole("button", { name: /Clássico/ }).click();
+  await selectFirstSlots(slots, 1);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await verifyExport("story-sem-servico-um-escuro", true, 1);
+  await page.getByRole("button", { name: /Publicação quadrada/ }).click();
+  await verifyExport("quadrado-sem-servico-um-escuro", true, 1, "square");
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });

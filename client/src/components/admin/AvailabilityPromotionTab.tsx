@@ -27,10 +27,11 @@ import { useToast } from "@/hooks/use-toast";
 import { useAvailabilitySocialCustomization } from "@/hooks/use-availability-social-customization";
 import { usePublicAppointments } from "@/hooks/use-appointments";
 import { usePublicBookingWindow } from "@/hooks/use-public-booking-window";
-import { getAvailableTimeSlots, type AvailabilityRow, type ShopAvailabilityRow } from "@/lib/availability";
+import { calendarTimeInTimeZone, dateKeyInTimeZone, getPromotionAvailableTimes, type ServiceOption, type AvailabilityRow, type ShopAvailabilityRow } from "@/lib/availability";
 import {
   AVAILABILITY_SOCIAL_FORMATS,
   AVAILABILITY_SOCIAL_TEMPLATES,
+  GENERIC_AVAILABILITY_NOTE,
   availabilityCanvasToPng,
   formatAvailabilitySocialServiceLine,
   renderAvailabilitySocialImage,
@@ -60,6 +61,8 @@ type PromotionService = {
   duration?: number;
   isVisible?: boolean | null;
   isActive?: boolean;
+  bufferBeforeMinutes?: number | null;
+  bufferAfterMinutes?: number | null;
 };
 
 type AvailabilityPromotionTabProps = {
@@ -67,12 +70,14 @@ type AvailabilityPromotionTabProps = {
   publicBaseUrl?: string;
   barbers?: PromotionBarber[];
   services?: PromotionService[];
-  availabilityRows: AvailabilityRow[];
-  shopAvailabilityRows: ShopAvailabilityRow[];
-  bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
+  availabilityRows?: AvailabilityRow[];
+  shopAvailabilityRows?: ShopAvailabilityRow[];
+  hasAvailabilityInputError: boolean;
+  bookingSlotIntervalMinutes?: BookingSlotIntervalMinutes;
 };
 
 const MAX_SELECTED_SLOTS = 8;
+const GENERIC_SERVICE = "generic";
 
 function dateKeyToCalendarDate(value: string) {
   const [year, month, day] = value.split("-").map(Number);
@@ -144,6 +149,7 @@ export default function AvailabilityPromotionTab({
   services,
   availabilityRows,
   shopAvailabilityRows,
+  hasAvailabilityInputError,
   bookingSlotIntervalMinutes,
 }: AvailabilityPromotionTabProps) {
   const { toast } = useToast();
@@ -153,10 +159,10 @@ export default function AvailabilityPromotionTab({
   const [selectedDateKey, setSelectedDateKey] = useState("");
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [visibleCalendarMonth, setVisibleCalendarMonth] = useState<Date>();
-  const [validatedAvailabilitySelectionKey, setValidatedAvailabilitySelectionKey] = useState("");
-  const [selectedServiceId, setSelectedServiceId] = useState("");
+  const [selectedServiceId, setSelectedServiceId] = useState(GENERIC_SERVICE);
   const [selectedBarberId, setSelectedBarberId] = useState("all");
   const [selectedSlots, setSelectedSlots] = useState<string[]>([]);
+  const [lastSlotExpiry, setLastSlotExpiry] = useState(0);
   const [title, setTitle] = useState("Vagas disponíveis");
   const [imageFormat, setImageFormat] = useState<AvailabilitySocialFormat>("story");
   const [isRendering, setIsRendering] = useState(false);
@@ -195,21 +201,22 @@ export default function AvailabilityPromotionTab({
     [barbers],
   );
   const visibleServices = useMemo(
-    () => (services ?? []).filter((service) => service.isVisible !== false && service.isActive !== false && Number(service.duration) > 0),
+    () => (services ?? []).filter((service) => service.isVisible !== false && service.isActive !== false && Number.isFinite(Number(service.duration)) && Number(service.duration) > 0),
     [services],
   );
 
   useEffect(() => {
-    if (!bookingWindow || selectedDateKey) return;
+    if (!bookingWindow || (selectedDateKey >= bookingWindow.today && selectedDateKey <= bookingWindow.maxDate)) return;
     setSelectedDateKey(bookingWindow.today);
     setVisibleCalendarMonth(dateKeyToCalendarDate(bookingWindow.today) ?? undefined);
     setTitle("Vagas de hoje");
   }, [bookingWindow, selectedDateKey]);
 
   useEffect(() => {
-    if (selectedServiceId && visibleServices.some((service) => String(service.id) === selectedServiceId)) return;
-    setSelectedServiceId(visibleServices[0] ? String(visibleServices[0].id) : "");
-  }, [selectedServiceId, visibleServices]);
+    if (services && selectedServiceId !== GENERIC_SERVICE && !visibleServices.some((service) => String(service.id) === selectedServiceId)) {
+      setSelectedServiceId(GENERIC_SERVICE);
+    }
+  }, [selectedServiceId, services, visibleServices]);
 
   useEffect(() => {
     if (selectedBarberId === "all" || visibleBarbers.some((barber) => String(barber.id) === selectedBarberId)) return;
@@ -221,7 +228,9 @@ export default function AvailabilityPromotionTab({
   const selectedDate = useMemo(() => dateKeyToCalendarDate(selectedDateKey), [selectedDateKey]);
   const timeZone = location?.timezone || "Europe/Lisbon";
   const locationId = location?.id;
-  const canQueryAvailability = Boolean(selectedDateKey && selectedService && locationId);
+  const inputsReady = Boolean(barbers && services && availabilityRows && shopAvailabilityRows && bookingSlotIntervalMinutes);
+  const canQueryAvailability = Boolean(location?.isActive && locationId && bookingWindow
+    && selectedDateKey >= bookingWindow.today && selectedDateKey <= bookingWindow.maxDate);
   const {
     data: appointments,
     isLoading: isLoadingAppointments,
@@ -232,43 +241,68 @@ export default function AvailabilityPromotionTab({
   } = usePublicAppointments({
     locationId,
     barberId: selectedBarberId === "all" ? undefined : selectedBarberId,
-    date: selectedDateKey || undefined,
+    // Include neighbouring days so a booking that crosses midnight can still block a start.
+    startDate: selectedDateKey ? addCalendarDays(selectedDateKey, -1) : undefined,
+    endDate: selectedDateKey ? addCalendarDays(selectedDateKey, 1) : undefined,
     enabled: canQueryAvailability,
     refetchInterval: 30_000,
   });
 
+  const hasAvailabilityError = isAppointmentsError || isBookingWindowError || hasAvailabilityInputError;
+  const hasAvailability = canQueryAvailability && inputsReady && !hasAvailabilityError && appointments !== undefined;
+  const availabilityAsOf = Math.max(lastSlotExpiry, dataUpdatedAt);
   const availableSlots = useMemo(() => {
-    if (!selectedService || !selectedDate || appointments === undefined) return [];
-    return getAvailableTimeSlots({
-      selectedService: { id: selectedService.id, duration: Number(selectedService.duration) },
+    if (!hasAvailability || !selectedDate || appointments === undefined) return [];
+    const now = new Date();
+    if (selectedDateKey < dateKeyInTimeZone(now, timeZone)) return [];
+    const candidates = selectedServiceId === GENERIC_SERVICE ? visibleServices : selectedService ? [selectedService] : [];
+    const bookableServices: ServiceOption[] = candidates.map((service) => ({
+      id: service.id,
+      duration: Number(service.duration),
+      bufferBeforeMinutes: service.bufferBeforeMinutes,
+      bufferAfterMinutes: service.bufferAfterMinutes,
+    }));
+    return getPromotionAvailableTimes(bookableServices, {
       selectedDate,
       selectedBarberId: selectedBarberId === "all" ? 0 : Number(selectedBarberId),
       visibleBarbers,
       availabilityRows,
       shopAvailabilityRows,
       existingAppointments: appointments,
+      now,
       timeZone,
       slotIntervalMinutes: bookingSlotIntervalMinutes,
-    }).filter((slot) => slot.available).map((slot) => slot.time);
-  }, [appointments, availabilityRows, bookingSlotIntervalMinutes, selectedBarberId, selectedDate, selectedService, shopAvailabilityRows, timeZone, visibleBarbers]);
+    });
+  }, [appointments, availabilityAsOf, availabilityRows, bookingSlotIntervalMinutes, hasAvailability, selectedBarberId, selectedDate, selectedDateKey, selectedService, selectedServiceId, shopAvailabilityRows, timeZone, visibleBarbers, visibleServices]);
 
-  const availabilitySelectionKey = [locationId, selectedDateKey, selectedServiceId, selectedBarberId].join(":");
-  const availableSlotsKey = availableSlots.join(",");
+  const nextAvailableTime = availableSlots[0];
   useEffect(() => {
-    if (!canQueryAvailability || appointments === undefined) return;
+    if (!selectedDate || !nextAvailableTime || selectedDateKey !== dateKeyInTimeZone(new Date(), timeZone)) return;
+    const nextStart = calendarTimeInTimeZone(selectedDate, nextAvailableTime, timeZone).getTime();
+    const timer = window.setTimeout(() => setLastSlotExpiry(Date.now()), Math.max(0, nextStart - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [nextAvailableTime, selectedDate, selectedDateKey, timeZone]);
+
+  useEffect(() => {
+    if (!hasAvailability) return;
     setSelectedSlots((current) => {
       if (!hasInitializedSlots.current && availableSlots.length > 0) {
         hasInitializedSlots.current = true;
         return availableSlots.slice(0, Math.min(6, MAX_SELECTED_SLOTS));
       }
       const valid = current.filter((slot) => availableSlots.includes(slot));
-      return valid.length === current.length && valid.every((slot, index) => slot === current[index]) ? current : valid;
+      return valid.length === current.length ? current : valid;
     });
-    setValidatedAvailabilitySelectionKey(availabilitySelectionKey);
-  }, [appointments, availabilitySelectionKey, availableSlotsKey, canQueryAvailability]);
+  }, [availableSlots, hasAvailability]);
 
-  const isAvailabilitySelectionPending = canQueryAvailability
-    && (appointments === undefined || validatedAvailabilitySelectionKey !== availabilitySelectionKey);
+  const selectedAvailableSlots = useMemo(() => {
+    const valid = selectedSlots.filter((slot) => availableSlots.includes(slot));
+    return valid.length === selectedSlots.length ? selectedSlots : valid;
+  }, [availableSlots, selectedSlots]);
+  const isAvailabilitySelectionPending = !hasAvailabilityError && (
+    isLoadingBookingWindow || (canQueryAvailability && (!inputsReady || isLoadingAppointments))
+  );
+  const imageActionsDisabled = !hasAvailability || selectedAvailableSlots.length === 0 || isRendering || Boolean(renderError);
 
   const dateLabel = formatPromotionDate(selectedDateKey, timeZone);
   const businessName = location?.name?.trim() || shopBranding.name;
@@ -288,11 +322,11 @@ export default function AvailabilityPromotionTab({
     logoUrl,
     title: title.trim() || "Vagas disponíveis",
     dateLabel,
-    serviceName: selectedService?.name || "Serviço",
+    serviceName: selectedService?.name ?? null,
     professionalName: selectedBarber?.name || "",
-    slots: selectedSlots,
+    slots: selectedAvailableSlots,
     visual: { ...visualSettings, backgroundImageUrl },
-  }), [backgroundImageUrl, businessName, dateLabel, imageFormat, logoUrl, selectedBarber?.name, selectedService?.name, selectedSlots, template, title, visualSettings]);
+  }), [backgroundImageUrl, businessName, dateLabel, imageFormat, logoUrl, selectedBarber?.name, selectedService?.name, selectedAvailableSlots, template, title, visualSettings]);
 
   useEffect(() => setLinkCopied(false), [publicBookingUrl]);
 
@@ -353,16 +387,28 @@ export default function AvailabilityPromotionTab({
       queryClient.invalidateQueries({ queryKey: ["/api/services"] }),
       queryClient.invalidateQueries({ queryKey: ["/api/barbers/availability"] }),
       queryClient.invalidateQueries({ queryKey: ["/api/shop/availability"] }),
-      refetchAppointments(),
+      queryClient.invalidateQueries({ queryKey: ["/api/public-booking-window"] }),
+      queryClient.invalidateQueries({ queryKey: ["/api/multi-location/config"] }),
+      ...(canQueryAvailability ? [refetchAppointments()] : []),
     ]);
     toast({ title: "Vagas atualizadas", description: "A disponibilidade foi consultada novamente." });
   };
 
   const getPng = async () => {
-    const canvas = canvasRef.current;
-    if (!canvas) throw new Error("A pré-visualização ainda não está pronta.");
+    if (imageActionsDisabled || !selectedDate) throw new Error("A pré-visualização ainda não está pronta.");
+    const assertSlotsInFuture = () => {
+      const now = Date.now();
+      if (selectedAvailableSlots.some((slot) => calendarTimeInTimeZone(selectedDate, slot, timeZone).getTime() <= now)) {
+        setLastSlotExpiry(now);
+        throw new Error("Um dos horários selecionados já passou. Selecione outra vaga.");
+      }
+    };
+    assertSlotsInFuture();
+    const canvas = document.createElement("canvas");
     await renderAvailabilitySocialImage(canvas, imageInput);
-    return availabilityCanvasToPng(canvas);
+    const png = await availabilityCanvasToPng(canvas);
+    assertSlotsInFuture();
+    return png;
   };
 
   const fileName = `${sanitizeAvailabilitySocialFileName(businessName)}-vagas-${selectedDateKey || "data"}-${imageFormat}.png`;
@@ -468,7 +514,7 @@ export default function AvailabilityPromotionTab({
     }
   };
 
-  const noAvailability = canQueryAvailability && !isLoadingAppointments && appointments !== undefined && availableSlots.length === 0;
+  const noAvailability = hasAvailability && availableSlots.length === 0;
   const updatedAtLabel = dataUpdatedAt
     ? new Intl.DateTimeFormat("pt-PT", { hour: "2-digit", minute: "2-digit", second: "2-digit", timeZone }).format(new Date(dataUpdatedAt))
     : null;
@@ -482,7 +528,7 @@ export default function AvailabilityPromotionTab({
         </p>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.78fr)]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.78fr)]">
         <div className="space-y-6">
           <Card className="border-white/10 bg-card">
             <CardHeader>
@@ -544,14 +590,15 @@ export default function AvailabilityPromotionTab({
 
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
-                  <Label htmlFor="promotion-service">Serviço</Label>
+                  <Label htmlFor="promotion-service">Serviço (opcional)</Label>
                   <Select value={selectedServiceId} onValueChange={setSelectedServiceId}>
-                    <SelectTrigger id="promotion-service"><SelectValue placeholder="Escolher serviço" /></SelectTrigger>
+                    <SelectTrigger id="promotion-service"><SelectValue /></SelectTrigger>
                     <SelectContent>
+                      <SelectItem value={GENERIC_SERVICE}>Sem serviço específico</SelectItem>
                       {visibleServices.map((service) => <SelectItem key={service.id} value={String(service.id)}>{service.name} · {service.duration} min</SelectItem>)}
                     </SelectContent>
                   </Select>
-                  <p className="text-xs text-gray-500">A duração do serviço determina se cada horário cabe integralmente.</p>
+                  <p className="text-xs text-gray-500">Com serviço, mostramos só as vagas compatíveis. Sem serviço, basta que um serviço possa começar nesse horário.</p>
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="promotion-barber">Profissional</Label>
@@ -573,18 +620,19 @@ export default function AvailabilityPromotionTab({
                       {updatedAtLabel ? `Consulta atualizada às ${updatedAtLabel}.` : "A consultar disponibilidade atual…"} Selecione até {MAX_SELECTED_SLOTS}.
                     </p>
                   </div>
-                  <Button type="button" variant="outline" size="sm" onClick={refreshAvailability} disabled={!canQueryAvailability || isFetchingAppointments}>
+                  <Button type="button" variant="outline" size="sm" onClick={refreshAvailability} disabled={(!canQueryAvailability && !hasAvailabilityError) || isFetchingAppointments}>
                     <RefreshCw className={cn("mr-2 h-4 w-4", isFetchingAppointments && "animate-spin")} /> Atualizar vagas
                   </Button>
                 </div>
 
-                {(isLoadingAppointments || isLoadingBookingWindow) && <div className="mt-4 flex items-center gap-2 text-sm text-gray-400"><Loader2 className="h-4 w-4 animate-spin" /> A consultar horários…</div>}
-                {(isAppointmentsError || isBookingWindowError) && <div className="mt-4 flex items-center gap-2 text-sm text-red-300"><AlertCircle className="h-4 w-4" /> Não foi possível consultar as vagas. Tente atualizar.</div>}
-                {noAvailability && <div className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/10 p-4 text-sm text-amber-100">Não existem vagas para esta combinação de data, serviço e profissional.</div>}
-                {!isLoadingAppointments && availableSlots.length > 0 && (
-                  <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5" aria-label="Vagas disponíveis">
+                {isAvailabilitySelectionPending && <div className="mt-4 flex items-center gap-2 text-sm text-gray-400"><Loader2 className="h-4 w-4 animate-spin" /> A consultar horários…</div>}
+                {hasAvailabilityError && <div className="mt-4 flex items-center gap-2 text-sm text-red-300"><AlertCircle className="h-4 w-4" /> Não foi possível consultar as vagas. Tente atualizar.</div>}
+                {location?.isActive === false && <p className="mt-4 text-sm text-gray-400">Esta localização não aceita marcações online.</p>}
+                {noAvailability && <div className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/10 p-4 text-sm text-amber-100">{selectedService ? "Não existem vagas para esta combinação de data, serviço e profissional." : "Não existem vagas para os serviços reserváveis nesta data e para a seleção de profissionais."}</div>}
+                {availableSlots.length > 0 && (
+                  <div className="mt-4 grid grid-cols-2 gap-2 min-[380px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-5" aria-label="Vagas disponíveis">
                     {availableSlots.map((slot) => {
-                      const checked = selectedSlots.includes(slot);
+                      const checked = selectedAvailableSlots.includes(slot);
                       return (
                         <label key={slot} className={cn("flex min-h-11 cursor-pointer items-center justify-center gap-2 rounded-lg border px-2 py-2 text-sm font-semibold transition-colors", checked ? "border-primary bg-primary/15 text-primary" : "border-white/10 bg-background text-gray-300 hover:border-white/30")}>
                           <Checkbox checked={checked} onCheckedChange={() => toggleSlot(slot)} aria-label={`Selecionar ${slot}`} />
@@ -671,7 +719,7 @@ export default function AvailabilityPromotionTab({
                 aria-label={`Pré-visualização ${AVAILABILITY_SOCIAL_FORMATS[imageFormat].label}`}
                 data-format={imageFormat}
                 data-template={template}
-                data-slot-count={selectedSlots.length}
+                data-slot-count={selectedAvailableSlots.length}
                 data-schedule-layout={visualSettings.scheduleLayout}
                 data-custom-background={Boolean(visualSettings.backgroundImageId)}
                 data-business-name={businessName}
@@ -687,23 +735,25 @@ export default function AvailabilityPromotionTab({
             </div>
             {renderError && <p className="text-sm text-red-300">{renderError}</p>}
             <div className="sr-only" aria-live="polite">
-              {imageInput.title}. {imageInput.dateLabel}. {formatAvailabilitySocialServiceLine(imageInput.serviceName, imageInput.professionalName)}. Horários: {selectedSlots.join(", ") || "nenhum selecionado"}.
+              {imageInput.title}. {imageInput.dateLabel}. {formatAvailabilitySocialServiceLine(imageInput.serviceName, imageInput.professionalName)}
+              {" "}Horários: {selectedAvailableSlots.join(", ") || "nenhum selecionado"}.
+              {!selectedService && selectedAvailableSlots.length > 0 && " " + GENERIC_AVAILABILITY_NOTE}
             </div>
             <Button
               type="button"
               variant="gold"
               size="lg"
-              className="w-full"
+              className="h-auto min-h-11 w-full whitespace-normal text-center"
               onClick={prepareInstagramStory}
-              disabled={selectedSlots.length === 0 || isAvailabilitySelectionPending || Boolean(renderError)}
+              disabled={imageActionsDisabled}
             >
-              <Instagram className="mr-2 h-5 w-5" /> Preparar Story para Instagram
+              <Instagram className="mr-2 h-5 w-5 shrink-0" /> Preparar Story para Instagram
             </Button>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
-              <Button type="button" variant="gold" onClick={downloadImage} disabled={selectedSlots.length === 0 || isRendering || isAvailabilitySelectionPending || Boolean(renderError)}>
+              <Button type="button" variant="gold" onClick={downloadImage} disabled={imageActionsDisabled}>
                 <Download className="mr-2 h-4 w-4" /> Descarregar PNG
               </Button>
-              <Button type="button" variant="outline" onClick={shareImage} disabled={selectedSlots.length === 0 || isRendering || isAvailabilitySelectionPending || Boolean(renderError)}>
+              <Button type="button" variant="outline" onClick={shareImage} disabled={imageActionsDisabled}>
                 <Share2 className="mr-2 h-4 w-4" /> Partilhar
               </Button>
             </div>
@@ -731,7 +781,7 @@ export default function AvailabilityPromotionTab({
             <section className="rounded-xl border border-white/10 bg-background/50 p-4">
               <p className="font-semibold text-white">1. Descarregar a imagem</p>
               <p className="mt-1 text-sm text-gray-400">O formato Story 1080 × 1920 está pronto para personalizar no Instagram.</p>
-              <Button className="mt-3 w-full" variant="gold" onClick={() => void downloadInstagramStory()} disabled={isRendering || isAvailabilitySelectionPending || selectedSlots.length === 0}>
+              <Button className="mt-3 w-full" variant="gold" onClick={() => void downloadInstagramStory()} disabled={imageActionsDisabled}>
                 {storyDownloaded ? <Check className="mr-2 h-4 w-4" /> : <Download className="mr-2 h-4 w-4" />}
                 {storyDownloaded ? "Story descarregado" : "Descarregar Story PNG"}
               </Button>

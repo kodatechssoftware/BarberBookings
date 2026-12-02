@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { getAvailableTimeSlots, calendarTimeInTimeZone } from "../../client/src/lib/availability";
+import { getAvailableTimeSlots, calendarTimeInTimeZone, getPromotionAvailableTimes } from "../../client/src/lib/availability";
 import {
+  GENERIC_AVAILABILITY_NOTE,
   getAvailabilitySocialImageLayout,
   getAvailabilitySocialImageDimensions,
   getAvailabilitySocialTrackedGlyphLayout,
@@ -142,6 +143,8 @@ test("story and square layouts keep content regions and 1/2/3/4/6/8 slots separa
         }
       }
 
+      assert.equal(layout.slotNote, null);
+      assert.equal(layout.slotAction, null);
       assert.equal(layout.slotRects.length, slotCount);
       assert.equal(contains(layout.slots, layout.slotLabel), true, `${format}: slot label outside slot region`);
       for (const slot of layout.slotRects) assert.equal(contains(layout.slots, slot), true, `${format}: slot outside slot region`);
@@ -153,7 +156,7 @@ test("story and square layouts keep content regions and 1/2/3/4/6/8 slots separa
       }
       assert.deepEqual(
         Object.keys(layout).sort(),
-        ["header", "meta", "safeArea", "slotFooter", "slotLabel", "slotRects", "slots", "title"],
+        ["header", "meta", "safeArea", "slotAction", "slotFooter", "slotLabel", "slotNote", "slotRects", "slots", "title"],
         `${format}: only essential image regions should remain`,
       );
       }
@@ -341,4 +344,96 @@ test("same-day promotion does not expose slots at or before the current instant"
   assert.equal(availability.get("09:00"), false);
   assert.equal(availability.get("09:30"), false);
   assert.equal(availability.get("10:00"), true);
+});
+
+
+test("generic promotion uses the union of reservable starts and does not invent a default duration", () => {
+  const availability = {
+    selectedDate: saturday,
+    selectedBarberId: 1,
+    visibleBarbers: [{ id: 1, serviceIds: [10, 11, 12, 13] }],
+    shopAvailabilityRows: [{ dayOfWeek: 6, startTime: "09:00", endTime: "09:30", isOpen: true }],
+    existingAppointments: [],
+    now: new Date("2026-10-30T12:00:00Z"),
+    timeZone: "Europe/Lisbon",
+  };
+  const services = [{ id: 10, duration: 30 }, { id: 11, duration: 60 }, { id: 12, duration: 90 }, { id: 13, duration: 30 }];
+  assert.deepEqual(getPromotionAvailableTimes(services, availability), ["09:00"]);
+  assert.deepEqual(getPromotionAvailableTimes([services[0]], availability), ["09:00"]);
+  assert.deepEqual(getPromotionAvailableTimes(services.slice(1, 3), availability), []);
+  assert.deepEqual(getPromotionAvailableTimes([], availability), []);
+  assert.deepEqual(getPromotionAvailableTimes([{ id: 50, duration: 10 }], availability), []);
+});
+
+test("generic starts include only the selected professional and account for pauses, absences and buffers", () => {
+  const availability = {
+    selectedDate: saturday,
+    selectedBarberId: 0,
+    visibleBarbers: [{ id: 1, serviceIds: [10] }, { id: 2, serviceIds: [11] }],
+    availabilityRows: [
+      { barberId: 1, dayOfWeek: 6, startTime: "09:00", endTime: "10:00", isWorking: true },
+      { barberId: 1, dayOfWeek: 6, startTime: "10:30", endTime: "12:00", isWorking: true },
+      { barberId: 2, dayOfWeek: 6, startTime: "09:00", endTime: "12:00", isWorking: true },
+    ],
+    shopAvailabilityRows: saturdayShopRows,
+    existingAppointments: [
+      // Public busy data includes agenda blocks/absences as well as appointments.
+      { id: 1, barberId: 1, serviceId: null, startTime: "2026-10-31T10:00:00Z", duration: 45, bufferAfterMinutes: 5 },
+      { id: 2, barberId: 1, serviceId: 10, startTime: "2026-10-31T11:40:00Z", duration: 20, bufferBeforeMinutes: 10 },
+      { id: 3, barberId: 2, serviceId: null, startTime: "2026-10-31T09:00:00Z", duration: 150 },
+    ],
+    now: new Date("2026-10-30T12:00:00Z"),
+    timeZone: "Europe/Lisbon",
+    slotIntervalMinutes: 10 as const,
+  };
+  const services = [
+    { id: 10, duration: 30, bufferBeforeMinutes: 10, bufferAfterMinutes: 10 },
+    { id: 11, duration: 30 },
+    { id: 99, duration: 10 },
+  ];
+  assert.deepEqual(getPromotionAvailableTimes(services, availability), ["09:10", "09:20", "11:30"]);
+  assert.deepEqual(getPromotionAvailableTimes(services, { ...availability, selectedBarberId: 1 }), ["09:10", "09:20"]);
+  assert.deepEqual(getPromotionAvailableTimes(services, { ...availability, selectedBarberId: 2 }), ["11:30"]);
+});
+
+test("the generic caption and CTA stay in the safe area after the final time across every layout", () => {
+  assert.equal(GENERIC_AVAILABILITY_NOTE, "Nem todos os horários estão disponíveis para todos os serviços.");
+  assert.equal(formatAvailabilitySocialServiceLine(null, ""), "");
+  assert.equal(formatAvailabilitySocialServiceLine(null, "Rui"), "Rui");
+  for (const format of ["story", "square"] as const) {
+    for (const template of ["classic", "modern", "premium"] as const) {
+      for (const scheduleLayout of ["balanced", "compact", "stacked"] as const) {
+        for (const count of [1, 2, 3, 4, 5, 6, 7, 8]) {
+          const layout = getAvailabilitySocialImageLayout(format, count, scheduleLayout, template, true);
+          const { slotNote, slotAction } = layout;
+          assert.ok(slotNote && slotAction);
+          assert.equal(layout.slotFooter, null);
+          for (const rect of [layout.header, layout.title, layout.meta, layout.slotLabel, ...layout.slotRects, slotNote, slotAction]) {
+            assert.equal(contains(layout.safeArea, rect), true);
+          }
+          assert.ok(layout.header.y + layout.header.height <= layout.title.y);
+          assert.ok(layout.title.y + layout.title.height <= layout.meta.y);
+          assert.ok(layout.meta.y + layout.meta.height <= layout.slotLabel.y);
+          assert.ok(layout.slotRects.every((rect) => rect.y + rect.height < slotNote.y));
+          assert.ok(slotNote.y + slotNote.height < slotAction.y);
+          if (format === "story") assert.ok(Math.ceil(slotAction.y + slotAction.height) <= 1224);
+          assert.equal(getAvailabilitySocialImageLayout(format, count, scheduleLayout, template).slotNote, null);
+        }
+      }
+    }
+  }
+  assert.equal(getAvailabilitySocialImageLayout("story", 0, "balanced", "classic", true).slotNote, null);
+});
+
+test("sparse generic Stories move the heading and booking action down without stretching the hour", () => {
+  for (const template of ["classic", "modern", "premium"] as const) {
+    for (const scheduleLayout of ["balanced", "compact", "stacked"] as const) {
+      const sparse = getAvailabilitySocialImageLayout("story", 1, scheduleLayout, template, true);
+      const dense = getAvailabilitySocialImageLayout("story", 8, scheduleLayout, template, true);
+      const withService = getAvailabilitySocialImageLayout("story", 1, scheduleLayout, template);
+      assert.ok(sparse.header.y > dense.header.y);
+      assert.equal(sparse.slotRects[0].height, withService.slotRects[0].height);
+      assert.ok(sparse.slotAction && sparse.slotAction.y + sparse.slotAction.height >= 1190);
+    }
+  }
 });

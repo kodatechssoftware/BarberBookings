@@ -30,6 +30,8 @@ export type BarberOption = {
 export type ServiceOption = {
   id: number;
   duration: number;
+  bufferBeforeMinutes?: number | null;
+  bufferAfterMinutes?: number | null;
 };
 
 export type TimeSlot = {
@@ -43,6 +45,8 @@ export type AvailabilityAppointment = {
   duration?: number | null;
   durationMinutes?: number | null;
   status?: string;
+  bufferBeforeMinutes?: number | null;
+  bufferAfterMinutes?: number | null;
 };
 
 function calendarDateKey(date: Date) {
@@ -80,6 +84,10 @@ export function canBarberPerformService(barber: BarberOption | undefined | null,
   return serviceIds.includes(serviceId);
 }
 
+function bufferMinutes(value?: number | null) {
+  return typeof value === "number" && Number.isFinite(value) ? Math.max(0, value) : 0;
+}
+
 export function hasAppointmentIntervalConflict({
   appointments,
   barberId,
@@ -103,9 +111,11 @@ export function hasAppointmentIntervalConflict({
     const appointmentDuration = Number.isFinite(storedDuration) && storedDuration > 0
       ? storedDuration
       : 30;
-    const appointmentEnd = new Date(appointmentStart.getTime() + appointmentDuration * 60000);
+    const occupiedFrom = appointmentStart.getTime() - bufferMinutes(appointment.bufferBeforeMinutes) * 60_000;
+    const occupiedUntil = appointmentStart.getTime()
+      + (appointmentDuration + bufferMinutes(appointment.bufferAfterMinutes)) * 60_000;
 
-    return startTime < appointmentEnd && endTime > appointmentStart;
+    return startTime.getTime() < occupiedUntil && endTime.getTime() > occupiedFrom;
   });
 }
 
@@ -209,6 +219,9 @@ export function getAvailableTimeSlots({
 }): TimeSlot[] {
   if (!selectedService || !existingAppointments || !selectedDate) return [];
 
+  const bufferBefore = bufferMinutes(selectedService.bufferBeforeMinutes);
+  const bufferAfter = bufferMinutes(selectedService.bufferAfterMinutes);
+  const occupiedAfterStart = selectedService.duration + bufferAfter;
   const slotsByTime = new Map<string, TimeSlot>();
   const dayOfWeek = selectedDate.getDay();
   const availability = availabilityRows ?? [];
@@ -228,15 +241,16 @@ export function getAvailableTimeSlots({
       shopAvailabilityRows: shopAvailability,
       availabilityRows: availability,
     }).forEach((period) => {
-      const firstMinute = firstClockAlignedMinute(period.start, slotIntervalMinutes);
+      const firstMinute = firstClockAlignedMinute(period.start + bufferBefore, slotIntervalMinutes);
       for (let minutes = firstMinute; minutes < period.end; minutes += slotIntervalMinutes) {
-        if (minutes + selectedService.duration <= period.end) {
+        if (minutes + occupiedAfterStart <= period.end) {
           candidateStartMinutes.add(minutes);
         }
       }
     });
   });
 
+  const isToday = calendarDateKey(selectedDate) === (timeZone ? dateKeyInTimeZone(now, timeZone) : calendarDateKey(now));
   Array.from(candidateStartMinutes).sort((a, b) => a - b).forEach((minutesFromDayStart) => {
     const hours = Math.floor(minutesFromDayStart / 60);
     const minutes = minutesFromDayStart % 60;
@@ -245,16 +259,15 @@ export function getAvailableTimeSlots({
       ? calendarTimeInTimeZone(selectedDate, timeString, timeZone)
       : new Date(selectedDate);
     if (!timeZone) slotDateTime.setHours(hours, minutes, 0, 0);
-    const isPast = (timeZone ? calendarDateKey(selectedDate) === dateKeyInTimeZone(now, timeZone) : calendarDateKey(selectedDate) === calendarDateKey(now))
-      && slotDateTime <= now;
+    const isPast = isToday && slotDateTime <= now;
 
     const busyBarberIds = new Set(
       eligibleBarbers
         .filter((barber) => hasAppointmentIntervalConflict({
           appointments: existingAppointments,
           barberId: barber.id,
-          startTime: slotDateTime,
-          durationMinutes: selectedService.duration,
+          startTime: new Date(slotDateTime.getTime() - bufferBefore * 60_000),
+          durationMinutes: bufferBefore + occupiedAfterStart,
         }))
         .map((barber) => barber.id),
     );
@@ -266,8 +279,8 @@ export function getAvailableTimeSlots({
         shopAvailabilityRows: shopAvailability,
         availabilityRows: availability,
       }).some(
-        (period) => minutesFromDayStart >= period.start &&
-          minutesFromDayStart + selectedService.duration <= period.end,
+        (period) => minutesFromDayStart - bufferBefore >= period.start &&
+          minutesFromDayStart + occupiedAfterStart <= period.end,
       );
       return fitsBarberSchedule && !busyBarberIds.has(barber.id);
     });
@@ -279,6 +292,20 @@ export function getAvailableTimeSlots({
   });
 
   return Array.from(slotsByTime.values());
+}
+
+export function getPromotionAvailableTimes(
+  services: readonly ServiceOption[],
+  input: Omit<Parameters<typeof getAvailableTimeSlots>[0], "selectedService">,
+) {
+  const availability = { ...input, now: input.now ?? new Date() };
+  const times = new Set<string>();
+  for (const service of services) {
+    for (const slot of getAvailableTimeSlots({ ...availability, selectedService: service })) {
+      if (slot.available) times.add(slot.time);
+    }
+  }
+  return Array.from(times).sort();
 }
 
 export function findFirstAvailableDate({
