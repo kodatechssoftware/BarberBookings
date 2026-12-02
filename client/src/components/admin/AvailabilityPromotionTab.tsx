@@ -528,7 +528,7 @@ export default function AvailabilityPromotionTab({
         </p>
       </div>
 
-      <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.78fr)]">
+      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(360px,0.78fr)]">
         <div className="space-y-6">
           <Card className="border-white/10 bg-card">
             <CardHeader>
@@ -630,7 +630,7 @@ export default function AvailabilityPromotionTab({
                 {location?.isActive === false && <p className="mt-4 text-sm text-gray-400">Esta localização não aceita marcações online.</p>}
                 {noAvailability && <div className="mt-4 rounded-lg border border-amber-400/20 bg-amber-400/10 p-4 text-sm text-amber-100">{selectedService ? "Não existem vagas para esta combinação de data, serviço e profissional." : "Não existem vagas para os serviços reserváveis nesta data e para a seleção de profissionais."}</div>}
                 {availableSlots.length > 0 && (
-                  <div className="mt-4 grid grid-cols-3 gap-2 sm:grid-cols-4 md:grid-cols-5" aria-label="Vagas disponíveis">
+                  <div className="mt-4 grid grid-cols-2 gap-2 min-[380px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-5" aria-label="Vagas disponíveis">
                     {availableSlots.map((slot) => {
                       const checked = selectedAvailableSlots.includes(slot);
                       return (
@@ -743,11 +743,11 @@ export default function AvailabilityPromotionTab({
               type="button"
               variant="gold"
               size="lg"
-              className="w-full"
+              className="h-auto min-h-11 w-full whitespace-normal text-center"
               onClick={prepareInstagramStory}
               disabled={imageActionsDisabled}
             >
-              <Instagram className="mr-2 h-5 w-5" /> Preparar Story para Instagram
+              <Instagram className="mr-2 h-5 w-5 shrink-0" /> Preparar Story para Instagram
             </Button>
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-1 2xl:grid-cols-2">
               <Button type="button" variant="gold" onClick={downloadImage} disabled={imageActionsDisabled}>

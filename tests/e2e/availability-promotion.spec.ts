@@ -793,20 +793,47 @@ test("today's slots disappear as their start passes even when the booking respon
 
 test("service and generic stories download the same pixels as their previews", async ({ page }) => {
   const note = "Nem todos os horários estão disponíveis para todos os serviços.";
+  type DrawnText = {
+    text: string; x: number; y: number; width: number; align: CanvasTextAlign;
+    top: number; bottom: number; contrast: number | null;
+  };
   const getCanvasText = () => page.evaluate(() => (window as Window & {
-    promotionDrawnText: Array<{ text: string; x: number; y: number; width: number; align: CanvasTextAlign }>;
+    promotionDrawnText: DrawnText[];
   }).promotionDrawnText);
-  await page.addInitScript(() => {
-    type DrawnText = { text: string; x: number; y: number; width: number; align: CanvasTextAlign };
+  await page.addInitScript((noteText) => {
     const nativeText = CanvasRenderingContext2D.prototype.fillText;
     const nativeDrawImage = CanvasRenderingContext2D.prototype.drawImage;
     const surfaceText = new WeakMap<HTMLCanvasElement, DrawnText[]>();
     const displayedText: DrawnText[] = [];
     Object.defineProperty(window, "promotionDrawnText", { value: displayedText });
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
-      if (this.canvas.width === 1080 && this.canvas.height === 1920) {
+      if (this.canvas.width === 1080 && [1920, 1080].includes(this.canvas.height)) {
         const draws = surfaceText.get(this.canvas) ?? [];
-        draws.push({ text, x, y, width: this.measureText(text).width, align: this.textAlign });
+        const metrics = this.measureText(text);
+        const top = y - metrics.actualBoundingBoxAscent;
+        const bottom = y + metrics.actualBoundingBoxDescent;
+        let contrast = null;
+        const isCaption = text.length > 10 && noteText.includes(text);
+        const isDate = /, \d{1,2} DE /u.test(text);
+        if ((isCaption || isDate) && typeof this.fillStyle === "string" && /^#[\da-f]{6}$/i.test(this.fillStyle)) {
+          const luminance = (r: number, g: number, b: number) => {
+            const linear = (value: number) => {
+              const normalized = value / 255;
+              return normalized <= 0.04045 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+            };
+            return linear(r) * 0.2126 + linear(g) * 0.7152 + linear(b) * 0.0722;
+          };
+          const left = Math.floor(x - metrics.actualBoundingBoxLeft);
+          const width = Math.ceil(x + metrics.actualBoundingBoxRight) - left;
+          const pixels = this.getImageData(left, Math.floor(top), width, Math.ceil(bottom) - Math.floor(top)).data;
+          let brightest = 0;
+          for (let i = 0; i < pixels.length; i += 4) {
+            brightest = Math.max(brightest, luminance(pixels[i], pixels[i + 1], pixels[i + 2]));
+          }
+          const [red, green, blue] = [1, 3, 5].map((offset) => Number.parseInt((this.fillStyle as string).slice(offset, offset + 2), 16));
+          contrast = (luminance(red, green, blue) + 0.05) / (brightest + 0.05);
+        }
+        draws.push({ text, x, y, width: metrics.width, align: this.textAlign, top, bottom, contrast });
         surfaceText.set(this.canvas, draws);
       }
       if (maxWidth === undefined) nativeText.call(this, text, x, y);
@@ -814,11 +841,11 @@ test("service and generic stories download the same pixels as their previews", a
     };
     CanvasRenderingContext2D.prototype.drawImage = function (source, ...coordinates: number[]) {
       Reflect.apply(nativeDrawImage, this, [source, ...coordinates]);
-      if (source instanceof HTMLCanvasElement && this.canvas.getAttribute("aria-label") === "Pré-visualização Story vertical") {
+      if (source instanceof HTMLCanvasElement && this.canvas.hasAttribute("data-format")) {
         displayedText.splice(0, displayedText.length, ...(surfaceText.get(source) ?? []));
       }
     };
-  });
+  }, note);
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await loginAdmin(page);
@@ -833,31 +860,55 @@ test("service and generic stories download the same pixels as their previews", a
   expect(serviceName).not.toBe("");
   await specific.click();
 
-  const canvas = page.getByLabel("Pré-visualização Story vertical");
+  const canvas = page.locator("canvas[data-format]");
   const download = page.getByRole("button", { name: "Descarregar PNG" });
   const slots = page.getByLabel("Vagas disponíveis").getByRole("checkbox");
   const artifactDir = process.env.AVAILABILITY_SOCIAL_ARTIFACT_DIR;
   if (artifactDir) await mkdir(artifactDir, { recursive: true });
 
-  const verifyExport = async (label: string, generic: boolean) => {
+  const verifyExport = async (label: string, generic: boolean, count: number, format: "story" | "square" = "story") => {
+    const height = format === "story" ? 1920 : 1080;
+    const chosenTimes = (await selectedSlotLabels(slots)).map((slot) => slot.replace("Selecionar ", ""));
+    expect(chosenTimes).toHaveLength(count);
+    await expect(canvas).toHaveAttribute("data-format", format);
     await expect(download).toBeEnabled();
-    await expect.poll(async () => (await getCanvasText()).some((entry) => entry.text.includes(serviceName))).toBe(!generic);
+    const viewport = page.viewportSize()!;
+    const bounds = await canvas.boundingBox();
+    expect(bounds).not.toBeNull();
+    expect(bounds!.x).toBeGreaterThanOrEqual(0);
+    expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
+    const prepareStory = page.getByRole("button", { name: "Preparar Story para Instagram" });
+    expect(await prepareStory.evaluate((button) => button.scrollWidth <= button.clientWidth + 1)).toBe(true);
+    const isTime = ({ text }: DrawnText) => /^\d{2}:\d{2}$/.test(text);
+    await expect.poll(async () => {
+      const entries = await getCanvasText();
+      return {
+        hasService: entries.some((entry) => entry.text.includes(serviceName)),
+        times: entries.filter(isTime).map(({ text }) => text),
+      };
+    }).toEqual({ hasService: !generic, times: chosenTimes });
     const recorded = await getCanvasText();
+    const drawnTimes = recorded.filter(isTime);
     const noteLines = recorded.filter(({ text }) => text.length > 10 && note.includes(text));
+    const dateLine = recorded.find(({ text }) => /, \d{1,2} DE /u.test(text));
     expect(noteLines.map(({ text }) => text).join(" ")).toBe(generic ? note : "");
     const action = recorded.find(({ text }) => text === "MARCA ONLINE");
     expect(Boolean(action)).toBe(generic);
     if (action) {
-      const lowestTime = Math.max(...recorded.filter(({ text }) => /^\d{2}:\d{2}$/.test(text)).map(({ y }) => y));
-      expect(Math.min(...noteLines.map(({ y }) => y))).toBeGreaterThan(lowestTime);
-      expect(Math.max(...noteLines.map(({ y }) => y))).toBeLessThan(action.y);
-      for (const { x, y, width, align } of [...noteLines, action]) {
+      expect(Math.min(...noteLines.map(({ top }) => top))).toBeGreaterThan(Math.max(...drawnTimes.map(({ bottom }) => bottom)));
+      expect(Math.max(...noteLines.map(({ bottom }) => bottom))).toBeLessThan(action.top);
+      for (const { x, top, bottom, width, align } of [...noteLines, action]) {
+        const safe = format === "story" ? { left: 65, right: 1015, top: 269, bottom: 1248 } : { left: 50, right: 1030, top: 50, bottom: 1030 };
         expect(align).toBe("center");
-        expect(x - width / 2).toBeGreaterThanOrEqual(65);
-        expect(x + width / 2).toBeLessThanOrEqual(1015);
-        expect(y).toBeGreaterThanOrEqual(269);
-        expect(y).toBeLessThanOrEqual(1248);
+        expect(x - width / 2).toBeGreaterThanOrEqual(safe.left);
+        expect(x + width / 2).toBeLessThanOrEqual(safe.right);
+        expect(top).toBeGreaterThanOrEqual(safe.top);
+        expect(bottom).toBeLessThanOrEqual(safe.bottom);
       }
+      for (const line of noteLines) {
+        expect(line.contrast, `${label}: ${line.text}`).toBeGreaterThanOrEqual(4.5);
+      }
+      expect(dateLine?.contrast, `${label}: date contrast`).toBeGreaterThanOrEqual(3);
     }
     const preview = await canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png").split(",")[1]);
     const downloaded = page.waitForEvent("download");
@@ -868,7 +919,7 @@ test("service and generic stories download the same pixels as their previews", a
     const dimensions = await pngDimensions(pngPath!);
     const downloadedBytes = await readFile(pngPath!);
     const previewBytes = Buffer.from(preview, "base64");
-    expect(dimensions).toEqual({ width: 1080, height: 1920 });
+    expect(dimensions).toEqual({ width: 1080, height });
     expect(downloadedBytes.equals(previewBytes)).toBe(true);
     if (artifactDir) {
       await png.saveAs(join(artifactDir, label + ".png"));
@@ -882,15 +933,17 @@ test("service and generic stories download the same pixels as their previews", a
       await writeFile(join(artifactDir, label + "-evidence.json"), JSON.stringify({
         suggestedFilename: png.suggestedFilename(),
         dimensions,
-        viewport: page.viewportSize(),
+        viewport,
+        previewWidth: bounds!.width,
         downloadBytes: downloadedBytes.length,
         downloadSha256: createHash("sha256").update(downloadedBytes).digest("hex"),
         previewSha256: createHash("sha256").update(previewBytes).digest("hex"),
         identicalBytes: downloadedBytes.equals(previewBytes),
         service: generic ? null : serviceName,
         note: noteLines.map(({ text }) => text).join(" "),
-        slots: recorded.filter(({ text }) => /^\d{2}:\d{2}$/.test(text)).map(({ text, y }) => ({ text, y })),
+        slots: drawnTimes.map(({ text, y }) => ({ text, y })),
         noteAndAction: [...noteLines, ...(action ? [action] : [])],
+        date: dateLine,
       }, null, 2) + "\n");
     }
   };
@@ -901,27 +954,42 @@ test("service and generic stories download the same pixels as their previews", a
   const importField = page.getByLabel("Importar imagem de fundo");
   await importField.setInputFiles(join(process.cwd(), "client/public/images/powerhouse-hero.jpg"));
   await expect(canvas).toHaveAttribute("data-custom-background", "true");
-  await verifyExport("story-com-servico", false);
+  await verifyExport("story-com-servico", false, 4);
 
   await service.click();
   await page.getByRole("option", { name: "Sem serviço específico" }).click();
   await page.setViewportSize({ width: 390, height: 844 });
-  await verifyExport("story-sem-servico", true);
+  await verifyExport("story-sem-servico-quatro-fotografia", true, 4);
+  await page.getByRole("button", { name: /Publicação quadrada/ }).click();
+  await verifyExport("quadrado-sem-servico-quatro-fotografia", true, 4, "square");
 
   const lightPng = await page.evaluate(() => {
     const lightCanvas = document.createElement("canvas");
     lightCanvas.width = 1080;
     lightCanvas.height = 1920;
     const ctx = lightCanvas.getContext("2d")!;
-    ctx.fillStyle = "#fff9e8";
+    ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, 1080, 1920);
     return lightCanvas.toDataURL("image/png").split(",")[1];
   });
   await importField.setInputFiles({ name: "claro-qa.png", mimeType: "image/png", buffer: Buffer.from(lightPng, "base64") });
   await expect(page.getByText("claro-qa.png", { exact: true })).toBeVisible();
-  await page.getByLabel("Escurecimento").press("Home");
+  const dimming = page.getByRole("slider").and(page.locator('[aria-valuemin="45"][aria-valuemax="85"]'));
+  await dimming.press("Home");
+  await expect(dimming).toHaveAttribute("aria-valuenow", "45");
   await page.getByRole("button", { name: /Moderno/ }).click();
   await selectFirstSlots(slots, 8);
-  await verifyExport("story-sem-servico-fundo-claro", true);
+  await verifyExport("quadrado-sem-servico-oito-claro", true, 8, "square");
+  await page.getByRole("button", { name: /Story vertical/ }).click();
+  await verifyExport("story-sem-servico-oito-claro", true, 8);
+
+  await page.getByRole("button", { name: "Remover fundo" }).click();
+  await expect(canvas).toHaveAttribute("data-custom-background", "false");
+  await page.getByRole("button", { name: /Clássico/ }).click();
+  await selectFirstSlots(slots, 1);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await verifyExport("story-sem-servico-um-escuro", true, 1);
+  await page.getByRole("button", { name: /Publicação quadrada/ }).click();
+  await verifyExport("quadrado-sem-servico-um-escuro", true, 1, "square");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
 });

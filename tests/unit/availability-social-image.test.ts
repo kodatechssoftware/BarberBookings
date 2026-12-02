@@ -411,12 +411,29 @@ test("the generic caption and CTA stay in the safe area after the final time acr
           for (const rect of [layout.header, layout.title, layout.meta, layout.slotLabel, ...layout.slotRects, slotNote, slotAction]) {
             assert.equal(contains(layout.safeArea, rect), true);
           }
+          assert.ok(layout.header.y + layout.header.height <= layout.title.y);
+          assert.ok(layout.title.y + layout.title.height <= layout.meta.y);
+          assert.ok(layout.meta.y + layout.meta.height <= layout.slotLabel.y);
           assert.ok(layout.slotRects.every((rect) => rect.y + rect.height < slotNote.y));
           assert.ok(slotNote.y + slotNote.height < slotAction.y);
+          if (format === "story") assert.ok(Math.ceil(slotAction.y + slotAction.height) <= 1224);
           assert.equal(getAvailabilitySocialImageLayout(format, count, scheduleLayout, template).slotNote, null);
         }
       }
     }
   }
   assert.equal(getAvailabilitySocialImageLayout("story", 0, "balanced", "classic", true).slotNote, null);
+});
+
+test("sparse generic Stories move the heading and booking action down without stretching the hour", () => {
+  for (const template of ["classic", "modern", "premium"] as const) {
+    for (const scheduleLayout of ["balanced", "compact", "stacked"] as const) {
+      const sparse = getAvailabilitySocialImageLayout("story", 1, scheduleLayout, template, true);
+      const dense = getAvailabilitySocialImageLayout("story", 8, scheduleLayout, template, true);
+      const withService = getAvailabilitySocialImageLayout("story", 1, scheduleLayout, template);
+      assert.ok(sparse.header.y > dense.header.y);
+      assert.equal(sparse.slotRects[0].height, withService.slotRects[0].height);
+      assert.ok(sparse.slotAction && sparse.slotAction.y + sparse.slotAction.height >= 1190);
+    }
+  }
 });

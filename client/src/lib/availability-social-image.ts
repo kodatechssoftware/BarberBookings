@@ -75,9 +75,13 @@ function safeHexColor(value: string | undefined, fallback: string) {
   return value && /^#[0-9a-f]{6}$/i.test(value) ? value : fallback;
 }
 
+function linearColorChannel(value: number) {
+  const channel = value / 255;
+  return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+}
+
 function colorLuminance(color: string) {
-  const channels = [1, 3, 5].map((offset) => Number.parseInt(color.slice(offset, offset + 2), 16) / 255)
-    .map((value) => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  const channels = [1, 3, 5].map((offset) => linearColorChannel(Number.parseInt(color.slice(offset, offset + 2), 16)));
   return channels[0] * 0.2126 + channels[1] * 0.7152 + channels[2] * 0.0722;
 }
 
@@ -117,7 +121,8 @@ const GENERIC_STORY_LAYOUT: typeof FORMAT_LAYOUTS.story = {
   header: { x: 110, y: 272, width: 860, height: 152 },
   title: { x: 110, y: 433, width: 860, height: 126 },
   meta: { x: 120, y: 565, width: 840, height: 93 },
-  slots: { x: 110, y: 661, width: 860, height: 587 },
+  // Keep the bottom of the booking CTA 24 px above the safe-area edge.
+  slots: { x: 110, y: 661, width: 860, height: 563 },
 };
 
 const renderEpochs = new WeakMap<HTMLCanvasElement, number>();
@@ -240,6 +245,36 @@ function drawWrappedTextInRect(
   const x = align === "left" ? rect.x : align === "right" ? rect.x + rect.width : rect.x + rect.width / 2;
   lines.forEach((line, index) => context.fillText(line, x, firstBaseline + index * lineHeight));
   return lines.length;
+}
+
+function brightestBackgroundChannel(context: CanvasRenderingContext2D, rect: AvailabilitySocialRect) {
+  const x = Math.floor(rect.x);
+  const y = Math.floor(rect.y);
+  const pixels = context.getImageData(x, y, Math.ceil(rect.x + rect.width) - x, Math.ceil(rect.y + rect.height) - y).data;
+  let brightest = 0;
+  for (let index = 0; index < pixels.length; index += 4) {
+    brightest = Math.max(brightest, pixels[index], pixels[index + 1], pixels[index + 2]);
+  }
+  return brightest;
+}
+
+function drawSoftTextShade(context: CanvasRenderingContext2D, rect: AvailabilitySocialRect, brightest: number) {
+  // Leave dark backgrounds as they are. Bring bright areas just below the
+  // brightness at which white text falls under a 4.5:1 contrast ratio.
+  const targetBrightness = 112;
+  if (brightest <= targetBrightness) return;
+  const opacity = 1 - targetBrightness / brightest;
+  context.save();
+  context.translate(rect.x + rect.width / 2, rect.y + rect.height / 2);
+  context.scale(rect.width / 2 + 155, rect.height / 2 + 36);
+  const shade = context.createRadialGradient(0, 0, 0, 0, 0, 1);
+  shade.addColorStop(0, `rgba(0,0,0,${Math.min(1, opacity * 1.12)})`);
+  shade.addColorStop(0.77, `rgba(0,0,0,${opacity})`);
+  shade.addColorStop(0.9, `rgba(0,0,0,${opacity / 2})`);
+  shade.addColorStop(1, "rgba(0,0,0,0)");
+  context.fillStyle = shade;
+  context.fillRect(-1, -1, 2, 2);
+  context.restore();
 }
 
 function loadImage(source: string) {
@@ -506,9 +541,10 @@ function getSlotComposition(
   );
   const cardsHeight = slotHeight * rows + gapY * (rows - 1);
   const blockHeight = labelHeight + labelGap + cardsHeight + afterCardsHeight;
-  const blockY = grid.y + (grid.height - blockHeight) / 2;
+  const freeHeight = grid.height - blockHeight;
+  const blockY = grid.y + freeHeight * (isStory && generic ? 0.88 : 0.5);
   const firstY = blockY + labelHeight + labelGap;
-  const noteWidth = Math.min(grid.width, isStory ? 674 : 620);
+  const noteWidth = Math.min(grid.width, isStory ? 530 : 470);
   const slotRects = Array.from({ length: count }, (_, index) => {
     const row = Math.floor(index / columns);
     const column = index % columns;
@@ -541,8 +577,15 @@ export function getAvailabilitySocialImageLayout(
 ): AvailabilitySocialImageLayout {
   const base = generic && format === "story" ? GENERIC_STORY_LAYOUT : FORMAT_LAYOUTS[format];
   const slotComposition = getSlotComposition(format, slotCount, base.slots, scheduleLayout, template, generic);
+  // Follow the lower placement of sparse slot groups without enlarging type or cards.
+  const contentOffset = generic && format === "story"
+    ? Math.min(54, (slotComposition.slotLabel.y - base.slots.y) * 0.3)
+    : 0;
   return {
-    safeArea: { ...base.safeArea }, header: { ...base.header }, title: { ...base.title }, meta: { ...base.meta },
+    safeArea: { ...base.safeArea },
+    header: { ...base.header, y: base.header.y + contentOffset },
+    title: { ...base.title, y: base.title.y + contentOffset },
+    meta: { ...base.meta, y: base.meta.y + contentOffset },
     slots: { ...base.slots },
     ...slotComposition,
   };
@@ -618,9 +661,24 @@ function drawTitleAndMeta(
   const textX = modern ? layout.meta.x : layout.meta.x + layout.meta.width / 2;
   context.textAlign = modern ? "left" : "center";
   context.textBaseline = "middle";
-  context.fillStyle = palette.accent;
   context.font = `800 ${isStory ? 32 : 25}px "DM Sans", Arial, sans-serif`;
-  context.fillText(ellipsizeText(context, input.dateLabel.toUpperCase(), layout.meta.width), textX, layout.meta.y + (compactStory ? 34 : isStory ? 40 : 30));
+  const date = ellipsizeText(context, input.dateLabel.toUpperCase(), layout.meta.width);
+  const dateY = layout.meta.y + (compactStory ? 34 : isStory ? 40 : 30);
+  context.save();
+  context.fillStyle = palette.accent;
+  if (input.serviceName === null && date) {
+    const dateWidth = context.measureText(date).width;
+    const dateRect = { x: modern ? textX : textX - dateWidth / 2, y: dateY - 19, width: dateWidth, height: 38 };
+    const brightest = brightestBackgroundChannel(context, dateRect);
+    if ((colorLuminance(palette.accent) + 0.05) / (linearColorChannel(brightest) + 0.05) < 4.5) {
+      context.fillStyle = "#fff";
+      context.shadowColor = "rgba(0,0,0,0.65)";
+      context.shadowBlur = 5;
+      context.shadowOffsetY = 2;
+    }
+  }
+  context.fillText(date, textX, dateY);
+  context.restore();
   context.fillStyle = "rgba(247, 242, 232, 0.82)";
   context.font = `500 ${isStory ? 27 : 22}px "DM Sans", Arial, sans-serif`;
   context.fillText(
@@ -639,6 +697,9 @@ function drawSlots(
   const { width } = AVAILABILITY_SOCIAL_FORMATS[input.format];
   const isStory = input.format === "story";
   const slots = input.slots.slice(0, 8);
+  const { slotNote, slotAction } = layout;
+  const noteText = slotNote && { ...slotNote, x: slotNote.x + 18, width: slotNote.width - 36 };
+  if (noteText) drawSoftTextShade(context, noteText, brightestBackgroundChannel(context, noteText));
   context.textAlign = "center";
   context.textBaseline = "middle";
   context.fillStyle = input.template === "modern" ? COLORS.cream : palette.accent;
@@ -702,16 +763,15 @@ function drawSlots(
       layout.slotFooter.y + layout.slotFooter.height / 2,
     );
   }
-  const { slotNote, slotAction } = layout;
-  if (slotNote && slotAction) {
-    roundedRect(context, slotNote.x, slotNote.y, slotNote.width, slotNote.height, 18);
-    context.fillStyle = "rgba(9,9,9,0.88)";
-    context.fill();
-    context.fillStyle = COLORS.cream;
-    context.font = `500 ${isStory ? 29 : 25}px "DM Sans", Arial, sans-serif`;
-    drawWrappedTextInRect(context, GENERIC_AVAILABILITY_NOTE, {
-      ...slotNote, x: slotNote.x + 18, width: slotNote.width - 36,
-    }, isStory ? 33 : 27, 2, "center");
+  if (noteText && slotAction) {
+    context.save();
+    context.fillStyle = "#fff";
+    context.shadowColor = "rgba(0,0,0,0.62)";
+    context.shadowBlur = isStory ? 5 : 4;
+    context.shadowOffsetY = isStory ? 2 : 1;
+    context.font = `500 ${isStory ? 28 : 25}px "DM Sans", Arial, sans-serif`;
+    drawWrappedTextInRect(context, GENERIC_AVAILABILITY_NOTE, noteText, isStory ? 33 : 27, 2, "center");
+    context.restore();
 
     roundedRect(context, slotAction.x, slotAction.y, slotAction.width, slotAction.height, slotAction.height / 2);
     context.fillStyle = palette.accent;
