@@ -1,10 +1,10 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "wouter";
 import { type AppointmentPaymentMethod, type AppointmentStatus, useAppointments, useUpdateAppointmentStatus } from "@/hooks/use-appointments";
 import { useQuery } from "@tanstack/react-query";
 import { format, parseISO, startOfToday, subDays } from "date-fns";
 import { pt } from "date-fns/locale";
-import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Scissors, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil } from "lucide-react";
+import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Scissors, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Megaphone } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
 import { useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
@@ -1438,6 +1438,8 @@ function validateAvailabilityForm(form: AvailabilityForm) {
   return issues;
 }
 
+const AvailabilityPromotionTab = lazy(() => import("@/components/admin/AvailabilityPromotionTab"));
+
 export default function Admin() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const sessionExpiryHandledRef = useRef(false);
@@ -1551,6 +1553,9 @@ export default function Admin() {
     refetchInterval: 15000,
   });
   const { data: multiLocationConfig } = useRuntimeConfig({ enabled: user?.authorized === true });
+  const canPromoteAvailability = user?.authorized === true
+    && user.role === "admin"
+    && multiLocationConfig?.enabled === false;
   const canManageSingleLocation = user?.role === "admin"
     && multiLocationConfig?.singleLocationManagementEnabled === true;
   const bookingSlotIntervalMinutes = multiLocationConfig?.bookingSlotIntervalMinutes
@@ -3921,6 +3926,11 @@ export default function Admin() {
           <TabsList className="admin-tabs-horizontal-scroll scrollbar-none w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:shadow-none">
             <TabsTrigger value="dashboard" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>
             <TabsTrigger value="appointments" className={adminTabTriggerClass}><Clock className="w-4 h-4" /> Marcações</TabsTrigger>
+            {canPromoteAvailability && (
+              <TabsTrigger value="promote-availability" className={adminTabTriggerClass}>
+                <Megaphone className="w-4 h-4" /> Divulgar vagas
+              </TabsTrigger>
+            )}
             {user.role === "admin" && (
               <>
                 <TabsTrigger value="barbers" className={adminTabTriggerClass}><Users className="w-4 h-4" /> Equipa</TabsTrigger>
@@ -4049,6 +4059,14 @@ export default function Admin() {
               getStatusClass={getStatusClass}
             />
           </TabsContent>
+
+          {canPromoteAvailability && (
+            <TabsContent value="promote-availability" className="outline-none">
+              <Suspense fallback={<div className="flex min-h-[320px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>}>
+                <AvailabilityPromotionTab bookingSlotIntervalMinutes={bookingSlotIntervalMinutes} />
+              </Suspense>
+            </TabsContent>
+          )}
 
           <TabsContent value="barbers" className="outline-none">
             <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
