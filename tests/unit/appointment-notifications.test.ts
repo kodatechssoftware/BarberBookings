@@ -880,8 +880,9 @@ test("duplicate, concurrent and repeated inbound messages are limited to one aut
   await recordMetaWebhookStatuses(inboundWebhook("wamid.inbound.second", "image"), storage, undefined, sender, now);
   assert.equal(replies, 1);
 
+  const [firstReceipt] = await storage.getMetaWebhookReceipts("wamid.inbound.first");
   await recordMetaWebhookStatuses(inboundWebhook("wamid.inbound.after-window", "audio"), storage, undefined,
-    sender, new Date(now.getTime() + 24 * 60 * 60 * 1000 + 1));
+    sender, new Date(firstReceipt.createdAt.getTime() + 24 * 60 * 60 * 1000 + 1));
   assert.equal(replies, 2);
 
   const concurrentStorage = new MemoryStorage(); let concurrentReplies = 0;
@@ -988,7 +989,13 @@ test("accepted Meta message followed by failed webhook sends exactly one late fa
   await recordMetaWebhookStatuses(webhook("wamid.late", [{ status: "read", timestamp: "500" }]), storage,
     lateFallbackHandler(dependencies));
   const saved = await storage.getAppointmentNotificationEvent(event.id);
-  assert.equal(counters.email, 1); assert.equal(saved?.emailStatus, "sent"); assert.equal(saved?.whatsappStatus, "failed");
+  assert.equal(counters.email, 1);
+  assert.equal(saved?.emailStatus, "sent");
+  assert.equal(saved?.emailProviderMessageId, "email.id");
+  assert.ok(saved?.emailSentAt);
+  assert.equal(saved?.whatsappStatus, "read");
+  assert.equal(saved?.errorCode, null);
+  assert.ok(saved?.failedAt);
   assert.ok(saved?.webhookFallbackClaimedAt);
   assert.equal((await storage.getAppointment(appointment.id))?.status, "booked");
 });
@@ -1044,13 +1051,14 @@ test("delivered and read webhooks never send late fallback email", async () => {
 
 test("late failed webhook safely skips missing, already-sent and stale email fallbacks", async () => {
   process.env.META_WHATSAPP_WABA_ID = "waba"; process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
-  for (const scenario of ["missing", "sent", "stale"] as const) {
+  for (const scenario of ["missing", "sent", "stale", "cancelled"] as const) {
     const { storage, appointment } = await fixture(true, scenario === "missing" ? null : "client@example.com");
     const [event] = await storage.getAppointmentNotificationEvents(appointment.id); const wamid = `wamid.skip.${scenario}`;
     await storage.updateAppointmentNotificationEvent(event.id, {
       providerMessageId: wamid, whatsappStatus: "accepted", ...(scenario === "sent" ? { emailStatus: "sent", emailSentAt: new Date() } : {}),
     });
     if (scenario === "stale") await storage.rescheduleAppointment(appointment.id, 0, starts[1]);
+    if (scenario === "cancelled") await storage.cancelAppointment(appointment.id, "booked", "cancelled");
     const counters = { wa: 0, email: 0 };
     const payload = webhook(wamid, [{ status: "failed", timestamp: "400" }]);
     const handler = lateFallbackHandler(deps(storage, accepted(), counters));
@@ -1059,7 +1067,7 @@ test("late failed webhook safely skips missing, already-sent and stale email fal
     const saved = await storage.getAppointmentNotificationEvent(event.id);
     assert.equal(saved?.emailStatus, scenario === "sent" ? "sent" : "skipped");
     if (scenario === "missing") assert.equal(saved?.emailErrorCode, "EMAIL_MISSING");
-    if (scenario === "stale") assert.equal(saved?.emailErrorCode, "STALE_EVENT");
+    if (scenario === "stale" || scenario === "cancelled") assert.equal(saved?.emailErrorCode, "STALE_EVENT");
   }
 });
 
@@ -1106,6 +1114,178 @@ test("failed webhook is persisted and orphan receipt can later be reconciled", a
   assert.deepEqual(await recordMetaWebhookStatuses(payload, storage), { recorded: 0, duplicates: 1, orphans: 0 });
   assert.equal((await storage.getAppointmentNotificationEvent(event.id))?.whatsappStatus, "failed");
   assert.equal((await storage.getMetaWebhookReceipts("wamid.orphan"))[0].notificationEventId, event.id);
+});
+
+
+for (const [first, second, expected] of [
+  ["failed", "delivered", "delivered"],
+  ["failed", "read", "read"],
+  ["delivered", "failed", "delivered"],
+  ["read", "failed", "read"],
+  ["sent", "failed", "failed"],
+  ["failed", "sent", "failed"],
+  ["read", "delivered", "read"],
+] as const) {
+  test(`reconciles ${first} then ${second} to ${expected} independently of provider time`, async () => {
+    process.env.META_WHATSAPP_WABA_ID = "waba";
+    process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
+    const { storage, appointment } = await fixture();
+    const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+    const wamid = "wamid.precedence";
+    await storage.updateAppointmentNotificationEvent(event.id, { providerMessageId: wamid, whatsappStatus: "accepted" });
+    const status = (name: string, timestamp: string) => ({
+      status: name, timestamp, ...(name === "failed" ? { errors: [{ code: 131026 }] } : {}),
+    });
+    const ignoreFallback = async () => undefined;
+    await recordMetaWebhookStatuses(webhook(wamid, [status(first, "500")]), storage, ignoreFallback);
+    const payload = webhook(wamid, [status(second, "400")]);
+    await recordMetaWebhookStatuses(payload, storage, ignoreFallback);
+    const saved = await storage.getAppointmentNotificationEvent(event.id);
+    assert.equal(saved?.whatsappStatus, expected);
+    assert.equal(saved?.errorCode, expected === "failed" ? "META_ERROR_131026" : null);
+    assert.deepEqual((await storage.getMetaWebhookReceipts(wamid)).map((r) => [r.status, r.notificationEventId]), [
+      [second, event.id], [first, event.id],
+    ]);
+    assert.deepEqual(await recordMetaWebhookStatuses(payload, storage, ignoreFallback), { recorded: 0, duplicates: 1, orphans: 0 });
+    assert.equal(await storage.getAppointmentNotificationEvent(event.id), saved);
+  });
+}
+
+test("a contradictory webhook batch is reconciled before considering a fallback", async () => {
+  process.env.META_WHATSAPP_WABA_ID = "waba";
+  process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
+  const { storage, appointment } = await fixture();
+  const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+  const wamid = "wamid.batch";
+  await storage.updateAppointmentNotificationEvent(event.id, { providerMessageId: wamid, whatsappStatus: "accepted" });
+  const counters = { wa: 0, email: 0 };
+  const failed = { status: "failed", timestamp: "400", errors: [{ code: 131026 }] };
+  const batch = webhook(wamid, [failed, { status: "delivered", timestamp: "500" }, failed]);
+  assert.deepEqual(await recordMetaWebhookStatuses(batch, storage, lateFallbackHandler(deps(storage, accepted(), counters))),
+    { recorded: 2, duplicates: 1, orphans: 0 });
+  const saved = await storage.getAppointmentNotificationEvent(event.id);
+  assert.equal(saved?.whatsappStatus, "delivered");
+  assert.equal(saved?.webhookFallbackClaimedAt, null);
+  assert.equal(counters.email, 0);
+});
+
+test("a mixed webhook persists delivery receipts before calling the inbound reply sender", async () => {
+  process.env.META_WHATSAPP_WABA_ID = "waba";
+  process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
+  process.env.META_WHATSAPP_INBOUND_AUTO_REPLY_ENABLED = "true";
+  const { storage, appointment } = await fixture();
+  const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+  const wamid = "wamid.mixed";
+  await storage.updateAppointmentNotificationEvent(event.id, { providerMessageId: wamid, whatsappStatus: "accepted" });
+  const inbound = inboundWebhook("wamid.mixed.inbound", "text");
+  const outbound = webhook(wamid, [{ status: "delivered", timestamp: "400" }]);
+  const mixed = {
+    ...inbound,
+    entry: [{ id: "waba", changes: [...inbound.entry[0].changes, ...outbound.entry[0].changes] }],
+  };
+  let statusDuringReply: string | undefined;
+  const result = await recordMetaWebhookStatuses(mixed, storage, undefined, async () => {
+    statusDuringReply = (await storage.getAppointmentNotificationEvent(event.id))?.whatsappStatus;
+    return acceptedTextReply();
+  });
+  assert.equal(result.autoReplies, 1);
+  assert.equal(statusDuringReply, "delivered");
+});
+
+test("delivery committed while the fallback is being prepared prevents email", async () => {
+  process.env.META_WHATSAPP_WABA_ID = "waba";
+  process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
+  const { storage, appointment } = await fixture();
+  const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+  const wamid = "wamid.fallback-race";
+  await storage.updateAppointmentNotificationEvent(event.id, { providerMessageId: wamid, whatsappStatus: "accepted" });
+  const counters = { wa: 0, email: 0 };
+  const dependencies = deps(storage, accepted(), counters);
+  const getLocation = dependencies.getLocation;
+  dependencies.getLocation = async (...args) => {
+    assert.ok((await storage.getAppointmentNotificationEvent(event.id))?.webhookFallbackClaimedAt);
+    await recordMetaWebhookStatuses(webhook(wamid, [{ status: "delivered", timestamp: "500" }]), storage);
+    return getLocation(...args);
+  };
+  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "400" }]), storage, lateFallbackHandler(dependencies));
+  const saved = await storage.getAppointmentNotificationEvent(event.id);
+  assert.equal(saved?.whatsappStatus, "delivered");
+  assert.equal(saved?.emailAttemptedAt, null);
+  assert.equal(counters.email, 0);
+});
+
+test("a delayed concurrent failure write cannot replace a confirmed delivery", async () => {
+  process.env.META_WHATSAPP_WABA_ID = "waba";
+  process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
+  const { storage, appointment } = await fixture();
+  const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+  const wamid = "wamid.write-race";
+  await storage.updateAppointmentNotificationEvent(event.id, { providerMessageId: wamid, whatsappStatus: "accepted" });
+  const updateEvent = storage.updateAppointmentNotificationEvent.bind(storage);
+  let interrupted = false;
+  storage.updateAppointmentNotificationEvent = async (...args) => {
+    if (!interrupted && args[1].whatsappStatus === "failed") {
+      interrupted = true;
+      await recordMetaWebhookStatuses(webhook(wamid, [{ status: "read", timestamp: "300" }]), storage);
+    }
+    return updateEvent(...args);
+  };
+  const counters = { wa: 0, email: 0 };
+  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "400" }]), storage,
+    lateFallbackHandler(deps(storage, accepted(), counters)));
+  assert.equal((await storage.getAppointmentNotificationEvent(event.id))?.whatsappStatus, "read");
+  assert.equal(counters.email, 0);
+});
+
+test("receipts arriving before HTTP acceptance bind only to the returned full Meta ID", async () => {
+  process.env.META_WHATSAPP_WABA_ID = "waba";
+  process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
+  const { storage, appointment } = await fixture();
+  const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+  const wamid = "wamid.before-http";
+  const unrelatedWamid = wamid + ".different";
+  const counters = { wa: 0, email: 0 };
+  const dependencies = deps(storage, accepted(wamid), counters);
+  dependencies.sendWhatsApp = async () => {
+    await recordMetaWebhookStatuses(webhook(unrelatedWamid, [{ status: "read", timestamp: "500" }]), storage);
+    await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "400" }]), storage);
+    await recordMetaWebhookStatuses(webhook(wamid, [{ status: "delivered", timestamp: "300" }]), storage);
+    assert.equal((await storage.getAppointmentNotificationEvent(event.id))?.providerMessageId, null);
+    return accepted(wamid);
+  };
+  assert.equal(await processAppointmentNotification(event.id, dependencies), "whatsapp");
+  const saved = await storage.getAppointmentNotificationEvent(event.id);
+  assert.equal(saved?.whatsappStatus, "delivered");
+  assert.equal(saved?.responseStatus, 200);
+  assert.equal(counters.email, 0);
+  assert.deepEqual((await storage.getMetaWebhookReceipts(wamid)).map((r) => r.notificationEventId), [event.id, event.id]);
+  assert.equal((await storage.getMetaWebhookReceipts(unrelatedWamid))[0].notificationEventId, null);
+});
+
+test("a worker recovering the event lease cannot repeat a webhook email fallback", async () => {
+  process.env.META_WHATSAPP_WABA_ID = "waba";
+  process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
+  const { storage, appointment } = await fixture();
+  const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+  const wamid = "wamid.lease-recovery";
+  await storage.updateAppointmentNotificationEvent(event.id, {
+    providerMessageId: wamid, whatsappStatus: "accepted", whatsappAttemptedAt: new Date(0),
+    processingStartedAt: new Date(0),
+  });
+  const counters = { wa: 0, email: 0 };
+  const dependencies = deps(storage, accepted(), counters);
+  const getLocation = dependencies.getLocation;
+  let recovered = false;
+  dependencies.getLocation = async (...args) => {
+    if (!recovered) {
+      recovered = true;
+      assert.equal(await processPendingAppointmentNotifications(dependencies), 1);
+    }
+    return getLocation(...args);
+  };
+  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "400" }]), storage, lateFallbackHandler(dependencies));
+  assert.deepEqual(counters, { wa: 0, email: 1 });
+  assert.equal((await storage.getAppointmentNotificationEvent(event.id))?.emailStatus, "sent");
 });
 
 test("webhook rejects unexpected WABA and Phone Number ID", async () => {

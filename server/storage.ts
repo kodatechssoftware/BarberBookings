@@ -263,6 +263,8 @@ export type UpdateAppointmentWithNotificationResult = {
   notificationEvent: AppointmentNotificationEvent | null;
 };
 
+type ExpectedWhatsappState = { whatsappStatus: string; providerMessageId: string };
+
 export type CreateMetaWebhookReceiptRequest = Omit<MetaWebhookReceipt, "id" | "createdAt">;
 
 export type ClaimMetaInboundAutoReplyRequest = {
@@ -682,11 +684,13 @@ export interface IStorage {
   ): Promise<AppointmentNotificationEvent | undefined>;
   claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined>;
   claimAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined>;
+  startAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined>;
   updateAppointmentNotificationEvent(
     id: number,
     patch: Partial<Omit<AppointmentNotificationEvent, "id" | "appointmentId" | "seriesId" | "eventKey" | "eventType" | "eventRevision" | "createdAt">>,
+    expectedWhatsapp?: ExpectedWhatsappState,
   ): Promise<AppointmentNotificationEvent | undefined>;
-  createMetaWebhookReceipt(receipt: CreateMetaWebhookReceiptRequest): Promise<{ receipt: MetaWebhookReceipt; created: boolean }>;
+  createMetaWebhookReceipts(receipts: CreateMetaWebhookReceiptRequest[]): Promise<number>;
   getMetaWebhookReceipts(providerMessageId: string): Promise<MetaWebhookReceipt[]>;
   reconcileMetaWebhookReceipts(providerMessageId: string, eventId: number): Promise<void>;
   claimMetaInboundAutoReply(request: ClaimMetaInboundAutoReplyRequest): Promise<ClaimMetaInboundAutoReplyResult>;
@@ -2174,25 +2178,53 @@ export class DatabaseStorage implements IStorage {
     return event;
   }
 
-  async updateAppointmentNotificationEvent(
-    id: number,
-    patch: Partial<Omit<AppointmentNotificationEvent, "id" | "appointmentId" | "seriesId" | "eventKey" | "eventType" | "eventRevision" | "createdAt">>,
-  ): Promise<AppointmentNotificationEvent | undefined> {
-    const [event] = await db
-      .update(appointmentNotificationEvents)
-      .set({ ...patch, updatedAt: new Date() })
-      .where(eq(appointmentNotificationEvents.id, id))
+  async startAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined> {
+    const [event] = await db.update(appointmentNotificationEvents)
+      .set({ emailStatus: "sending", emailAttemptedAt: new Date(), updatedAt: new Date() })
+      .where(and(
+        eq(appointmentNotificationEvents.id, id),
+        eq(appointmentNotificationEvents.whatsappStatus, "failed"),
+        sql`${appointmentNotificationEvents.webhookFallbackClaimedAt} IS NOT NULL`,
+        isNull(appointmentNotificationEvents.emailAttemptedAt),
+        sql`${appointmentNotificationEvents.emailStatus} NOT IN ('sending', 'sent')`,
+        // A receipt can already be committed while its notification event still reads "failed".
+        sql`NOT EXISTS (
+          SELECT 1 FROM ${metaWebhookReceipts}
+          WHERE ${metaWebhookReceipts.providerMessageId} = ${appointmentNotificationEvents.providerMessageId}
+            AND ${metaWebhookReceipts.status} IN ('delivered', 'read')
+        )`,
+      ))
       .returning();
     return event;
   }
 
-  async createMetaWebhookReceipt(receipt: CreateMetaWebhookReceiptRequest): Promise<{ receipt: MetaWebhookReceipt; created: boolean }> {
-    const [created] = await db.insert(metaWebhookReceipts).values(receipt)
-      .onConflictDoNothing({ target: metaWebhookReceipts.receiptKey }).returning();
-    if (created) return { receipt: created, created: true };
-    const [existing] = await db.select().from(metaWebhookReceipts)
-      .where(eq(metaWebhookReceipts.receiptKey, receipt.receiptKey)).limit(1);
-    return { receipt: existing, created: false };
+  async updateAppointmentNotificationEvent(
+    id: number,
+    patch: Partial<Omit<AppointmentNotificationEvent, "id" | "appointmentId" | "seriesId" | "eventKey" | "eventType" | "eventRevision" | "createdAt">>,
+    expectedWhatsapp?: ExpectedWhatsappState,
+  ): Promise<AppointmentNotificationEvent | undefined> {
+    const [event] = await db
+      .update(appointmentNotificationEvents)
+      .set({ ...patch, updatedAt: new Date() })
+      .where(and(
+        eq(appointmentNotificationEvents.id, id),
+        expectedWhatsapp ? and(
+          eq(appointmentNotificationEvents.whatsappStatus, expectedWhatsapp.whatsappStatus),
+          eq(appointmentNotificationEvents.providerMessageId, expectedWhatsapp.providerMessageId),
+        ) : undefined,
+      ))
+      .returning();
+    return event;
+  }
+
+  async createMetaWebhookReceipts(receipts: CreateMetaWebhookReceiptRequest[]): Promise<number> {
+    if (!receipts.length) return 0;
+    // A stable insert order avoids opposite lock acquisition on overlapping webhook batches.
+    const ordered = [...receipts].sort((a, b) => a.receiptKey.localeCompare(b.receiptKey));
+    const created = await db.insert(metaWebhookReceipts).values(ordered)
+      .onConflictDoNothing({ target: metaWebhookReceipts.receiptKey })
+      .returning({ id: metaWebhookReceipts.id });
+    return created.length;
   }
 
   async getMetaWebhookReceipts(providerMessageId: string): Promise<MetaWebhookReceipt[]> {
@@ -3699,8 +3731,11 @@ export class MemoryStorage implements IStorage {
   async updateAppointmentNotificationEvent(
     id: number,
     patch: Partial<Omit<AppointmentNotificationEvent, "id" | "appointmentId" | "seriesId" | "eventKey" | "eventType" | "eventRevision" | "createdAt">>,
+    expectedWhatsapp?: ExpectedWhatsappState,
   ): Promise<AppointmentNotificationEvent | undefined> {
-    const index = this.appointmentNotificationEvents.findIndex((event) => event.id === id);
+    const index = this.appointmentNotificationEvents.findIndex((event) => event.id === id
+      && (!expectedWhatsapp || (event.whatsappStatus === expectedWhatsapp.whatsappStatus
+        && event.providerMessageId === expectedWhatsapp.providerMessageId)));
     if (index === -1) return undefined;
     this.appointmentNotificationEvents[index] = {
       ...this.appointmentNotificationEvents[index],
@@ -3724,14 +3759,26 @@ export class MemoryStorage implements IStorage {
     return this.appointmentNotificationEvents[index];
   }
 
-  async createMetaWebhookReceipt(receipt: CreateMetaWebhookReceiptRequest): Promise<{ receipt: MetaWebhookReceipt; created: boolean }> {
-    const existing = this.metaWebhookReceipts.find((item) => item.receiptKey === receipt.receiptKey);
-    if (existing) return { receipt: existing, created: false };
-    const created: MetaWebhookReceipt = {
-      ...receipt, id: this.nextIds.metaWebhookReceipt++, notificationEventId: receipt.notificationEventId ?? null, createdAt: new Date(),
-    };
-    this.metaWebhookReceipts.push(created);
-    return { receipt: created, created: true };
+  async startAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined> {
+    const event = this.appointmentNotificationEvents.find((candidate) => candidate.id === id);
+    if (!event || event.whatsappStatus !== "failed" || !event.webhookFallbackClaimedAt
+      || event.emailAttemptedAt || ["sending", "sent"].includes(event.emailStatus)
+      || this.metaWebhookReceipts.some((receipt) => receipt.providerMessageId === event.providerMessageId
+        && ["delivered", "read"].includes(receipt.status))) return undefined;
+
+    return this.updateAppointmentNotificationEvent(id, { emailStatus: "sending", emailAttemptedAt: new Date() });
+  }
+
+  async createMetaWebhookReceipts(receipts: CreateMetaWebhookReceiptRequest[]): Promise<number> {
+    const existing = new Set(this.metaWebhookReceipts.map((receipt) => receipt.receiptKey));
+    let created = 0;
+    for (const receipt of receipts) {
+      if (existing.has(receipt.receiptKey)) continue;
+      this.metaWebhookReceipts.push({ ...receipt, id: this.nextIds.metaWebhookReceipt++, createdAt: new Date() });
+      existing.add(receipt.receiptKey);
+      created += 1;
+    }
+    return created;
   }
 
   async getMetaWebhookReceipts(providerMessageId: string): Promise<MetaWebhookReceipt[]> {
