@@ -36,10 +36,10 @@ export type AppointmentNotificationDependencies = {
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
     | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
-    | "claimAppointmentNotificationWebhookFallback"
+    | "claimAppointmentNotificationWebhookFallback" | "startAppointmentNotificationWebhookFallback"
     | "updateAppointmentNotificationEvent"
     | "reconcileMetaWebhookReceipts" | "getAppointmentNotificationEventByProviderId"
-    | "createMetaWebhookReceipt" | "getMetaWebhookReceipts"
+    | "createMetaWebhookReceipts" | "getMetaWebhookReceipts"
   >;
   getLocation: typeof getLocation;
   sendWhatsApp: (params: MetaAppointmentTemplateParams) => Promise<MetaTemplateDeliveryResult>;
@@ -122,11 +122,21 @@ async function updateEvent(deps: AppointmentNotificationDependencies, id: number
   await deps.storage.updateAppointmentNotificationEvent(id, patch);
 }
 
+async function beginEmailFallback(deps: AppointmentNotificationDependencies, eventId: number, lateMetaFailure: boolean) {
+  if (lateMetaFailure) {
+    const started = await deps.storage.startAppointmentNotificationWebhookFallback(eventId);
+    return started !== undefined;
+  }
+  await updateEvent(deps, eventId, { emailStatus: "sending", emailAttemptedAt: new Date() });
+  return true;
+}
+
 async function emailFallback(
   appointment: Appointment,
   event: AppointmentNotificationEvent,
   details: { barberName: string; serviceName: string; locationName: string; locationAddress: string; locationTimeZone: string },
   deps: AppointmentNotificationDependencies,
+  lateMetaFailure = false,
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
   if (!appointment.customerEmail?.trim()) {
@@ -155,7 +165,7 @@ async function emailFallback(
     }
   }
 
-  await updateEvent(deps, event.id, { emailStatus: "sending", emailAttemptedAt: new Date() });
+  if (!await beginEmailFallback(deps, event.id, lateMetaFailure)) return "none";
   const common = {
     customerName: appointment.customerName,
     customerEmail: appointment.customerEmail,
@@ -201,6 +211,7 @@ async function recurringEmailFallback(
   event: AppointmentNotificationEvent,
   snapshot: RecurringNotificationSnapshot,
   deps: AppointmentNotificationDependencies,
+  lateMetaFailure = false,
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
   if (!snapshot.customerEmail?.trim()) {
@@ -211,7 +222,7 @@ async function recurringEmailFallback(
     await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
     return "none";
   }
-  await updateEvent(deps, event.id, { emailStatus: "sending", emailAttemptedAt: new Date() });
+  if (!await beginEmailFallback(deps, event.id, lateMetaFailure)) return "none";
   let result: EmailDeliveryResult;
   try {
     result = await deps.sendRecurringConfirmationEmail({
@@ -280,7 +291,6 @@ async function processRecurringConfirmation(
         whatsappAcceptedAt: whatsappResult.outcome === "accepted" ? new Date() : null,
       });
       if (whatsappResult.outcome === "accepted" && whatsappResult.providerMessageId) {
-        await deps.storage.reconcileMetaWebhookReceipts(whatsappResult.providerMessageId, event.id);
         await reconcileMetaStatusReceipts(whatsappResult.providerMessageId, deps.storage,
           (eventId) => processMetaLateFailureEmailFallback(eventId, deps));
         return "whatsapp";
@@ -318,7 +328,7 @@ export async function processMetaLateFailureEmailFallback(
   let channel: Channel = "none";
   if (claimed.eventType === "appointment_recurring_confirmation") {
     const snapshot = recurringSnapshot(claimed);
-    if (snapshot) channel = await recurringEmailFallback(claimed, snapshot, deps);
+    if (snapshot) channel = await recurringEmailFallback(claimed, snapshot, deps, true);
     else await updateEvent(deps, claimed.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
   } else {
     const type = eventType(claimed.eventType);
@@ -338,7 +348,7 @@ export async function processMetaLateFailureEmailFallback(
         locationName: location?.name || process.env.SHOP_NAME || "Barbearia",
         locationAddress: location?.address || process.env.SHOP_ADDRESS || "",
         locationTimeZone: location?.timezone || process.env.SHOP_TIME_ZONE || "Europe/Lisbon",
-      }, deps);
+      }, deps, true);
     } else {
       await updateEvent(deps, claimed.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
     }
@@ -360,6 +370,14 @@ async function processClaimedCore(
   deps: AppointmentNotificationDependencies = defaultDependencies,
 ): Promise<Channel | "deferred" | "in_progress"> {
   if (!deps.processingEnabled) return "none";
+  if (event.providerMessageId) {
+    // A reclaimed worker lease for a Meta-accepted send must use the same receipt and fallback guards.
+    await reconcileMetaStatusReceipts(event.providerMessageId, deps.storage,
+      (eventId) => processMetaLateFailureEmailFallback(eventId, deps));
+    const saved = await deps.storage.getAppointmentNotificationEvent(event.id);
+    if (saved?.whatsappStatus === "failed") return saved.emailStatus === "sent" ? "email" : "none";
+    return "whatsapp";
+  }
   if (event.eventType === "appointment_recurring_confirmation") {
     return processRecurringConfirmation(event, deps);
   }
@@ -453,10 +471,9 @@ async function processClaimedCore(
     providerStatus: result.providerStatus, responseStatus: result.responseStatus, errorCode: result.errorCode,
     whatsappAcceptedAt: result.outcome === "accepted" ? new Date() : null });
   if (result.outcome === "accepted" && result.providerMessageId) {
-    await deps.storage.reconcileMetaWebhookReceipts(result.providerMessageId, event.id);
     await reconcileMetaStatusReceipts(result.providerMessageId, deps.storage,
       (eventId) => processMetaLateFailureEmailFallback(eventId, deps));
-    console.log(`Appointment WhatsApp accepted; event=${event.id}; type=${type}; wamid=${result.providerMessageId}.`);
+    console.log(`Appointment WhatsApp accepted; event=${event.id}; type=${type}.`);
     return "whatsapp";
   }
   return emailFallback(appointment!, event, details, deps);
