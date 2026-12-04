@@ -36,6 +36,7 @@ export type AppointmentNotificationDependencies = {
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
     | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
+    | "claimAppointmentNotificationEmailAttempt"
     | "claimAppointmentNotificationWebhookFallback" | "startAppointmentNotificationWebhookFallback"
     | "updateAppointmentNotificationEvent"
     | "reconcileMetaWebhookReceipts" | "getAppointmentNotificationEventByProviderId"
@@ -127,8 +128,7 @@ async function beginEmailFallback(deps: AppointmentNotificationDependencies, eve
     const started = await deps.storage.startAppointmentNotificationWebhookFallback(eventId);
     return started !== undefined;
   }
-  await updateEvent(deps, eventId, { emailStatus: "sending", emailAttemptedAt: new Date() });
-  return true;
+  return (await deps.storage.claimAppointmentNotificationEmailAttempt(eventId)) !== undefined;
 }
 
 async function emailFallback(
@@ -507,10 +507,10 @@ export async function processAppointmentNotification(id: number, deps = defaultD
   return event ? processClaimedAppointmentNotification(event, deps) : "none";
 }
 
-export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000) {
+export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000, shouldClaim = () => true) {
   if (!deps.processingEnabled) return 0;
   let processed = 0;
-  for (let count = 0; count < 25; count += 1) {
+  for (let count = 0; count < 25 && shouldClaim(); count += 1) {
     const now = deps.now?.() ?? new Date();
     const event = await deps.storage.claimNextAppointmentNotificationEvent(
       new Date(now.getTime() - leaseMs),
@@ -530,17 +530,21 @@ export function startAppointmentNotificationWorker(
   deps: AppointmentNotificationDependencies = defaultDependencies,
   enabled = appointmentNotificationWorkerEnabled,
 ) {
-  if (!enabled) return () => undefined;
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try { await processPendingAppointmentNotifications(deps); }
-    catch (error) { console.error("Appointment notification outbox tick failed:", error instanceof Error ? error.name : "UnknownError"); }
-    finally { running = false; }
+  if (!enabled) return async () => {};
+  let stopping = false;
+  let running: Promise<unknown> | undefined;
+  const tick = () => {
+    if (running || stopping) return;
+    running = processPendingAppointmentNotifications(deps, undefined, () => !stopping)
+      .catch((error) => console.error("Appointment notification outbox tick failed:", error instanceof Error ? error.name : "UnknownError"))
+      .finally(() => { running = undefined; });
   };
-  void tick();
-  const timer = setInterval(() => void tick(), intervalMs);
+  tick();
+  const timer = setInterval(tick, intervalMs);
   timer.unref();
-  return () => clearInterval(timer);
+  return async () => {
+    stopping = true;
+    clearInterval(timer);
+    await running;
+  };
 }

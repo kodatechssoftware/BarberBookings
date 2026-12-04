@@ -935,25 +935,26 @@ test.describe("public booking flow", () => {
 
     const phoneInput = page.getByPlaceholder("912 345 678");
     await phoneInput.fill("91--0000000");
-    await expect(phoneInput).toHaveValue("");
-    await phoneInput.focus();
-    await page.keyboard.type("91-.2345");
-    await expect(phoneInput).toHaveValue("912345");
+    await expect(phoneInput).toHaveValue("910 000 000");
+    await phoneInput.fill("");
+    await phoneInput.pressSequentially("91-.2345");
+    await expect(phoneInput).toHaveValue("912 345");
     await phoneInput.fill("9126957000000000");
-    await expect(phoneInput).toHaveValue("912695700");
+    await expect(phoneInput).toHaveValue("9126957000000000");
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).toBeVisible();
 
     await page.getByPlaceholder("O seu nome").fill("Pedro Faria");
     await phoneInput.fill("123");
     await page.getByPlaceholder("exemplo@email.com").fill("email-invalido");
 
     await expect(page.getByText("Indique o nome para a marcação.")).not.toBeVisible();
-    await expect(page.getByText(/Confirme que o número tem 9 dígitos/)).toBeVisible();
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).toBeVisible();
     await expect(page.getByText("Indique um email válido ou deixe o campo vazio.")).toBeVisible();
 
     await phoneInput.fill("912695704");
     await page.getByPlaceholder("exemplo@email.com").fill("");
 
-    await expect(page.getByText(/Confirme que o número tem 9 dígitos/)).not.toBeVisible();
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).not.toBeVisible();
     await expect(page.getByText("Indique um email válido ou deixe o campo vazio.")).not.toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
