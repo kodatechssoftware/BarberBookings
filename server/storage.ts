@@ -67,11 +67,13 @@ import {
   insertExtraDefinitionSchema,
   updateExtraDefinitionSchema,
 } from "@shared/schema";
-import { eq, and, or, inArray, gte, gt, lt, lte, isNull, sql, desc, getTableColumns, type SQL } from "drizzle-orm";
+import { eq, and, or, inArray, gte, gt, lt, lte, isNull, isNotNull, sql, desc, getTableColumns, type SQL } from "drizzle-orm";
 import { barberAvatarReference, INLINE_BARBER_AVATAR_PATTERN } from "./barber-avatars";
 import { normalizeEmail } from "@shared/customer-validation";
 import { supportedPhonesMatch } from "@shared/phone-countries";
 import { getCalendarDateBounds } from "./calendar-timezone";
+import { communicationAlertStatuses, summarizeAppointmentCommunicationAlerts } from "./appointment-communication";
+import type { AppointmentCommunicationAlert } from "@shared/appointment-communication";
 
 export type AppointmentNotificationEventType =
   | "appointment_confirmation"
@@ -674,6 +676,7 @@ export interface IStorage {
   // Transactional notification outbox
   getAppointmentNotificationEvent(id: number): Promise<AppointmentNotificationEvent | undefined>;
   getAppointmentNotificationEvents(appointmentId: number): Promise<AppointmentNotificationEvent[]>;
+  getAppointmentCommunicationAlerts(locationId: number, now: Date, barberId?: number): Promise<AppointmentCommunicationAlert[]>;
   getAppointmentNotificationEventByProviderId(providerMessageId: string): Promise<AppointmentNotificationEvent | undefined>;
   claimAppointmentNotificationEvent(id: number, availableBefore?: Date, includeReminders?: boolean): Promise<AppointmentNotificationEvent | undefined>;
   claimNextAppointmentNotificationEvent(
@@ -2092,6 +2095,54 @@ export class DatabaseStorage implements IStorage {
       .where(eq(appointmentNotificationEvents.id, id))
       .limit(1);
     return event;
+  }
+
+  async getAppointmentCommunicationAlerts(locationId: number, now: Date, barberId?: number): Promise<AppointmentCommunicationAlert[]> {
+    const events = appointmentNotificationEvents;
+    const currentNotification = and(
+      eq(events.appointmentId, appointments.id),
+      eq(events.eventRevision, appointments.notificationRevision),
+      eq(events.appointmentStartTime, appointments.startTime),
+    );
+    // Include all current notifications for candidate bookings so the reducer can drop superseded failures.
+    const candidates = db.selectDistinct({ id: appointments.id })
+      .from(appointments)
+      .innerJoin(events, currentNotification)
+      .where(and(
+        eq(appointments.locationId, locationId),
+        barberId === undefined ? undefined : eq(appointments.barberId, barberId),
+        gt(appointments.startTime, now),
+        inArray(appointments.status, communicationAlertStatuses),
+        or(eq(events.whatsappStatus, "failed"), isNotNull(events.failedAt)),
+      )).as("communication_candidates");
+
+    const rows = await db.select({
+      appointment: {
+        id: appointments.id,
+        status: appointments.status,
+        startTime: appointments.startTime,
+        notificationRevision: appointments.notificationRevision,
+      },
+      notification: {
+        id: events.id,
+        appointmentId: events.appointmentId,
+        appointmentStartTime: events.appointmentStartTime,
+        eventRevision: events.eventRevision,
+        eventType: events.eventType,
+        whatsappStatus: events.whatsappStatus,
+        whatsappAcceptedAt: events.whatsappAcceptedAt,
+        sentAt: events.sentAt,
+        deliveredAt: events.deliveredAt,
+        readAt: events.readAt,
+        failedAt: events.failedAt,
+        errorCode: events.errorCode,
+        emailStatus: events.emailStatus,
+        emailErrorCode: events.emailErrorCode,
+      },
+    }).from(appointments)
+      .innerJoin(candidates, eq(candidates.id, appointments.id))
+      .innerJoin(events, currentNotification);
+    return summarizeAppointmentCommunicationAlerts(rows, now);
   }
 
   async getAppointmentNotificationEvents(appointmentId: number): Promise<AppointmentNotificationEvent[]> {
@@ -3671,6 +3722,19 @@ export class MemoryStorage implements IStorage {
 
   async getAppointmentNotificationEvent(id: number): Promise<AppointmentNotificationEvent | undefined> {
     return this.appointmentNotificationEvents.find((event) => event.id === id);
+  }
+
+  async getAppointmentCommunicationAlerts(locationId: number, now: Date, barberId?: number): Promise<AppointmentCommunicationAlert[]> {
+    const scoped = new Map(this.appointments
+      .filter((appointment) => appointment.locationId === locationId
+        && (barberId === undefined || appointment.barberId === barberId)
+        && appointment.startTime > now)
+      .map((appointment) => [appointment.id, appointment]));
+    const rows = this.appointmentNotificationEvents.flatMap((notification) => {
+      const appointment = notification.appointmentId === null ? undefined : scoped.get(notification.appointmentId);
+      return appointment ? [{ appointment, notification }] : [];
+    });
+    return summarizeAppointmentCommunicationAlerts(rows, now);
   }
 
   async getAppointmentNotificationEvents(appointmentId: number): Promise<AppointmentNotificationEvent[]> {

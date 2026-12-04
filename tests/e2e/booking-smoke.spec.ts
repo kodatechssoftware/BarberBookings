@@ -276,7 +276,7 @@ function lisbonDateTimeParts(isoDate: string) {
 
 async function createManualAppointmentForCurrentWeek(
   request: APIRequestContext,
-  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean } = {},
+  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean; barberId?: number } = {},
 ) {
   await loginAdminRequest(request);
 
@@ -287,7 +287,9 @@ async function createManualAppointmentForCurrentWeek(
   expect(barbersResponse.ok()).toBe(true);
   expect(servicesResponse.ok()).toBe(true);
 
-  const [barber] = await barbersResponse.json();
+  const barbers = await barbersResponse.json();
+  const barber = options.barberId === undefined ? barbers[0] : barbers.find((item: { id: number }) => item.id === options.barberId);
+  expect(barber).toBeTruthy();
   const [service] = await servicesResponse.json();
 
   const createResponse = await request.post("/api/appointments/block", {
@@ -1084,6 +1086,75 @@ test.describe("admin navigation", () => {
 
     const deleteResponse = await request.delete(`/api/admin/blacklist/${entry.id}`);
     expect(deleteResponse.ok()).toBe(true);
+  });
+
+  test("opens failed communication from the Admin alert and keeps confirmations in details", async ({ page, request }, testInfo) => {
+    await loginAdminRequest(request);
+    const [service] = await (await request.get("/api/services")).json();
+    const barberResponse = await request.post("/api/barbers", {
+      data: { name: "Barbeiro de teste", specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(barberResponse.ok(), await barberResponse.text()).toBe(true);
+    const { id: barberId } = await barberResponse.json();
+    await createManualAppointmentForCurrentWeek(request, { name: "Comunicação QA", phone: "+447700900123", hour: 17, barberId });
+    await createManualAppointmentForCurrentWeek(request, { name: "Email alternativo QA", phone: "+447700900124", hour: 18, barberId });
+    const data = await (await request.get("/api/appointments")).json();
+    const first = data.find((appointment: { customerName: string }) => appointment.customerName === "Comunicação QA");
+    const second = data.find((appointment: { customerName: string }) => appointment.customerName === "Email alternativo QA");
+    let laterDelivery = false;
+    let alertRequests = 0;
+    const scriptErrors: string[] = [];
+    page.on("pageerror", (error) => scriptErrors.push(error.message));
+    await page.route("**/api/admin/appointment-communication/alerts", (route) => {
+      alertRequests += 1;
+      return route.fulfill({ json: laterDelivery ? [] : [
+        { appointmentId: first.id, notifications: [{ kind: "confirmation", email: "missing" }, { kind: "reminder", email: "failed" }] },
+        { appointmentId: second.id, notifications: [{ kind: "cancellation", email: "sent" }] },
+      ] });
+    });
+    await page.route("**/api/appointments/*/communication", (route) => route.fulfill({
+      json: {
+        current: [{ kind: "confirmation", whatsapp: "failed", email: "missing", needsAttention: true }],
+        history: [{ kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime }],
+      },
+    }));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAdmin(page);
+    const alerts = page.getByRole("region", { name: "Problemas de comunicação" });
+    await expect(alerts.getByRole("status")).toHaveText("2 marcações com problemas de comunicação");
+    await alerts.getByRole("button", { name: /Ver marcações/ }).click();
+    await expect(alerts.getByText("O email alternativo também falhou.", { exact: false })).toBeVisible();
+    await expect(alerts.getByText("Email alternativo enviado. Entrega por confirmar.", { exact: false })).toBeVisible();
+
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectNoHorizontalOverflow(page);
+      expect(await alerts.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await alerts.screenshot({ path: testInfo.outputPath(`alertas-${width}.png`), animations: "disabled" });
+    }
+
+    await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
+    const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
+    const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
+    await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
+    await communication.getByText("Histórico recente de comunicação").click();
+    await expect(communication.getByText("Lido", { exact: true })).toBeVisible();
+    await communication.screenshot({ path: testInfo.outputPath("detalhes-comunicacao-320.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await expect(modal).not.toBeVisible();
+    await page.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await page.getByRole("button", { name: "Próximas", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
+    expect(alertRequests).toBe(1);
+
+    laterDelivery = true;
+    await page.reload();
+    await expect.poll(() => alertRequests).toBeGreaterThan(1);
+    await expect(alerts).toHaveCount(0);
+    expect(scriptErrors).toEqual([]);
   });
 
   test("shows agenda only in Agenda and appointment list only in Marcações", async ({ page, request }) => {
