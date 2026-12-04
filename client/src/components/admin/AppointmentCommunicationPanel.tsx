@@ -93,6 +93,7 @@ export function AppointmentCommunicationPanel({
     },
     staleTime: 0,
     gcTime: 0,
+    refetchOnWindowFocus: true,
     refetchInterval: (query) => query.state.data === null ? false : 30_000,
   });
 
