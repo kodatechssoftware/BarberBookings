@@ -6538,9 +6538,9 @@ test.describe("booking rules", () => {
     expect(missingDeleteResponse.status(), await missingDeleteResponse.text()).toBe(404);
   });
 
-  test("requires authentication for management data and mutations", async ({ playwright }) => {
+  test("requires authentication for management data and mutations", async ({ playwright, baseURL }) => {
     const anonymous = await playwright.request.newContext({
-      baseURL: `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`,
+      baseURL,
     });
     try {
       const responses = await Promise.all([
@@ -6580,7 +6580,7 @@ test.describe("booking rules", () => {
     expect(malformedStatusResponse.status(), await malformedStatusResponse.text()).toBe(400);
   });
 
-  test("keeps barber invitations single-use, replaces older links and accepts only one concurrent password", async ({ request, playwright }) => {
+  test("keeps barber invitations single-use, replaces older links and accepts only one concurrent password", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const email = `invite-qa-${suffix}@example.com`;
@@ -6623,7 +6623,6 @@ test.describe("booking rules", () => {
       });
       expect(malformedPasswordResponse.status(), await malformedPasswordResponse.text()).toBe(400);
 
-      const baseURL = `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`;
       const firstGuest = await playwright.request.newContext({ baseURL });
       const secondGuest = await playwright.request.newContext({ baseURL });
       const passwords = [`Password-A-${suffix}`, `Password-B-${suffix}`];
@@ -6657,7 +6656,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("revokes previous barber access and invites when the login email changes", async ({ request, playwright }) => {
+  test("revokes previous barber access and invites when the login email changes", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const originalEmail = `barber-email-old-${suffix}@example.com`;
@@ -6677,7 +6676,6 @@ test.describe("booking rules", () => {
     expect(createResponse.status(), await createResponse.text()).toBe(201);
     const barber = await createResponse.json();
 
-    const baseURL = `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`;
     const barberContext = await playwright.request.newContext({ baseURL });
     const loginContext = await playwright.request.newContext({ baseURL });
     try {
@@ -6854,7 +6852,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("revokes an open barber session when that barber is removed", async ({ request, playwright }) => {
+  test("revokes an open barber session when that barber is removed", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const email = `removed-barber-${suffix}@example.com`;
@@ -6878,7 +6876,6 @@ test.describe("booking rules", () => {
     const token = new URL(invite.inviteUrl).pathname.split("/").pop();
     expect(token).toBeTruthy();
 
-    const baseURL = `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`;
     const barberContext = await playwright.request.newContext({ baseURL });
     const freshContext = await playwright.request.newContext({ baseURL });
     try {
@@ -6910,7 +6907,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("validates administrator creation and rejects concurrent duplicate usernames", async ({ request, playwright }) => {
+  test("validates administrator creation and rejects concurrent duplicate usernames", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const username = `admin-qa-${suffix}`;
@@ -6942,7 +6939,7 @@ test.describe("booking rules", () => {
     expect(body).not.toHaveProperty("password");
 
     const loginContext = await playwright.request.newContext({
-      baseURL: `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`,
+      baseURL,
     });
     try {
       const loginResponse = await loginContext.post("/api/admin/login", {
@@ -6958,7 +6955,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("does not expose other barber emails or hidden profiles to a barber account", async ({ request, playwright }) => {
+  test("does not expose other barber emails or hidden profiles to a barber account", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const createdIds: number[] = [];
@@ -7031,7 +7028,7 @@ test.describe("booking rules", () => {
       const invite = await inviteResponse.json();
       const token = new URL(invite.inviteUrl).pathname.split("/").pop();
       const barberContext = await playwright.request.newContext({
-        baseURL: `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`,
+        baseURL,
       });
       try {
         const acceptResponse = await barberContext.post(`/api/barber-invites/${token}/accept`, {
