@@ -276,7 +276,7 @@ function lisbonDateTimeParts(isoDate: string) {
 
 async function createManualAppointmentForCurrentWeek(
   request: APIRequestContext,
-  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean } = {},
+  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean; isolatedBarber?: boolean } = {},
 ) {
   await loginAdminRequest(request);
 
@@ -287,8 +287,16 @@ async function createManualAppointmentForCurrentWeek(
   expect(barbersResponse.ok()).toBe(true);
   expect(servicesResponse.ok()).toBe(true);
 
-  const [barber] = await barbersResponse.json();
+  const [defaultBarber] = await barbersResponse.json();
   const [service] = await servicesResponse.json();
+  let barber = defaultBarber;
+  if (options.isolatedBarber) {
+    const response = await request.post("/api/barbers", {
+      data: { name: "Histórico isolado QA", specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    barber = await response.json();
+  }
 
   const createResponse = await request.post("/api/appointments/block", {
     data: {
@@ -935,25 +943,26 @@ test.describe("public booking flow", () => {
 
     const phoneInput = page.getByPlaceholder("912 345 678");
     await phoneInput.fill("91--0000000");
-    await expect(phoneInput).toHaveValue("");
-    await phoneInput.focus();
-    await page.keyboard.type("91-.2345");
-    await expect(phoneInput).toHaveValue("912345");
+    await expect(phoneInput).toHaveValue("910 000 000");
+    await phoneInput.fill("");
+    await phoneInput.pressSequentially("91-.2345");
+    await expect(phoneInput).toHaveValue("912 345");
     await phoneInput.fill("9126957000000000");
-    await expect(phoneInput).toHaveValue("912695700");
+    await expect(phoneInput).toHaveValue("9126957000000000");
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).toBeVisible();
 
     await page.getByPlaceholder("O seu nome").fill("Pedro Faria");
     await phoneInput.fill("123");
     await page.getByPlaceholder("exemplo@email.com").fill("email-invalido");
 
     await expect(page.getByText("Indique o nome para a marcação.")).not.toBeVisible();
-    await expect(page.getByText(/Confirme que o número tem 9 dígitos/)).toBeVisible();
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).toBeVisible();
     await expect(page.getByText("Indique um email válido ou deixe o campo vazio.")).toBeVisible();
 
     await phoneInput.fill("912695704");
     await page.getByPlaceholder("exemplo@email.com").fill("");
 
-    await expect(page.getByText(/Confirme que o número tem 9 dígitos/)).not.toBeVisible();
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).not.toBeVisible();
     await expect(page.getByText("Indique um email válido ou deixe o campo vazio.")).not.toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
@@ -1139,6 +1148,11 @@ test.describe("admin navigation", () => {
     await page.getByRole("tab", { name: "Marcações", exact: true }).click();
     await page.getByRole("button", { name: "Próximas", exact: true }).click();
     await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
+    await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+    await expect(page.getByRole("tabpanel", { name: "Divulgar vagas" })).toBeVisible();
+    await expect(alerts).toBeVisible();
+    await page.getByRole("tab", { name: "Agenda", exact: true }).click();
+    await expect(page.getByText("Agenda semanal", { exact: true })).toBeVisible();
     expect(alertRequests).toBe(1);
 
     laterDelivery = true;
@@ -2285,6 +2299,7 @@ test.describe("admin navigation", () => {
       phone: "912695746",
       hour: 15,
       minute: 0,
+      isolatedBarber: true,
     });
     const locationsResponse = await request.get("/api/account/locations");
     expect(locationsResponse.ok(), await locationsResponse.text()).toBe(true);
@@ -2550,15 +2565,17 @@ test.describe("admin navigation", () => {
 
       const alternateDate = new Date(bookingDate);
       alternateDate.setDate(bookingDate.getDate() + (bookingDate.getDate() === 1 ? 1 : -1));
-      await dialog.getByTestId("manual-booking-date-trigger").click();
-      await page.getByRole("grid").last().locator("[role='gridcell']:not(.day-outside)")
-        .filter({ hasText: new RegExp(`^${alternateDate.getDate()}$`) })
-        .click();
+      const dateTrigger = dialog.getByTestId("manual-booking-date-trigger");
+      const chooseInMonth = async (date: Date) => {
+        await dateTrigger.click();
+        await page.locator("button[role='gridcell']:visible:not(.day-outside)")
+          .filter({ hasText: new RegExp(`^${date.getDate()}$`) })
+          .click();
+        await expect(dateTrigger).toHaveText(dateLabelFromIso(date.toISOString()));
+      };
+      await chooseInMonth(alternateDate);
       await expect(dialog.getByRole("button", { name: "16:30", exact: true })).toBeEnabled();
-      await dialog.getByTestId("manual-booking-date-trigger").click();
-      await page.getByRole("grid").last().locator("[role='gridcell']:not(.day-outside)")
-        .filter({ hasText: new RegExp(`^${bookingDate.getDate()}$`) })
-        .click();
+      await chooseInMonth(bookingDate);
       await expect(dialog.getByRole("button", { name: "16:30", exact: true })).toBeDisabled();
 
       await dialog.getByLabel("Permitir horários fora do horário normal").click();
@@ -5153,6 +5170,10 @@ test.describe("booking rules", () => {
     const barber = await createBarberResponse.json();
 
     const customerName = "Recorrente Anual Hora Lisboa QA";
+    const now = new Date();
+    const targetYear = now.getUTCFullYear() + 1;
+    const seriesStart = new Date(Date.UTC(targetYear, 8, 24, 13));
+    seriesStart.setUTCDate(seriesStart.getUTCDate() + (4 - seriesStart.getUTCDay() + 7) % 7);
     let createdSeries: any[] = [];
 
     try {
@@ -5161,7 +5182,7 @@ test.describe("booking rules", () => {
           barberId: barber.id,
           serviceId: service.id,
           // 14:00 in Lisbon while WEST (UTC+1).
-          startTime: "2026-09-24T13:00:00.000Z",
+          startTime: seriesStart.toISOString(),
           name: customerName,
           phone: "912695738",
           isManualBooking: true,
@@ -5187,8 +5208,11 @@ test.describe("booking rules", () => {
       });
 
       expect(localDateTimes.every((dateTime: string) => dateTime.endsWith(" 14:00"))).toBe(true);
-      expect(localDateTimes).toContain("2026-10-29 14:00");
-      expect(localDateTimes).toContain("2027-04-01 14:00");
+      expect(localDateTimes.some((dateTime: string) => dateTime.startsWith(`${targetYear}-11-`))).toBe(true);
+      expect(localDateTimes.some((dateTime: string) => dateTime.startsWith(`${targetYear + 1}-04-`))).toBe(true);
+      const offsets = createdSeries.map((appointment: any) => new Date(appointment.startTime).getUTCHours());
+      expect(offsets[0]).toBe(13);
+      expect(offsets.filter((offset: number, index: number) => index > 0 && offset !== offsets[index - 1])).toEqual([14, 13]);
 
       const utcHours = [...new Set(createdSeries.map((appointment: any) =>
         new Date(appointment.startTime).getUTCHours(),
@@ -6245,7 +6269,7 @@ test.describe("booking rules", () => {
         (entry: any) => entry.email === email,
       );
       expect(matchingEntries.map((entry: any) => entry.phone).sort()).toEqual(
-        phones.map((phone) => phone.slice(4)).sort(),
+        phones.sort(),
       );
     } finally {
       const blacklistResponse = await request.get("/api/admin/blacklist");
