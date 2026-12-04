@@ -109,6 +109,14 @@ export async function assertBookingRecoveryReady() {
   if (rows.length !== 2 || rows.some((row) => !row.ready)) {
     throw new Error("Booking recovery tables are missing or unavailable to the runtime role");
   }
+  const { rows: [writer] } = await db.execute<{ trusted: boolean }>(sql`
+    SELECT r.rolname NOT IN ('anon', 'authenticated', 'service_role')
+      AND (r.rolsuper OR pg_has_role(r.oid, c.relowner, 'USAGE')) AS trusted
+    FROM pg_roles r
+    JOIN pg_class c ON c.oid = to_regclass(format('%I.public_booking_rollout', ${schemaName}::text))
+    WHERE r.rolname = current_user
+  `);
+  if (!writer?.trusted) throw new Error("The runtime role is not a trusted booking writer");
   if (!await bookingWriteFenceEnabled() && recoveryMode === "required") {
     throw new Error("Enable the database write fence before starting in required mode");
   }

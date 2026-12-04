@@ -748,6 +748,19 @@ export default function Booking() {
     );
   }
 
+  if (step !== 5 && (closed || (draining && !recovery.readyAttempt))) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12 text-center">
+        <section className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 text-foreground" aria-live="polite">
+          <img src={shopBranding.logoUrl} alt={activeLocation?.name ?? shopBranding.name} className="mx-auto h-16 w-16 object-contain" />
+          <h1 className="font-display text-2xl">Marcações online temporariamente indisponíveis</h1>
+          {recovery.policy?.message && <p>{recovery.policy.message}</p>}
+          <p className="text-sm text-muted-foreground">Pode manter esta página aberta. As marcações voltarão a estar disponíveis após a reabertura.</p>
+        </section>
+      </main>
+    );
+  }
+
   if (step === 5) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center p-4">
@@ -1258,7 +1271,7 @@ export default function Booking() {
                 variant="gold" 
                 onClick={handleNext}
                 disabled={
-                  closed || draining || Boolean(recovery.outcome) ||
+                  Boolean(recovery.outcome) ||
                   (step === 1 && selectedBarberId === null) ||
                   (step === 2 && !selectedServiceId) ||
                   (step === 3 && (!selectedDate || !selectedTime || !isPublicDateAllowed(selectedDate)))
@@ -1270,7 +1283,7 @@ export default function Booking() {
               <Button 
                 variant="gold" 
                 onClick={handleSubmit}
-                disabled={createAppointment.isPending || recovery.busy || closed || (draining && !recovery.readyAttempt) || Boolean(recovery.outcome)}
+                disabled={createAppointment.isPending || recovery.busy || Boolean(recovery.outcome)}
                 className="w-32"
               >
                 {createAppointment.isPending || recovery.busy ? "A marcar..." : "Confirmar"}

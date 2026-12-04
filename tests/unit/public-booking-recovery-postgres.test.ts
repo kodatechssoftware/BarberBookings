@@ -379,6 +379,43 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       }; }
       assert.equal((await update(first.base, makeSchedule(Date.now()), cookie)).status, 409);
       await pool.query("UPDATE public_booking_rollout SET enforced_at=clock_timestamp() WHERE singleton AND enforced_at IS NULL");
+      // Simulate pre-existing table grants. A SQL role that can write the old
+      // table must still be unable to mark itself as a trusted runtime writer.
+      await pool.query(`
+        CREATE ROLE legacy_booking_grants NOLOGIN;
+        ALTER ROLE service_role BYPASSRLS;
+        GRANT legacy_booking_grants TO anon, authenticated, service_role;
+        GRANT SELECT, INSERT, UPDATE ON appointments TO legacy_booking_grants;
+        GRANT SELECT ON public_booking_rollout TO legacy_booking_grants;
+      `);
+      const untrusted = await pool.connect();
+      try {
+        for (const role of ["anon", "authenticated", "service_role"]) {
+          await untrusted.query("BEGIN");
+          try {
+            await untrusted.query(`SET LOCAL ROLE ${role}`);
+            await untrusted.query("SELECT set_config('barberbookings.appointment_write', 'admin', true)");
+            await assert.rejects(untrusted.query(`
+              INSERT INTO appointments (id, location_id, barber_id, service_id, start_time, customer_name, customer_phone, cancel_token)
+              VALUES (900001, 1, $1, $2, $3::timestamp, 'SQL test', '', 'local-sql-test')
+            `, [barbers[0].id, service.id, input(18).startTime.slice(0, -1)]), { code: "23P01" });
+          } finally {
+            await untrusted.query("ROLLBACK");
+          }
+          await untrusted.query("BEGIN");
+          try {
+            await untrusted.query(`SET LOCAL ROLE ${role}`);
+            await untrusted.query("SELECT set_config('barberbookings.appointment_write', 'public-reschedule', true)");
+            await assert.rejects(untrusted.query("UPDATE appointments SET start_time=$1::timestamp WHERE id=$2",
+              [input(18).startTime.slice(0, -1), previousAppointment.id]), { code: "23P01" });
+          } finally {
+            await untrusted.query("ROLLBACK");
+          }
+        }
+      } finally {
+        untrusted.release();
+        await pool.query("DROP OWNED BY legacy_booking_grants; DROP ROLE legacy_booking_grants");
+      }
       assert.equal((await post(first.base, "/api/appointments", input(7))).status, 428);
       assert.deepEqual(await counts(input(7).startTime), existing(0));
       await assert.rejects(start("off"), /The database requires booking recovery/);
@@ -439,16 +476,47 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         assert.deepEqual(await counts(input(7).startTime), existing(0));
       }
       assert.equal((await fetch(required.base + "/api/appointments/token/" + managementToken)).status, 200);
+      assert.equal((await post(required.base, "/api/appointments", { ...input(7), appointmentWrite: "admin" }, {
+        ...locationHeaders, "X-Booking-Write": "admin",
+      })).status, 428);
       assert.equal((await post(required.base, "/api/appointments/reschedule/" + managementToken, {
         startTime: input(7).startTime,
       })).status, 503);
       const adminBooking = input(17);
-      const adminCreated = await post(required.base, "/api/appointments/block", {
+      const manualInput = {
         barberId: adminBooking.barberId, serviceId: adminBooking.serviceId, startTime: adminBooking.startTime,
         name: adminBooking.customerName, phone: adminBooking.customerPhone, isManualBooking: true,
-      }, { ...locationHeaders, Cookie: cookie });
+      };
+      const adminHeaders = { ...locationHeaders, Cookie: cookie };
+      assert.equal((await post(required.base, "/api/appointments/block", manualInput)).status, 401);
+      const adminCreated = await post(required.base, "/api/appointments/block", manualInput, adminHeaders);
       assert.equal(adminCreated.status, 201, await adminCreated.clone().text());
+      const { rows: [manual] } = await pool.query("SELECT id, cancel_token FROM appointments WHERE start_time=$1::timestamp",
+        [adminBooking.startTime.slice(0, -1)]);
+      assert.ok(manual);
+      const adminEdit = await fetch(required.base + "/api/appointments/" + manual.id, {
+        method: "PATCH", headers: { ...adminHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ startTime: input(19).startTime }),
+      });
+      assert.equal(adminEdit.status, 200, await adminEdit.clone().text());
+      assert.equal(new Date((await adminEdit.json()).startTime).toISOString(), input(19).startTime);
+      const recurring = await post(required.base, "/api/appointments/block", {
+        ...manualInput, startTime: input(24).startTime, isRecurring: true, recurringWeeks: 1, recurringMonths: 1,
+      }, adminHeaders);
+      assert.equal(recurring.status, 201, await recurring.clone().text());
+      const { rows: [series] } = await pool.query(`
+        SELECT count(*)::int AS appointments, count(DISTINCT series_id)::int AS series
+        FROM appointments WHERE series_id IS NOT NULL
+      `);
+      assert.ok(series.appointments > 1);
+      assert.equal(series.series, 1);
+      assert.equal((await pool.query("SELECT count(*)::int AS count FROM appointment_notification_events WHERE event_type='appointment_recurring_confirmation'")).rows[0].count, 1);
       assert.equal((await post(required.base, "/api/appointments/cancel/" + managementToken, {})).status, 200);
+      const restore = await fetch(required.base + "/api/appointments/" + previousAppointment.id + "/status", {
+        method: "PATCH", headers: { ...adminHeaders, "Content-Type": "application/json" },
+        body: JSON.stringify({ status: "booked", expectedStatus: "cancelled" }),
+      });
+      assert.equal(restore.status, 200, await restore.clone().text());
       const payload = JSON.stringify({ object: "whatsapp_business_account", entry: [{
         id: env.META_WHATSAPP_WABA_ID, changes: [{ field: "messages", value: {
           metadata: { phone_number_id: env.META_WHATSAPP_PHONE_NUMBER_ID },
@@ -474,6 +542,11 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       assert.equal((await update(rollback.base, { action: "reopen", revision: 0 }, cookie)).status, 409);
       assert.equal((await update(rollback.base, { action: "reopen", revision: 1 }, cookie)).status, 200);
       assert.equal((await fetchPolicy(1, rollback.base)).phase, "open");
+      const move = await post(rollback.base, "/api/appointments/reschedule/" + manual.cancel_token, {
+        startTime: input(20).startTime,
+      });
+      assert.equal(move.status, 200, await move.clone().text());
+      assert.ok((await move.json()).notificationEventId);
       assert.equal((await confirm(rollback.base, pendingToken, laterBooking)).status, 201);
       assert.deepEqual(await counts(laterBooking.startTime), existing(1));
       assert.equal((await pool.query("SELECT count(*)::integer AS count FROM audit_logs WHERE action LIKE 'public_booking_maintenance.%'")).rows[0].count, 2);
@@ -517,7 +590,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
                 const legacyResponse = (route: import("@playwright/test").Route) => route.fulfill({ status: 404 });
                 await page.route("**" + bookingRecoveryPaths.status, legacyResponse);
                 await page.getByRole("button", { name: "Confirmar", exact: true }).click();
-                await page.getByText("Não foi possível iniciar a marcação.", { exact: false }).waitFor();
+                await page.getByText("Não foi possível iniciar a marcação. Verifique a ligação e tente novamente.", { exact: true }).waitFor();
                 assert.equal(legacyWrites, 0);
                 assert.equal(writes, 0);
                 assert.equal(await page.getByPlaceholder("O seu nome").inputValue(), booking.customerName);

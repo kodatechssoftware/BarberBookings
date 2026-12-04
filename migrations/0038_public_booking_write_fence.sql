@@ -14,6 +14,8 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog AS $$
 DECLARE
   enforced timestamptz;
   route text := coalesce(current_setting('barberbookings.appointment_write', true), '');
+  writer_role name := coalesce(nullif(current_setting('role', true), 'none'), session_user::text)::name;
+  trusted_writer boolean;
 BEGIN
   IF TG_OP = 'UPDATE' THEN
     IF NEW.start_time IS NOT DISTINCT FROM OLD.start_time
@@ -27,10 +29,22 @@ BEGIN
 
   SELECT enforced_at INTO STRICT enforced
   FROM {{schema}}.public_booking_rollout WHERE singleton FOR SHARE;
-  IF enforced IS NULL OR route = 'admin' THEN RETURN NEW; END IF;
-  IF TG_OP = 'INSERT' AND route = 'public-recovery' THEN RETURN NEW; END IF;
+  IF enforced IS NULL THEN RETURN NEW; END IF;
 
-  IF TG_OP = 'UPDATE' AND route = 'public-reschedule' THEN
+  -- Custom settings are writable by SQL callers. Check the original session
+  -- role or its SET ROLE identity, since current_user here is the definer.
+  SELECT EXISTS (
+    SELECT 1 FROM pg_roles AS writer
+    JOIN pg_class AS rollout ON rollout.oid = '{{schema}}.public_booking_rollout'::regclass
+    WHERE writer.rolname = writer_role
+      AND writer.rolname NOT IN ('anon', 'authenticated', 'service_role')
+      AND has_table_privilege(writer.oid, rollout.oid, 'SELECT')
+      AND (writer.rolsuper OR pg_has_role(writer.oid, rollout.relowner, 'USAGE'))
+  ) INTO trusted_writer;
+  IF trusted_writer AND route = 'admin' THEN RETURN NEW; END IF;
+  IF trusted_writer AND TG_OP = 'INSERT' AND route = 'public-recovery' THEN RETURN NEW; END IF;
+
+  IF trusted_writer AND TG_OP = 'UPDATE' AND route = 'public-reschedule' THEN
     PERFORM pg_advisory_xact_lock_shared(37701, NEW.location_id);
     IF NOT EXISTS (
       SELECT 1 FROM {{schema}}.public_booking_maintenance
