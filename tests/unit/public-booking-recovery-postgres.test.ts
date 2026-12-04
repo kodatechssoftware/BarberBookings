@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { fork, spawn } from "node:child_process";
 import { once } from "node:events";
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
@@ -14,6 +14,7 @@ import { bookingAttemptHeader, bookingRecoveryPaths } from "../../shared/public-
 import { runSchemaMigrations } from "../../server/migrations";
 
 const migration = "0037_public_booking_recovery.sql";
+const fenceMigration = "0038_public_booking_write_fence.sql";
 const locationHeaders = { "X-Location-Id": "1" };
 const delay = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -77,7 +78,10 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     BOOKING_SLOT_INTERVAL_MINUTES: "60", APPOINTMENT_NOTIFICATION_EVENTS_ENABLED: "true",
     NOTIFICATION_OUTBOX_WORKER_ENABLED: "false", APPOINTMENT_REMINDERS_ENABLED: "false",
     WHATSAPP_NOTIFICATIONS_ENABLED: "false", META_WHATSAPP_INBOUND_AUTO_REPLY_ENABLED: "false",
-    META_WHATSAPP_WEBHOOK_ENABLED: "false", MESSAGING_PROVIDER: "none", RESEND_API_KEY: "", RESEND_FROM_EMAIL: "",
+    META_WHATSAPP_WEBHOOK_ENABLED: "true", META_WHATSAPP_APP_SECRET: "booking-recovery-local-webhook-test",
+    META_WHATSAPP_WEBHOOK_VERIFY_TOKEN: "local-webhook-verify-token",
+    META_WHATSAPP_PHONE_NUMBER_ID: "local-test-sender", META_WHATSAPP_WABA_ID: "local-test-account",
+    MESSAGING_PROVIDER: "none", RESEND_API_KEY: "", RESEND_FROM_EMAIL: "",
     RECURRING_EXPENSES_ENABLED: "false", PUBLIC_BOOKING_RECOVERY_MODE: "required",
     SHUTDOWN_GRACE_PERIOD_MS: "10000",
     MIGRATION_DEFAULT_LOCATION_NAME: "Booking recovery test", MIGRATION_DEFAULT_LOCATION_ADDRESS: "Test address",
@@ -124,7 +128,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     assert.equal(exit, 0, pushOutput);
     const previous = path.join(temp, "previous");
     const migrations = path.resolve("migrations");
-    await cp(migrations, previous, { recursive: true, filter: (source) => path.basename(source) !== migration });
+    await cp(migrations, previous, { recursive: true, filter: (source) => ![migration, fenceMigration].includes(path.basename(source)) });
     const originalLedger = await runSchemaMigrations(pool, { environment: env, migrationsDirectory: previous });
     assert.equal(originalLedger.applied.length, 12);
     const off = await start("off");
@@ -134,21 +138,28 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     await pool.query("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role");
     await pool.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role");
     const amended = await runSchemaMigrations(pool, { environment: env });
-    assert.deepEqual(amended.applied, [migration]);
+    assert.deepEqual(amended.applied, [migration, fenceMigration]);
     assert.equal(amended.alreadyApplied, 12);
     assert.deepEqual((await runSchemaMigrations(pool, { environment: env })).applied, []);
     const acl = await pool.query(`
       SELECT c.relrowsecurity, r.rolname,
         has_table_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') AS access
       FROM pg_class c CROSS JOIN pg_roles r
-      WHERE c.oid IN ('public_booking_attempts'::regclass, 'public_booking_maintenance'::regclass)
+      WHERE c.oid IN ('public_booking_attempts'::regclass, 'public_booking_maintenance'::regclass, 'public_booking_rollout'::regclass)
         AND r.rolname IN ('anon', 'authenticated', 'service_role')
     `);
-    assert.equal(acl.rows.length, 6);
+    assert.equal(acl.rows.length, 9);
     assert.ok(acl.rows.every((row) => row.relrowsecurity && !row.access));
+    const functionAcl = await pool.query(`
+      SELECT has_function_privilege(rolname, 'guard_public_booking_writes()', 'EXECUTE') AS access
+      FROM pg_roles WHERE rolname IN ('anon', 'authenticated', 'service_role')
+    `);
+    assert.equal(functionAcl.rows.length, 3);
+    assert.ok(functionAcl.rows.every((row) => !row.access));
 
     const first = await start("optional");
-    const second = await start("required");
+    await assert.rejects(start("required"), /Enable the database write fence/);
+    const second = await start("optional");
     const { rows: barbers } = await pool.query("SELECT id FROM barbers WHERE is_visible ORDER BY id");
     const { rows: [service] } = await pool.query("SELECT id FROM services WHERE is_visible ORDER BY id");
     assert.ok(barbers.length >= 2);
@@ -285,7 +296,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     });
 
     await t.test("SIGTERM drains an HTTP booking before exiting", async () => {
-      const draining = await start("required");
+      const draining = await start("optional");
       const booking = input(4);
       const token = await issue(draining.base, booking);
       const key = createHash("sha256").update(token).digest("hex");
@@ -315,7 +326,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       assert.deepEqual(await counts(booking.startTime), existing(1));
     });
     await t.test("the shutdown deadline rolls back a blocked HTTP booking and leaves it recoverable", async () => {
-      const shuttingDown = await start("required", process.cwd(), "1000");
+      const shuttingDown = await start("optional", process.cwd(), "1000");
       const booking = input(10);
       const token = await issue(shuttingDown.base, booking);
       const release = await holdBooking();
@@ -338,65 +349,134 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     });
     await pool.query("DROP TRIGGER hold_booking_for_recovery_test ON appointments; DROP FUNCTION hold_booking_for_recovery_test()");
 
-    await t.test("optional rolling deploy, mandated upgrade, maintenance permissions and recovery while closed", async () => {
-      const required = await start("required");
+    await t.test("database cutover fences a running legacy process and survives rollback to a compatible optional artifact", async () => {
       const booking = input(5);
       const previousBrowser = await post(first.base, "/api/appointments", input(6));
       assert.equal(previousBrowser.status, 201, await previousBrowser.clone().text());
       const previousAppointment = await previousBrowser.json();
-      assert.equal((await post(required.base, "/api/appointments", input(7))).status, 428);
-      assert.deepEqual(await counts(input(7).startTime), existing(0));
-      const token = await issue(required.base, booking);
-      const login = await post(required.base, "/api/admin/login", { username: "admin", password: env.ADMIN_INITIAL_PASSWORD });
+      const legacy = process.env.LEGACY_BOOKING_WORKTREE ? await start("off", process.env.LEGACY_BOOKING_WORKTREE) : null;
+      if (legacy) {
+        assert.equal((await fetch(legacy.base + bookingRecoveryPaths.status)).status, 404);
+        assert.equal((await post(legacy.base, "/api/appointments", input(9))).status, 201);
+        assert.deepEqual(await counts(input(9).startTime), existing(1));
+      }
+      const token = await issue(first.base, booking);
+      const laterBooking = input(16);
+      const pendingToken = await issue(first.base, laterBooking);
+      const login = await post(first.base, "/api/admin/login", { username: "admin", password: env.ADMIN_INITIAL_PASSWORD });
       assert.equal(login.status, 200);
       const cookie = login.headers.get("set-cookie")?.split(";", 1)[0];
       assert.ok(cookie);
-      const base = required.base + bookingRecoveryPaths.maintenance;
-      const update = (body: object, auth?: string) => fetch(base, {
+      const update = (server: string, body: object, auth?: string) => fetch(server + bookingRecoveryPaths.maintenance, {
         method: "PUT",
         headers: { ...locationHeaders, "Content-Type": "application/json", ...(auth ? { Cookie: auth } : {}) },
         body: JSON.stringify(body),
       });
-      const stamp = Date.now();
-      const schedule = {
-        action: "schedule", revision: 0, warnAt: new Date(stamp + 650).toISOString(),
-        stopAdmissionAt: new Date(stamp + 2000).toISOString(), closeAt: new Date(stamp + 4300).toISOString(),
+      function makeSchedule(stamp: number) { return {
+        action: "schedule", revision: 0, warnAt: new Date(stamp + 800).toISOString(),
+        stopAdmissionAt: new Date(stamp + 2600).toISOString(), closeAt: new Date(stamp + 5500).toISOString(),
         message: "Atualização planeada na localização de teste.",
-      };
-      assert.equal((await update(schedule)).status, 401);
-      const scheduled = await update(schedule, cookie);
+      }; }
+      assert.equal((await update(first.base, makeSchedule(Date.now()), cookie)).status, 409);
+      await pool.query("UPDATE public_booking_rollout SET enforced_at=clock_timestamp() WHERE singleton AND enforced_at IS NULL");
+      assert.equal((await post(first.base, "/api/appointments", input(7))).status, 428);
+      assert.deepEqual(await counts(input(7).startTime), existing(0));
+      await assert.rejects(start("off"), /The database requires booking recovery/);
+      const required = await start("required");
+      const schedule = makeSchedule(Date.now());
+      assert.equal((await update(required.base, schedule)).status, 401);
+      const scheduled = await update(required.base, schedule, cookie);
       assert.equal(scheduled.status, 200, await scheduled.text());
-      await delay(750);
-      const fetchPolicy = async (locationId: number) => (await fetch(required.base + bookingRecoveryPaths.status,
+      const fetchPolicy = async (locationId: number, server = required.base) => (await fetch(server + bookingRecoveryPaths.status,
         { headers: { "X-Location-Id": String(locationId) } })).json();
-      assert.equal((await fetchPolicy(1)).phase, "warning");
+      await until(async () => (await fetchPolicy(1)).phase === "warning", () => "Warning did not start");
       assert.equal((await fetchPolicy(otherLocation.id)).phase, "open");
-      await delay(1400);
-      assert.equal((await fetchPolicy(1)).phase, "draining");
+
+      // Start issuance during the warning and hold its issuer lock until the
+      // database clock crosses the boundary. It must not mint a late reference.
+      const issuer = (await pool.query("SELECT issuer_hash FROM public_booking_attempts LIMIT 1")).rows[0].issuer_hash;
+      const issuerLock = await pool.connect();
       const { barberId, serviceId, startTime } = input(8);
+      let queuedIssue: Promise<Response>;
+      try {
+        await issuerLock.query("SELECT pg_advisory_lock(37702, hashtext($1))", [issuer]);
+        queuedIssue = post(required.base, bookingRecoveryPaths.attempt, { barberId, serviceId, startTime });
+        await until(async () => (await pool.query("SELECT count(*)::int AS count FROM pg_locks WHERE classid=37702 AND NOT granted")).rows[0].count > 0,
+          () => "The concurrent issuance did not reach the lock");
+        await until(async () => (await fetchPolicy(1)).phase === "draining", () => "Suspension did not start");
+      } finally {
+        await issuerLock.query("SELECT pg_advisory_unlock(37702, hashtext($1))", [issuer]);
+        issuerLock.release();
+      }
+      assert.equal((await queuedIssue).status, 503);
       assert.equal((await post(required.base, bookingRecoveryPaths.attempt, { barberId, serviceId, startTime })).status, 503);
       const admitted = await confirm(required.base, token, booking);
       assert.equal(admitted.status, 201, await admitted.clone().text());
-      await delay(2500);
-      assert.equal((await fetchPolicy(1)).phase, "closed");
-      assert.deepEqual(await (await status(required.base, token)).json(), await admitted.json());
+      const closeLock = await pool.connect();
+      let queuedConfirmation: Promise<Response>;
+      try {
+        await closeLock.query("SELECT pg_advisory_lock(37701, 1)");
+        queuedConfirmation = confirm(required.base, pendingToken, laterBooking);
+        await until(async () => (await pool.query("SELECT count(*)::int AS count FROM pg_locks WHERE classid=37701 AND NOT granted")).rows[0].count > 0,
+          () => "The concurrent confirmation did not reach the lock");
+        await until(async () => (await fetchPolicy(1)).phase === "closed", () => "Closing did not start");
+      } finally {
+        await closeLock.query("SELECT pg_advisory_unlock(37701, 1)");
+        closeLock.release();
+      }
+      assert.equal((await queuedConfirmation).status, 503);
+      const receipt = await admitted.json();
+      assert.deepEqual(await (await status(required.base, token)).json(), receipt);
+      assert.deepEqual(await (await status(required.base, pendingToken)).json(), { state: "pending" });
       const managementToken = previousAppointment.cancelToken;
+      if (legacy) {
+        assert.equal((await confirm(legacy.base, token, booking)).status, 404);
+        const oldWrite = await post(legacy.base, "/api/appointments", input(7));
+        assert.equal(oldWrite.status, 409, await oldWrite.clone().text());
+        const oldReschedule = await post(legacy.base, "/api/appointments/reschedule/" + managementToken, { startTime: input(7).startTime });
+        assert.equal(oldReschedule.status, 409, await oldReschedule.clone().text());
+        assert.ok(!legacy.output().includes(input(7).customerEmail));
+        assert.deepEqual(await counts(input(7).startTime), existing(0));
+      }
       assert.equal((await fetch(required.base + "/api/appointments/token/" + managementToken)).status, 200);
       assert.equal((await post(required.base, "/api/appointments/reschedule/" + managementToken, {
         startTime: input(7).startTime,
       })).status, 503);
+      const adminBooking = input(17);
+      const adminCreated = await post(required.base, "/api/appointments/block", {
+        barberId: adminBooking.barberId, serviceId: adminBooking.serviceId, startTime: adminBooking.startTime,
+        name: adminBooking.customerName, phone: adminBooking.customerPhone, isManualBooking: true,
+      }, { ...locationHeaders, Cookie: cookie });
+      assert.equal(adminCreated.status, 201, await adminCreated.clone().text());
       assert.equal((await post(required.base, "/api/appointments/cancel/" + managementToken, {})).status, 200);
-      assert.equal((await update({ action: "reopen", revision: 0 }, cookie)).status, 409);
-      assert.equal((await update({ action: "reopen", revision: 1 }, cookie)).status, 200);
-      assert.equal((await fetchPolicy(1)).phase, "open");
+      const payload = JSON.stringify({ object: "whatsapp_business_account", entry: [{
+        id: env.META_WHATSAPP_WABA_ID, changes: [{ field: "messages", value: {
+          metadata: { phone_number_id: env.META_WHATSAPP_PHONE_NUMBER_ID },
+          statuses: [{ id: "wamid.booking-maintenance.local-test", status: "sent", timestamp: "1893456000" }],
+        } }],
+      }] });
+      const signature = createHmac("sha256", env.META_WHATSAPP_APP_SECRET).update(payload).digest("hex");
+      const webhook = await fetch(required.base + "/api/webhooks/whatsapp/meta", {
+        method: "POST", body: payload,
+        headers: { "Content-Type": "application/json", "X-Hub-Signature-256": "sha256=" + signature },
+      });
+      assert.equal(webhook.status, 200, await webhook.clone().text());
+      assert.equal((await pool.query("SELECT count(*)::int AS count FROM meta_webhook_receipts WHERE provider_message_id = $1",
+        ["wamid.booking-maintenance.local-test"])).rows[0].count, 1);
+
+      await stopChild(required.child);
+      const rollback = await start("optional");
+      assert.equal((await fetchPolicy(1, rollback.base)).mode, "required");
+      assert.equal((await fetchPolicy(1, rollback.base)).phase, "closed");
+      assert.equal((await post(rollback.base, "/api/appointments", input(7))).status, 428);
+      assert.deepEqual(await (await status(rollback.base, token)).json(), receipt);
+      assert.deepEqual(await (await status(rollback.base, pendingToken)).json(), { state: "pending" });
+      assert.equal((await update(rollback.base, { action: "reopen", revision: 0 }, cookie)).status, 409);
+      assert.equal((await update(rollback.base, { action: "reopen", revision: 1 }, cookie)).status, 200);
+      assert.equal((await fetchPolicy(1, rollback.base)).phase, "open");
+      assert.equal((await confirm(rollback.base, pendingToken, laterBooking)).status, 201);
+      assert.deepEqual(await counts(laterBooking.startTime), existing(1));
       assert.equal((await pool.query("SELECT count(*)::integer AS count FROM audit_logs WHERE action LIKE 'public_booking_maintenance.%'")).rows[0].count, 2);
-      if (process.env.LEGACY_BOOKING_WORKTREE) {
-        const legacy = await start("off", process.env.LEGACY_BOOKING_WORKTREE);
-        assert.equal((await fetch(legacy.base + bookingRecoveryPaths.status)).status, 404);
-        assert.equal((await confirm(legacy.base, token, booking)).status, 404);
-        assert.equal((await post(legacy.base, "/api/appointments", input(9))).status, 201);
-        assert.deepEqual(await counts(input(9).startTime), existing(1));
-      }
     });
 
     await t.test("desktop and mobile recover the original receipt after losing the response and reloading",

@@ -1,4 +1,5 @@
 import { db } from "./db";
+import { lockBookingAdmission, setBookingWriteContext, type BookingWriteContext } from "./public-booking-recovery";
 import {
   barbers,
   services,
@@ -576,6 +577,7 @@ export interface IStorage {
     id: number,
     appointment: Partial<Omit<Appointment, "id">>,
     expectedStatus?: AppointmentStatus,
+    source?: BookingWriteContext,
   ): Promise<Appointment | undefined>;
   updateAppointmentWithNotification(
     id: number,
@@ -1218,15 +1220,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createAppointment(appointment: CreateAppointmentStorageRequest): Promise<Appointment> {
-    const [createdAppointment] = await this.createAppointments([appointment]);
+    const [createdAppointment] = await this.createAppointments([appointment], "legacy");
     return createdAppointment;
   }
 
-  async createAppointments(appointmentInputs: CreateAppointmentStorageRequest[]): Promise<Appointment[]> {
+  async createAppointments(appointmentInputs: CreateAppointmentStorageRequest[], source: BookingWriteContext = "admin"): Promise<Appointment[]> {
     if (appointmentInputs.length === 0) return [];
 
     try {
-      return await db.transaction((tx) => this.createAppointmentsInTransaction(tx, appointmentInputs));
+      return await db.transaction((tx) => this.createAppointmentsInTransaction(tx, appointmentInputs, source));
     } catch (error) {
       if (isAppointmentConflictError(error)) {
         throw new AppointmentConflictError();
@@ -1238,7 +1240,9 @@ export class DatabaseStorage implements IStorage {
   async createAppointmentsInTransaction(
     tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
     appointmentInputs: CreateAppointmentStorageRequest[],
+    source: BookingWriteContext,
   ): Promise<Appointment[]> {
+    if (source !== "legacy") await setBookingWriteContext(tx, source);
     await this.lockAndValidateAppointmentScopes(tx, appointmentInputs);
     const lockTargets = new Map<string, CreateAppointmentStorageRequest>();
     for (const appointment of appointmentInputs) {
@@ -1310,9 +1314,11 @@ export class DatabaseStorage implements IStorage {
     id: number,
     appointment: Partial<Omit<Appointment, "id">>,
     expectedStatus?: AppointmentStatus,
+    source: BookingWriteContext = "admin",
   ): Promise<Appointment | undefined> {
     try {
       return await db.transaction(async (tx) => {
+        await setBookingWriteContext(tx, source);
         const appointmentConditions = [eq(appointments.id, id)];
         if (expectedStatus) {
           appointmentConditions.push(eq(appointments.status, expectedStatus));
@@ -1324,6 +1330,7 @@ export class DatabaseStorage implements IStorage {
           .limit(1);
 
         if (!current) return undefined;
+        if (source === "public-reschedule") await lockBookingAdmission(tx, current.locationId);
 
         const candidate = {
           ...current,
@@ -1372,6 +1379,7 @@ export class DatabaseStorage implements IStorage {
   ): Promise<UpdateAppointmentWithNotificationResult | undefined> {
     try {
       return await db.transaction(async (tx) => {
+        await setBookingWriteContext(tx, "admin");
         await tx.execute(sql`SELECT pg_advisory_xact_lock(-2, ${id})`);
         const appointmentConditions = [eq(appointments.id, id)];
         if (expectedStatus) appointmentConditions.push(eq(appointments.status, expectedStatus));
@@ -1534,6 +1542,7 @@ export class DatabaseStorage implements IStorage {
     updateData.paymentMethod = status === "completed" ? (paymentMethod || "pending") : "pending";
 
     return db.transaction(async (tx) => {
+      await setBookingWriteContext(tx, "admin");
       const [current] = await tx.select().from(appointments)
         .where(and(eq(appointments.id, id), eq(appointments.status, currentStatus))).limit(1);
       if (!current) return undefined;
@@ -1575,6 +1584,7 @@ export class DatabaseStorage implements IStorage {
   ): Promise<RescheduleAppointmentResult | undefined> {
     try {
       return await db.transaction(async (tx) => {
+        await setBookingWriteContext(tx, "public-reschedule");
         // Serialize changes to the same appointment, including requests targeting different days.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(-2, ${id})`);
         const [current] = await tx
@@ -1588,6 +1598,7 @@ export class DatabaseStorage implements IStorage {
           .limit(1);
         if (!current) return undefined;
 
+        await lockBookingAdmission(tx, current.locationId);
         const candidate = { ...current, startTime };
         await this.lockAndValidateAppointmentScopes(tx, [candidate]);
         await this.lockAppointmentDay(tx, candidate.barberId, candidate.startTime);
@@ -1651,6 +1662,7 @@ export class DatabaseStorage implements IStorage {
     validateRecurringAppointmentSeriesRequest(request);
     try {
       return await db.transaction(async (tx) => {
+        await setBookingWriteContext(tx, "admin");
         await this.lockAndValidateAppointmentScopes(tx, request.appointments);
         const lockTargets = new Map<string, CreateAppointmentStorageRequest>();
         for (const appointment of request.appointments) {

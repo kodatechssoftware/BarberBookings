@@ -73,7 +73,7 @@ import { pool } from "./db";
 import { auditLogs } from "@shared/schema";
 import { bookingAttemptHeader, bookingRecoveryPaths, type BookingOutcome } from "@shared/public-booking-recovery";
 import {
-  bindBookingAttempt, bookingAttemptKey, bookingReceipt, bookingRequestHash,
+  bindBookingAttempt, bookingAttemptKey, bookingReceipt, bookingRequestHash, bookingWriteFenceEnabled,
   bookingSelectionSchema, BookingRecoveryError, finishBookingAttempt,
   getBookingMaintenance, issueBookingAttempt, maintenanceUpdateSchema,
   publicBookingPolicy, recoverBooking, recoveryMode, updateBookingMaintenance,
@@ -3728,12 +3728,12 @@ export async function registerRoutes(
   }));
 
   app.get(bookingRecoveryPaths.maintenance, requireAdmin, recoveryRoute(async (_req, res) => {
-    if (recoveryMode !== "required") return res.sendStatus(404);
+    if (recoveryMode === "off" || !await bookingWriteFenceEnabled()) return res.sendStatus(404);
     return res.json(await getBookingMaintenance(Number(res.locals.locationId)));
   }));
 
   app.put(bookingRecoveryPaths.maintenance, requireAdmin, recoveryRoute(async (req, res) => {
-    if (recoveryMode !== "required") return res.sendStatus(404);
+    if (recoveryMode === "off") return res.sendStatus(404);
     if (!req.is("application/json")) return res.sendStatus(415);
     const update = maintenanceUpdateSchema.safeParse(req.body);
     if (!update.success) return res.status(400).json({ message: "Configuração inválida." });
@@ -3921,7 +3921,7 @@ export async function registerRoutes(
         const databaseStorage = storage;
         if (!(databaseStorage instanceof DatabaseStorage)) throw new Error("Booking recovery requires PostgreSQL");
         const outcome = await finishBookingAttempt(context, async (tx) => {
-          const [appointment] = await databaseStorage.createAppointmentsInTransaction(tx, [booking]);
+          const [appointment] = await databaseStorage.createAppointmentsInTransaction(tx, [booking], "public-recovery");
           await tx.insert(auditLogs).values({
             actorType: "client", action: "appointment.created_online", entityType: "appointment",
             entityId: appointment.id, summary: "Marcação online criada",
@@ -3997,7 +3997,7 @@ export async function registerRoutes(
   }));
 
   app.post(api.appointments.create.path, async (req, res) => {
-    if (recoveryMode === "required" || req.header(bookingAttemptHeader) !== undefined) {
+    if (req.header(bookingAttemptHeader) !== undefined || (recoveryMode !== "off" && await bookingWriteFenceEnabled())) {
       res.set("Cache-Control", "no-store");
       return res.status(428).json({
         code: "BOOKING_ATTEMPT_REQUIRED",
@@ -5126,7 +5126,7 @@ export async function registerRoutes(
         : null;
       const updated = appointmentNotificationEventsEnabled
         ? result?.appointment
-        : await storage.updateAppointment(appointment.id, { startTime }, "booked");
+        : await storage.updateAppointment(appointment.id, { startTime }, "booked", "public-reschedule");
       if (!updated) {
         return res.status(409).json({ message: "Esta marcação já não pode ser reagendada." });
       }

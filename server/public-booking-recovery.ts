@@ -11,9 +11,11 @@ import { appointmentNotificationEventsEnabled } from "./runtime-environment";
 
 type BookingTransaction = Parameters<Parameters<typeof db.transaction>[0]>[0];
 
-const schema = sql.identifier(process.env.DATABASE_SCHEMA?.trim() || "public");
+const schemaName = process.env.DATABASE_SCHEMA?.trim() || "public";
+const schema = sql.identifier(schemaName);
 const attempts = sql`${schema}.public_booking_attempts`;
 const maintenance = sql`${schema}.public_booking_maintenance`;
+const rollout = sql`${schema}.public_booking_rollout`;
 export const recoveryMode = (process.env.PUBLIC_BOOKING_RECOVERY_MODE || "off") as BookingRecoveryMode;
 const admissionLockNamespace = 37_701;
 const rateLimitLockNamespace = 37_702;
@@ -58,11 +60,39 @@ const unavailable = () => new BookingRecoveryError(404, "ATTEMPT_UNKNOWN", "Não
 const expired = () => new BookingRecoveryError(410, "ATTEMPT_EXPIRED", "A tentativa expirou sem criar uma marcação.");
 const blocked = () => new BookingRecoveryError(503, "BOOKING_MAINTENANCE", "As novas marcações estão temporariamente indisponíveis.");
 
+export type BookingWriteContext = "legacy" | "public-recovery" | "public-reschedule" | "admin";
+
+export async function setBookingWriteContext(tx: BookingTransaction, source: BookingWriteContext) {
+  await tx.execute(sql`SELECT set_config('barberbookings.appointment_write', ${source}, true)`);
+}
+
+export async function bookingWriteFenceEnabled(tx: typeof db | BookingTransaction = db): Promise<boolean> {
+  const { rows: [state] } = await tx.execute<{ enforced: boolean; installed: boolean }>(sql`
+    SELECT enforced_at IS NOT NULL AS enforced, EXISTS (
+      SELECT 1 FROM pg_trigger
+      WHERE tgrelid = to_regclass(format('%I.appointments', ${schemaName}::text))
+        AND tgname = 'public_booking_write_fence' AND tgenabled IN ('O', 'A')
+    ) AS installed FROM ${rollout} WHERE singleton
+  `);
+  if (!state?.installed) throw new Error("Booking write fence is absent or disabled");
+  return state.enforced;
+}
+
 export async function assertBookingRecoveryReady() {
   if (!["off", "optional", "required"].includes(recoveryMode)) {
     throw new Error("PUBLIC_BOOKING_RECOVERY_MODE must be off, optional or required");
   }
-  if (recoveryMode === "off") return;
+  if (recoveryMode === "off") {
+    if (process.env.USE_MEMORY_STORAGE !== "true") {
+      const { rows: [result] } = await db.execute<{ present: boolean }>(sql`
+        SELECT to_regclass(format('%I.public_booking_rollout', ${schemaName}::text)) IS NOT NULL AS present
+      `);
+      if (result.present && await bookingWriteFenceEnabled()) {
+        throw new Error("The database requires booking recovery. Keep an optional or required artifact available.");
+      }
+    }
+    return;
+  }
   if (process.env.USE_MEMORY_STORAGE === "true" || !appointmentNotificationEventsEnabled || !process.env.SESSION_SECRET) {
     throw new Error("Booking recovery requires PostgreSQL, the appointment notification outbox and SESSION_SECRET");
   }
@@ -78,6 +108,9 @@ export async function assertBookingRecoveryReady() {
   `);
   if (rows.length !== 2 || rows.some((row) => !row.ready)) {
     throw new Error("Booking recovery tables are missing or unavailable to the runtime role");
+  }
+  if (!await bookingWriteFenceEnabled() && recoveryMode === "required") {
+    throw new Error("Enable the database write fence before starting in required mode");
   }
 }
 
@@ -118,13 +151,15 @@ function phaseFor(row: PolicyRow): BookingPolicy["phase"] {
 }
 
 export async function publicBookingPolicy(locationId: number): Promise<BookingPolicy> {
-  if (recoveryMode !== "required") return { mode: recoveryMode, phase: "open", message: null };
+  if (recoveryMode === "off" || !await bookingWriteFenceEnabled()) {
+    return { mode: recoveryMode, phase: "open", message: null };
+  }
   const row = await readPolicy(locationId);
   const phase = phaseFor(row);
-  return { mode: recoveryMode, phase, message: phase === "open" ? null : row.message };
+  return { mode: "required", phase, message: phase === "open" ? null : row.message };
 }
 
-async function admissionLock(tx: BookingTransaction, locationId: number) {
+export async function lockBookingAdmission(tx: BookingTransaction, locationId: number) {
   await tx.execute(sql`SELECT pg_advisory_xact_lock_shared(${admissionLockNamespace}, ${locationId})`);
 }
 
@@ -133,11 +168,8 @@ export async function issueBookingAttempt(locationId: number, selection: Booking
   const key = bookingAttemptKey(token);
   const issuer = createHmac("sha256", process.env.SESSION_SECRET!).update(`booking-issuance:${ip}`).digest("hex");
   return db.transaction(async (tx) => {
-    await admissionLock(tx, locationId);
-    if (recoveryMode === "required") {
-      const phase = phaseFor(await readPolicy(locationId, tx));
-      if (phase === "closed" || phase === "draining") throw blocked();
-    }
+    await lockBookingAdmission(tx, locationId);
+    await bookingWriteFenceEnabled(tx);
     const startTime = new Date(selection.startTime);
     if (startTime <= new Date()) {
       throw new BookingRecoveryError(400, "INVALID_BOOKING_TIME", "Escolha uma data e hora futuras.");
@@ -159,10 +191,18 @@ export async function issueBookingAttempt(locationId: number, selection: Booking
       )
     `);
     const { rows: [row] } = await tx.execute<{ admit_until: string }>(sql`
-      INSERT INTO ${attempts} (token_hash, location_id, service_id, barber_preference, starts_at, issuer_hash)
-      VALUES (${key}, ${locationId}, ${selection.serviceId}, ${selection.barberId}, ${startTime.toISOString()}::timestamptz, ${issuer})
+      WITH admission_clock AS MATERIALIZED (SELECT clock_timestamp() AS admitted_at)
+      INSERT INTO ${attempts} (token_hash, location_id, service_id, barber_preference, starts_at, issuer_hash,
+        created_at, admit_until, recover_until)
+      SELECT ${key}, ${locationId}, ${selection.serviceId}, ${selection.barberId}, ${startTime.toISOString()}::timestamptz,
+        ${issuer}, admitted_at, admitted_at + interval '30 minutes', admitted_at + interval '48 hours 30 minutes'
+      FROM admission_clock
+      WHERE NOT EXISTS (
+        SELECT 1 FROM ${maintenance} WHERE location_id = ${locationId} AND stop_admission_at <= admitted_at
+      )
       RETURNING admit_until
     `);
+    if (!row) throw blocked();
     return { token, admitUntil: new Date(row.admit_until).toISOString() };
   });
 }
@@ -227,12 +267,12 @@ export async function finishBookingAttempt(
   finish: (tx: BookingTransaction) => Promise<BookingOutcome> | BookingOutcome,
 ): Promise<BookingOutcome> {
   return db.transaction(async (tx) => {
-    await admissionLock(tx, context.locationId);
+    await lockBookingAdmission(tx, context.locationId);
     const row = await lockedAttempt(tx, context.locationId, context.key);
     assertRequestMatches(row, context.requestHash);
     if (row.outcome) return row.outcome;
     if (row.observed_at >= row.admit_until) throw expired();
-    if (recoveryMode === "required" && phaseFor(await readPolicy(context.locationId, tx)) === "closed") throw blocked();
+    if (await bookingWriteFenceEnabled(tx) && phaseFor(await readPolicy(context.locationId, tx)) === "closed") throw blocked();
 
     const outcome = await finish(tx);
     await tx.execute(sql`
@@ -268,6 +308,9 @@ export async function getBookingMaintenance(locationId: number) {
 export async function updateBookingMaintenance(locationId: number, actorId: number, update: MaintenanceUpdate) {
   return db.transaction(async (tx) => {
     await tx.execute(sql`SELECT pg_advisory_xact_lock(${admissionLockNamespace}, ${locationId})`);
+    if (!await bookingWriteFenceEnabled(tx)) {
+      throw new BookingRecoveryError(409, "BOOKING_FENCE_REQUIRED", "Ative primeiro a proteção de escrita da base de dados.");
+    }
     const row = await readPolicy(locationId, tx);
     if (update.revision !== row.revision) {
       throw new BookingRecoveryError(409, "MAINTENANCE_CHANGED", "A configuração mudou. Atualize a página.");
