@@ -39,6 +39,8 @@ import {
   recurringExpensesEnabled,
 } from "./runtime-environment";
 import { getAppointmentReminderAvailableAt } from "./appointment-reminders";
+import { appointmentCommunicationRoute } from "@shared/appointment-communication";
+import { summarizeAppointmentCommunication } from "./appointment-communication";
 import {
   calculateAppointmentsFinancials,
   createDefaultCompensationRule as defaultCompensationRule,
@@ -4387,6 +4389,25 @@ export async function registerRoutes(
       console.error("Block error:", error);
       res.status(500).json({ message: "Erro ao bloquear horário" });
     }
+  });
+
+  app.get(appointmentCommunicationRoute, requireAuth, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ message: "Identificador de marcação inválido." });
+    }
+
+    const appointment = await storage.getAppointment(id);
+    const session = getAppSession(req);
+    if (!appointment || appointment.locationId !== Number(res.locals.locationId)
+      || (session.role === "barber" && appointment.barberId !== Number(session.barberId))) {
+      return res.status(404).json({ message: "Marcação não encontrada." });
+    }
+    if (!appointmentNotificationEventsEnabled) return res.json(null);
+
+    const events = await storage.getAppointmentNotificationEvents(id);
+    return res.json(summarizeAppointmentCommunication(appointment, events));
   });
 
   app.get("/api/appointments/public", async (req, res) => {

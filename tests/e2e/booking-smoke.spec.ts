@@ -1086,6 +1086,45 @@ test.describe("admin navigation", () => {
     expect(deleteResponse.ok()).toBe(true);
   });
 
+  test("shows the appointment communication separately on desktop and mobile", async ({ page, request }) => {
+    await createManualAppointmentForCurrentWeek(request, {
+      name: "Comunicação QA", phone: "+447700900123", hour: 17,
+    });
+    let fallbackSent = false;
+    await page.route("**/api/appointments/*/communication", (route) => route.fulfill({
+      json: [{ kind: "confirmation", whatsapp: "failed", email: fallbackSent ? "sent" : "missing", needsAttention: true }],
+    }));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAdmin(page);
+    await selectAgendaDay(page, futureThursdayIso(1, 17));
+    const details = page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA/ }).filter({ visible: true }).first();
+    await details.click();
+    const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
+    const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
+    await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
+    await expect(communication.getByText("WhatsApp", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Sem entrega confirmada. Verifique se o cliente foi informado.")).toBeVisible();
+
+    for (const width of [390, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
+      expect(await communication.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await expectNoHorizontalOverflow(page);
+    }
+
+    fallbackSent = true;
+    await page.keyboard.press("Escape");
+    await expect(modal).not.toBeVisible();
+    await selectAgendaDay(page, futureThursdayIso(1, 17));
+    await details.click();
+    await expect(communication.getByText("Enviado · entrega por confirmar", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Entrega ao cliente ainda por confirmar.")).toBeVisible();
+    await expect(communication.getByText("Sem email", { exact: true })).toHaveCount(0);
+  });
+
   test("shows agenda only in Agenda and appointment list only in Marcações", async ({ page, request }) => {
     await createManualAppointmentForCurrentWeek(request);
 
