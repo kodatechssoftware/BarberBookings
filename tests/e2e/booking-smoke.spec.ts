@@ -276,7 +276,7 @@ function lisbonDateTimeParts(isoDate: string) {
 
 async function createManualAppointmentForCurrentWeek(
   request: APIRequestContext,
-  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean } = {},
+  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean; isolatedBarber?: boolean; barberId?: number } = {},
 ) {
   await loginAdminRequest(request);
 
@@ -287,8 +287,18 @@ async function createManualAppointmentForCurrentWeek(
   expect(barbersResponse.ok()).toBe(true);
   expect(servicesResponse.ok()).toBe(true);
 
-  const [barber] = await barbersResponse.json();
+  const barbers = await barbersResponse.json();
+  const defaultBarber = options.barberId === undefined ? barbers[0] : barbers.find((item: { id: number }) => item.id === options.barberId);
+  expect(defaultBarber).toBeTruthy();
   const [service] = await servicesResponse.json();
+  let barber = defaultBarber;
+  if (options.isolatedBarber) {
+    const response = await request.post("/api/barbers", {
+      data: { name: "Histórico isolado QA", specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    barber = await response.json();
+  }
 
   const createResponse = await request.post("/api/appointments/block", {
     data: {
@@ -935,25 +945,26 @@ test.describe("public booking flow", () => {
 
     const phoneInput = page.getByPlaceholder("912 345 678");
     await phoneInput.fill("91--0000000");
-    await expect(phoneInput).toHaveValue("");
-    await phoneInput.focus();
-    await page.keyboard.type("91-.2345");
-    await expect(phoneInput).toHaveValue("912345");
+    await expect(phoneInput).toHaveValue("910 000 000");
+    await phoneInput.fill("");
+    await phoneInput.pressSequentially("91-.2345");
+    await expect(phoneInput).toHaveValue("912 345");
     await phoneInput.fill("9126957000000000");
-    await expect(phoneInput).toHaveValue("912695700");
+    await expect(phoneInput).toHaveValue("9126957000000000");
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).toBeVisible();
 
     await page.getByPlaceholder("O seu nome").fill("Pedro Faria");
     await phoneInput.fill("123");
     await page.getByPlaceholder("exemplo@email.com").fill("email-invalido");
 
     await expect(page.getByText("Indique o nome para a marcação.")).not.toBeVisible();
-    await expect(page.getByText(/Confirme que o número tem 9 dígitos/)).toBeVisible();
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).toBeVisible();
     await expect(page.getByText("Indique um email válido ou deixe o campo vazio.")).toBeVisible();
 
     await phoneInput.fill("912695704");
     await page.getByPlaceholder("exemplo@email.com").fill("");
 
-    await expect(page.getByText(/Confirme que o número tem 9 dígitos/)).not.toBeVisible();
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).not.toBeVisible();
     await expect(page.getByText("Indique um email válido ou deixe o campo vazio.")).not.toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
@@ -1084,6 +1095,80 @@ test.describe("admin navigation", () => {
 
     const deleteResponse = await request.delete(`/api/admin/blacklist/${entry.id}`);
     expect(deleteResponse.ok()).toBe(true);
+  });
+
+  test("opens failed communication from the Admin alert and keeps confirmations in details", async ({ page, request }, testInfo) => {
+    await loginAdminRequest(request);
+    const [service] = await (await request.get("/api/services")).json();
+    const barberResponse = await request.post("/api/barbers", {
+      data: { name: "Barbeiro de teste", specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(barberResponse.ok(), await barberResponse.text()).toBe(true);
+    const { id: barberId } = await barberResponse.json();
+    await createManualAppointmentForCurrentWeek(request, { name: "Comunicação QA", phone: "+447700900123", hour: 17, barberId });
+    await createManualAppointmentForCurrentWeek(request, { name: "Email alternativo QA", phone: "+447700900124", hour: 18, barberId });
+    const data = await (await request.get("/api/appointments")).json();
+    const first = data.find((appointment: { customerName: string }) => appointment.customerName === "Comunicação QA");
+    const second = data.find((appointment: { customerName: string }) => appointment.customerName === "Email alternativo QA");
+    let laterDelivery = false;
+    let alertRequests = 0;
+    const scriptErrors: string[] = [];
+    page.on("pageerror", (error) => scriptErrors.push(error.message));
+    await page.route("**/api/admin/appointment-communication/alerts", (route) => {
+      alertRequests += 1;
+      return route.fulfill({ json: laterDelivery ? [] : [
+        { appointmentId: first.id, notifications: [{ kind: "confirmation", email: "missing" }, { kind: "reminder", email: "failed" }] },
+        { appointmentId: second.id, notifications: [{ kind: "cancellation", email: "sent" }] },
+      ] });
+    });
+    await page.route("**/api/appointments/*/communication", (route) => route.fulfill({
+      json: {
+        current: [{ kind: "confirmation", whatsapp: "failed", email: "missing", needsAttention: true }],
+        history: [{ kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime }],
+      },
+    }));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAdmin(page);
+    const alerts = page.getByRole("region", { name: "Problemas de comunicação" });
+    await expect(alerts.getByRole("status")).toHaveText("2 marcações com problemas de comunicação");
+    await alerts.getByRole("button", { name: /Ver marcações/ }).click();
+    await expect(alerts.getByText("O email alternativo também falhou.", { exact: false })).toBeVisible();
+    await expect(alerts.getByText("Email alternativo enviado. Entrega por confirmar.", { exact: false })).toBeVisible();
+
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectNoHorizontalOverflow(page);
+      expect(await alerts.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await alerts.screenshot({ path: testInfo.outputPath(`alertas-${width}.png`), animations: "disabled" });
+    }
+
+    await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
+    const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
+    const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
+    await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
+    await communication.getByText("Histórico recente de comunicação").click();
+    await expect(communication.getByText("Lido", { exact: true })).toBeVisible();
+    await communication.screenshot({ path: testInfo.outputPath("detalhes-comunicacao-320.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await expect(modal).not.toBeVisible();
+    await page.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await page.getByRole("button", { name: "Próximas", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
+    await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+    await expect(page.getByRole("tabpanel", { name: "Divulgar vagas" })).toBeVisible();
+    await expect(alerts).toBeVisible();
+    await page.getByRole("tab", { name: "Agenda", exact: true }).click();
+    await expect(page.getByText("Agenda semanal", { exact: true })).toBeVisible();
+    expect(alertRequests).toBe(1);
+
+    laterDelivery = true;
+    await page.reload();
+    await expect.poll(() => alertRequests).toBeGreaterThan(1);
+    await expect(alerts).toHaveCount(0);
+    expect(scriptErrors).toEqual([]);
   });
 
   test("shows agenda only in Agenda and appointment list only in Marcações", async ({ page, request }) => {
@@ -2223,6 +2308,7 @@ test.describe("admin navigation", () => {
       phone: "912695746",
       hour: 15,
       minute: 0,
+      isolatedBarber: true,
     });
     const locationsResponse = await request.get("/api/account/locations");
     expect(locationsResponse.ok(), await locationsResponse.text()).toBe(true);
@@ -2488,15 +2574,17 @@ test.describe("admin navigation", () => {
 
       const alternateDate = new Date(bookingDate);
       alternateDate.setDate(bookingDate.getDate() + (bookingDate.getDate() === 1 ? 1 : -1));
-      await dialog.getByTestId("manual-booking-date-trigger").click();
-      await page.getByRole("grid").last().locator("[role='gridcell']:not(.day-outside)")
-        .filter({ hasText: new RegExp(`^${alternateDate.getDate()}$`) })
-        .click();
+      const dateTrigger = dialog.getByTestId("manual-booking-date-trigger");
+      const chooseInMonth = async (date: Date) => {
+        await dateTrigger.click();
+        await page.locator("button[role='gridcell']:visible:not(.day-outside)")
+          .filter({ hasText: new RegExp(`^${date.getDate()}$`) })
+          .click();
+        await expect(dateTrigger).toHaveText(dateLabelFromIso(date.toISOString()));
+      };
+      await chooseInMonth(alternateDate);
       await expect(dialog.getByRole("button", { name: "16:30", exact: true })).toBeEnabled();
-      await dialog.getByTestId("manual-booking-date-trigger").click();
-      await page.getByRole("grid").last().locator("[role='gridcell']:not(.day-outside)")
-        .filter({ hasText: new RegExp(`^${bookingDate.getDate()}$`) })
-        .click();
+      await chooseInMonth(bookingDate);
       await expect(dialog.getByRole("button", { name: "16:30", exact: true })).toBeDisabled();
 
       await dialog.getByLabel("Permitir horários fora do horário normal").click();
@@ -5091,6 +5179,10 @@ test.describe("booking rules", () => {
     const barber = await createBarberResponse.json();
 
     const customerName = "Recorrente Anual Hora Lisboa QA";
+    const now = new Date();
+    const targetYear = now.getUTCFullYear() + 1;
+    const seriesStart = new Date(Date.UTC(targetYear, 8, 24, 13));
+    seriesStart.setUTCDate(seriesStart.getUTCDate() + (4 - seriesStart.getUTCDay() + 7) % 7);
     let createdSeries: any[] = [];
 
     try {
@@ -5099,7 +5191,7 @@ test.describe("booking rules", () => {
           barberId: barber.id,
           serviceId: service.id,
           // 14:00 in Lisbon while WEST (UTC+1).
-          startTime: "2026-09-24T13:00:00.000Z",
+          startTime: seriesStart.toISOString(),
           name: customerName,
           phone: "912695738",
           isManualBooking: true,
@@ -5125,8 +5217,11 @@ test.describe("booking rules", () => {
       });
 
       expect(localDateTimes.every((dateTime: string) => dateTime.endsWith(" 14:00"))).toBe(true);
-      expect(localDateTimes).toContain("2026-10-29 14:00");
-      expect(localDateTimes).toContain("2027-04-01 14:00");
+      expect(localDateTimes.some((dateTime: string) => dateTime.startsWith(`${targetYear}-11-`))).toBe(true);
+      expect(localDateTimes.some((dateTime: string) => dateTime.startsWith(`${targetYear + 1}-04-`))).toBe(true);
+      const offsets = createdSeries.map((appointment: any) => new Date(appointment.startTime).getUTCHours());
+      expect(offsets[0]).toBe(13);
+      expect(offsets.filter((offset: number, index: number) => index > 0 && offset !== offsets[index - 1])).toEqual([14, 13]);
 
       const utcHours = [...new Set(createdSeries.map((appointment: any) =>
         new Date(appointment.startTime).getUTCHours(),
@@ -6183,7 +6278,7 @@ test.describe("booking rules", () => {
         (entry: any) => entry.email === email,
       );
       expect(matchingEntries.map((entry: any) => entry.phone).sort()).toEqual(
-        phones.map((phone) => phone.slice(4)).sort(),
+        phones.sort(),
       );
     } finally {
       const blacklistResponse = await request.get("/api/admin/blacklist");
@@ -6443,9 +6538,9 @@ test.describe("booking rules", () => {
     expect(missingDeleteResponse.status(), await missingDeleteResponse.text()).toBe(404);
   });
 
-  test("requires authentication for management data and mutations", async ({ playwright }) => {
+  test("requires authentication for management data and mutations", async ({ playwright, baseURL }) => {
     const anonymous = await playwright.request.newContext({
-      baseURL: `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`,
+      baseURL,
     });
     try {
       const responses = await Promise.all([
@@ -6485,7 +6580,7 @@ test.describe("booking rules", () => {
     expect(malformedStatusResponse.status(), await malformedStatusResponse.text()).toBe(400);
   });
 
-  test("keeps barber invitations single-use, replaces older links and accepts only one concurrent password", async ({ request, playwright }) => {
+  test("keeps barber invitations single-use, replaces older links and accepts only one concurrent password", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const email = `invite-qa-${suffix}@example.com`;
@@ -6528,7 +6623,6 @@ test.describe("booking rules", () => {
       });
       expect(malformedPasswordResponse.status(), await malformedPasswordResponse.text()).toBe(400);
 
-      const baseURL = `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`;
       const firstGuest = await playwright.request.newContext({ baseURL });
       const secondGuest = await playwright.request.newContext({ baseURL });
       const passwords = [`Password-A-${suffix}`, `Password-B-${suffix}`];
@@ -6562,7 +6656,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("revokes previous barber access and invites when the login email changes", async ({ request, playwright }) => {
+  test("revokes previous barber access and invites when the login email changes", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const originalEmail = `barber-email-old-${suffix}@example.com`;
@@ -6582,7 +6676,6 @@ test.describe("booking rules", () => {
     expect(createResponse.status(), await createResponse.text()).toBe(201);
     const barber = await createResponse.json();
 
-    const baseURL = `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`;
     const barberContext = await playwright.request.newContext({ baseURL });
     const loginContext = await playwright.request.newContext({ baseURL });
     try {
@@ -6759,7 +6852,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("revokes an open barber session when that barber is removed", async ({ request, playwright }) => {
+  test("revokes an open barber session when that barber is removed", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const email = `removed-barber-${suffix}@example.com`;
@@ -6783,7 +6876,6 @@ test.describe("booking rules", () => {
     const token = new URL(invite.inviteUrl).pathname.split("/").pop();
     expect(token).toBeTruthy();
 
-    const baseURL = `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`;
     const barberContext = await playwright.request.newContext({ baseURL });
     const freshContext = await playwright.request.newContext({ baseURL });
     try {
@@ -6815,7 +6907,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("validates administrator creation and rejects concurrent duplicate usernames", async ({ request, playwright }) => {
+  test("validates administrator creation and rejects concurrent duplicate usernames", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const username = `admin-qa-${suffix}`;
@@ -6847,7 +6939,7 @@ test.describe("booking rules", () => {
     expect(body).not.toHaveProperty("password");
 
     const loginContext = await playwright.request.newContext({
-      baseURL: `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`,
+      baseURL,
     });
     try {
       const loginResponse = await loginContext.post("/api/admin/login", {
@@ -6863,7 +6955,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("does not expose other barber emails or hidden profiles to a barber account", async ({ request, playwright }) => {
+  test("does not expose other barber emails or hidden profiles to a barber account", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const createdIds: number[] = [];
@@ -6936,7 +7028,7 @@ test.describe("booking rules", () => {
       const invite = await inviteResponse.json();
       const token = new URL(invite.inviteUrl).pathname.split("/").pop();
       const barberContext = await playwright.request.newContext({
-        baseURL: `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`,
+        baseURL,
       });
       try {
         const acceptResponse = await barberContext.post(`/api/barber-invites/${token}/accept`, {

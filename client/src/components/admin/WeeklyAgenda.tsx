@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { cn } from "@/lib/utils";
 import type { AppointmentStatus } from "@/hooks/use-appointments";
 import { shopBranding } from "@/lib/branding";
+import { CommunicationAlertMarker } from "./CommunicationAlerts";
 
 export type WeeklyAgendaAppointment = {
   id: number;
@@ -499,6 +500,7 @@ export function getAppointmentContactLinks(phone: string) {
 export function WeeklyAgenda({
   weekStartDate,
   appointments,
+  communicationAlertIds,
   barbers,
   services,
   isLoading,
@@ -520,6 +522,7 @@ export function WeeklyAgenda({
 }: {
   weekStartDate?: Date;
   appointments: WeeklyAgendaAppointment[];
+  communicationAlertIds?: ReadonlySet<number>;
   barbers?: WeeklyAgendaBarber[];
   services?: WeeklyAgendaService[];
   isLoading: boolean;
@@ -539,6 +542,7 @@ export function WeeklyAgenda({
   onSelectAppointment: (appointment: WeeklyAgendaAppointment) => void;
   getStatusLabel: (status: string) => string;
 }) {
+  const hasCommunicationAlert = (appointment: WeeklyAgendaAppointment) => communicationAlertIds?.has(appointment.id);
   const [selectedCrowdedGroup, setSelectedCrowdedGroup] = useState<WeeklyAgendaCrowdedGroup | null>(null);
   const [internalWeekStartDate, setInternalWeekStartDate] = useState(() => startOfWeek(new Date(), { weekStartsOn: 1 }));
   const visibleWeekStartDate = weekStartDate || internalWeekStartDate;
@@ -682,7 +686,7 @@ export function WeeklyAgenda({
     const service = appointment.serviceId ? servicesById.get(appointment.serviceId) : undefined;
     const color = normalizeBarberColor(barber?.color);
     const serviceBadge = getServiceBadge(service, appointment.serviceNameSnapshot);
-    const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}`;
+    const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
 
     return (
       <button
@@ -704,6 +708,7 @@ export function WeeklyAgenda({
           <div className="flex items-center gap-2">
             <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
             <p className="truncate text-sm font-semibold text-white">{appointment.customerName}</p>
+            {hasCommunicationAlert(appointment) && <CommunicationAlertMarker compact />}
           </div>
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <span className="inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
@@ -1079,7 +1084,7 @@ export function WeeklyAgenda({
                                   const serviceBadge = getServiceBadge(service, appointment.serviceNameSnapshot);
                                   const isCompact = height < 46 || laneWidth < 55;
                                   const isTiny = height < 32;
-                                  const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}`;
+                                  const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
 
                                   return (
                                     <button
@@ -1109,7 +1114,9 @@ export function WeeklyAgenda({
                                         <span className={cn("min-w-0 truncate font-bold text-white", isTiny ? "text-[10px] leading-none" : "text-xs")}>
                                           {format(start, "HH:mm")} - {appointment.customerName}
                                         </span>
-                                        <span className={cn("shrink-0 rounded-full", isTiny ? "h-2 w-2" : "h-2.5 w-2.5")} style={{ backgroundColor: color }} />
+                                        {hasCommunicationAlert(appointment) ? <CommunicationAlertMarker compact /> : (
+                                          <span className={cn("shrink-0 rounded-full", isTiny ? "h-2 w-2" : "h-2.5 w-2.5")} style={{ backgroundColor: color }} />
+                                        )}
                                       </div>
                                       {!isCompact && (
                                         <div className="mt-1 flex min-w-0 items-center gap-1 text-[10px] font-semibold uppercase text-gray-200">
@@ -1404,7 +1411,7 @@ export function WeeklyAgenda({
                             const service = appointment.serviceId ? servicesById.get(appointment.serviceId) : undefined;
                             const color = normalizeBarberColor(barber?.color);
                             const serviceBadge = getServiceBadge(service, appointment.serviceNameSnapshot);
-                            const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}`;
+                            const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
 
                             return (
                               <button
@@ -1438,7 +1445,7 @@ export function WeeklyAgenda({
                                     isCompact ? "h-4 shrink-0 px-1 text-[8px]" : "h-5 px-1.5 text-[9px]",
                                   )}
                                 >
-                                  <Scissors className="h-3 w-3 shrink-0" />
+                                  {hasCommunicationAlert(appointment) ? <CommunicationAlertMarker compact /> : <Scissors className="h-3 w-3 shrink-0" />}
                                   {!isTiny && <span className="truncate">{serviceBadge}</span>}
                                 </span>
                                 <span

@@ -49,6 +49,7 @@ import {
 import { createAppointmentTimeOptions } from "@/lib/appointment-time-options";
 import { getAppointmentContactLinks, getWeeklyAppointmentEnd } from "@/components/admin/WeeklyAgenda";
 import { AppointmentPaymentOptions } from "@/components/admin/AppointmentPaymentOptions";
+import { AppointmentCommunicationPanel } from "@/components/admin/AppointmentCommunicationPanel";
 import { MutationPendingOverlay } from "@/components/ui/mutation-pending-overlay";
 import {
   isClockTimeAligned,
@@ -59,6 +60,7 @@ import { getAppointmentCompletionTimingError } from "@shared/appointment-complet
 type AdminAppointment = {
   id: number;
   locationId?: number;
+  notificationRevision?: number;
   barberId: number;
   serviceId: number | null;
   startTime: string;
@@ -1046,6 +1048,8 @@ export function AppointmentDetailsDialog({
               </div>
             </div>
           </div>
+
+          {open && canManageAppointment && <AppointmentCommunicationPanel appointment={appointment} />}
 
           {canManageAppointment ? (
           <div className="rounded-2xl border border-white/10 bg-background/50 p-4">
