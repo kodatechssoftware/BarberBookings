@@ -5,7 +5,7 @@ import type { AddressInfo } from "node:net";
 import test from "node:test";
 import bcrypt from "bcryptjs";
 import express from "express";
-import { appointmentCommunicationRoute } from "../../shared/appointment-communication";
+import { appointmentCommunicationAlertsRoute, appointmentCommunicationRoute } from "../../shared/appointment-communication";
 import { locationInputSchema } from "../../shared/locations";
 
 test("communication API is scoped and reads actual notification states without sending messages", async (t) => {
@@ -105,6 +105,12 @@ test("communication API is scoped and reads actual notification states without s
   const ownSession = await login(ownerEmail);
   const colleagueSession = await login(colleagueEmail);
 
+  const readAlerts = (cookie?: string, location = secondLocation.id) => fetch(base + appointmentCommunicationAlertsRoute, {
+    headers: { ...(cookie ? { cookie } : {}), "x-location-id": String(location) },
+  });
+  assert.equal((await readAlerts()).status, 401);
+  assert.equal((await readAlerts(colleagueSession)).status, 403);
+  assert.deepEqual(await (await readAlerts(ownSession)).json(), []);
   assert.equal((await read()).status, 401);
   assert.equal((await read(admin, 1)).status, 404);
   assert.equal((await read(ownSession, 1)).status, 404);
@@ -115,9 +121,10 @@ test("communication API is scoped and reads actual notification states without s
   const firstView = await read(ownSession);
   assert.equal(firstView.status, 200);
   assert.equal(firstView.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await firstView.json(), [
-    { kind: "confirmation", whatsapp: "accepted", email: null, needsAttention: false },
-  ]);
+  assert.deepEqual(await firstView.json(), {
+    current: [{ kind: "confirmation", whatsapp: "accepted", email: null, needsAttention: false }],
+    history: [],
+  });
 
   const receipt = (status: string, timestamp: string, failed = false) => recordMetaWebhookStatuses({
     object: "whatsapp_business_account",
@@ -136,20 +143,35 @@ test("communication API is scoped and reads actual notification states without s
   await receipt("sent", "100");
   const failed = await read(admin);
   assert.equal(failed.status, 200);
-  assert.deepEqual(await failed.json(), [
-    { kind: "confirmation", whatsapp: "failed", email: "missing", needsAttention: true },
+  assert.deepEqual(await failed.json(), {
+    current: [{ kind: "confirmation", whatsapp: "failed", email: "missing", needsAttention: true }],
+    history: [],
+  });
+  const alerts = await readAlerts(ownSession);
+  assert.equal(alerts.headers.get("cache-control"), "no-store");
+  assert.deepEqual(await alerts.json(), [
+    { appointmentId: fixture.id, notifications: [{ kind: "confirmation", email: "missing" }] },
   ]);
+  assert.deepEqual(await (await readAlerts(admin)).json(), [
+    { appointmentId: fixture.id, notifications: [{ kind: "confirmation", email: "missing" }] },
+  ]);
+  assert.deepEqual(await (await readAlerts(admin, 1)).json(), []);
+  assert.deepEqual(await (await readAlerts(colleagueSession)).json(), []);
   assert.equal((await storage.getAppointment(fixture.id))?.status, "booked");
 
   await receipt("delivered", "300");
   await receipt("failed", "400", true);
-  assert.deepEqual(await (await read(admin)).json(), [
-    { kind: "confirmation", whatsapp: "delivered", email: "missing", needsAttention: false },
-  ]);
+  assert.deepEqual(await (await read(admin)).json(), {
+    current: [{ kind: "confirmation", whatsapp: "delivered", email: "missing", needsAttention: false }],
+    history: [],
+  });
+  assert.deepEqual(await (await readAlerts(admin)).json(), []);
 
   const updated = await storage.updateAppointmentWithNotification(fixture.id, { startTime: rescheduleStart }, true);
   assert.ok(updated?.notificationEvent);
-  assert.deepEqual(await (await read(admin)).json(), [
-    { kind: "reschedule", whatsapp: "pending", email: null, needsAttention: false },
-  ]);
+  assert.deepEqual(await (await read(admin)).json(), {
+    current: [{ kind: "reschedule", whatsapp: "pending", email: null, needsAttention: false }],
+    history: [{ kind: "confirmation", whatsapp: "delivered", email: "missing", startTime: fixture.startTime.toISOString() }],
+  });
+  assert.deepEqual(await (await readAlerts(ownSession)).json(), []);
 });

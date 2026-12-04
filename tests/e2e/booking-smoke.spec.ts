@@ -1086,43 +1086,66 @@ test.describe("admin navigation", () => {
     expect(deleteResponse.ok()).toBe(true);
   });
 
-  test("shows the appointment communication separately on desktop and mobile", async ({ page, request }) => {
-    await createManualAppointmentForCurrentWeek(request, {
-      name: "Comunicação QA", phone: "+447700900123", hour: 17,
+  test("opens failed communication from the Admin alert and keeps confirmations in details", async ({ page, request }, testInfo) => {
+    await createManualAppointmentForCurrentWeek(request, { name: "Comunicação QA", phone: "+447700900123", hour: 17 });
+    await createManualAppointmentForCurrentWeek(request, { name: "Email alternativo QA", phone: "+447700900124", hour: 18 });
+    const data = await (await request.get("/api/appointments")).json();
+    const first = data.find((appointment: { customerName: string }) => appointment.customerName === "Comunicação QA");
+    const second = data.find((appointment: { customerName: string }) => appointment.customerName === "Email alternativo QA");
+    let laterDelivery = false;
+    let alertRequests = 0;
+    const scriptErrors: string[] = [];
+    page.on("pageerror", (error) => scriptErrors.push(error.message));
+    await page.route("**/api/admin/appointment-communication/alerts", (route) => {
+      alertRequests += 1;
+      return route.fulfill({ json: laterDelivery ? [] : [
+        { appointmentId: first.id, notifications: [{ kind: "confirmation", email: "missing" }, { kind: "reminder", email: "failed" }] },
+        { appointmentId: second.id, notifications: [{ kind: "cancellation", email: "sent" }] },
+      ] });
     });
-    let fallbackSent = false;
     await page.route("**/api/appointments/*/communication", (route) => route.fulfill({
-      json: [{ kind: "confirmation", whatsapp: "failed", email: fallbackSent ? "sent" : "missing", needsAttention: true }],
+      json: {
+        current: [{ kind: "confirmation", whatsapp: "failed", email: "missing", needsAttention: true }],
+        history: [{ kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime }],
+      },
     }));
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAdmin(page);
-    await selectAgendaDay(page, futureThursdayIso(1, 17));
-    const details = page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA/ }).filter({ visible: true }).first();
-    await details.click();
+    const alerts = page.getByRole("region", { name: "Problemas de comunicação" });
+    await expect(alerts.getByRole("status")).toHaveText("2 marcações com problemas de comunicação");
+    await alerts.getByRole("button", { name: /Ver marcações/ }).click();
+    await expect(alerts.getByText("O email alternativo também falhou.", { exact: false })).toBeVisible();
+    await expect(alerts.getByText("Email alternativo enviado. Entrega por confirmar.", { exact: false })).toBeVisible();
+
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectNoHorizontalOverflow(page);
+      expect(await alerts.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await alerts.screenshot({ path: testInfo.outputPath(`alertas-${width}.png`), animations: "disabled" });
+    }
+
+    await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
     const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
     const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
     await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
-    await expect(communication.getByText("WhatsApp", { exact: true })).toBeVisible();
     await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
     await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
-    await expect(communication.getByText("Sem entrega confirmada. Verifique se o cliente foi informado.")).toBeVisible();
-
-    for (const width of [390, 320]) {
-      await page.setViewportSize({ width, height: 844 });
-      await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
-      expect(await communication.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
-      await expectNoHorizontalOverflow(page);
-    }
-
-    fallbackSent = true;
+    await communication.getByText("Histórico recente de comunicação").click();
+    await expect(communication.getByText("Lido", { exact: true })).toBeVisible();
+    await communication.screenshot({ path: testInfo.outputPath("detalhes-comunicacao-320.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
     await expect(modal).not.toBeVisible();
-    await selectAgendaDay(page, futureThursdayIso(1, 17));
-    await details.click();
-    await expect(communication.getByText("Enviado · entrega por confirmar", { exact: true })).toBeVisible();
-    await expect(communication.getByText("Entrega ao cliente ainda por confirmar.")).toBeVisible();
-    await expect(communication.getByText("Sem email", { exact: true })).toHaveCount(0);
+    await page.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await page.getByRole("button", { name: "Próximas", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
+    expect(alertRequests).toBe(1);
+
+    laterDelivery = true;
+    await page.reload();
+    await expect.poll(() => alertRequests).toBeGreaterThan(1);
+    await expect(alerts).toHaveCount(0);
+    expect(scriptErrors).toEqual([]);
   });
 
   test("shows agenda only in Agenda and appointment list only in Marcações", async ({ page, request }) => {

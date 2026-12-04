@@ -11,6 +11,8 @@ import { AppointmentDaySummary } from "@/components/admin/AppointmentDaySummary"
 import { getAppointmentContactLinks, type WeeklyAgendaAppointment } from "@/components/admin/WeeklyAgenda";
 import type { PhoneCountryCode } from "@shared/phone-countries";
 
+import { CommunicationAlertMarker } from "./CommunicationAlerts";
+
 export type AppointmentStatusFilter = AppointmentStatus | "all";
 export type AppointmentViewMode = "day" | "upcoming";
 
@@ -63,6 +65,7 @@ type AppointmentsTabProps = {
   barbers?: AppointmentBarberOption[];
   appointmentList: WeeklyAgendaAppointment[];
   filteredAppointmentList: WeeklyAgendaAppointment[];
+  communicationAlertIds?: ReadonlySet<number>;
   appointmentViewMode: AppointmentViewMode;
   onAppointmentViewModeChange: (mode: AppointmentViewMode) => void;
   selectedDateFilter: Date;
@@ -107,6 +110,7 @@ export function AppointmentsTab({
   barbers,
   appointmentList,
   filteredAppointmentList,
+  communicationAlertIds,
   appointmentViewMode,
   onAppointmentViewModeChange,
   selectedDateFilter,
@@ -257,7 +261,8 @@ export function AppointmentsTab({
                 <div className="space-y-2 p-2 md:space-y-0 md:p-0 md:divide-y md:divide-white/10">
                   {filteredAppointmentList.map((appointment) => {
                     const start = parseISO(appointment.startTime);
-                    const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")}`;
+                    const hasCommunicationAlert = communicationAlertIds?.has(appointment.id);
+                    const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")}${hasCommunicationAlert ? " · Falha de comunicação" : ""}`;
 
                     return (
                       <button
@@ -277,6 +282,7 @@ export function AppointmentsTab({
                         </div>
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-white">{appointment.customerName}</p>
+                          {hasCommunicationAlert && <CommunicationAlertMarker />}
                           <p className="truncate text-xs text-gray-400">{appointment.customerPhone ? getAppointmentContactLinks(appointment.customerPhone).displayPhone : "Sem telemóvel"}</p>
                         </div>
                         <div className="min-w-0">

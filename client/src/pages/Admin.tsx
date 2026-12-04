@@ -40,6 +40,7 @@ import {
   AppointmentDetailsDialog,
   type AppointmentMutationPendingAction,
 } from "@/components/admin/AppointmentDetailsDialog";
+import { CommunicationAlerts, useAppointmentCommunicationAlerts } from "@/components/admin/CommunicationAlerts";
 import { LocationsTab } from "@/components/admin/LocationsTab";
 import { AssociateBarberDialog } from "@/components/admin/AssociateBarberDialog";
 import { BarberLocationScheduleDialog } from "@/components/admin/BarberLocationScheduleDialog";
@@ -118,6 +119,7 @@ type AdminAppointment = {
   serviceNameSnapshot?: string | null;
   servicePriceCentsSnapshot?: number | null;
   manualOutsideHours?: boolean;
+  notificationRevision?: number;
   extras?: Array<{
     extraDefinitionId: number;
     nameSnapshot: string;
@@ -1506,7 +1508,7 @@ export default function Admin() {
     barberId: user?.role === "barber" ? (user.id ? String(user.id) : undefined) : (selectedBarberFilter === "all" ? undefined : selectedBarberFilter),
     refetchInterval: 10000,
   });
-  const { data: weeklyAppointments, isLoading: isLoadingWeeklyAppointments } = useAppointments({
+  const { data: weeklyAppointments, isLoading: isLoadingWeeklyAppointments, refetch: refetchAgenda } = useAppointments({
     enabled: user?.authorized === true,
     scope: user?.role === "barber" ? "team" : undefined,
     refetchInterval: 10000,
@@ -1554,7 +1556,10 @@ export default function Admin() {
   const bookingSlotIntervalMinutes = multiLocationConfig?.bookingSlotIntervalMinutes
     ?? DEFAULT_BOOKING_SLOT_INTERVAL_MINUTES;
   const activeLocationId = useActiveLocationId();
-  useEffect(() => setEditingRecurringOccurrence(null), [activeLocationId]);
+  useEffect(() => {
+    setEditingRecurringOccurrence(null);
+    setSelectedAppointment(null);
+  }, [activeLocationId]);
   const { data: availableLocations = [] } = useQuery<ShopLocation[]>({
     queryKey: ["/api/account/locations"],
     enabled: user?.authorized === true && multiLocationConfig?.enabled === true,
@@ -1567,6 +1572,16 @@ export default function Admin() {
     if (availableLocations.some((location) => location.id === activeLocationId)) return;
     setActiveLocationId(activeLocation.id);
   }, [activeLocation, activeLocationId, availableLocations, multiLocationConfig?.enabled]);
+  const communicationAlerts = useAppointmentCommunicationAlerts(
+    user?.authorized === true && multiLocationConfig !== undefined
+      && (!multiLocationConfig.enabled || activeLocationId === activeLocation?.id),
+    activeLocationId,
+    `${user?.role}:${user?.id}`,
+  );
+  const communicationAlertIds = useMemo(
+    () => new Set(communicationAlerts.data?.map(({ appointmentId }) => appointmentId)),
+    [communicationAlerts.data],
+  );
   const { data: allAvailabilityRows } = useQuery<any[]>({
     queryKey: ["/api/barbers/availability", { locationId: activeLocationId }],
     enabled: user?.authorized === true,
@@ -1662,6 +1677,10 @@ export default function Admin() {
     const list = Array.isArray(weeklyAppointments) ? (weeklyAppointments as AdminAppointment[]) : [];
     return [...list].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
   }, [weeklyAppointments]);
+  const appointmentsById = useMemo(
+    () => new Map([...appointmentList, ...agendaAppointmentList].map((appointment) => [appointment.id, appointment])),
+    [agendaAppointmentList, appointmentList],
+  );
   const filteredAgendaAppointmentList = useMemo(() => {
     return agendaAppointmentList.filter((appointment) => {
       const matchesBarber = selectedBarberFilter === "all" || String(appointment.barberId) === selectedBarberFilter;
@@ -3879,6 +3898,24 @@ export default function Admin() {
           isSubmitting={isSubmittingBlock}
         />
 
+        {communicationAlerts.isError && (
+          <p role="status" className="mb-4 text-sm text-gray-300">Não foi possível atualizar os avisos de comunicação.</p>
+        )}
+        {communicationAlerts.data && communicationAlerts.data.length > 0 && (
+          <CommunicationAlerts
+            key={activeLocationId ?? "default"}
+            alerts={communicationAlerts.data}
+            appointments={appointmentsById}
+            getBarberName={getBarberName}
+            isLoadingAppointments={isLoadingWeeklyAppointments}
+            onRefreshAppointments={() => { void refetchAgenda(); }}
+            onOpenAppointment={(id) => {
+              const appointment = appointmentsById.get(id);
+              if (appointment && appointment.canManage !== false) setSelectedAppointment(appointment);
+            }}
+          />
+        )}
+
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
           <div className="sticky top-2 z-30 w-full max-w-full overflow-hidden rounded-xl md:static">
           <TabsList className="admin-tabs-horizontal-scroll scrollbar-none w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:shadow-none">
@@ -3912,6 +3949,7 @@ export default function Admin() {
 
             <WeeklyAgenda
               appointments={filteredAgendaAppointmentList}
+              communicationAlertIds={communicationAlertIds}
               barbers={weeklyAgendaBarberOptions}
               services={services}
               isLoading={isLoadingAgenda}
@@ -3992,6 +4030,7 @@ export default function Admin() {
               barbers={activeBarbers}
               appointmentList={appointmentList}
               filteredAppointmentList={filteredAppointmentList}
+              communicationAlertIds={communicationAlertIds}
               appointmentViewMode={appointmentViewMode}
               onAppointmentViewModeChange={setAppointmentViewMode}
               selectedDateFilter={selectedDateFilter}

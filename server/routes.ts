@@ -39,8 +39,8 @@ import {
   recurringExpensesEnabled,
 } from "./runtime-environment";
 import { getAppointmentReminderAvailableAt } from "./appointment-reminders";
-import { appointmentCommunicationRoute } from "@shared/appointment-communication";
-import { summarizeAppointmentCommunication } from "./appointment-communication";
+import { appointmentCommunicationAlertsRoute, appointmentCommunicationRoute } from "@shared/appointment-communication";
+import { getAppointmentCommunicationDetails } from "./appointment-communication";
 import {
   calculateAppointmentsFinancials,
   createDefaultCompensationRule as defaultCompensationRule,
@@ -4391,6 +4391,16 @@ export async function registerRoutes(
     }
   });
 
+  app.get(appointmentCommunicationAlertsRoute, requireAuth, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!appointmentNotificationEventsEnabled) return res.json(null);
+
+    const session = getAppSession(req);
+    const barberId = session.role === "barber" ? Number(session.barberId) : undefined;
+    const alerts = await storage.getAppointmentCommunicationAlerts(Number(res.locals.locationId), new Date(), barberId);
+    return res.json(alerts);
+  });
+
   app.get(appointmentCommunicationRoute, requireAuth, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const id = Number(req.params.id);
@@ -4407,7 +4417,7 @@ export async function registerRoutes(
     if (!appointmentNotificationEventsEnabled) return res.json(null);
 
     const events = await storage.getAppointmentNotificationEvents(id);
-    return res.json(summarizeAppointmentCommunication(appointment, events));
+    return res.json(getAppointmentCommunicationDetails(appointment, events));
   });
 
   app.get("/api/appointments/public", async (req, res) => {
