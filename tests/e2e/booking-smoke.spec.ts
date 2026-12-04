@@ -2249,12 +2249,9 @@ test.describe("admin navigation", () => {
 
   test("keeps customer history errors local and retries in the appointment location", async ({ page, request }) => {
     const customerName = `Histórico retry QA ${Date.now()}`;
-    await createManualAppointmentForCurrentWeek(request, {
-      name: customerName,
-      phone: "912695746",
-      hour: 15,
-      minute: 0,
-    });
+    await loginAdminRequest(request);
+    const startTime = futureThursdayIso(1, 15, 0);
+    await createExportAppointment(request, { name: customerName, phone: "912695746", startTime });
     const locationsResponse = await request.get("/api/account/locations");
     expect(locationsResponse.ok(), await locationsResponse.text()).toBe(true);
     const [appointmentLocation] = await locationsResponse.json();
@@ -2262,7 +2259,7 @@ test.describe("admin navigation", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     await loginAdmin(page);
-    await selectAgendaDay(page);
+    await selectAgendaDay(page, startTime);
     const requestedLocationIds: string[] = [];
     let failNextHistoryRequest = false;
     await page.route("**/api/admin/customers/history?appointmentId=*", async (route) => {
