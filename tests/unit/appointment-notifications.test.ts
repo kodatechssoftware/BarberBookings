@@ -881,7 +881,7 @@ test("duplicate, concurrent and repeated inbound messages are limited to one aut
   assert.equal(replies, 1);
 
   await recordMetaWebhookStatuses(inboundWebhook("wamid.inbound.after-window", "audio"), storage, undefined,
-    sender, new Date(now.getTime() + 24 * 60 * 60 * 1000 + 1));
+    sender, new Date(now.getTime() + 25 * 60 * 60 * 1000));
   assert.equal(replies, 2);
 
   const concurrentStorage = new MemoryStorage(); let concurrentReplies = 0;
@@ -985,10 +985,11 @@ test("accepted Meta message followed by failed webhook sends exactly one late fa
   const counters = { wa: 0, email: 0 }; const dependencies = deps(storage, accepted(), counters);
   const payload = webhook("wamid.late", [{ status: "failed", timestamp: "400", errors: [{ code: 131000 }] }]);
   await recordMetaWebhookStatuses(payload, storage, lateFallbackHandler(dependencies));
+  assert.equal((await storage.getAppointmentNotificationEvent(event.id))?.whatsappStatus, "failed");
   await recordMetaWebhookStatuses(webhook("wamid.late", [{ status: "read", timestamp: "500" }]), storage,
     lateFallbackHandler(dependencies));
   const saved = await storage.getAppointmentNotificationEvent(event.id);
-  assert.equal(counters.email, 1); assert.equal(saved?.emailStatus, "sent"); assert.equal(saved?.whatsappStatus, "failed");
+  assert.equal(counters.email, 1); assert.equal(saved?.emailStatus, "sent"); assert.equal(saved?.whatsappStatus, "read");
   assert.ok(saved?.webhookFallbackClaimedAt);
   assert.equal((await storage.getAppointment(appointment.id))?.status, "booked");
 });

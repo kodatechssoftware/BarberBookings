@@ -3,6 +3,8 @@ import type { Server } from "http";
 import type { NextFunction, Request, Response } from "express";
 import {
   AppointmentExtrasError,
+  DatabaseStorage,
+  type CreateAppointmentStorageRequest,
   CustomerNoteIdentityConflictError,
   customerNoteIdentityConflictCode,
   appointmentBarberLocationUnavailableCode,
@@ -43,6 +45,8 @@ import {
   recurringExpensesEnabled,
 } from "./runtime-environment";
 import { getAppointmentReminderAvailableAt } from "./appointment-reminders";
+import { appointmentCommunicationAlertsRoute, appointmentCommunicationRoute } from "@shared/appointment-communication";
+import { getAppointmentCommunicationDetails } from "./appointment-communication";
 import {
   createDefaultCompensationRule as defaultCompensationRule,
   loadAppointmentsFinancials,
@@ -77,6 +81,16 @@ import {
   recordPhase,
   requestTimings,
 } from "./performance-timings";
+
+import { auditLogs } from "@shared/schema";
+import { bookingAttemptHeader, bookingRecoveryPaths, type BookingOutcome } from "@shared/public-booking-recovery";
+import {
+  bindBookingAttempt, bookingAttemptKey, bookingReceipt, bookingRequestHash, bookingWriteFenceEnabled,
+  bookingSelectionSchema, BookingRecoveryError, finishBookingAttempt,
+  getBookingMaintenance, issueBookingAttempt, maintenanceUpdateSchema,
+  publicBookingPolicy, recoverBooking, recoveryMode, updateBookingMaintenance,
+  type BookingAttemptContext,
+} from "./public-booking-recovery";
 import bcrypt from "bcryptjs";
 import session from "express-session";
 import connectPg from "connect-pg-simple";
@@ -1122,6 +1136,8 @@ function isLocationSensitiveMutation(req: Request) {
     /^\/shop\/availability$/,
     /^\/appointments$/,
     /^\/appointments\/block$/,
+    /^\/public-booking\/(attempts|confirm)$/,
+    /^\/admin\/public-booking\/maintenance$/,
     /^\/appointments\/\d+(?:\/status)?$/,
     /^\/admin\/customers\/notes$/,
     /^\/admin\/customers\/[^/]+\/notes$/,
@@ -2014,6 +2030,11 @@ export async function registerRoutes(
       const defaultLocation = locations.find((location) => location.isDefault) ?? locations[0];
       if (!defaultLocation) return res.status(503).json({ message: "Localização principal indisponível." });
       if (!MULTI_LOCATION_CONFIG.enabled) {
+        const requestedLocation = req.header("x-location-id");
+        if ((req.path.startsWith("/public-booking/") || req.path === "/admin/public-booking/maintenance")
+          && requestedLocation !== undefined && requestedLocation !== String(defaultLocation.id)) {
+          return res.status(404).json({ message: "Localização não encontrada ou indisponível." });
+        }
         res.locals.locationId = defaultLocation.id;
         return next();
       }
@@ -2049,7 +2070,8 @@ export async function registerRoutes(
       }
       const appSession = getAppSession(req);
       const canonicalContext = getCanonicalRequestAuthContext(req);
-      const isPublicBookingRequest = req.path === "/appointments" && req.method === "POST";
+      const isPublicBookingRequest = req.path.startsWith("/public-booking/")
+        || (req.path === "/appointments" && req.method === "POST");
       const canUseInactive = (authRuntimeMode === "canonical"
         ? Boolean(canonicalContext && hasCanonicalCapability(canonicalContext, "locations.manage"))
         : appSession.role === "admin" && Boolean(appSession.adminId))
@@ -4665,7 +4687,66 @@ export async function registerRoutes(
     }));
   });
 
-  app.post(api.appointments.create.path, async (req, res) => {
+  const sendBookingOutcome = (res: Response, outcome: BookingOutcome) =>
+    res.status(outcome.state === "confirmed" ? 201 : outcome.status).json(outcome);
+
+  function recoveryRoute(handler: (req: Request, res: Response) => Promise<unknown>) {
+    return async (req: Request, res: Response) => {
+      res.set("Cache-Control", "no-store");
+      try {
+        return await handler(req, res);
+      } catch (error) {
+        if (error instanceof BookingRecoveryError) {
+          return res.status(error.status).json({ code: error.code, message: error.message });
+        }
+        throw error;
+      }
+    };
+  }
+
+  const requireRecovery = () => {
+    if (recoveryMode === "off") {
+      throw new BookingRecoveryError(404, "RECOVERY_UNAVAILABLE", "A recuperação de marcações está indisponível.");
+    }
+  };
+
+  app.get(bookingRecoveryPaths.status, recoveryRoute(async (_req, res) =>
+    res.json(await publicBookingPolicy(Number(res.locals.locationId)))));
+
+  app.post(bookingRecoveryPaths.attempt, recoveryRoute(async (req, res) => {
+    requireRecovery();
+    const selection = bookingSelectionSchema.safeParse(req.body);
+    if (!selection.success) return res.status(400).json({ message: "Seleção de marcação inválida." });
+    return res.status(201).json(await issueBookingAttempt(Number(res.locals.locationId), selection.data, req.ip ?? req.socket.remoteAddress ?? "unknown"));
+  }));
+
+  app.get(bookingRecoveryPaths.result, recoveryRoute(async (req, res) => {
+    requireRecovery();
+    return res.json(await recoverBooking(Number(res.locals.locationId), bookingAttemptKey(req.header(bookingAttemptHeader))));
+  }));
+
+  app.get(bookingRecoveryPaths.maintenance, requireAdmin, recoveryRoute(async (_req, res) => {
+    if (recoveryMode === "off" || !await bookingWriteFenceEnabled()) return res.sendStatus(404);
+    return res.json(await getBookingMaintenance(Number(res.locals.locationId)));
+  }));
+
+  app.put(bookingRecoveryPaths.maintenance, requireAdmin, recoveryRoute(async (req, res) => {
+    if (recoveryMode === "off") return res.sendStatus(404);
+    if (!req.is("application/json")) return res.sendStatus(415);
+    const update = maintenanceUpdateSchema.safeParse(req.body);
+    if (!update.success) return res.status(400).json({ message: "Configuração inválida." });
+    const actor = await getAuditActor(req);
+    return res.json(await updateBookingMaintenance(Number(res.locals.locationId), actor, update.data));
+  }));
+
+  async function createPublicBooking(req: Request, res: Response, protectedAttempt: boolean) {
+    let context: BookingAttemptContext | undefined;
+    const reject = async (status: 400 | 403 | 409, body: { message: string; [key: string]: unknown }) => {
+      if (!context) return res.status(status).json(body);
+      const outcome = await finishBookingAttempt(context, () => ({ state: "rejected", status, message: body.message }));
+      return sendBookingOutcome(res, outcome);
+    };
+
     try {
       const locationId = Number(res.locals.locationId);
       // Coerce startTime to Date object if string
@@ -4676,29 +4757,48 @@ export async function registerRoutes(
       
       const input = api.appointments.create.input.parse(body);
       const normalizedCustomerEmail = normalizeEmail(input.customerEmail);
+      const normalizedCustomerPhone = normalizeCustomerPhoneForStorage(input.customerPhone);
+      if (protectedAttempt) {
+        const token = req.header(bookingAttemptHeader);
+        const key = bookingAttemptKey(token);
+        if (!input.serviceId || !input.whatsappOptIn) {
+          return res.status(400).json({ message: "Confirme a autorização para notificações da marcação." });
+        }
+        const selection = { serviceId: input.serviceId, barberId: input.barberId, startTime: input.startTime.toISOString() };
+        const attempt = {
+          key, locationId, requestHash: bookingRequestHash(token!, selection, {
+            name: input.customerName, phone: normalizedCustomerPhone,
+            email: normalizedCustomerEmail || null, whatsappOptIn: input.whatsappOptIn,
+          }),
+        };
+        const existing = await bindBookingAttempt(attempt, selection);
+        if (existing) return sendBookingOutcome(res, existing);
+        context = attempt;
+      }
 
       const slotValidationError = getBookingSlotValidationError(
         input.startTime,
         requestLocationTimeZone(res),
       );
       if (slotValidationError) {
-        return res.status(400).json({ message: slotValidationError, field: "startTime" });
+        return reject(400, { message: slotValidationError, field: "startTime" });
       }
 
       if (isBeforeNow(input.startTime)) {
-        return res.status(400).json({ message: "Escolha uma data e hora futuras." });
+        return reject(400, { message: "Escolha uma data e hora futuras." });
       }
       if (PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED && !isDateWithinPublicBookingWindow(input.startTime, currentPublicBookingWindow(), SHOP_TIME_ZONE)) {
-        return sendPublicBookingWindowClosed(res);
+        if (!protectedAttempt) return sendPublicBookingWindowClosed(res);
+        return reject(400, { message: "Esta data ainda não está disponível para marcação online." });
       }
 
       if (!isValidOptionalEmail(input.customerEmail)) {
-        return res.status(400).json({ message: emailValidationMessage, field: "customerEmail" });
+        return reject(400, { message: emailValidationMessage, field: "customerEmail" });
       }
       const services = await loadLocationServiceCatalogue(locationId);
       const requestedService = services.find((service) => service.id === input.serviceId && service.isActive);
       if (!requestedService) {
-        return res.status(400).json({ message: "Serviço indisponível para marcação online." });
+        return reject(400, { message: "Serviço indisponível para marcação online." });
       }
       const requestedServiceTerms = resolveEffectiveServiceTerms(locationId, requestedService);
       if (!requestedServiceTerms) {
@@ -4708,7 +4808,6 @@ export async function registerRoutes(
       const requestedDuration = requestedServiceTerms.durationMinutes;
       const requestedEndTime = new Date(input.startTime.getTime() + requestedDuration * 60000);
       const dateStr = getShopDateParts(input.startTime).dateKey;
-      const normalizedCustomerPhone = normalizeCustomerPhoneForStorage(input.customerPhone);
       const barberServiceMap = buildBarberServiceMap(await storage.getAllBarberServices(locationId));
       // Check for blacklist
       const isBlacklisted = await storage.isBlacklisted(
@@ -4717,7 +4816,7 @@ export async function registerRoutes(
         normalizedCustomerPhone,
       );
       if (isBlacklisted) {
-        return res.status(403).json({ message: "Não é possível realizar a marcação online. Contacte a barbearia." });
+        return reject(403, { message: "Não é possível realizar a marcação online. Contacte a barbearia." });
       }
 
 
@@ -4764,7 +4863,7 @@ export async function registerRoutes(
         }
 
         if (availableBarbers.length === 0) {
-          return res.status(409).json({ message: "Nenhum barbeiro disponível para este horário." });
+          return reject(409, { message: "Nenhum barbeiro disponível para este horário." });
         }
         const availableBarber = availableBarbers.sort((a, b) => {
           const countDifference =
@@ -4776,16 +4875,16 @@ export async function registerRoutes(
         const selectedBarber = await storage.getBarber(finalBarberId);
         const locationBarberIds = await getBarberIdsForLocation(locationId);
         if (!selectedBarber?.isVisible || (locationBarberIds !== undefined && !locationBarberIds.includes(finalBarberId))) {
-          return res.status(400).json({ message: "Barbeiro indisponível para marcação online." });
+          return reject(400, { message: "Barbeiro indisponível para marcação online." });
         }
         if (!barberCanPerformService(barberServiceMap, finalBarberId, input.serviceId)) {
-          return res.status(400).json({ message: "Este barbeiro não executa o serviço escolhido." });
+          return reject(400, { message: "Este barbeiro não executa o serviço escolhido." });
         }
 
         const workingPeriods = await getBarberWorkingPeriods(finalBarberId, getShopDateParts(input.startTime).weekday, locationId);
         const scheduleError = getScheduleValidationError(input.startTime, requestedDuration, workingPeriods);
         if (scheduleError) {
-          return res.status(400).json({ message: scheduleError });
+          return reject(400, { message: scheduleError });
         }
 
         const existingAppointments = await storage.getAppointments(finalBarberId, dateStr);
@@ -4798,12 +4897,12 @@ export async function registerRoutes(
             serviceDurations,
           )
         ) {
-          return res.status(409).json({ message: "Este horário já está reservado." });
+          return reject(409, { message: "Este horário já está reservado." });
         }
       }
 
-      const appointment = await storage.createAppointment({
-        ...input,
+      const booking: CreateAppointmentStorageRequest = {
+        ...(context ? { startTime: input.startTime, customerName: input.customerName, serviceId: input.serviceId } : input),
         locationId,
         barberId: finalBarberId,
         customerPhone: normalizedCustomerPhone,
@@ -4820,7 +4919,24 @@ export async function registerRoutes(
         reminderAvailableAt: appointmentRemindersEnabled
           ? getAppointmentReminderAvailableAt(input.startTime, requestLocationTimeZone(res))
           : null,
-      });
+      };
+      if (context) {
+        const databaseStorage = storage;
+        if (!(databaseStorage instanceof DatabaseStorage)) throw new Error("Booking recovery requires PostgreSQL");
+        const outcome = await finishBookingAttempt(context, async (tx) => {
+          const [appointment] = await databaseStorage.createAppointmentsInTransaction(tx, [booking], "public-recovery");
+          await tx.insert(auditLogs).values({
+            actorType: "client", action: "appointment.created_online", entityType: "appointment",
+            entityId: appointment.id, locationId, summary: "Marcação online criada",
+            metadata: JSON.stringify({ locationId, barberId: finalBarberId, serviceId: input.serviceId,
+              startTime: appointment.startTime, whatsappOptInSource: "public_booking" }),
+          });
+          return { state: "confirmed", receipt: bookingReceipt(appointment) };
+        });
+        return sendBookingOutcome(res, outcome);
+      }
+
+      const appointment = await storage.createAppointment(booking);
       await recordAuditLog(req, {
         actorType: "client",
         actorId: null,
@@ -4868,11 +4984,30 @@ export async function registerRoutes(
         });
       }
       if (isAppointmentConflictError(err)) {
-        return res.status(409).json({ message: "Este horário já está reservado." });
+        return reject(409, { message: "Este horário já está reservado." });
+      }
+      if (context && isAppointmentLocationIntegrityError(err)) {
+        return reject(409, { message: "A localização ou o barbeiro já não está disponível." });
       }
       if (sendAppointmentLocationIntegrityError(res, err)) return;
       throw err;
     }
+  }
+
+  app.post(bookingRecoveryPaths.confirm, recoveryRoute(async (req, res) => {
+    requireRecovery();
+    return createPublicBooking(req, res, true);
+  }));
+
+  app.post(api.appointments.create.path, async (req, res) => {
+    if (req.header(bookingAttemptHeader) !== undefined || (recoveryMode !== "off" && await bookingWriteFenceEnabled())) {
+      res.set("Cache-Control", "no-store");
+      return res.status(428).json({
+        code: "BOOKING_ATTEMPT_REQUIRED",
+        message: "Atualize a página para confirmar a sua marcação em segurança.",
+      });
+    }
+    return createPublicBooking(req, res, false);
   });
 
   app.post("/api/appointments/block", requireAuth, async (req, res) => {
@@ -5400,6 +5535,50 @@ export async function registerRoutes(
       console.error("Block error:", error);
       res.status(500).json({ message: "Erro ao bloquear horário" });
     }
+  });
+
+  function communicationScope(req: Request, locationId: number): number | undefined | null {
+    if (authRuntimeMode !== "canonical") {
+      const session = getAppSession(req);
+      return session.role === "barber" ? Number(session.barberId) : undefined;
+    }
+    const context = getCanonicalRequestAuthContext(req);
+    if (!context) return null;
+    if (hasCanonicalCapability(context, "agenda.view_team", locationId)
+      && hasCanonicalCapability(context, "customers.view_team", locationId)) return undefined;
+    const professionalId = context.professionalId;
+    if (professionalId && hasCanonicalOwnCapability(context, "agenda.view_own", professionalId, locationId)
+      && hasCanonicalOwnCapability(context, "customers.view_own", professionalId, locationId)) return professionalId;
+    return null;
+  }
+
+  app.get(appointmentCommunicationAlertsRoute, requireAuth, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const locationId = Number(res.locals.locationId);
+    const barberId = communicationScope(req, locationId);
+    if (barberId === null) return res.sendStatus(403);
+    if (!appointmentNotificationEventsEnabled) return res.json(null);
+    const alerts = await storage.getAppointmentCommunicationAlerts(locationId, new Date(), barberId);
+    return res.json(alerts);
+  });
+
+  app.get(appointmentCommunicationRoute, requireAuth, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const id = Number(req.params.id);
+    if (!Number.isSafeInteger(id) || id <= 0) {
+      return res.status(400).json({ message: "Identificador de marcação inválido." });
+    }
+    const locationId = Number(res.locals.locationId);
+    const barberId = communicationScope(req, locationId);
+    if (barberId === null) return res.sendStatus(403);
+    const appointment = await storage.getAppointment(id);
+    if (!appointment || appointment.locationId !== locationId
+      || (barberId !== undefined && appointment.barberId !== barberId)) {
+      return res.status(404).json({ message: "Marcação não encontrada." });
+    }
+    if (!appointmentNotificationEventsEnabled) return res.json(null);
+    const events = await storage.getAppointmentNotificationEvents(id);
+    return res.json(getAppointmentCommunicationDetails(appointment, events));
   });
 
   app.get("/api/appointments/public", async (req, res) => {
@@ -5994,6 +6173,13 @@ export async function registerRoutes(
         return res.status(409).json({ message: "Contacte a barbearia para reagendar esta marcação." });
       }
 
+      const policy = await publicBookingPolicy(appointment.locationId);
+      if (policy.phase === "draining" || policy.phase === "closed") {
+        return res.status(503).json({
+          code: "BOOKING_MAINTENANCE", message: policy.message ?? "O reagendamento está temporariamente indisponível.",
+        });
+      }
+
       const startTime = new Date(req.body?.startTime);
       if (Number.isNaN(startTime.getTime())) {
         return res.status(400).json({ message: "Data ou hora inválida." });
@@ -6060,7 +6246,7 @@ export async function registerRoutes(
         : null;
       const updated = appointmentNotificationEventsEnabled
         ? result?.appointment
-        : await storage.updateAppointment(appointment.id, { startTime }, "booked");
+        : await storage.updateAppointment(appointment.id, { startTime }, "booked", "public-reschedule");
       if (!updated) {
         return res.status(409).json({ message: "Esta marcação já não pode ser reagendada." });
       }

@@ -1,5 +1,6 @@
 import type { Appointment, AppointmentNotificationEvent, RecurringNotificationSnapshot } from "@shared/schema";
 import { getAppointmentServiceName } from "@shared/appointment-service-terms";
+import { appointmentEmailOutcomeTimeoutMs, isAmbiguousAppointmentEmailError } from "@shared/appointment-email-outcome";
 import {
   sendBookingCancellationConfirmation,
   sendBookingConfirmation,
@@ -36,10 +37,12 @@ export type AppointmentNotificationDependencies = {
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
     | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
-    | "claimAppointmentNotificationWebhookFallback"
+    | "claimAppointmentNotificationEmailAttempt"
+    | "markInterruptedAppointmentEmailsUnknown"
+    | "claimAppointmentNotificationWebhookFallback" | "startAppointmentNotificationWebhookFallback"
     | "updateAppointmentNotificationEvent"
     | "reconcileMetaWebhookReceipts" | "getAppointmentNotificationEventByProviderId"
-    | "createMetaWebhookReceipt" | "getMetaWebhookReceipts"
+    | "createMetaWebhookReceipts" | "getMetaWebhookReceipts"
   >;
   getLocation: typeof getLocation;
   sendWhatsApp: (params: MetaAppointmentTemplateParams) => Promise<MetaTemplateDeliveryResult>;
@@ -122,11 +125,25 @@ async function updateEvent(deps: AppointmentNotificationDependencies, id: number
   await deps.storage.updateAppointmentNotificationEvent(id, patch);
 }
 
+async function beginEmailFallback(deps: AppointmentNotificationDependencies, eventId: number, lateMetaFailure: boolean) {
+  if (lateMetaFailure) {
+    const started = await deps.storage.startAppointmentNotificationWebhookFallback(eventId);
+    return started !== undefined;
+  }
+  return (await deps.storage.claimAppointmentNotificationEmailAttempt(eventId)) !== undefined;
+}
+
+function emailResultStatus(result: EmailDeliveryResult) {
+  if (result.sent) return result.providerMessageId ? "sent" : "unknown";
+  return isAmbiguousAppointmentEmailError(result.errorCode) ? "unknown" : "failed";
+}
+
 async function emailFallback(
   appointment: Appointment,
   event: AppointmentNotificationEvent,
   details: { barberName: string; serviceName: string; locationName: string; locationAddress: string; locationTimeZone: string },
   deps: AppointmentNotificationDependencies,
+  lateMetaFailure = false,
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
   if (!appointment.customerEmail?.trim()) {
@@ -155,7 +172,7 @@ async function emailFallback(
     }
   }
 
-  await updateEvent(deps, event.id, { emailStatus: "sending", emailAttemptedAt: new Date() });
+  if (!await beginEmailFallback(deps, event.id, lateMetaFailure)) return "none";
   const common = {
     customerName: appointment.customerName,
     customerEmail: appointment.customerEmail,
@@ -189,18 +206,19 @@ async function emailFallback(
     result = { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
   }
   await updateEvent(deps, event.id, {
-    emailStatus: result.sent ? "sent" : "failed",
+    emailStatus: emailResultStatus(result),
     emailProviderMessageId: result.providerMessageId,
     emailErrorCode: result.errorCode,
-    emailSentAt: result.sent ? new Date() : null,
+    emailSentAt: result.sent && result.providerMessageId ? new Date() : null,
   });
-  return result.sent ? "email" : "none";
+  return result.sent && result.providerMessageId ? "email" : "none";
 }
 
 async function recurringEmailFallback(
   event: AppointmentNotificationEvent,
   snapshot: RecurringNotificationSnapshot,
   deps: AppointmentNotificationDependencies,
+  lateMetaFailure = false,
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
   if (!snapshot.customerEmail?.trim()) {
@@ -211,7 +229,7 @@ async function recurringEmailFallback(
     await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
     return "none";
   }
-  await updateEvent(deps, event.id, { emailStatus: "sending", emailAttemptedAt: new Date() });
+  if (!await beginEmailFallback(deps, event.id, lateMetaFailure)) return "none";
   let result: EmailDeliveryResult;
   try {
     result = await deps.sendRecurringConfirmationEmail({
@@ -231,12 +249,12 @@ async function recurringEmailFallback(
     result = { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
   }
   await updateEvent(deps, event.id, {
-    emailStatus: result.sent ? "sent" : "failed",
+    emailStatus: emailResultStatus(result),
     emailProviderMessageId: result.providerMessageId,
     emailErrorCode: result.errorCode,
-    emailSentAt: result.sent ? new Date() : null,
+    emailSentAt: result.sent && result.providerMessageId ? new Date() : null,
   });
-  return result.sent ? "email" : "none";
+  return result.sent && result.providerMessageId ? "email" : "none";
 }
 
 async function processRecurringConfirmation(
@@ -318,7 +336,7 @@ export async function processMetaLateFailureEmailFallback(
   let channel: Channel = "none";
   if (claimed.eventType === "appointment_recurring_confirmation") {
     const snapshot = recurringSnapshot(claimed);
-    if (snapshot) channel = await recurringEmailFallback(claimed, snapshot, deps);
+    if (snapshot) channel = await recurringEmailFallback(claimed, snapshot, deps, true);
     else await updateEvent(deps, claimed.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
   } else {
     const type = eventType(claimed.eventType);
@@ -338,7 +356,7 @@ export async function processMetaLateFailureEmailFallback(
         locationName: location?.name || process.env.SHOP_NAME || "Barbearia",
         locationAddress: location?.address || process.env.SHOP_ADDRESS || "",
         locationTimeZone: location?.timezone || process.env.SHOP_TIME_ZONE || "Europe/Lisbon",
-      }, deps);
+      }, deps, true);
     } else {
       await updateEvent(deps, claimed.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
     }
@@ -360,6 +378,13 @@ async function processClaimedCore(
   deps: AppointmentNotificationDependencies = defaultDependencies,
 ): Promise<Channel | "deferred" | "in_progress"> {
   if (!deps.processingEnabled) return "none";
+  if (event.providerMessageId) {
+    await reconcileMetaStatusReceipts(event.providerMessageId, deps.storage,
+      (eventId) => processMetaLateFailureEmailFallback(eventId, deps));
+    const saved = await deps.storage.getAppointmentNotificationEvent(event.id);
+    if (saved?.whatsappStatus === "failed") return saved.emailStatus === "sent" ? "email" : "none";
+    return "whatsapp";
+  }
   if (event.eventType === "appointment_recurring_confirmation") {
     return processRecurringConfirmation(event, deps);
   }
@@ -490,10 +515,14 @@ export async function processAppointmentNotification(id: number, deps = defaultD
   return event ? processClaimedAppointmentNotification(event, deps) : "none";
 }
 
-export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000) {
+export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000, shouldClaim = () => true) {
   if (!deps.processingEnabled) return 0;
+  if (shouldClaim()) {
+    const now = deps.now?.() ?? new Date();
+    await deps.storage.markInterruptedAppointmentEmailsUnknown(new Date(now.getTime() - appointmentEmailOutcomeTimeoutMs));
+  }
   let processed = 0;
-  for (let count = 0; count < 25; count += 1) {
+  for (let count = 0; count < 25 && shouldClaim(); count += 1) {
     const now = deps.now?.() ?? new Date();
     const event = await deps.storage.claimNextAppointmentNotificationEvent(
       new Date(now.getTime() - leaseMs),
@@ -513,17 +542,21 @@ export function startAppointmentNotificationWorker(
   deps: AppointmentNotificationDependencies = defaultDependencies,
   enabled = appointmentNotificationWorkerEnabled,
 ) {
-  if (!enabled) return () => undefined;
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try { await processPendingAppointmentNotifications(deps); }
-    catch (error) { console.error("Appointment notification outbox tick failed:", error instanceof Error ? error.name : "UnknownError"); }
-    finally { running = false; }
+  if (!enabled) return async () => {};
+  let stopping = false;
+  let running: Promise<unknown> | undefined;
+  const tick = () => {
+    if (running || stopping) return;
+    running = processPendingAppointmentNotifications(deps, undefined, () => !stopping)
+      .catch((error) => console.error("Appointment notification outbox tick failed:", error instanceof Error ? error.name : "UnknownError"))
+      .finally(() => { running = undefined; });
   };
-  void tick();
-  const timer = setInterval(() => void tick(), intervalMs);
+  tick();
+  const timer = setInterval(tick, intervalMs);
   timer.unref();
-  return () => clearInterval(timer);
+  return async () => {
+    stopping = true;
+    clearInterval(timer);
+    await running;
+  };
 }

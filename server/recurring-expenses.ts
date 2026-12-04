@@ -648,20 +648,21 @@ export async function materializeDueRecurringExpenseOccurrences(input: {
   });
 }
 
-export async function materializeAllDueRecurringExpenseOccurrences(now = new Date()) {
+export async function materializeAllDueRecurringExpenseOccurrences(now = new Date(), shouldContinue = () => true) {
   if (process.env.USE_MEMORY_STORAGE === "true") return [];
   const locationRows = await db.selectDistinct({ locationId: businessExpenseRecurringSeries.locationId })
     .from(businessExpenseRecurringSeries)
     .orderBy(asc(businessExpenseRecurringSeries.locationId));
   const results: DueRecurringExpenseMaterializationResult[] = [];
   for (const { locationId } of locationRows) {
+    if (!shouldContinue()) break;
     results.push(await materializeDueRecurringExpenseOccurrences({ locationId, now }));
   }
   return results;
 }
 
 export type RecurringExpenseMaterializationWorkerDependencies = {
-  materialize: (now?: Date) => Promise<DueRecurringExpenseMaterializationResult[]>;
+  materialize: (now?: Date, shouldContinue?: () => boolean) => Promise<DueRecurringExpenseMaterializationResult[]>;
   now: () => Date;
   reportError: (error: unknown) => void;
 };
@@ -680,20 +681,22 @@ export function startRecurringExpenseMaterializationWorker(
   dependencies = defaultWorkerDependencies,
   runImmediately = true,
 ) {
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try {
-      await dependencies.materialize(dependencies.now());
-    } catch (error) {
-      dependencies.reportError(error);
-    } finally {
-      running = false;
-    }
+  let stopping = false;
+  let running: Promise<unknown> | undefined;
+  const tick = () => {
+    if (running || stopping) return;
+    running = Promise.resolve().then(async () => {
+      if (!stopping) await dependencies.materialize(dependencies.now(), () => !stopping);
+    })
+      .catch((error) => dependencies.reportError(error))
+      .finally(() => { running = undefined; });
   };
-  if (runImmediately) void tick();
-  const timer = setInterval(() => void tick(), intervalMs);
+  if (runImmediately) tick();
+  const timer = setInterval(tick, intervalMs);
   timer.unref();
-  return () => clearInterval(timer);
+  return async () => {
+    stopping = true;
+    clearInterval(timer);
+    await running;
+  };
 }

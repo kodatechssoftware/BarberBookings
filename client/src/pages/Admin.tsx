@@ -1,3 +1,5 @@
+import { BookingMaintenanceSettings } from "@/components/BookingMaintenanceSettings";
+import { CommunicationAlerts, useAppointmentCommunicationAlerts } from "@/components/admin/CommunicationAlerts";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "wouter";
 import { type AppointmentPaymentMethod, type AppointmentStatus, useAppointments, useUpdateAppointmentStatus } from "@/hooks/use-appointments";
@@ -1734,6 +1736,18 @@ export default function Admin() {
     if (availableLocations.some((location) => location.id === activeLocationId)) return;
     setActiveLocationId(activeLocation.id);
   }, [activeLocation, activeLocationId, availableLocations]);
+  const canViewCommunications = (canViewTeamAgenda && canViewTeamCustomers)
+    || (canViewOwnCustomers && canUseRuntimeCapability(user, "agenda.view_own", activeLocationId, (role) => role === "barber"));
+  const communicationAlerts = useAppointmentCommunicationAlerts(
+    user?.authorized === true && canViewCommunications && multiLocationConfig !== undefined
+      && (!multiLocationConfig.enabled || activeLocationId === activeLocation?.id),
+    activeLocationId,
+    [user?.role, user?.id].join(":"),
+  );
+  const communicationAlertIds = useMemo(
+    () => new Set(communicationAlerts.data?.map(({ appointmentId }) => appointmentId)),
+    [communicationAlerts.data],
+  );
   const { data: allAvailabilityRows, isError: isBarberAvailabilityError } = useQuery<AvailabilityRow[]>({
     queryKey: ["/api/barbers/availability", { locationId: activeLocationId }],
     enabled: user?.authorized === true,
@@ -1829,6 +1843,9 @@ export default function Admin() {
     const list = Array.isArray(weeklyAppointments) ? (weeklyAppointments as AdminAppointment[]) : [];
     return [...list].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
   }, [weeklyAppointments]);
+  const communicationAppointments = useMemo(() => new Map(
+    [...appointmentList, ...agendaAppointmentList].map((appointment) => [appointment.id, appointment]),
+  ), [appointmentList, agendaAppointmentList]);
   const filteredAgendaAppointmentList = useMemo(() => {
     return agendaAppointmentList.filter((appointment) => {
       const matchesBarber = selectedBarberFilter === "all" || String(appointment.barberId) === selectedBarberFilter;
@@ -4257,7 +4274,25 @@ export default function Admin() {
               showFinancialSummary={canViewTeamFinance}
             />
 
+            {canViewCommunications && communicationAlerts.isError && (
+              <p role="status" className="mb-4 text-sm text-gray-300">Não foi possível atualizar os avisos de comunicação.</p>
+            )}
+            {canViewCommunications && Boolean(communicationAlerts.data?.length) && (
+              <CommunicationAlerts
+                key={activeLocationId ?? "default"}
+                alerts={communicationAlerts.data ?? []}
+                appointments={communicationAppointments}
+                getBarberName={getBarberName}
+                isLoadingAppointments={isLoadingWeeklyAppointments || isLoadingAppointments}
+                onRefreshAppointments={() => { void queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }); }}
+                onOpenAppointment={(id) => {
+                  const appointment = communicationAppointments.get(id);
+                  if (appointment) setSelectedAppointment(appointment);
+                }}
+              />
+            )}
             <WeeklyAgenda
+              communicationAlertIds={communicationAlertIds}
               appointments={filteredAgendaAppointmentList}
               barbers={weeklyAgendaBarberOptions}
               services={services}
@@ -4337,6 +4372,7 @@ export default function Admin() {
 
           <TabsContent value="appointments" className="space-y-6 outline-none">
             <AppointmentsTab
+              communicationAlertIds={communicationAlertIds}
               user={user}
               barbers={activeBarbers}
               appointmentList={appointmentList}
@@ -5327,6 +5363,10 @@ export default function Admin() {
           )}
 
           <TabsContent value="settings" className="outline-none">
+            {user?.role === "admin" && activeLocationId !== null && (
+              <BookingMaintenanceSettings key={activeLocationId} locationId={activeLocationId}
+                timeZone={activeLocation?.timezone || "Europe/Lisbon"} />
+            )}
             <Card className="bg-card border-white/10 text-white">
               <CardHeader className="border-b border-white/10 pb-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">

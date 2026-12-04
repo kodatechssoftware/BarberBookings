@@ -1,7 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import type { AppointmentNotificationEvent, MetaWebhookReceipt } from "@shared/schema";
 import type { AppointmentNotificationDependencies } from "./appointment-notifications";
-import { storage, type IStorage } from "./storage";
+import { storage, type CreateMetaWebhookReceiptRequest, type IStorage } from "./storage";
 import { sendMetaInboundAutoReply, type MetaTextDeliveryResult } from "./whatsapp";
 
 type StatusWebhookStorage = AppointmentNotificationDependencies["storage"];
@@ -143,41 +143,42 @@ async function processInboundMessages(
   return { inboundEligible, autoReplies, inboundDuplicates, inboundRateLimited, inboundIgnored };
 }
 
-const progression: Record<string, number> = { accepted: 0, sent: 1, delivered: 2, read: 3 };
+const progression = new Map([["accepted", 0], ["sent", 1], ["failed", 2], ["delivered", 3], ["read", 4]]);
 
 async function applyReceipt(
   event: AppointmentNotificationEvent,
   receipt: MetaWebhookReceipt,
   store: StatusWebhookStorage,
-  lateFallback: LateFallbackHandler,
-) {
-  const currentRank = progression[event.whatsappStatus] ?? -1;
-  const nextRank = progression[receipt.status] ?? -1;
-  if (receipt.status === "failed") {
-    if (currentRank >= progression.delivered) return;
-    await store.updateAppointmentNotificationEvent(event.id, {
-      whatsappStatus: "failed", providerStatus: receipt.errorCode ? `META_ERROR_${receipt.errorCode}` : "META_FAILED",
-      errorCode: receipt.errorCode ? `META_ERROR_${receipt.errorCode}` : "META_FAILED",
-      failedAt: receipt.providerTimestamp || new Date(), lastProviderTimestamp: receipt.providerTimestamp,
-    });
-    console.warn(`Meta late failed; event=${event.id}; error=${receipt.errorCode ? `META_ERROR_${receipt.errorCode}` : "META_FAILED"}.`);
-    try {
-      await lateFallback(event.id, store);
-    } catch {
-      console.error(`Meta late fallback processing failed; event=${event.id}.`);
-    }
-    return;
-  }
-  if (event.whatsappStatus === "failed" && ["sent", "delivered", "read"].includes(receipt.status)) return;
-  if (nextRank < 1 || nextRank <= currentRank) return;
-  await store.updateAppointmentNotificationEvent(event.id, {
+): Promise<AppointmentNotificationEvent | undefined> {
+  const nextRank = progression.get(receipt.status) ?? -1;
+  const timestamp = receipt.providerTimestamp || new Date();
+  const failureCode = receipt.errorCode ? `META_ERROR_${receipt.errorCode}` : "META_FAILED";
+  const patch = {
     whatsappStatus: receipt.status,
-    providerStatus: `META_${receipt.status.toUpperCase()}`,
+    providerStatus: receipt.status === "failed" ? failureCode : `META_${receipt.status.toUpperCase()}`,
+    errorCode: receipt.status === "failed" ? failureCode : null,
     lastProviderTimestamp: receipt.providerTimestamp,
-    ...(receipt.status === "sent" ? { sentAt: receipt.providerTimestamp || new Date() } : {}),
-    ...(receipt.status === "delivered" ? { deliveredAt: receipt.providerTimestamp || new Date() } : {}),
-    ...(receipt.status === "read" ? { readAt: receipt.providerTimestamp || new Date() } : {}),
-  });
+    ...(receipt.status === "sent" ? { sentAt: timestamp } : {}),
+    ...(receipt.status === "failed" ? { failedAt: timestamp } : {}),
+    ...(receipt.status === "delivered" ? { deliveredAt: timestamp } : {}),
+    ...(receipt.status === "read" ? { readAt: timestamp } : {}),
+  };
+
+  let current: AppointmentNotificationEvent | undefined = event;
+  while (current?.id === event.id && current.providerMessageId === receipt.providerMessageId) {
+    if (nextRank < 1 || nextRank <= (progression.get(current.whatsappStatus) ?? -1)) return current;
+    const updated = await store.updateAppointmentNotificationEvent(event.id, patch, {
+      whatsappStatus: current.whatsappStatus,
+      providerMessageId: receipt.providerMessageId,
+    });
+    if (updated) {
+      if (receipt.status === "failed") console.warn(`Meta late failed; event=${event.id}; error=${failureCode}.`);
+      return updated;
+    }
+    // A competing webhook changed the event. Re-evaluate the precedence against the saved state.
+    current = await store.getAppointmentNotificationEventByProviderId(receipt.providerMessageId);
+  }
+  return undefined;
 }
 
 export async function reconcileMetaStatusReceipts(
@@ -185,12 +186,21 @@ export async function reconcileMetaStatusReceipts(
   store: StatusWebhookStorage = storage,
   lateFallback: LateFallbackHandler = defaultLateFallbackHandler,
 ) {
-  const event = await store.getAppointmentNotificationEventByProviderId(providerMessageId);
+  let event = await store.getAppointmentNotificationEventByProviderId(providerMessageId);
   if (!event) return 0;
   await store.reconcileMetaWebhookReceipts(providerMessageId, event.id);
   const receipts = await store.getMetaWebhookReceipts(providerMessageId);
   for (const receipt of receipts) {
-    await applyReceipt((await store.getAppointmentNotificationEventByProviderId(providerMessageId))!, receipt, store, lateFallback);
+    if (!event) break;
+    event = await applyReceipt(event, receipt, store);
+  }
+  if (event?.whatsappStatus === "failed" && !event.webhookFallbackClaimedAt
+      && receipts.some((receipt) => receipt.status === "failed")) {
+    try {
+      await lateFallback(event.id, store);
+    } catch {
+      console.error(`Meta late fallback processing failed; event=${event.id}.`);
+    }
   }
   return receipts.length;
 }
@@ -207,9 +217,9 @@ export async function recordMetaWebhookStatuses(
   if (!expectedWabaId || !expectedPhoneNumberId) throw new Error("META_WEBHOOK_CONFIG_INCOMPLETE");
   const body = payload && typeof payload === "object" ? payload as Record<string, unknown> : {};
   if (body.object !== "whatsapp_business_account" || !Array.isArray(body.entry)) throw new Error("META_WEBHOOK_PAYLOAD_INVALID");
-  let recorded = 0;
-  let duplicates = 0;
-  let orphans = 0;
+  const receipts: CreateMetaWebhookReceiptRequest[] = [];
+  const receiptCounts = new Map<string, number>();
+  const inboundChanges: Array<{ messages: unknown[]; metadata: Record<string, unknown> }> = [];
   let inboundEligible = 0;
   let autoReplies = 0;
   let inboundDuplicates = 0;
@@ -234,38 +244,37 @@ export async function recordMetaWebhookStatuses(
         const timestamp = providerDate(status.timestamp);
         const errorCode = safeErrorCode(status);
         const receiptKey = createHash("sha256").update(`${wamid}|${statusName}|${timestamp?.toISOString() || ""}|${errorCode || ""}`).digest("hex");
-        const event = await store.getAppointmentNotificationEventByProviderId(wamid);
-        const result = await store.createMetaWebhookReceipt({ receiptKey, providerMessageId: wamid,
-          status: statusName, providerTimestamp: timestamp, errorCode,
-          wabaId: expectedWabaId, phoneNumberId: expectedPhoneNumberId,
-          notificationEventId: event?.id || null,
-          payloadSummary: JSON.stringify({ status: statusName, errorCode }), });
-        if (result.created) recorded += 1; else duplicates += 1;
-        if (event) await reconcileMetaStatusReceipts(wamid, store, lateFallback); else orphans += 1;
+        receipts.push({
+          receiptKey, providerMessageId: wamid, status: statusName, providerTimestamp: timestamp, errorCode,
+          wabaId: expectedWabaId, phoneNumberId: expectedPhoneNumberId, notificationEventId: null,
+          payloadSummary: JSON.stringify({ status: statusName, errorCode }),
+        });
+        receiptCounts.set(wamid, (receiptCounts.get(wamid) ?? 0) + 1);
       }
-      if (isMetaInboundAutoReplyEnabled()) {
-        try {
-          const inbound = await processInboundMessages(
-            Array.isArray(value.messages) ? value.messages : [],
-            metadata,
-            expectedWabaId,
-            expectedPhoneNumberId,
-            store,
-            sendAutoReply,
-            now,
-          );
-          inboundEligible += inbound.inboundEligible;
-          autoReplies += inbound.autoReplies;
-          inboundDuplicates += inbound.inboundDuplicates;
-          inboundRateLimited += inbound.inboundRateLimited;
-          inboundIgnored += inbound.inboundIgnored;
-        } catch {
-          console.error("Meta inbound auto-reply processing failed; status webhook processing remains acknowledged.");
-        }
+      if (isMetaInboundAutoReplyEnabled() && Array.isArray(value.messages) && value.messages.length) {
+        inboundChanges.push({ messages: value.messages, metadata });
       }
     }
   }
-  const statusResult = { recorded, duplicates, orphans };
+  // Persist the entire batch before a failure can trigger an email fallback.
+  const recorded = await store.createMetaWebhookReceipts(receipts);
+  let orphans = 0;
+  for (const [wamid, count] of Array.from(receiptCounts.entries())) {
+    if (!await reconcileMetaStatusReceipts(wamid, store, lateFallback)) orphans += count;
+  }
+  for (const { messages, metadata } of inboundChanges) {
+    try {
+      const inbound = await processInboundMessages(messages, metadata, expectedWabaId, expectedPhoneNumberId, store, sendAutoReply, now);
+      inboundEligible += inbound.inboundEligible;
+      autoReplies += inbound.autoReplies;
+      inboundDuplicates += inbound.inboundDuplicates;
+      inboundRateLimited += inbound.inboundRateLimited;
+      inboundIgnored += inbound.inboundIgnored;
+    } catch {
+      console.error("Meta inbound auto-reply processing failed; status webhook processing remains acknowledged.");
+    }
+  }
+  const statusResult = { recorded, duplicates: receipts.length - recorded, orphans };
   return inboundEligible || autoReplies || inboundDuplicates || inboundRateLimited || inboundIgnored
     ? { ...statusResult, inboundEligible, autoReplies, inboundDuplicates, inboundRateLimited, inboundIgnored }
     : statusResult;
