@@ -130,6 +130,43 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       assert.deepEqual(await storage.getAppointmentCommunicationAlerts(100, now, 100), [
         { appointmentId: 11, notifications: [reminder] },
       ]);
+      assert.ok(saved);
+      const { defaultDependencies, processMetaLateFailureEmailFallback } = await import("../../server/appointment-notifications");
+      let fallbackCalls = 0;
+      const forbidden = async () => { throw new Error("Unexpected provider call"); };
+      const deps = {
+        ...defaultDependencies,
+        sendWhatsApp: forbidden,
+        sendRescheduleEmail: forbidden,
+        sendUpdatedEmail: forbidden,
+        sendCancellationEmail: forbidden,
+        sendReminderEmail: forbidden,
+        sendRecurringConfirmationEmail: forbidden,
+        sendConfirmationEmail: async () => {
+          fallbackCalls += 1;
+          return { sent: true, providerMessageId: "synthetic-email", errorCode: null };
+        },
+      };
+      assert.equal(await processMetaLateFailureEmailFallback(saved.id, deps), "none");
+      assert.equal(fallbackCalls, 0);
+
+      await pool.query(`
+        INSERT INTO appointments
+          (id, location_id, barber_id, start_time, customer_name, customer_email, customer_phone, cancel_token, notification_revision)
+        VALUES (16,100,100,'2031-06-03 14:30','QA customer','notification@example.test','','fixture-16',2);
+        INSERT INTO appointment_notification_events
+          (appointment_id,event_type,event_key,event_revision,appointment_start_time,whatsapp_status,provider_message_id)
+        VALUES (16,'appointment_confirmation','fixture-fallback',2,'2031-06-03 14:30','failed','wamid.qa-fallback');
+      `);
+      const fallbackEvent = await storage.getAppointmentNotificationEventByProviderId("wamid.qa-fallback");
+      assert.ok(fallbackEvent);
+      await Promise.all(Array.from({ length: 10 }, () => processMetaLateFailureEmailFallback(fallbackEvent.id, deps)));
+      assert.equal(fallbackCalls, 1);
+      assert.equal((await storage.getAppointmentNotificationEvent(fallbackEvent.id))?.emailStatus, "sent");
+      assert.deepEqual(await storage.getAppointmentCommunicationAlerts(100, now, 100), [
+        { appointmentId: 11, notifications: [reminder] },
+        { appointmentId: 16, notifications: [{ kind: "confirmation", email: "sent" }] },
+      ]);
     } finally {
       await pool.end();
     }

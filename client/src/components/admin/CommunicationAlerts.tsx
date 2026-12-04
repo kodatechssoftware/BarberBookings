@@ -37,6 +37,7 @@ export function useAppointmentCommunicationAlerts(
     },
     staleTime: 30_000,
     gcTime: 0,
+    refetchOnWindowFocus: true,
     refetchInterval: (query) => query.state.data === null ? false : 60_000,
   });
 }

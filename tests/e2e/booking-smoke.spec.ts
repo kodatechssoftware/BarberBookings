@@ -276,7 +276,7 @@ function lisbonDateTimeParts(isoDate: string) {
 
 async function createManualAppointmentForCurrentWeek(
   request: APIRequestContext,
-  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean } = {},
+  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean; barberId?: number } = {},
 ) {
   await loginAdminRequest(request);
 
@@ -287,7 +287,9 @@ async function createManualAppointmentForCurrentWeek(
   expect(barbersResponse.ok()).toBe(true);
   expect(servicesResponse.ok()).toBe(true);
 
-  const [barber] = await barbersResponse.json();
+  const barbers = await barbersResponse.json();
+  const barber = options.barberId === undefined ? barbers[0] : barbers.find((item: { id: number }) => item.id === options.barberId);
+  expect(barber).toBeTruthy();
   const [service] = await servicesResponse.json();
 
   const createResponse = await request.post("/api/appointments/block", {
@@ -1087,8 +1089,15 @@ test.describe("admin navigation", () => {
   });
 
   test("opens failed communication from the Admin alert and keeps confirmations in details", async ({ page, request }, testInfo) => {
-    await createManualAppointmentForCurrentWeek(request, { name: "Comunicação QA", phone: "+447700900123", hour: 17 });
-    await createManualAppointmentForCurrentWeek(request, { name: "Email alternativo QA", phone: "+447700900124", hour: 18 });
+    await loginAdminRequest(request);
+    const [service] = await (await request.get("/api/services")).json();
+    const barberResponse = await request.post("/api/barbers", {
+      data: { name: "Barbeiro de teste", specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(barberResponse.ok(), await barberResponse.text()).toBe(true);
+    const { id: barberId } = await barberResponse.json();
+    await createManualAppointmentForCurrentWeek(request, { name: "Comunicação QA", phone: "+447700900123", hour: 17, barberId });
+    await createManualAppointmentForCurrentWeek(request, { name: "Email alternativo QA", phone: "+447700900124", hour: 18, barberId });
     const data = await (await request.get("/api/appointments")).json();
     const first = data.find((appointment: { customerName: string }) => appointment.customerName === "Comunicação QA");
     const second = data.find((appointment: { customerName: string }) => appointment.customerName === "Email alternativo QA");
