@@ -3,6 +3,7 @@ import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { hasStaticBuild, serveStatic } from "./static";
 import { createServer } from "http";
+import { assertBookingRecoveryReady } from "./public-booking-recovery";
 import {
   appointmentNotificationWorkerEnabled,
   recurringExpensesEnabled,
@@ -27,6 +28,13 @@ import {
 const app = express();
 const httpServer = createServer(app);
 const isProduction = process.env.NODE_ENV === "production";
+
+let shuttingDown = false;
+app.use((_req, res, next) => {
+  if (!shuttingDown) return next();
+  res.set({ "Connection": "close", "Retry-After": "5" });
+  return res.status(503).json({ message: "O serviço está a reiniciar. Aguarde alguns instantes." });
+});
 
 app.set("etag", false);
 
@@ -183,6 +191,7 @@ app.use((req, res, next) => {
 
 (async () => {
   validateRuntimeConfiguration();
+  await assertBookingRecoveryReady();
   log(`starting BarberBookings API (${getSafeDatabaseTarget()} appPoolMax=${pool.options.max})`);
 
   await ensureServiceAgendaLabelColumn();
@@ -201,10 +210,10 @@ app.use((req, res, next) => {
   if (recurringExpenseWorkerEnabled) {
     await materializeAllDueRecurringExpenseOccurrences();
   }
-  if (appointmentNotificationWorkerEnabled) startAppointmentNotificationWorker();
-  if (recurringExpenseWorkerEnabled) {
-    startRecurringExpenseMaterializationWorker(undefined, undefined, false);
-  }
+  const stopNotifications = startAppointmentNotificationWorker(undefined, undefined, appointmentNotificationWorkerEnabled);
+  const stopRecurringExpenses = recurringExpenseWorkerEnabled
+    ? startRecurringExpenseMaterializationWorker(undefined, undefined, false)
+    : async () => {};
 
   app.use("/api", (_req, res) => {
     res.status(404).json({ message: "Endpoint não encontrado." });
@@ -221,6 +230,11 @@ app.use((req, res, next) => {
       ? "Pedido JSON inválido."
       : err.message || "Internal Server Error";
 
+    if ((req.path.startsWith("/api/public-booking/") || req.path === "/api/admin/public-booking/maintenance") && status >= 500) {
+      // Database errors can carry query parameters, including contact details.
+      console.error("Public booking recovery request failed");
+      return res.status(500).json({ message: "Não foi possível verificar o resultado da marcação." });
+    }
     if (status >= 500) {
       console.error("Unhandled request error", err);
     } else if (!req.path.startsWith("/api")) {
@@ -250,6 +264,40 @@ app.use((req, res, next) => {
   // this serves both the API and the client.
   // It is the only port that is not firewalled.
   const port = parseInt(process.env.PORT || "5000", 10);
+  const gracePeriod = Number(process.env.SHUTDOWN_GRACE_PERIOD_MS || 25_000);
+  if (!Number.isInteger(gracePeriod) || gracePeriod < 1_000 || gracePeriod > 300_000) {
+    throw new Error("SHUTDOWN_GRACE_PERIOD_MS must be between 1000 and 300000");
+  }
+
+  const shutdown = async (signal: string) => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    log(`draining HTTP and workers after ${signal}`);
+    const deadline = setTimeout(() => {
+      log("shutdown deadline exceeded");
+      httpServer.closeAllConnections();
+      process.exit(1);
+    }, gracePeriod);
+    try {
+      const httpDrained = new Promise<void>((resolve, reject) => {
+        httpServer.close((error) => error ? reject(error) : resolve());
+        httpServer.closeIdleConnections();
+      });
+      // Finish the active HTTP requests and any job already claimed before closing PostgreSQL.
+      await Promise.all([httpDrained, stopNotifications(), stopRecurringExpenses()]);
+      await pool.end();
+      log("shutdown completed");
+      process.exit(0);
+    } catch {
+      log("shutdown failed");
+      process.exit(1);
+    } finally {
+      clearTimeout(deadline);
+    }
+  };
+  process.once("SIGTERM", () => void shutdown("SIGTERM"));
+  process.once("SIGINT", () => void shutdown("SIGINT"));
+
   httpServer.listen(port, () => {
     log(`serving on http://localhost:${port}`);
   });

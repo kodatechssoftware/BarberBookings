@@ -33,6 +33,7 @@ import { Calendar } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
+import { BookingMaintenanceSettings } from "@/components/BookingMaintenanceSettings";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AppointmentsTab, blockTimeOptions, type AppointmentBlockData, type AppointmentStatusFilter, type AppointmentViewMode } from "@/components/admin/AppointmentsTab";
 import { AppointmentBlockDialog } from "@/components/admin/AppointmentBlockDialog";
@@ -4833,6 +4834,9 @@ export default function Admin() {
           )}
 
           <TabsContent value="settings" className="outline-none">
+            {user?.role === "admin" && activeLocationId !== null && (
+              <BookingMaintenanceSettings key={activeLocationId} locationId={activeLocationId} timeZone={activeLocationTimeZone} />
+            )}
             <Card className="bg-card border-white/10 text-white">
               <CardHeader className="border-b border-white/10 pb-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
