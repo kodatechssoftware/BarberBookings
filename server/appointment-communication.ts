@@ -1,4 +1,5 @@
 import type { Appointment, AppointmentNotificationEvent } from "@shared/schema";
+import { appointmentEmailOutcomeTimeoutMs } from "@shared/appointment-email-outcome";
 import type {
   AppointmentCommunication,
   AppointmentCommunicationAlert,
@@ -12,7 +13,7 @@ export type CommunicationNotification = Pick<AppointmentNotificationEvent,
   | "id" | "appointmentId" | "eventType" | "eventRevision" | "appointmentStartTime"
   | "whatsappStatus" | "errorCode" | "sentAt" | "deliveredAt" | "readAt" | "failedAt"
   | "whatsappAcceptedAt" | "emailStatus" | "emailErrorCode"
->;
+> & Partial<Pick<AppointmentNotificationEvent, "emailAttemptedAt" | "processingCompletedAt" | "webhookFallbackClaimedAt">>;
 
 const kinds = new Map<string, AppointmentCommunicationKind>([
   ["appointment_confirmation", "confirmation"],
@@ -33,15 +34,20 @@ function whatsappStatus(event: CommunicationNotification): AppointmentWhatsAppSt
   return "unknown";
 }
 
-function emailStatus(event: CommunicationNotification, whatsapp: AppointmentWhatsAppStatus): AppointmentEmailStatus | null {
+function emailStatus(event: CommunicationNotification, whatsapp: AppointmentWhatsAppStatus, now: Date): AppointmentEmailStatus | null {
+  const cutoff = now.getTime() - appointmentEmailOutcomeTimeoutMs;
   switch (event.emailStatus) {
     case "sending":
+      return event.emailAttemptedAt && event.emailAttemptedAt.getTime() <= cutoff ? "unknown" : "sending";
+    case "unknown":
     case "sent":
     case "failed":
       return event.emailStatus;
     case "skipped":
       return event.emailErrorCode === "EMAIL_MISSING" ? "missing" : "not_sent";
     default:
+      if (whatsapp === "failed" && (event.processingCompletedAt === null
+        || (event.webhookFallbackClaimedAt && event.webhookFallbackClaimedAt.getTime() > cutoff))) return "pending";
       return whatsapp === "failed" ? "not_sent" : null;
   }
 }
@@ -68,7 +74,7 @@ function currentCommunication(
       || (event.whatsappStatus === "skipped" && event.errorCode === "STALE_EVENT")) continue;
 
     const whatsapp = whatsappStatus(event);
-    const email = emailStatus(event, whatsapp);
+    const email = emailStatus(event, whatsapp, now);
     if (!actionable && whatsapp === "pending" && email === null) continue;
 
     const group = kind === "reminder" ? "reminder" : "change";
@@ -76,7 +82,8 @@ function currentCommunication(
     if (!previous || previous.event.id < event.id) {
       current.set(group, {
         event,
-        summary: { kind, whatsapp, email, needsAttention: actionable && whatsapp === "failed" },
+        summary: { kind, whatsapp, email, needsAttention: actionable && (whatsapp === "failed"
+          || (email === "unknown" && whatsapp !== "delivered" && whatsapp !== "read")) },
       });
     }
   }
@@ -106,9 +113,9 @@ export function getAppointmentCommunicationDetails(
     const kind = kinds.get(event.eventType);
     if (!kind || event.appointmentId !== appointment.id || currentIds.has(event.id) || !event.appointmentStartTime) return [];
     const whatsapp = whatsappStatus(event);
-    const email = emailStatus(event, whatsapp);
+    const email = emailStatus(event, whatsapp, now);
     if (!["accepted", "sent", "delivered", "read", "failed"].includes(whatsapp)
-      && email !== "sent" && email !== "failed") return [];
+      && email !== "sent" && email !== "failed" && email !== "unknown") return [];
     return [{ kind, whatsapp, email, startTime: event.appointmentStartTime.toISOString() }];
   }).slice(0, 10);
   return { current: current.map(({ summary }) => summary), history };
@@ -130,7 +137,7 @@ export function summarizeAppointmentCommunicationAlerts(
     .flatMap(({ appointment, events }) => {
       const notifications = summarizeAppointmentCommunication(appointment, events, now)
         .filter(({ needsAttention }) => needsAttention)
-        .map(({ kind, email }) => ({ kind, email }));
+      .map(({ kind, email, whatsapp }) => ({ kind, email, ...(whatsapp !== "failed" ? { whatsapp } : {}) }));
       return notifications.length > 0 ? [{ appointmentId: appointment.id, notifications }] : [];
     });
 }

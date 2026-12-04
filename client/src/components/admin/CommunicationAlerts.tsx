@@ -15,7 +15,9 @@ import { communicationKindLabels } from "./AppointmentCommunicationPanel";
 
 const pageSize = 10;
 const fallbackLabels: Record<AppointmentEmailStatus, string> = {
+  pending: "Email alternativo a aguardar envio.",
   sending: "A enviar email alternativo.",
+  unknown: "Resultado do envio por confirmar.",
   sent: "Email alternativo enviado. Entrega por confirmar.",
   failed: "O email alternativo também falhou.",
   missing: "Sem email alternativo disponível.",
@@ -72,7 +74,7 @@ export function CommunicationAlerts({
 
   const pageCount = Math.ceil(alerts.length / pageSize);
   const visiblePage = Math.min(page, pageCount);
-  const notifySalon = alerts.some(({ notifications }) => notifications.some(({ email }) => email !== "sent" && email !== "sending"));
+  const notifySalon = alerts.some(({ notifications }) => notifications.some(({ email }) => email !== "sent" && email !== "sending" && email !== "pending"));
   return (
     <section aria-label="Problemas de comunicação" className={cn(
       "mb-5 min-w-0 rounded-xl border bg-card px-4 py-3",
@@ -110,11 +112,13 @@ export function CommunicationAlerts({
                           {format(parseISO(appointment.startTime), "dd/MM/yyyy HH:mm")} · {getBarberName(appointment.barberId)}
                         </p>
                       )}
-                      {notifications.map(({ kind, email }) => (
+                      {notifications.map(({ kind, email, whatsapp = "failed" }) => (
                         <p key={kind} className="text-xs leading-relaxed text-gray-300">
-                          <span className="font-medium text-amber-200">{communicationKindLabels[kind]} · WhatsApp falhou.</span>{" "}
+                          <span className="font-medium text-amber-200">
+                            {communicationKindLabels[kind]} · {whatsapp === "failed" ? "WhatsApp falhou." : "Comunicação por confirmar."}
+                          </span>{" "}
                           {fallbackLabels[email ?? "not_sent"]}
-                          {email !== "sent" && email !== "sending" && " Verifique se o cliente foi informado."}
+                          {email !== "sent" && email !== "sending" && email !== "pending" && " Verifique se o cliente foi informado."}
                         </p>
                       ))}
                     </div>

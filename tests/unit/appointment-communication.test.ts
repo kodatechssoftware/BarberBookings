@@ -65,6 +65,22 @@ test("failed WhatsApp shows fallback progress without claiming email delivery", 
   }
 });
 
+test("the Admin distinguishes a queued, active or interrupted email and respects later WhatsApp delivery", () => {
+  const recent = new Date(now.getTime() - 10_000);
+  const interrupted = new Date(now.getTime() - 120_000);
+  for (const [patch, email, needsAttention] of [
+    [{ whatsappStatus: "failed", processingCompletedAt: null }, "pending", true],
+    [{ whatsappStatus: "failed", emailStatus: "sending", emailAttemptedAt: recent }, "sending", true],
+    [{ whatsappStatus: "failed", emailStatus: "sending", emailAttemptedAt: interrupted }, "unknown", true],
+    [{ whatsappStatus: "skipped", emailStatus: "unknown" }, "unknown", true],
+    [{ whatsappStatus: "failed", deliveredAt: now, emailStatus: "unknown" }, "unknown", false],
+  ] as const) {
+    const [summary] = summarizeAppointmentCommunication(appointment, [event(patch)], now);
+    assert.equal(summary.email, email);
+    assert.equal(summary.needsAttention, needsAttention);
+  }
+});
+
 test("only the latest current change and current reminder are presented", () => {
   const clean = summarizeAppointmentCommunication(appointment, [
     event({ id: 10, eventType: "appointment_rescheduled", whatsappStatus: "accepted" }),

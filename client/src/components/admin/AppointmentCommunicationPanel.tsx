@@ -33,9 +33,11 @@ const whatsappLabels: Record<AppointmentWhatsAppStatus, string> = {
 };
 
 const emailLabels: Record<AppointmentEmailStatus, string> = {
+  pending: "A aguardar envio",
   sending: "A enviar",
-  sent: "Enviado · entrega por confirmar",
+  sent: "Aceite pelo fornecedor · entrega por confirmar",
   failed: "Falhou",
+  unknown: "Resultado do envio por confirmar",
   missing: "Sem email",
   not_sent: "Não enviado",
 };
@@ -69,7 +71,7 @@ function CommunicationRow({ kind, whatsapp, email, needsAttention, startTime }: 
       {needsAttention && (
         <p className="flex items-start gap-1.5 pt-1 text-xs text-amber-200">
           <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{email === "sending" || email === "sent"
+          <span>{email === "pending" || email === "sending" || email === "sent"
             ? "Entrega ao cliente ainda por confirmar."
             : "Sem entrega confirmada. Verifique se o cliente foi informado."}</span>
         </p>

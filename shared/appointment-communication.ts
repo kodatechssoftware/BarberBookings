@@ -18,7 +18,7 @@ export type AppointmentWhatsAppStatus =
   | "skipped"
   | "unknown";
 
-export type AppointmentEmailStatus = "sending" | "sent" | "failed" | "missing" | "not_sent";
+export type AppointmentEmailStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "missing" | "not_sent";
 
 export type AppointmentCommunication = {
   kind: AppointmentCommunicationKind;
@@ -34,5 +34,5 @@ export type AppointmentCommunicationDetails = {
 
 export type AppointmentCommunicationAlert = {
   appointmentId: number;
-  notifications: Array<Pick<AppointmentCommunication, "kind" | "email">>;
+  notifications: Array<Pick<AppointmentCommunication, "kind" | "email"> & { whatsapp?: AppointmentWhatsAppStatus }>;
 };

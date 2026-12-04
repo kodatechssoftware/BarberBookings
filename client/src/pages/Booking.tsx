@@ -2,7 +2,7 @@ import { useEffect, useState, useMemo, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
-import { type AppointmentRecord, useCreateAppointment, usePublicAppointments } from "@/hooks/use-appointments";
+import { useCreateAppointment, usePublicAppointments } from "@/hooks/use-appointments";
 import { Button } from "@/components/ui/button-custom";
 import { ChevronLeft, Check, Calendar as CalendarIcon, Clock, User, Scissors, Loader2, MapPin } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
@@ -36,6 +36,7 @@ import {
   DEFAULT_BOOKING_SLOT_INTERVAL_MINUTES,
   isClockTimeAligned,
 } from "@shared/booking-slot-interval";
+import { useBookingRecovery } from "@/hooks/use-booking-recovery";
 import { useLocations } from "@/hooks/use-locations";
 import { setActiveLocationId, useActiveLocationId } from "@/lib/location-context";
 import {
@@ -255,7 +256,6 @@ export default function Booking() {
     phone: false,
     email: false,
   });
-  const [createdAppointment, setCreatedAppointment] = useState<AppointmentRecord | null>(null);
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
@@ -314,6 +314,17 @@ export default function Booking() {
   const visibleServices = useMemo(() => services?.filter((service) => service.isVisible) ?? [], [services]);
   const selectedBarber = visibleBarbers.find((barber) => barber.id === selectedBarberId);
   const locationTimeZone = activeLocation?.timezone || "Europe/Lisbon";
+  const recoverySelection = step === 4 && selectedBarberId !== null && selectedServiceId && selectedDate && selectedTime
+    ? { barberId: selectedBarberId, serviceId: selectedServiceId,
+      startTime: calendarTimeInTimeZone(selectedDate, selectedTime, locationTimeZone).toISOString() }
+    : null;
+  const recovery = useBookingRecovery(activeLocation?.id ?? null, recoverySelection);
+  const closed = recovery.policy?.phase === "closed";
+  const draining = recovery.policy?.phase === "draining";
+  const confirmedInput = recovery.confirmedInput;
+  useEffect(() => {
+    if (confirmedInput) saveLastBookingPreference({ ...confirmedInput, customerEmail: confirmedInput.customerEmail ?? "" });
+  }, [confirmedInput]);
   const availableServices = useMemo(() => {
     if (selectedBarberId && selectedBarberId !== 0) {
       return visibleServices.filter((service) => canBarberPerformService(selectedBarber, service.id));
@@ -633,7 +644,7 @@ export default function Booking() {
     const customerEmail = customerDetails.email.trim();
 
     try {
-      const result = await createAppointment.mutateAsync({
+      const input = {
         barberId: selectedBarberId,
         serviceId: selectedServiceId,
         startTime: appointmentDate,
@@ -641,16 +652,12 @@ export default function Booking() {
         customerEmail: customerEmail || undefined,
         customerPhone: normalizedPhone,
         whatsappOptIn: true,
+      };
+      await recovery.submit(input, async () => {
+        await createAppointment.mutateAsync(input);
+        saveLastBookingPreference({ ...input, customerEmail });
+        setStep(5);
       });
-      saveLastBookingPreference({
-        barberId: selectedBarberId,
-        serviceId: selectedServiceId,
-        customerName,
-        customerEmail,
-        customerPhone: normalizedPhone,
-      });
-      setCreatedAppointment(result);
-      setStep(5);
     } catch (error: any) {
       toast({ 
         title: "Erro na marcação", 
@@ -710,6 +717,50 @@ export default function Booking() {
     );
   }
 
+  if (recovery.unresolved || recovery.outcome?.state === "confirmed") {
+    const receipt = recovery.outcome?.state === "confirmed" ? recovery.outcome.receipt : null;
+    const dateTime = receipt && new Intl.DateTimeFormat("pt-PT", {
+      dateStyle: "long", timeStyle: "short", timeZone: locationTimeZone,
+    }).format(new Date(receipt.startTime));
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12 text-center">
+        <section className="w-full max-w-md space-y-5 rounded-xl border border-border bg-card p-6 text-foreground" aria-live="polite">
+          <img src={shopBranding.logoUrl} alt={shopBranding.name} className="mx-auto h-16 w-16 object-contain" />
+          <h1 className="font-display text-2xl">{receipt ? "Marcação confirmada" : "A verificar a sua marcação"}</h1>
+          {receipt ? (
+            <>
+              <p>A marcação foi registada para {dateTime}.</p>
+              <p className="text-sm text-muted-foreground">Referência da marcação {receipt.id}</p>
+              <p className="text-sm text-muted-foreground">Se não receber uma notificação, contacte a barbearia.</p>
+              <Button variant="gold" onClick={() => { recovery.reset(); navigate("/"); }}>Voltar ao início</Button>
+            </>
+          ) : (
+            <>
+              <p>O pedido pode já ter sido registado. Aguarde pela confirmação antes de iniciar outra marcação.</p>
+              {recovery.checkMessage && <p className="text-sm text-muted-foreground">{recovery.checkMessage}</p>}
+              <Button variant="gold" disabled={recovery.busy} onClick={() => void recovery.retry()}>
+                {recovery.canRetry ? "Recuperar a mesma tentativa" : "Verificar o estado"}
+              </Button>
+            </>
+          )}
+        </section>
+      </main>
+    );
+  }
+
+  if (step !== 5 && (closed || (draining && !recovery.readyAttempt))) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12 text-center">
+        <section className="w-full max-w-md space-y-4 rounded-xl border border-border bg-card p-6 text-foreground" aria-live="polite">
+          <img src={shopBranding.logoUrl} alt={activeLocation?.name ?? shopBranding.name} className="mx-auto h-16 w-16 object-contain" />
+          <h1 className="font-display text-2xl">Marcações online temporariamente indisponíveis</h1>
+          {recovery.policy?.message && <p>{recovery.policy.message}</p>}
+          <p className="text-sm text-muted-foreground">Pode manter esta página aberta. As marcações voltarão a estar disponíveis após a reabertura.</p>
+        </section>
+      </main>
+    );
+  }
+
   if (step === 5) {
     return (
       <div className="min-h-screen bg-background flex items-center justify-center p-4">
@@ -758,6 +809,20 @@ export default function Booking() {
 
   return (
     <div className="min-h-screen overflow-x-hidden bg-background text-foreground flex flex-col font-body">
+      {recovery.policy?.message && (
+        <aside role="status" className="border-b border-primary/30 bg-card px-4 py-4 text-center text-sm text-foreground">
+          <span className="font-semibold">{activeLocation?.name ?? shopBranding.name}</span>
+          <p>{recovery.policy.message}</p>
+        </aside>
+      )}
+      {(recovery.outcome?.state === "rejected" || recovery.outcome?.state === "expired") && (
+        <aside role="status" className="space-y-2 border-b border-border bg-card px-4 py-4 text-center text-sm">
+          <p>{recovery.outcome.state === "rejected" ? recovery.outcome.message : "A tentativa expirou sem criar uma marcação."}</p>
+          <Button variant="outline" onClick={() => { recovery.reset(); setStep(selectedDate && selectedServiceId ? 3 : 1); }}>
+            Voltar a escolher horário
+          </Button>
+        </aside>
+      )}
       <nav className="border-b border-white/10 py-4 bg-background sticky top-0 z-50">
         <div className="mx-auto flex w-full max-w-4xl items-center gap-4 px-4 lg:max-w-[calc(100vw-4rem)] xl:max-w-7xl">
           <Button 
@@ -1206,6 +1271,7 @@ export default function Booking() {
                 variant="gold" 
                 onClick={handleNext}
                 disabled={
+                  Boolean(recovery.outcome) ||
                   (step === 1 && selectedBarberId === null) ||
                   (step === 2 && !selectedServiceId) ||
                   (step === 3 && (!selectedDate || !selectedTime || !isPublicDateAllowed(selectedDate)))
@@ -1217,10 +1283,10 @@ export default function Booking() {
               <Button 
                 variant="gold" 
                 onClick={handleSubmit}
-                disabled={createAppointment.isPending}
+                disabled={createAppointment.isPending || recovery.busy || Boolean(recovery.outcome)}
                 className="w-32"
               >
-                {createAppointment.isPending ? "A marcar..." : "Confirmar"}
+                {createAppointment.isPending || recovery.busy ? "A marcar..." : "Confirmar"}
               </Button>
             )}
           </div>

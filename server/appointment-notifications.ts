@@ -1,5 +1,6 @@
 import type { Appointment, AppointmentNotificationEvent, RecurringNotificationSnapshot } from "@shared/schema";
 import { getAppointmentServiceName } from "@shared/appointment-service-terms";
+import { appointmentEmailOutcomeTimeoutMs, isAmbiguousAppointmentEmailError } from "@shared/appointment-email-outcome";
 import {
   sendBookingCancellationConfirmation,
   sendBookingConfirmation,
@@ -36,6 +37,8 @@ export type AppointmentNotificationDependencies = {
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
     | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
+    | "claimAppointmentNotificationEmailAttempt"
+    | "markInterruptedAppointmentEmailsUnknown"
     | "claimAppointmentNotificationWebhookFallback" | "startAppointmentNotificationWebhookFallback"
     | "updateAppointmentNotificationEvent"
     | "reconcileMetaWebhookReceipts" | "getAppointmentNotificationEventByProviderId"
@@ -127,8 +130,12 @@ async function beginEmailFallback(deps: AppointmentNotificationDependencies, eve
     const started = await deps.storage.startAppointmentNotificationWebhookFallback(eventId);
     return started !== undefined;
   }
-  await updateEvent(deps, eventId, { emailStatus: "sending", emailAttemptedAt: new Date() });
-  return true;
+  return (await deps.storage.claimAppointmentNotificationEmailAttempt(eventId)) !== undefined;
+}
+
+function emailResultStatus(result: EmailDeliveryResult) {
+  if (result.sent) return result.providerMessageId ? "sent" : "unknown";
+  return isAmbiguousAppointmentEmailError(result.errorCode) ? "unknown" : "failed";
 }
 
 async function emailFallback(
@@ -199,12 +206,12 @@ async function emailFallback(
     result = { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
   }
   await updateEvent(deps, event.id, {
-    emailStatus: result.sent ? "sent" : "failed",
+    emailStatus: emailResultStatus(result),
     emailProviderMessageId: result.providerMessageId,
     emailErrorCode: result.errorCode,
-    emailSentAt: result.sent ? new Date() : null,
+    emailSentAt: result.sent && result.providerMessageId ? new Date() : null,
   });
-  return result.sent ? "email" : "none";
+  return result.sent && result.providerMessageId ? "email" : "none";
 }
 
 async function recurringEmailFallback(
@@ -242,12 +249,12 @@ async function recurringEmailFallback(
     result = { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
   }
   await updateEvent(deps, event.id, {
-    emailStatus: result.sent ? "sent" : "failed",
+    emailStatus: emailResultStatus(result),
     emailProviderMessageId: result.providerMessageId,
     emailErrorCode: result.errorCode,
-    emailSentAt: result.sent ? new Date() : null,
+    emailSentAt: result.sent && result.providerMessageId ? new Date() : null,
   });
-  return result.sent ? "email" : "none";
+  return result.sent && result.providerMessageId ? "email" : "none";
 }
 
 async function processRecurringConfirmation(
@@ -507,10 +514,14 @@ export async function processAppointmentNotification(id: number, deps = defaultD
   return event ? processClaimedAppointmentNotification(event, deps) : "none";
 }
 
-export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000) {
+export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000, shouldClaim = () => true) {
   if (!deps.processingEnabled) return 0;
+  if (shouldClaim()) {
+    const now = deps.now?.() ?? new Date();
+    await deps.storage.markInterruptedAppointmentEmailsUnknown(new Date(now.getTime() - appointmentEmailOutcomeTimeoutMs));
+  }
   let processed = 0;
-  for (let count = 0; count < 25; count += 1) {
+  for (let count = 0; count < 25 && shouldClaim(); count += 1) {
     const now = deps.now?.() ?? new Date();
     const event = await deps.storage.claimNextAppointmentNotificationEvent(
       new Date(now.getTime() - leaseMs),
@@ -530,17 +541,21 @@ export function startAppointmentNotificationWorker(
   deps: AppointmentNotificationDependencies = defaultDependencies,
   enabled = appointmentNotificationWorkerEnabled,
 ) {
-  if (!enabled) return () => undefined;
-  let running = false;
-  const tick = async () => {
-    if (running) return;
-    running = true;
-    try { await processPendingAppointmentNotifications(deps); }
-    catch (error) { console.error("Appointment notification outbox tick failed:", error instanceof Error ? error.name : "UnknownError"); }
-    finally { running = false; }
+  if (!enabled) return async () => {};
+  let stopping = false;
+  let running: Promise<unknown> | undefined;
+  const tick = () => {
+    if (running || stopping) return;
+    running = processPendingAppointmentNotifications(deps, undefined, () => !stopping)
+      .catch((error) => console.error("Appointment notification outbox tick failed:", error instanceof Error ? error.name : "UnknownError"))
+      .finally(() => { running = undefined; });
   };
-  void tick();
-  const timer = setInterval(() => void tick(), intervalMs);
+  tick();
+  const timer = setInterval(tick, intervalMs);
   timer.unref();
-  return () => clearInterval(timer);
+  return async () => {
+    stopping = true;
+    clearInterval(timer);
+    await running;
+  };
 }

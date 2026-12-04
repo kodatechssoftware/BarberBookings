@@ -1,4 +1,6 @@
 import { db } from "./db";
+import { appointmentEmailOutcomeTimeoutMs } from "@shared/appointment-email-outcome";
+import { lockBookingAdmission, setBookingWriteContext, type BookingWriteContext } from "./public-booking-recovery";
 import {
   barbers,
   services,
@@ -578,6 +580,7 @@ export interface IStorage {
     id: number,
     appointment: Partial<Omit<Appointment, "id">>,
     expectedStatus?: AppointmentStatus,
+    source?: BookingWriteContext,
   ): Promise<Appointment | undefined>;
   updateAppointmentWithNotification(
     id: number,
@@ -685,6 +688,8 @@ export interface IStorage {
     availableBefore?: Date,
     includeReminders?: boolean,
   ): Promise<AppointmentNotificationEvent | undefined>;
+  claimAppointmentNotificationEmailAttempt(id: number): Promise<AppointmentNotificationEvent | undefined>;
+  markInterruptedAppointmentEmailsUnknown(before: Date): Promise<void>;
   claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined>;
   claimAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined>;
   startAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined>;
@@ -1220,81 +1225,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createAppointment(appointment: CreateAppointmentStorageRequest): Promise<Appointment> {
-    const [createdAppointment] = await this.createAppointments([appointment]);
+    const [createdAppointment] = await this.createAppointments([appointment], "legacy");
     return createdAppointment;
   }
 
-  async createAppointments(appointmentInputs: CreateAppointmentStorageRequest[]): Promise<Appointment[]> {
+  async createAppointments(appointmentInputs: CreateAppointmentStorageRequest[], source: BookingWriteContext = "admin"): Promise<Appointment[]> {
     if (appointmentInputs.length === 0) return [];
 
     try {
-      return await db.transaction(async (tx) => {
-        await this.lockAndValidateAppointmentScopes(tx, appointmentInputs);
-        const lockTargets = new Map<string, CreateAppointmentStorageRequest>();
-        for (const appointment of appointmentInputs) {
-          const dayKey = getAppointmentLockDayKey(toAppointmentDate(appointment.startTime));
-          lockTargets.set(`${appointment.barberId}:${dayKey}`, appointment);
-        }
-
-        const sortedLockTargets = Array.from(lockTargets.values()).sort((left, right) => {
-          if (left.barberId !== right.barberId) return left.barberId - right.barberId;
-          return toAppointmentDate(left.startTime).getTime() - toAppointmentDate(right.startTime).getTime();
-        });
-        for (const appointment of sortedLockTargets) {
-          await this.lockAppointmentDay(tx, appointment.barberId, appointment.startTime);
-        }
-
-        const createdAppointments: Appointment[] = [];
-        for (const appointment of appointmentInputs) {
-          if (appointment.seriesId && (appointment.extras?.length ?? 0) > 0) {
-            throw new AppointmentExtrasError(appointmentExtrasNotEditableCode);
-          }
-          const extraSnapshots = await this.resolveAppointmentExtraSnapshots(
-            tx,
-            appointment.locationId,
-            appointment.extras ?? [],
-          );
-          await this.assertNoAppointmentConflict(tx, appointment);
-          const { notificationEventType, reminderAvailableAt, extras: _extras, ...appointmentValues } = appointment;
-          const notificationRevision = notificationEventType || reminderAvailableAt ? 1 : 0;
-          const [newAppointment] = await tx.insert(appointments).values({
-            ...appointmentValues,
-            notificationRevision,
-            whatsappOptInAt: appointment.whatsappOptIn
-              ? appointment.whatsappOptInAt ?? new Date()
-              : null,
-          }).returning();
-          if (extraSnapshots.length > 0) {
-            await tx.insert(appointmentExtras).values(extraSnapshots.map((snapshot) => ({
-              ...snapshot,
-              appointmentId: newAppointment.id,
-            })));
-          }
-          if (notificationEventType) {
-            await tx.insert(appointmentNotificationEvents).values({
-              appointmentId: newAppointment.id,
-              eventType: notificationEventType,
-              eventRevision: notificationRevision,
-              eventKey: `appointment:${newAppointment.id}:confirmation:${notificationRevision}`,
-              appointmentStartTime: toAppointmentDate(newAppointment.startTime),
-              newStartTime: toAppointmentDate(newAppointment.startTime),
-            });
-          }
-          if (reminderAvailableAt) {
-            await tx.insert(appointmentNotificationEvents).values({
-              appointmentId: newAppointment.id,
-              eventType: "appointment_reminder_day_before",
-              eventRevision: notificationRevision,
-              eventKey: `appointment:${newAppointment.id}:reminder_day_before:${notificationRevision}`,
-              availableAt: reminderAvailableAt,
-              appointmentStartTime: toAppointmentDate(newAppointment.startTime),
-            });
-          }
-          createdAppointments.push(newAppointment);
-        }
-
-        return createdAppointments;
-      });
+      return await db.transaction((tx) => this.createAppointmentsInTransaction(tx, appointmentInputs, source));
     } catch (error) {
       if (isAppointmentConflictError(error)) {
         throw new AppointmentConflictError();
@@ -1303,13 +1242,88 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
+  async createAppointmentsInTransaction(
+    tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+    appointmentInputs: CreateAppointmentStorageRequest[],
+    source: BookingWriteContext,
+  ): Promise<Appointment[]> {
+    if (source !== "legacy") await setBookingWriteContext(tx, source);
+    await this.lockAndValidateAppointmentScopes(tx, appointmentInputs);
+    const lockTargets = new Map<string, CreateAppointmentStorageRequest>();
+    for (const appointment of appointmentInputs) {
+      const dayKey = getAppointmentLockDayKey(toAppointmentDate(appointment.startTime));
+      lockTargets.set(`${appointment.barberId}:${dayKey}`, appointment);
+    }
+
+    const sortedLockTargets = Array.from(lockTargets.values()).sort((left, right) => {
+      if (left.barberId !== right.barberId) return left.barberId - right.barberId;
+      return toAppointmentDate(left.startTime).getTime() - toAppointmentDate(right.startTime).getTime();
+    });
+    for (const appointment of sortedLockTargets) {
+      await this.lockAppointmentDay(tx, appointment.barberId, appointment.startTime);
+    }
+
+    const createdAppointments: Appointment[] = [];
+    for (const appointment of appointmentInputs) {
+      if (appointment.seriesId && (appointment.extras?.length ?? 0) > 0) {
+        throw new AppointmentExtrasError(appointmentExtrasNotEditableCode);
+      }
+      const extraSnapshots = await this.resolveAppointmentExtraSnapshots(
+        tx,
+        appointment.locationId,
+        appointment.extras ?? [],
+      );
+      await this.assertNoAppointmentConflict(tx, appointment);
+      const { notificationEventType, reminderAvailableAt, extras: _extras, ...appointmentValues } = appointment;
+      const notificationRevision = notificationEventType || reminderAvailableAt ? 1 : 0;
+      const [newAppointment] = await tx.insert(appointments).values({
+        ...appointmentValues,
+        notificationRevision,
+        whatsappOptInAt: appointment.whatsappOptIn
+          ? appointment.whatsappOptInAt ?? new Date()
+          : null,
+      }).returning();
+      if (extraSnapshots.length > 0) {
+        await tx.insert(appointmentExtras).values(extraSnapshots.map((snapshot) => ({
+          ...snapshot,
+          appointmentId: newAppointment.id,
+        })));
+      }
+      if (notificationEventType) {
+        await tx.insert(appointmentNotificationEvents).values({
+          appointmentId: newAppointment.id,
+          eventType: notificationEventType,
+          eventRevision: notificationRevision,
+          eventKey: `appointment:${newAppointment.id}:confirmation:${notificationRevision}`,
+          appointmentStartTime: toAppointmentDate(newAppointment.startTime),
+          newStartTime: toAppointmentDate(newAppointment.startTime),
+        });
+      }
+      if (reminderAvailableAt) {
+        await tx.insert(appointmentNotificationEvents).values({
+          appointmentId: newAppointment.id,
+          eventType: "appointment_reminder_day_before",
+          eventRevision: notificationRevision,
+          eventKey: `appointment:${newAppointment.id}:reminder_day_before:${notificationRevision}`,
+          availableAt: reminderAvailableAt,
+          appointmentStartTime: toAppointmentDate(newAppointment.startTime),
+        });
+      }
+      createdAppointments.push(newAppointment);
+    }
+
+    return createdAppointments;
+  }
+
   async updateAppointment(
     id: number,
     appointment: Partial<Omit<Appointment, "id">>,
     expectedStatus?: AppointmentStatus,
+    source: BookingWriteContext = "admin",
   ): Promise<Appointment | undefined> {
     try {
       return await db.transaction(async (tx) => {
+        await setBookingWriteContext(tx, source);
         const appointmentConditions = [eq(appointments.id, id)];
         if (expectedStatus) {
           appointmentConditions.push(eq(appointments.status, expectedStatus));
@@ -1321,6 +1335,7 @@ export class DatabaseStorage implements IStorage {
           .limit(1);
 
         if (!current) return undefined;
+        if (source === "public-reschedule") await lockBookingAdmission(tx, current.locationId);
 
         const candidate = {
           ...current,
@@ -1369,6 +1384,7 @@ export class DatabaseStorage implements IStorage {
   ): Promise<UpdateAppointmentWithNotificationResult | undefined> {
     try {
       return await db.transaction(async (tx) => {
+        await setBookingWriteContext(tx, "admin");
         await tx.execute(sql`SELECT pg_advisory_xact_lock(-2, ${id})`);
         const appointmentConditions = [eq(appointments.id, id)];
         if (expectedStatus) appointmentConditions.push(eq(appointments.status, expectedStatus));
@@ -1531,6 +1547,7 @@ export class DatabaseStorage implements IStorage {
     updateData.paymentMethod = status === "completed" ? (paymentMethod || "pending") : "pending";
 
     return db.transaction(async (tx) => {
+      await setBookingWriteContext(tx, "admin");
       const [current] = await tx.select().from(appointments)
         .where(and(eq(appointments.id, id), eq(appointments.status, currentStatus))).limit(1);
       if (!current) return undefined;
@@ -1572,6 +1589,7 @@ export class DatabaseStorage implements IStorage {
   ): Promise<RescheduleAppointmentResult | undefined> {
     try {
       return await db.transaction(async (tx) => {
+        await setBookingWriteContext(tx, "public-reschedule");
         // Serialize changes to the same appointment, including requests targeting different days.
         await tx.execute(sql`SELECT pg_advisory_xact_lock(-2, ${id})`);
         const [current] = await tx
@@ -1585,6 +1603,7 @@ export class DatabaseStorage implements IStorage {
           .limit(1);
         if (!current) return undefined;
 
+        await lockBookingAdmission(tx, current.locationId);
         const candidate = { ...current, startTime };
         await this.lockAndValidateAppointmentScopes(tx, [candidate]);
         await this.lockAppointmentDay(tx, candidate.barberId, candidate.startTime);
@@ -1648,6 +1667,7 @@ export class DatabaseStorage implements IStorage {
     validateRecurringAppointmentSeriesRequest(request);
     try {
       return await db.transaction(async (tx) => {
+        await setBookingWriteContext(tx, "admin");
         await this.lockAndValidateAppointmentScopes(tx, request.appointments);
         const lockTargets = new Map<string, CreateAppointmentStorageRequest>();
         for (const appointment of request.appointments) {
@@ -2113,7 +2133,9 @@ export class DatabaseStorage implements IStorage {
         barberId === undefined ? undefined : eq(appointments.barberId, barberId),
         gt(appointments.startTime, now),
         inArray(appointments.status, communicationAlertStatuses),
-        or(eq(events.whatsappStatus, "failed"), isNotNull(events.failedAt)),
+        or(eq(events.whatsappStatus, "failed"), isNotNull(events.failedAt),
+          eq(events.emailStatus, "unknown"),
+          and(eq(events.emailStatus, "sending"), lte(events.emailAttemptedAt, new Date(now.getTime() - appointmentEmailOutcomeTimeoutMs)))),
       )).as("communication_candidates");
 
     const rows = await db.select({
@@ -2138,6 +2160,9 @@ export class DatabaseStorage implements IStorage {
         errorCode: events.errorCode,
         emailStatus: events.emailStatus,
         emailErrorCode: events.emailErrorCode,
+        emailAttemptedAt: events.emailAttemptedAt,
+        processingCompletedAt: events.processingCompletedAt,
+        webhookFallbackClaimedAt: events.webhookFallbackClaimedAt,
       },
     }).from(appointments)
       .innerJoin(candidates, eq(candidates.id, appointments.id))
@@ -2205,6 +2230,24 @@ export class DatabaseStorage implements IStorage {
     });
   }
 
+  async claimAppointmentNotificationEmailAttempt(id: number): Promise<AppointmentNotificationEvent | undefined> {
+    const [event] = await db.update(appointmentNotificationEvents)
+      .set({ emailStatus: "sending", emailAttemptedAt: new Date(), updatedAt: new Date() })
+      .where(and(
+        eq(appointmentNotificationEvents.id, id),
+        isNull(appointmentNotificationEvents.emailAttemptedAt),
+        sql`${appointmentNotificationEvents.emailStatus} NOT IN ('sending', 'sent', 'unknown')`,
+        sql`${appointmentNotificationEvents.whatsappStatus} NOT IN ('accepted', 'sent', 'delivered', 'read')`,
+        sql`NOT EXISTS (
+          SELECT 1 FROM ${metaWebhookReceipts}
+          WHERE ${metaWebhookReceipts.providerMessageId} = ${appointmentNotificationEvents.providerMessageId}
+            AND ${metaWebhookReceipts.status} IN ('delivered', 'read')
+        )`,
+      ))
+      .returning();
+    return event;
+  }
+
   async claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined> {
     const [event] = await db.update(appointmentNotificationEvents)
       .set({ whatsappAttemptedAt: new Date(), updatedAt: new Date() })
@@ -2214,6 +2257,22 @@ export class DatabaseStorage implements IStorage {
       ))
       .returning();
     return event;
+  }
+
+  async markInterruptedAppointmentEmailsUnknown(before: Date): Promise<void> {
+    const events = appointmentNotificationEvents;
+    await db.execute(sql`
+      WITH interrupted AS (
+        SELECT id FROM ${events}
+        WHERE email_status = 'sending' AND email_provider_message_id IS NULL
+          AND email_attempted_at <= ${utcTimestampParameter(before)}::timestamp
+        ORDER BY email_attempted_at, id
+        LIMIT 100 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE ${events} AS event
+      SET email_status = 'unknown', email_error_code = 'EMAIL_OUTCOME_UNCONFIRMED', updated_at = timezone('UTC', now())
+      FROM interrupted WHERE event.id = interrupted.id
+    `);
   }
 
   async claimAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined> {
@@ -2237,7 +2296,7 @@ export class DatabaseStorage implements IStorage {
         eq(appointmentNotificationEvents.whatsappStatus, "failed"),
         sql`${appointmentNotificationEvents.webhookFallbackClaimedAt} IS NOT NULL`,
         isNull(appointmentNotificationEvents.emailAttemptedAt),
-        sql`${appointmentNotificationEvents.emailStatus} NOT IN ('sending', 'sent')`,
+        sql`${appointmentNotificationEvents.emailStatus} NOT IN ('sending', 'sent', 'unknown')`,
         // A receipt can already be committed while its notification event still reads "failed".
         sql`NOT EXISTS (
           SELECT 1 FROM ${metaWebhookReceipts}
@@ -3784,12 +3843,34 @@ export class MemoryStorage implements IStorage {
     return event;
   }
 
+  async claimAppointmentNotificationEmailAttempt(id: number): Promise<AppointmentNotificationEvent | undefined> {
+    const event = this.appointmentNotificationEvents.find((candidate) => candidate.id === id);
+    if (!event || event.emailAttemptedAt || ["sending", "sent", "unknown"].includes(event.emailStatus)
+      || ["accepted", "sent", "delivered", "read"].includes(event.whatsappStatus)
+      || this.metaWebhookReceipts.some((receipt) => receipt.providerMessageId === event.providerMessageId
+        && ["delivered", "read"].includes(receipt.status))) return undefined;
+
+    return this.updateAppointmentNotificationEvent(id, { emailStatus: "sending", emailAttemptedAt: new Date() });
+  }
+
   async claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined> {
     const event = this.appointmentNotificationEvents.find((candidate) => candidate.id === id);
     if (!event || event.whatsappAttemptedAt) return undefined;
     event.whatsappAttemptedAt = new Date();
     event.updatedAt = new Date();
     return event;
+  }
+
+  async markInterruptedAppointmentEmailsUnknown(before: Date): Promise<void> {
+    const interrupted = this.appointmentNotificationEvents
+      .filter((event) => event.emailStatus === "sending" && !event.emailProviderMessageId
+        && event.emailAttemptedAt && event.emailAttemptedAt <= before)
+      .slice(0, 100);
+    for (const event of interrupted) {
+      event.emailStatus = "unknown";
+      event.emailErrorCode = "EMAIL_OUTCOME_UNCONFIRMED";
+      event.updatedAt = new Date();
+    }
   }
 
   async updateAppointmentNotificationEvent(
@@ -3826,7 +3907,7 @@ export class MemoryStorage implements IStorage {
   async startAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined> {
     const event = this.appointmentNotificationEvents.find((candidate) => candidate.id === id);
     if (!event || event.whatsappStatus !== "failed" || !event.webhookFallbackClaimedAt
-      || event.emailAttemptedAt || ["sending", "sent"].includes(event.emailStatus)
+      || event.emailAttemptedAt || ["sending", "sent", "unknown"].includes(event.emailStatus)
       || this.metaWebhookReceipts.some((receipt) => receipt.providerMessageId === event.providerMessageId
         && ["delivered", "read"].includes(receipt.status))) return undefined;
 

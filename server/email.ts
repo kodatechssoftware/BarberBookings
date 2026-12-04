@@ -80,6 +80,14 @@ export type EmailDeliveryResult = {
   errorCode: string | null;
 };
 
+function emailProviderErrorCode(error: { statusCode: number | null; name: string }) {
+  if (!error.statusCode || error.statusCode >= 500 || error.statusCode === 408
+    || error.name === "concurrent_idempotent_requests") {
+    return "EMAIL_NETWORK_ERROR";
+  }
+  return "EMAIL_PROVIDER_REJECTED";
+}
+
 const escapeHtml = (value: string) =>
   value
     .replace(/&/g, "&amp;")
@@ -165,7 +173,7 @@ export async function sendRecurringBookingConfirmation(
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
     if (response.error) {
       console.error("Resend error while sending recurring booking confirmation:", response.error.name);
-      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+      return { sent: false, providerMessageId: null, errorCode: emailProviderErrorCode(response.error) };
     }
     if (!isProduction) console.log("Recurring booking confirmation email sent.");
     return { sent: true, providerMessageId: response.data?.id || null, errorCode: null };
@@ -238,7 +246,7 @@ export async function sendAppointmentReminder(params: SendReminderParams): Promi
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
     if (response.error) {
       console.error("Resend error while sending appointment reminder:", response.error.name);
-      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+      return { sent: false, providerMessageId: null, errorCode: emailProviderErrorCode(response.error) };
     }
     if (!isProduction) console.log("Appointment reminder email sent.");
     return { sent: true, providerMessageId: response.data?.id || null, errorCode: null };
@@ -333,7 +341,7 @@ export async function sendBookingConfirmation({
 
     if (response.error) {
       console.error("Resend error while sending booking confirmation:", response.error.name);
-      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+      return { sent: false, providerMessageId: null, errorCode: emailProviderErrorCode(response.error) };
     }
 
     if (!isProduction) {
@@ -400,7 +408,7 @@ export async function sendBookingRescheduled({
 
     if (response.error) {
       console.error("Resend error while sending reschedule notification:", response.error.name);
-      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+      return { sent: false, providerMessageId: null, errorCode: emailProviderErrorCode(response.error) };
     }
 
     if (!isProduction) console.log("Reschedule email sent.");
@@ -468,7 +476,7 @@ export async function sendBookingUpdated(params: SendUpdatedParams): Promise<Ema
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
     if (response.error) {
       console.error("Resend error while sending appointment update:", response.error.name);
-      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+      return { sent: false, providerMessageId: null, errorCode: emailProviderErrorCode(response.error) };
     }
     if (!isProduction) console.log("Appointment update email sent.");
     return { sent: true, providerMessageId: response.data?.id || null, errorCode: null };
@@ -523,7 +531,7 @@ export async function sendBookingCancellationConfirmation({
 
     if (response.error) {
       console.error("Resend error while sending booking cancellation:", response.error.name);
-      return { sent: false, providerMessageId: null, errorCode: "EMAIL_PROVIDER_REJECTED" };
+      return { sent: false, providerMessageId: null, errorCode: emailProviderErrorCode(response.error) };
     }
 
     if (!isProduction) {

@@ -78,6 +78,8 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
           (15,'appointment_confirmation','ignored-completed',2,'failed','failed',NULL)
         ) e(appointment_id,kind,key,rev,wa,email,wamid)
         JOIN appointments a ON a.id=e.appointment_id ORDER BY e.key = 'later-success';
+        UPDATE appointment_notification_events SET processing_completed_at = created_at
+        WHERE event_key IN ('current-failure', 'other-location');
         ANALYZE appointments;
         ANALYZE appointment_notification_events;
       `);
