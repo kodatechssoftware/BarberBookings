@@ -227,7 +227,7 @@ export function AppointmentCommunicationPanel({
   if (communication.data === null) return null;
 
   return (
-    <section aria-label="Comunicação com o cliente" className="space-y-2 rounded-2xl border border-white/10 bg-background/50 p-4">
+    <section aria-label="Comunicação com o cliente" className="min-w-0 space-y-2 rounded-2xl border border-white/10 bg-background/50 p-4">
       <h3 className="text-sm font-semibold text-white">Comunicação com o cliente</h3>
       {communication.isPending ? (
         <p role="status" className="text-sm text-gray-300">A consultar comunicação…</p>
