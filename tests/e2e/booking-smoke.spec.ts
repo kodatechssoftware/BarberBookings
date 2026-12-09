@@ -1178,6 +1178,8 @@ test.describe("admin navigation", () => {
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await expectNoHorizontalOverflow(page);
+      const bounds = await communication.boundingBox();
+      expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1).toBe(true);
       await expect(communication.getByRole("textbox", { name: "Mensagem sugerida" })).toHaveValue(suggested);
       await expect(communication.getByRole("button", { name: "Contactar por WhatsApp" })).toBeVisible();
       await communication.screenshot({ path: testInfo.outputPath(`contacto-whatsapp-${width}.png`), animations: "disabled" });

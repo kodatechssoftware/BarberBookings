@@ -986,7 +986,7 @@ export function AppointmentDetailsDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <div className="space-y-4 pt-2">
+        <div className="min-w-0 space-y-4 pt-2">
           <div className="rounded-2xl border border-white/10 bg-background/60 p-4">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
