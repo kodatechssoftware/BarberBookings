@@ -1178,8 +1178,10 @@ test.describe("admin navigation", () => {
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
       await expectNoHorizontalOverflow(page);
-      const bounds = await communication.boundingBox();
-      expect(bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1).toBe(true);
+      await expect.poll(async () => {
+        const bounds = await communication.boundingBox();
+        return bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1;
+      }).toBe(true);
       await expect(communication.getByRole("textbox", { name: "Mensagem sugerida" })).toHaveValue(suggested);
       await expect(communication.getByRole("button", { name: "Contactar por WhatsApp" })).toBeVisible();
       await communication.screenshot({ path: testInfo.outputPath(`contacto-whatsapp-${width}.png`), animations: "disabled" });
@@ -7484,7 +7486,7 @@ test.describe("admin mutation pending states", () => {
       const detailsDialog = await openAppointmentDetails(page, appointment.customerName, startTime);
       await detailsDialog.getByRole("button", { name: "Feita" }).click();
       const paymentDialog = page.getByRole("alertdialog", { name: "Como foi pago?" });
-      await expect(paymentDialog).toBeVisible();
+      await expect(paymentDialog.getByRole("button", { name: "Voltar" })).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(paymentDialog).not.toBeVisible();
       await expect(detailsDialog).toBeVisible();
