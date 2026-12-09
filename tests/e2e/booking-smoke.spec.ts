@@ -5552,18 +5552,16 @@ test.describe("booking rules", () => {
 
   test("rejects an absence that overlaps an existing customer appointment", async ({ request }) => {
     await loginAdminRequest(request);
-    const [barbersResponse, servicesResponse] = await Promise.all([
-      request.get("/api/barbers?includeHidden=true"),
-      request.get("/api/services?includeHidden=true"),
-    ]);
-    expect(barbersResponse.ok(), await barbersResponse.text()).toBe(true);
+    const servicesResponse = await request.get("/api/services");
     expect(servicesResponse.ok(), await servicesResponse.text()).toBe(true);
-    const { barber, service } = getCompatibleBarberAndService(
-      await barbersResponse.json(),
-      await servicesResponse.json(),
-    );
-    const weeksAhead = 150 + (Date.now() % 20);
-    const startTime = futureThursdayIso(weeksAhead, 16, 0);
+    const [service] = await servicesResponse.json();
+    expect(service).toBeTruthy();
+    const barberResponse = await request.post("/api/barbers", {
+      data: { name: `Ausência QA ${Date.now()}`, specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(barberResponse.ok(), await barberResponse.text()).toBe(true);
+    const barber = await barberResponse.json();
+    const startTime = futureThursdayIso(150, 10, 0);
     const dateKey = dateKeyFromIso(startTime);
     const customerName = `Cliente Ausencia Conflito QA ${Date.now()}`;
     let appointmentId: number | undefined;
@@ -5617,6 +5615,7 @@ test.describe("booking rules", () => {
       if (appointmentId) {
         await request.patch(`/api/appointments/${appointmentId}/status`, { data: { status: "cancelled" } });
       }
+      await request.delete(`/api/barbers/${barber.id}`);
     }
   });
 

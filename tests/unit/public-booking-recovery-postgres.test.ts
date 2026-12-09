@@ -228,13 +228,14 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     };
     const existing = (n: number) => ({ bookings: n, confirmations: n, whatsapp: 0, email: 0 });
 
-    await t.test("actual lost 201, original receipt across instances and expiry, one booking and one confirmation", async () => {
+    await t.test("lost 201 and forced termination after COMMIT preserve the original receipt across instances", async () => {
       const booking = input(0, 0);
       const token = await issue(first.base, booking);
+      const submitting = await start("optional");
       let committedBody: unknown;
       const proxy = http.createServer((request, socket) => {
-        const upstream = http.request(second.base + request.url, {
-          method: request.method, headers: { ...request.headers, host: new URL(second.base).host },
+        const upstream = http.request(submitting.base + request.url, {
+          method: request.method, headers: { ...request.headers, host: new URL(submitting.base).host },
         }, (response) => {
           const statusCode = response.statusCode;
           let body = "";
@@ -252,6 +253,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       }
       assert.equal((committedBody as { statusCode: number } | undefined)?.statusCode, 201, JSON.stringify(committedBody));
       committedBody = (committedBody as { body: unknown }).body;
+      await stopChild(submitting.child);
       const recovered = await status(first.base, token);
       assert.equal(recovered.status, 200);
       assert.deepEqual(await recovered.json(), committedBody);
@@ -264,12 +266,12 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       assert.deepEqual(await (await status(first.base, token)).json(), committedBody);
       assert.deepEqual(await (await confirm(first.base, token, booking)).json(), committedBody);
       assert.deepEqual(await counts(booking.startTime), existing(1));
-      t.diagnostic("201 descartado após COMMIT. Recibo reproduzido noutra instância. Uma marcação, um evento de confirmação e zero tentativas externas.");
+      t.diagnostic("201 descartado e processo terminado à força após COMMIT. Recibo reproduzido noutra instância. Uma marcação, um evento de confirmação e zero tentativas externas.");
       const { rows: [secrets] } = await pool.query("SELECT to_jsonb(a)::text AS row FROM public_booking_attempts a");
       assert.ok(!secrets.row.includes(token) && !secrets.row.includes(booking.customerEmail)
         && !secrets.row.includes(booking.customerPhone) && !secrets.row.includes(booking.customerName));
       assert.ok(!JSON.stringify(committedBody).includes("cancelToken"));
-      assert.ok(!first.output().includes(token) && !second.output().includes(token));
+      assert.ok(!first.output().includes(token) && !submitting.output().includes(token));
     });
 
     await t.test("same Any Barber attempt and different attempts competing for the last slot", async () => {
