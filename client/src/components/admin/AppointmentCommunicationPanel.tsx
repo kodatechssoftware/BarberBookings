@@ -6,6 +6,7 @@ import {
   appointmentCommunicationRoute,
   appointmentManualWhatsAppRoute,
   type AppointmentCommunication,
+  type AppointmentCommunicationContact,
   type AppointmentManualWhatsAppDraft,
   type AppointmentManualWhatsAppAudit,
   type AppointmentCommunicationDetails,
@@ -17,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
 import { locationHeaders } from "@/lib/location-context";
 import { cn } from "@/lib/utils";
+import { useRecordCommunicationContact } from "@/hooks/use-record-communication-contact";
 
 export const communicationKindLabels: Record<AppointmentCommunicationKind, string> = {
   confirmation: "Confirmação",
@@ -88,9 +90,10 @@ function CommunicationRow({
   );
 }
 
-type ManualAction = "open" | "copy" | "contacted";
+type ManualAction = "open" | "copy";
 
-function ManualWhatsAppContact({ draft, history, appointment, refresh }: {
+function ManualWhatsAppContact({ draft, contact, history, appointment, refresh }: {
+  contact?: AppointmentCommunicationContact;
   draft: AppointmentManualWhatsAppDraft;
   history: AppointmentManualWhatsAppAudit[];
   appointment: { id: number; locationId?: number };
@@ -147,8 +150,7 @@ function ManualWhatsAppContact({ draft, history, appointment, refresh }: {
           messageField.current?.select();
           setFeedback("A mensagem está selecionada para copiar.");
         }
-      } else if (action === "contacted" && result.recorded === true) {
-        setFeedback("Contacto manual registado.");
+
       } else {
         throw new Error("invalid_manual_contact_result");
       }
@@ -193,11 +195,8 @@ function ManualWhatsAppContact({ draft, history, appointment, refresh }: {
           <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => void act("copy")}>
             Copiar mensagem
           </Button>
-          {!draft.unavailable && (
-            <Button type="button" size="sm" variant="outline" disabled={pending || alreadyContacted} onClick={() => void act("contacted")}>
-              {alreadyContacted ? "Contacto registado" : "Marcar como contactado"}
-            </Button>
-          )}
+          {alreadyContacted ? <p className="self-center text-xs text-gray-300">Contacto registado</p>
+            : contact && <RecordContactButton appointment={appointment} contact={contact} disabled={pending} />}
         </div>
         {feedback && <p role="status" className="text-xs text-gray-200">{feedback}</p>}
       </div>
@@ -205,10 +204,29 @@ function ManualWhatsAppContact({ draft, history, appointment, refresh }: {
   );
 }
 
+function RecordContactButton({ appointment, contact, disabled }: {
+  appointment: { id: number; locationId?: number };
+  contact: AppointmentCommunicationContact;
+  disabled?: boolean;
+}) {
+  const mutation = useRecordCommunicationContact(appointment.locationId);
+  return (
+    <>
+      <Button type="button" size="sm" variant="outline" disabled={disabled || mutation.isPending}
+        onClick={() => mutation.mutate({ appointmentId: appointment.id, ...contact })}>
+        {mutation.isPending ? "A registar…" : "Marcar como contactado"}
+      </Button>
+      {mutation.error && <p role="alert" className="text-xs text-amber-200">{mutation.error.message}</p>}
+    </>
+  );
+}
+
 export function AppointmentCommunicationPanel({
   appointment,
+  canRecordContact,
 }: {
   appointment: { id: number; locationId?: number; notificationRevision?: number; status: string; startTime: string };
+  canRecordContact: boolean;
 }) {
   const path = appointmentCommunicationRoute.replace(":id", String(appointment.id));
   const communication = useQuery({
@@ -240,15 +258,18 @@ export function AppointmentCommunicationPanel({
               {communication.data.current.map((item) => {
                 const manual = communication.data?.manualWhatsApp;
                 const draft = manual?.drafts.find(({ kind }) => kind === item.kind);
+                const contact = canRecordContact ? communication.data?.contacts?.find(({ kind }) => kind === item.kind) : undefined;
                 return (
                   <CommunicationRow key={item.kind} {...item}>
                     {manual && draft && <ManualWhatsAppContact
                       key={draft.snapshot}
                       draft={draft}
+                      contact={contact}
                       history={manual.history}
                       appointment={appointment}
                       refresh={() => { void communication.refetch(); }}
                     />}
+                    {!draft && contact && <RecordContactButton appointment={appointment} contact={contact} />}
                   </CommunicationRow>
                 );
               })}

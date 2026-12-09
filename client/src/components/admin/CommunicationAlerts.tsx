@@ -1,13 +1,16 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { format, parseISO } from "date-fns";
+import { parseISO } from "date-fns";
 import { AlertTriangle } from "lucide-react";
 import {
   appointmentCommunicationAlertsRoute,
   type AppointmentCommunicationAlert,
+  type AppointmentCommunicationContact,
   type AppointmentEmailStatus,
 } from "@shared/appointment-communication";
 import { Button } from "@/components/ui/button-custom";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { useRecordCommunicationContact } from "@/hooks/use-record-communication-contact";
 import { apiFetch } from "@/lib/api";
 import { locationHeaders } from "@/lib/location-context";
 import { cn } from "@/lib/utils";
@@ -55,12 +58,18 @@ type AlertAppointment = {
 export function CommunicationAlerts({
   alerts,
   appointments,
+  locationId,
+  timeZone,
+  canRecordContact,
   getBarberName,
   onOpenAppointment,
   onRefreshAppointments,
   isLoadingAppointments,
 }: {
   alerts: AppointmentCommunicationAlert[];
+  locationId: number | null;
+  timeZone: string;
+  canRecordContact: (appointmentId: number) => boolean;
   appointments: ReadonlyMap<number, AlertAppointment>;
   getBarberName: (id: number) => string;
   onOpenAppointment: (id: number) => void;
@@ -70,6 +79,23 @@ export function CommunicationAlerts({
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(1);
   const listId = useId();
+  const disclosure = useRef<HTMLButtonElement>(null);
+  const contactTrigger = useRef<HTMLButtonElement | null>(null);
+  const [confirming, setConfirming] = useState<{ appointmentId: number; customerName: string; startTime: string; contact: AppointmentCommunicationContact } | null>(null);
+  const mutation = useRecordCommunicationContact(locationId);
+  const appointmentTime = (startTime: string) => new Intl.DateTimeFormat("pt-PT", {
+    dateStyle: "short", timeStyle: "short", timeZone,
+  }).format(parseISO(startTime));
+
+  async function confirmContact() {
+    if (!confirming || mutation.isPending) return;
+    try {
+      await mutation.mutateAsync({ appointmentId: confirming.appointmentId, ...confirming.contact });
+      setConfirming(null);
+    } catch {
+      // Keep the dialog open so the operator can read the failure.
+    }
+  }
   if (alerts.length === 0) return null;
 
   const pageCount = Math.ceil(alerts.length / pageSize);
@@ -82,6 +108,7 @@ export function CommunicationAlerts({
     )}>
       <button
         type="button"
+        ref={disclosure}
         aria-expanded={expanded}
         aria-controls={listId}
         className="flex w-full min-w-0 items-center gap-3 rounded-sm text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
@@ -92,7 +119,7 @@ export function CommunicationAlerts({
           <span role="status" className="block text-sm font-semibold text-white">
             {alerts.length === 1 ? "1 marcação com problemas de comunicação" : `${alerts.length} marcações com problemas de comunicação`}
           </span>
-          <span className="block text-xs text-gray-300">Há notificações WhatsApp cuja entrega falhou.</span>
+          <span className="block text-xs text-gray-300">Há comunicações que precisam de atenção.</span>
         </span>
         <span className="text-xs font-medium text-amber-200">{expanded ? "Ocultar" : "Ver marcações"}</span>
       </button>
@@ -100,27 +127,38 @@ export function CommunicationAlerts({
         {expanded && (
           <div className="mt-3 space-y-3">
             <ul className="divide-y divide-white/10">
-              {alerts.slice((visiblePage - 1) * pageSize, visiblePage * pageSize).map(({ appointmentId, notifications }) => {
+              {alerts.slice((visiblePage - 1) * pageSize, visiblePage * pageSize).map(({ appointmentId, customerName, startTime, notifications }) => {
                 const appointment = appointments.get(appointmentId);
                 const canOpen = appointment && appointment.canManage !== false;
                 return (
                   <li key={appointmentId} className="flex min-w-0 flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 break-words">
-                      <p className="text-sm font-medium text-white">{canOpen ? appointment.customerName : `Marcação #${appointmentId}`}</p>
-                      {canOpen && (
-                        <p className="text-xs text-gray-300">
-                          {format(parseISO(appointment.startTime), "dd/MM/yyyy HH:mm")} · {getBarberName(appointment.barberId)}
-                        </p>
-                      )}
-                      {notifications.map(({ kind, email, whatsapp = "failed" }) => (
-                        <p key={kind} className="text-xs leading-relaxed text-gray-300">
-                          <span className="font-medium text-amber-200">
-                            {communicationKindLabels[kind]} · {whatsapp === "failed" ? "WhatsApp falhou." : "Comunicação por confirmar."}
-                          </span>{" "}
-                          {fallbackLabels[email ?? "not_sent"]}
-                          {email !== "sent" && email !== "sending" && email !== "pending" && " Verifique se o cliente foi informado."}
-                        </p>
-                      ))}
+                      <p className="text-sm font-medium text-white">{customerName}</p>
+                      <p className="text-xs text-gray-300">
+                        {appointmentTime(startTime)}{canOpen && <> · {getBarberName(appointment.barberId)}</>}
+                      </p>
+                      {notifications.map((contact) => {
+                        const { kind, email, whatsapp = "failed" } = contact;
+                        return <div key={contact.eventId} className="my-1 flex flex-wrap items-center gap-2">
+                          <p className="text-xs leading-relaxed text-gray-300">
+                            <span className="font-medium text-amber-200">
+                              {communicationKindLabels[kind]} · {whatsapp === "failed" ? "WhatsApp falhou." : "Comunicação por confirmar."}
+                            </span>{" "}
+                            {fallbackLabels[email ?? "not_sent"]}
+                            {email !== "sent" && email !== "sending" && email !== "pending" && " Verifique se o cliente foi informado."}
+                          </p>
+                          {canRecordContact(appointmentId) && (
+                            <Button type="button" size="sm" variant="outline" onClick={(event) => {
+                              contactTrigger.current = event.currentTarget;
+                              mutation.reset();
+                              setConfirming({ appointmentId, customerName, startTime, contact });
+                            }}>
+                              Marcar como contactado
+                              <span className="sr-only"> · {communicationKindLabels[kind]} de {customerName}</span>
+                            </Button>
+                          )}
+                        </div>;
+                      })}
                     </div>
                     {canOpen ? (
                       <Button type="button" size="sm" variant="outline" className="self-start sm:self-center" onClick={() => onOpenAppointment(appointmentId)}>
@@ -145,6 +183,31 @@ export function CommunicationAlerts({
           </div>
         )}
       </div>
+      <AlertDialog open={confirming !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setConfirming(null); }}>
+        <AlertDialogContent className="w-[calc(100%-2rem)] max-w-lg rounded-lg border-white/10 bg-card text-white"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            (contactTrigger.current?.isConnected ? contactTrigger.current : disclosure.current)?.focus();
+          }}>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmar contacto manual</AlertDialogTitle>
+            {confirming && (
+              <AlertDialogDescription className="space-y-2 break-words text-gray-300">
+                <span className="block font-medium text-white">{confirming.customerName}</span>
+                <span className="block">{communicationKindLabels[confirming.contact.kind]} · {appointmentTime(confirming.startTime)}</span>
+                <span className="block">Já contactou o cliente e lhe transmitiu a informação desta marcação?</span>
+              </AlertDialogDescription>
+            )}
+          </AlertDialogHeader>
+          {mutation.error && <p role="alert" className="text-sm text-amber-200">{mutation.error.message}</p>}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={mutation.isPending}>Cancelar</AlertDialogCancel>
+            <Button type="button" disabled={mutation.isPending} onClick={() => void confirmContact()}>
+              {mutation.isPending ? "A registar…" : "Confirmar contacto"}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </section>
   );
 }

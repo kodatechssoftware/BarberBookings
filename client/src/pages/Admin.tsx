@@ -4283,6 +4283,11 @@ export default function Admin() {
                 key={activeLocationId ?? "default"}
                 alerts={communicationAlerts.data ?? []}
                 appointments={communicationAppointments}
+                locationId={activeLocationId}
+                timeZone={activeLocation?.timezone || "Europe/Lisbon"}
+                canRecordContact={(id) => canManageTeamAppointments || (canManageOwnAppointments
+                  && (!(canViewTeamAgenda && canViewTeamCustomers)
+                    || communicationAppointments.get(id)?.barberId === operationalProfessionalId))}
                 getBarberName={getBarberName}
                 isLoadingAppointments={isLoadingWeeklyAppointments || isLoadingAppointments}
                 onRefreshAppointments={() => { void queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }); }}

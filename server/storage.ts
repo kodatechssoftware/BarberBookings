@@ -85,6 +85,8 @@ import {
 import { getCalendarDateBounds } from "./calendar-timezone";
 import {
   communicationAlertStatuses,
+  contactableNotifications,
+  manualWhatsAppAuditScope,
   currentFailedWhatsApp,
   isSameManualWhatsAppAppointment,
   manualWhatsAppAuditActions,
@@ -697,7 +699,7 @@ export interface IStorage {
   // Transactional notification outbox
   getAppointmentNotificationEvent(id: number): Promise<AppointmentNotificationEvent | undefined>;
   getAppointmentNotificationEvents(appointmentId: number): Promise<AppointmentNotificationEvent[]>;
-  getAppointmentCommunicationAlerts(locationId: number, now: Date, barberId?: number): Promise<AppointmentCommunicationAlert[]>;
+  getAppointmentCommunicationAlerts(locationId: number, now: Date, secret: string, barberId?: number): Promise<AppointmentCommunicationAlert[]>;
   getAppointmentNotificationEventByProviderId(providerMessageId: string): Promise<AppointmentNotificationEvent | undefined>;
   claimAppointmentNotificationEvent(id: number, availableBefore?: Date, includeReminders?: boolean): Promise<AppointmentNotificationEvent | undefined>;
   claimNextAppointmentNotificationEvent(
@@ -2136,7 +2138,7 @@ export class DatabaseStorage implements IStorage {
       eq(auditLogs.entityType, "appointment"),
       eq(auditLogs.entityId, appointmentId),
       inArray(auditLogs.action, Object.values(manualWhatsAppAuditActions)),
-    )).orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(50);
+    )).orderBy(desc(auditLogs.createdAt), desc(auditLogs.id));
   }
 
   async recordManualWhatsAppAudit(appointment: Appointment, eventId: number, log: CreateAuditLogRequest): Promise<boolean> {
@@ -2147,8 +2149,9 @@ export class DatabaseStorage implements IStorage {
       const events = await tx.select().from(appointmentNotificationEvents).where(and(
         eq(appointmentNotificationEvents.appointmentId, appointment.id),
         eq(appointmentNotificationEvents.eventRevision, appointment.notificationRevision),
-      ));
-      if (!currentFailedWhatsApp(current, events, new Date()).some(({ event }) => event.id === eventId)) return false;
+      )).for("share");
+      const available = log.action === manualWhatsAppAuditActions.contacted ? contactableNotifications : currentFailedWhatsApp;
+      if (!available(current, events, new Date()).some(({ event }) => event.id === eventId)) return false;
 
       const [existing] = await tx.select({ id: auditLogs.id }).from(auditLogs).where(and(
         eq(auditLogs.entityType, "appointment"),
@@ -2257,7 +2260,7 @@ export class DatabaseStorage implements IStorage {
     return event;
   }
 
-  async getAppointmentCommunicationAlerts(locationId: number, now: Date, barberId?: number): Promise<AppointmentCommunicationAlert[]> {
+  async getAppointmentCommunicationAlerts(locationId: number, now: Date, secret: string, barberId?: number): Promise<AppointmentCommunicationAlert[]> {
     const events = appointmentNotificationEvents;
     const currentNotification = and(
       eq(events.appointmentId, appointments.id),
@@ -2284,7 +2287,20 @@ export class DatabaseStorage implements IStorage {
         status: appointments.status,
         startTime: appointments.startTime,
         notificationRevision: appointments.notificationRevision,
+        locationId: appointments.locationId,
+        barberId: appointments.barberId,
+        serviceId: appointments.serviceId,
+        customerName: appointments.customerName,
+        customerPhone: appointments.customerPhone,
+        customerEmail: appointments.customerEmail,
+        whatsappOptIn: appointments.whatsappOptIn,
       },
+      contacted: sql<boolean>`exists (${db.select({ id: auditLogs.id }).from(auditLogs).where(and(
+        eq(auditLogs.entityType, "appointment"),
+        eq(auditLogs.entityId, appointments.id),
+        eq(auditLogs.action, manualWhatsAppAuditActions.contacted),
+        eq(auditLogs.metadata, sql`concat('{"eventId":', ${events.id}, ',"locationId":', ${appointments.locationId}, '}')`),
+      ))})`,
       notification: {
         id: events.id,
         appointmentId: events.appointmentId,
@@ -2307,7 +2323,7 @@ export class DatabaseStorage implements IStorage {
     }).from(appointments)
       .innerJoin(candidates, eq(candidates.id, appointments.id))
       .innerJoin(events, currentNotification);
-    return summarizeAppointmentCommunicationAlerts(rows, now);
+    return summarizeAppointmentCommunicationAlerts(rows, now, secret);
   }
 
   async getAppointmentNotificationEvents(appointmentId: number): Promise<AppointmentNotificationEvent[]> {
@@ -3896,13 +3912,14 @@ export class MemoryStorage implements IStorage {
   async getManualWhatsAppAudit(appointmentId: number): Promise<AuditLog[]> {
     return this.auditLogs.filter((log) => log.entityType === "appointment" && log.entityId === appointmentId
       && Object.values(manualWhatsAppAuditActions).some((action) => log.action === action))
-      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id).slice(0, 50);
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id);
   }
 
   async recordManualWhatsAppAudit(appointment: Appointment, eventId: number, log: CreateAuditLogRequest): Promise<boolean> {
     const current = this.appointments.find((item) => item.id === appointment.id);
+    const available = log.action === manualWhatsAppAuditActions.contacted ? contactableNotifications : currentFailedWhatsApp;
     if (!current || !isSameManualWhatsAppAppointment(current, appointment)
-      || !currentFailedWhatsApp(current, this.appointmentNotificationEvents, new Date()).some(({ event }) => event.id === eventId)) return false;
+      || !available(current, this.appointmentNotificationEvents, new Date()).some(({ event }) => event.id === eventId)) return false;
     const existing = this.auditLogs.some((entry) => entry.entityType === "appointment"
       && entry.entityId === appointment.id && entry.action === log.action && entry.metadata === log.metadata);
     if (!existing) await this.createAuditLog(log);
@@ -4026,7 +4043,7 @@ export class MemoryStorage implements IStorage {
     return this.appointmentNotificationEvents.find((event) => event.id === id);
   }
 
-  async getAppointmentCommunicationAlerts(locationId: number, now: Date, barberId?: number): Promise<AppointmentCommunicationAlert[]> {
+  async getAppointmentCommunicationAlerts(locationId: number, now: Date, secret: string, barberId?: number): Promise<AppointmentCommunicationAlert[]> {
     const scoped = new Map(this.appointments
       .filter((appointment) => appointment.locationId === locationId
         && (barberId === undefined || appointment.barberId === barberId)
@@ -4034,9 +4051,13 @@ export class MemoryStorage implements IStorage {
       .map((appointment) => [appointment.id, appointment]));
     const rows = this.appointmentNotificationEvents.flatMap((notification) => {
       const appointment = notification.appointmentId === null ? undefined : scoped.get(notification.appointmentId);
-      return appointment ? [{ appointment, notification }] : [];
+      if (!appointment) return [];
+      const scope = manualWhatsAppAuditScope(notification.id, locationId);
+      const contacted = this.auditLogs.some((log) => log.entityType === "appointment" && log.entityId === appointment.id
+        && log.action === manualWhatsAppAuditActions.contacted && log.metadata === scope);
+      return [{ appointment, notification, contacted }];
     });
-    return summarizeAppointmentCommunicationAlerts(rows, now);
+    return summarizeAppointmentCommunicationAlerts(rows, now, secret);
   }
 
   async getAppointmentNotificationEvents(appointmentId: number): Promise<AppointmentNotificationEvent[]> {

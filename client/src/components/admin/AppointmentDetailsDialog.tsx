@@ -1066,7 +1066,7 @@ export function AppointmentDetailsDialog({
             </div>
           </div>
 
-          {open && canViewCustomer && <AppointmentCommunicationPanel appointment={appointment} />}
+          {open && canViewCustomer && <AppointmentCommunicationPanel appointment={appointment} canRecordContact={canManageAppointment} />}
 
           {canViewCustomer ? (
           <div className="rounded-2xl border border-white/10 bg-background/50 p-4">

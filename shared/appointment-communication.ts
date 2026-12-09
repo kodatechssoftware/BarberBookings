@@ -31,6 +31,7 @@ export type AppointmentCommunication = {
 export type AppointmentCommunicationDetails = {
   current: AppointmentCommunication[];
   history: Array<Omit<AppointmentCommunication, "needsAttention"> & { startTime: string }>;
+  contacts?: AppointmentCommunicationContact[];
   manualWhatsApp?: {
     drafts: AppointmentManualWhatsAppDraft[];
     history: AppointmentManualWhatsAppAudit[];
@@ -54,7 +55,15 @@ export type AppointmentManualWhatsAppAudit = {
   at: string;
 };
 
+export type AppointmentCommunicationContact = {
+  eventId: number;
+  kind: AppointmentCommunicationKind;
+  snapshot: string;
+};
+
 export type AppointmentCommunicationAlert = {
   appointmentId: number;
-  notifications: Array<Pick<AppointmentCommunication, "kind" | "email"> & { whatsapp?: AppointmentWhatsAppStatus }>;
+  customerName: string;
+  startTime: string;
+  notifications: Array<AppointmentCommunicationContact & Pick<AppointmentCommunication, "email"> & { whatsapp?: AppointmentWhatsAppStatus }>;
 };

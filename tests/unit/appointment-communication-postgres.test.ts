@@ -2,7 +2,7 @@ import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { mkdtemp } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -18,12 +18,13 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
   await new Promise<void>((done) => reservation.close(() => done()));
 
   const password = "alert-postgres-fixture";
+  const databaseDir = await mkdtemp(join(tmpdir(), "appointment-alerts-pg-"));
   const pg = new EmbeddedPostgres({
-    databaseDir: await mkdtemp(join(tmpdir(), "appointment-alerts-pg-")),
+    databaseDir,
     port: address.port,
     user: "postgres",
     password,
-    persistent: false,
+    persistent: true,
     onLog: () => undefined,
   });
   await pg.initialise();
@@ -88,12 +89,23 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       const { storage } = await import("../../server/storage");
       const { recordMetaWebhookStatuses } = await import("../../server/meta-webhook");
       const now = new Date("2031-06-03T08:00:00Z");
+      async function listAlerts(locationId: number, time: Date, barberId?: number) {
+        const alerts = await storage.getAppointmentCommunicationAlerts(locationId, time, "postgres-test-key", barberId);
+        return alerts.map(({ appointmentId, notifications }) => ({
+          appointmentId,
+          notifications: notifications.map(({ kind, email, whatsapp, eventId, snapshot }) => {
+            assert.ok(eventId > 0);
+            assert.match(snapshot, /^[a-f0-9]{64}$/);
+            return { kind, email, ...(whatsapp ? { whatsapp } : {}) };
+          }),
+        }));
+      }
       const confirmation = { kind: "confirmation", email: "not_sent" };
       const reminder = { kind: "reminder", email: "failed" };
       const timings: number[] = [];
       for (let i = 0; i < 10; i += 1) {
         const start = performance.now();
-        const alerts = await storage.getAppointmentCommunicationAlerts(100, now);
+        const alerts = await listAlerts(100, now);
         timings.push(performance.now() - start);
         assert.deepEqual(alerts, [
           { appointmentId: 11, notifications: [confirmation, reminder] },
@@ -102,13 +114,13 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       }
       timings.sort((a, b) => a - b);
       t.diagnostic(`25,008 event rows, 10 isolated reads: median ${timings[5].toFixed(1)} ms, max ${timings[9].toFixed(1)} ms`);
-      assert.deepEqual(await storage.getAppointmentCommunicationAlerts(100, now, 100), [
+      assert.deepEqual(await listAlerts(100, now, 100), [
         { appointmentId: 11, notifications: [confirmation, reminder] },
       ]);
-      assert.deepEqual(await storage.getAppointmentCommunicationAlerts(101, now, 100), [
+      assert.deepEqual(await listAlerts(101, now, 100), [
         { appointmentId: 13, notifications: [confirmation] },
       ]);
-      assert.deepEqual(await storage.getAppointmentCommunicationAlerts(101, now, 101), []);
+      assert.deepEqual(await listAlerts(101, now, 101), []);
       const markFixture = await storage.getAppointment(11);
       const currentFailed = (await storage.getAppointmentNotificationEvents(11)).find((event) => event.eventKey === "current-failure");
       assert.ok(markFixture && currentFailed);
@@ -123,6 +135,7 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       ), Array(10).fill(true));
       assert.equal((await storage.getManualWhatsAppAudit(11)).length, 1);
       assert.equal((await storage.getAppointmentNotificationEvents(11)).length, 3);
+      assert.deepEqual(await listAlerts(100, now, 100), [{ appointmentId: 11, notifications: [reminder] }]);
 
       const providerId = "wamid.qa-delivery";
       const receipt = (status: string, timestamp: string) => ({
@@ -148,7 +161,7 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       assert.equal(saved?.whatsappStatus, "read");
       assert.equal(await storage.recordManualWhatsAppAudit(markFixture, currentFailed.id, audit), false);
       assert.equal((await storage.getManualWhatsAppAudit(11)).length, 1);
-      assert.deepEqual(await storage.getAppointmentCommunicationAlerts(100, now, 100), [
+      assert.deepEqual(await listAlerts(100, now, 100), [
         { appointmentId: 11, notifications: [reminder] },
       ]);
       assert.ok(saved);
@@ -184,7 +197,7 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       await Promise.all(Array.from({ length: 10 }, () => processMetaLateFailureEmailFallback(fallbackEvent.id, deps)));
       assert.equal(fallbackCalls, 1);
       assert.equal((await storage.getAppointmentNotificationEvent(fallbackEvent.id))?.emailStatus, "sent");
-      assert.deepEqual(await storage.getAppointmentCommunicationAlerts(100, now, 100), [
+      assert.deepEqual(await listAlerts(100, now, 100), [
         { appointmentId: 11, notifications: [reminder] },
         { appointmentId: 16, notifications: [{ kind: "confirmation", email: "sent" }] },
       ]);
@@ -193,5 +206,6 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
     }
   } finally {
     await pg.stop();
+    await rm(databaseDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });

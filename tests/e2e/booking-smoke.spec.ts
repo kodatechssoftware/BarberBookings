@@ -1219,24 +1219,36 @@ test.describe("admin navigation", () => {
     const second = data.find((appointment: { customerName: string }) => appointment.customerName === "Email alternativo QA");
     let laterDelivery = false;
     let alertRequests = 0;
+    let contacted = false;
+    let resolvedSecond = false;
+    const serializeAlert = (appointment: typeof first, notifications: object[]) => ({
+      appointmentId: appointment.id, customerName: appointment.customerName, startTime: appointment.startTime, notifications,
+    });
     const scriptErrors: string[] = [];
     page.on("pageerror", (error) => scriptErrors.push(error.message));
     await page.route("**/api/admin/appointment-communication/alerts", (route) => {
       alertRequests += 1;
       return route.fulfill({ json: laterDelivery ? [] : [
-        { appointmentId: first.id, notifications: [{ kind: "confirmation", email: "missing" }, { kind: "reminder", email: "failed" }] },
-        { appointmentId: second.id, notifications: [{ kind: "cancellation", email: "sent" }] },
+        serializeAlert(first, [
+          ...(!contacted ? [{ eventId: 11, kind: "confirmation", email: "missing", snapshot: "b".repeat(64) }] : []),
+          { eventId: 12, kind: "reminder", email: "failed", snapshot: "c".repeat(64) },
+        ]),
+        ...(!resolvedSecond ? [serializeAlert(second, [{ eventId: 13, kind: "cancellation", email: "sent", snapshot: "d".repeat(64) }])] : []),
       ] });
     });
-    const suggested = "Olá, Comunicação QA! Confirmamos a sua marcação com Barbeiro de teste.";
+    const suggested = "Olá, Comunicação QA! Confirmamos a sua marcação às 09h00 com Barbeiro de teste.";
     const manualActions: string[] = [];
     let opened = false;
-    let contacted = false;
     await page.context().route("https://wa.me/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>WhatsApp simulado</title>" }));
     await page.route("**/api/appointments/*/communication/manual-whatsapp", (route) => {
       const input = route.request().postDataJSON();
+      if (input.eventId === 13) {
+        expect(input).toEqual({ eventId: 13, snapshot: "d".repeat(64), action: "contacted" });
+        resolvedSecond = true;
+        return route.fulfill({ json: { recorded: true } });
+      }
       expect(input.eventId).toBe(11);
-      expect(input.snapshot).toBe("a".repeat(64));
+      expect(input.snapshot).toBe((input.action === "contacted" ? "b" : "a").repeat(64));
       manualActions.push(input.action);
       if (input.action === "open") {
         opened = true;
@@ -1248,7 +1260,8 @@ test.describe("admin navigation", () => {
     });
     await page.route("**/api/appointments/*/communication", (route) => route.fulfill({
       json: {
-        current: [{ kind: "confirmation", whatsapp: laterDelivery ? "delivered" : "failed", email: "missing", needsAttention: !laterDelivery }],
+        current: [{ kind: "confirmation", whatsapp: laterDelivery ? "delivered" : "failed", email: "missing", needsAttention: !laterDelivery && !contacted }],
+        contacts: laterDelivery || contacted ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "b".repeat(64) }],
         history: [{ kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime }],
         manualWhatsApp: {
           drafts: laterDelivery ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "a".repeat(64), message: suggested, unavailable: null }],
@@ -1275,6 +1288,23 @@ test.describe("admin navigation", () => {
       await alerts.screenshot({ path: testInfo.outputPath(`alertas-${width}.png`), animations: "disabled" });
     }
 
+    const markSecond = alerts.getByRole("button", { name: /Marcar como contactado.*Cancelamento de Email alternativo QA/ });
+    const confirmationDialog = page.getByRole("alertdialog", { name: "Confirmar contacto manual" });
+    for (const width of [1440, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await markSecond.click();
+      await expect(confirmationDialog.getByText("Email alternativo QA")).toBeVisible();
+      await expect(confirmationDialog.getByText(/Cancelamento · .+\d{2}:\d{2}/)).toBeVisible();
+      await confirmationDialog.screenshot({ path: testInfo.outputPath("confirmar-contacto-" + width + ".png"), animations: "disabled" });
+      await confirmationDialog.getByRole("button", { name: "Cancelar", exact: true }).click();
+      await expect(confirmationDialog).toBeHidden();
+      expect(resolvedSecond).toBe(false);
+    }
+    await markSecond.click();
+    await confirmationDialog.getByRole("button", { name: "Confirmar contacto", exact: true }).click();
+    await expect(confirmationDialog).toBeHidden();
+    await expect(alerts.getByRole("status")).toHaveText("1 marcação com problemas de comunicação");
+    expect(resolvedSecond).toBe(true);
     await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
     const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
     const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
@@ -1303,7 +1333,7 @@ test.describe("admin navigation", () => {
     await popup.close();
     await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
     await communication.getByRole("button", { name: "Marcar como contactado" }).click();
-    await expect(communication.getByRole("button", { name: "Contacto registado" })).toBeDisabled();
+    await expect(communication.getByText("Contacto registado", { exact: true })).toBeVisible();
     expect(manualActions).toEqual(["copy", "open", "contacted"]);
     await communication.getByText("Histórico de contacto manual").click();
     await expect(communication.getByText(/Abertura iniciada · Confirmação · Administrador/)).toBeVisible();
@@ -1324,6 +1354,8 @@ test.describe("admin navigation", () => {
     await expect(alerts).toBeVisible();
     const requestsBeforeReload = alertRequests;
 
+    await page.reload();
+    await expect(alerts.getByRole("status")).toHaveText("1 marcação com problemas de comunicação");
     laterDelivery = true;
     await page.reload();
     await expect.poll(() => alertRequests).toBeGreaterThan(requestsBeforeReload);
