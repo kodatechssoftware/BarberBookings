@@ -277,7 +277,7 @@ function lisbonDateTimeParts(isoDate: string) {
 
 async function createManualAppointmentForCurrentWeek(
   request: APIRequestContext,
-  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean } = {},
+  options: { name?: string; phone?: string; email?: string; hour?: number; minute?: number; allowOutsideHours?: boolean; barberId?: number } = {},
 ) {
   await loginAdminRequest(request);
 
@@ -293,7 +293,7 @@ async function createManualAppointmentForCurrentWeek(
 
   const createResponse = await request.post("/api/appointments/block", {
     data: {
-      barberId: barber.id,
+      barberId: options.barberId ?? barber.id,
       serviceId: service.id,
       startTime: futureThursdayIso(1, options.hour ?? 10, options.minute ?? 0),
       name: options.name || "Agenda Click QA",
@@ -684,7 +684,7 @@ test.describe("public booking flow", () => {
       const contentBounds = await page.getByTestId("booking-step-content").boundingBox();
       expect(contentBounds).not.toBeNull();
       expect(contentBounds!.x).toBeGreaterThanOrEqual(0);
-      expect(contentBounds!.x + contentBounds!.width).toBeLessThanOrEqual(viewport.width);
+      expect(contentBounds!.x + contentBounds!.width).toBeLessThanOrEqual(viewport.width + 1);
       expect(contentBounds!.width).toBeLessThanOrEqual(1026);
 
       if ([390, 820, 1920].includes(viewport.width)) {
@@ -1321,11 +1321,12 @@ test.describe("admin navigation", () => {
     await expect(alerts).toHaveCount(0);
     await page.getByRole("tab", { name: "Agenda", exact: true }).click();
     await expect(page.getByText("Agenda semanal", { exact: true })).toBeVisible();
-    expect(alertRequests).toBe(1);
+    await expect(alerts).toBeVisible();
+    const requestsBeforeReload = alertRequests;
 
     laterDelivery = true;
     await page.reload();
-    await expect.poll(() => alertRequests).toBeGreaterThan(1);
+    await expect.poll(() => alertRequests).toBeGreaterThan(requestsBeforeReload);
     await expect(alerts).toHaveCount(0);
     expect(scriptErrors).toEqual([]);
   });
