@@ -61,6 +61,14 @@ A execução final de marcações passou 127/127. A primeira bateria comparável
 
 A estabilização mantém os passos de publicação e o manifesto de 15 migrations. Para voltar a publicar a candidata, validar sempre o SHA que incorpora estas últimas correções e reservar o artefacto de rollback desse mesmo protocolo.
 
+## Contacto manual após falha do WhatsApp
+
+A candidata desta branch inclui o contacto manual no detalhe da marcação. O pedido exige uma falha atual e uma sessão com acesso à marcação e à localização. O servidor rejeita versões antigas da mensagem ou do destinatário. A conversa abre pelo Click to Chat, com revisão e envio no WhatsApp. A base guarda na tabela audit_logs a abertura iniciada e, separadamente, a declaração de contacto feita pelo utilizador. Os dois registos são idempotentes por evento e localização. Os recibos, o fallback automático e o estado da marcação mantêm o seu significado.
+
+O manifesto mantém as 15 migrations. O contacto manual usa o ledger e a auditoria existentes. No smoke, verificar a falha simulada, a proteção por barbeiro e localização, o texto com a hora atual, a abertura interceptada e a auditoria. As credenciais de fornecedores devem estar ausentes nesse ensaio ou os fornecedores devem ser simulados.
+
+Para uma regressão desta funcionalidade, reconstruir o SHA de recuperação validado 60b1dc259f0d31a0b079e196a6b4f3175e734ea6, com o modo de arranque compatível com a barreira e sem restaurar a base. Este alvo temporariamente deixa de mostrar o contacto manual. Os registos permanecem em audit_logs e reaparecem ao regressar à candidata. Verificar os dois SHAs no manifesto operacional da janela. A referência anterior à recuperação continua inadequada depois da emissão da primeira tentativa.
+
 ## Decisão
 
 GO para revisão da candidata local. NO-GO para publicação até repetir o preflight autorizado na ligação real, confirmar um ponto de recuperação atual, reservar um artefacto de rollback compatível e confirmar os controlos da janela. TypeScript, build, as três migrations, recuperação PostgreSQL, reconciliação e fallback simulado, testes de Stories e as verificações de Admin, agenda e disponibilidade passaram localmente. A prova após COMMIT perdeu o HTTP 201 e terminou à força o processo que confirmou. Outra instância devolveu o recibo original, com uma marcação, um evento de confirmação e zero tentativas externas.

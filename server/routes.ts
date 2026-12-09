@@ -1,4 +1,4 @@
-﻿import type { Express } from "express";
+import type { Express } from "express";
 import type { Server } from "http";
 import type { NextFunction, Request, Response } from "express";
 import {
@@ -41,8 +41,20 @@ import {
   recurringExpensesEnabled,
 } from "./runtime-environment";
 import { getAppointmentReminderAvailableAt } from "./appointment-reminders";
-import { appointmentCommunicationAlertsRoute, appointmentCommunicationRoute } from "@shared/appointment-communication";
-import { getAppointmentCommunicationDetails } from "./appointment-communication";
+import {
+  appointmentCommunicationAlertsRoute,
+  appointmentCommunicationRoute,
+  appointmentManualWhatsAppRoute,
+} from "@shared/appointment-communication";
+import {
+  buildManualWhatsAppDraft,
+  currentFailedWhatsApp,
+  getAppointmentCommunicationDetails,
+  getManualWhatsAppHistory,
+  isSameManualWhatsAppAppointment,
+  manualWhatsAppAuditActions,
+  manualWhatsAppAuditScope,
+} from "./appointment-communication";
 import {
   calculateAppointmentsFinancials,
   createDefaultCompensationRule as defaultCompensationRule,
@@ -1716,8 +1728,9 @@ export async function registerRoutes(
   httpServer: Server
 ): Promise<Server> {
   // Session middleware
+  const sessionSecret = process.env.SESSION_SECRET || "baptista-barber-shop-secret";
   const sessionConfig: session.SessionOptions = {
-    secret: process.env.SESSION_SECRET || "baptista-barber-shop-secret",
+    secret: sessionSecret,
     resave: false,
     saveUninitialized: false,
     proxy: isProduction,
@@ -4533,23 +4546,96 @@ export async function registerRoutes(
     return res.json(alerts);
   });
 
-  app.get(appointmentCommunicationRoute, requireAuth, async (req, res) => {
+  async function getScopedCommunicationAppointment(req: Request, res: Response) {
     res.setHeader("Cache-Control", "no-store");
-    const id = Number(req.params.id);
-    if (!Number.isSafeInteger(id) || id <= 0) {
-      return res.status(400).json({ message: "Identificador de marcação inválido." });
+    const id = parsePositiveInteger(req.params.id);
+    if (id === null) {
+      res.status(400).json({ message: "Identificador de marcação inválido." });
+      return null;
     }
-
     const appointment = await storage.getAppointment(id);
     const session = getAppSession(req);
     if (!appointment || appointment.locationId !== Number(res.locals.locationId)
       || (session.role === "barber" && appointment.barberId !== Number(session.barberId))) {
-      return res.status(404).json({ message: "Marcação não encontrada." });
+      res.status(404).json({ message: "Marcação não encontrada." });
+      return null;
     }
+    return appointment;
+  }
+
+  async function getManualWhatsAppDrafts(appointment: Appointment, events: Awaited<ReturnType<typeof storage.getAppointmentNotificationEvents>>) {
+    const failures = currentFailedWhatsApp(appointment, events, new Date());
+    if (!failures.length) return [];
+    const [barber, shop] = await Promise.all([
+      storage.getBarber(appointment.barberId),
+      getLocation(appointment.locationId, true),
+    ]);
+    if (!barber || !shop) return [];
+    return failures.map(({ event, summary }) =>
+      buildManualWhatsAppDraft(appointment, event.id, summary.kind, shop, barber.name, sessionSecret));
+  }
+
+  app.get(appointmentCommunicationRoute, requireAuth, async (req, res) => {
+    const appointment = await getScopedCommunicationAppointment(req, res);
+    if (!appointment) return;
     if (!appointmentNotificationEventsEnabled) return res.json(null);
 
-    const events = await storage.getAppointmentNotificationEvents(id);
-    return res.json(getAppointmentCommunicationDetails(appointment, events));
+    const [events, logs] = await Promise.all([
+      storage.getAppointmentNotificationEvents(appointment.id),
+      storage.getManualWhatsAppAudit(appointment.id),
+    ]);
+    const details = getAppointmentCommunicationDetails(appointment, events);
+    const drafts = (await getManualWhatsAppDrafts(appointment, events)).map(({ draft }) => draft);
+    const history = getManualWhatsAppHistory(logs, events, appointment.locationId);
+    if (drafts.length || history.length) details.manualWhatsApp = { drafts, history };
+    return res.json(details);
+  });
+
+  const manualWhatsAppInput = z.object({
+    eventId: z.number().int().positive(),
+    snapshot: z.string().regex(/^[a-f0-9]{64}$/),
+    action: z.enum(["open", "copy", "contacted"]),
+  }).strict();
+
+  app.post(appointmentManualWhatsAppRoute, requireAuth, async (req, res) => {
+    const appointment = await getScopedCommunicationAppointment(req, res);
+    if (!appointment) return;
+    if (!appointmentNotificationEventsEnabled) return res.sendStatus(404);
+    const input = manualWhatsAppInput.safeParse(req.body);
+    if (!req.is("application/json") || !input.success) {
+      return res.status(400).json({ message: "Pedido de contacto inválido." });
+    }
+
+    const { eventId, snapshot, action } = input.data;
+    const stale = () => res.status(409).json({ message: "A marcação ou a comunicação foi atualizada. Reveja a informação atual." });
+    const events = await storage.getAppointmentNotificationEvents(appointment.id);
+    const validated = (await getManualWhatsAppDrafts(appointment, events))
+      .find(({ draft }) => draft.eventId === eventId && draft.snapshot === snapshot);
+    if (!validated) return stale();
+    if (action === "copy") {
+      const current = await storage.getAppointment(appointment.id);
+      if (!current || !isSameManualWhatsAppAppointment(current, appointment) || current.startTime.getTime() <= Date.now()) return stale();
+      return res.json({ message: validated.draft.message });
+    }
+    if (validated.draft.unavailable) {
+      return res.status(422).json({ message: "O contacto por WhatsApp não está disponível. Pode copiar a mensagem e usar outro canal." });
+    }
+
+    const auditAction = action === "open" ? "opened" : "contacted";
+    const actor = await getAuditActor(req);
+    const recorded = await storage.recordManualWhatsAppAudit(appointment, eventId, {
+      ...actor,
+      action: manualWhatsAppAuditActions[auditAction],
+      entityType: "appointment",
+      entityId: appointment.id,
+      summary: action === "open" ? "Abertura manual do WhatsApp iniciada" : "Contacto manual por WhatsApp registado",
+      metadata: manualWhatsAppAuditScope(eventId, appointment.locationId),
+    });
+    if (!recorded) return stale();
+    if (action === "contacted") return res.json({ recorded: true });
+
+    const url = `https://wa.me/${validated.number}?text=${encodeURIComponent(validated.draft.message)}`;
+    return res.json({ url });
   });
 
   app.get("/api/appointments/public", async (req, res) => {

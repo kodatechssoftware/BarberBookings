@@ -74,7 +74,13 @@ import { barberAvatarReference, INLINE_BARBER_AVATAR_PATTERN } from "./barber-av
 import { normalizeEmail } from "@shared/customer-validation";
 import { supportedPhonesMatch } from "@shared/phone-countries";
 import { getCalendarDateBounds } from "./calendar-timezone";
-import { communicationAlertStatuses, summarizeAppointmentCommunicationAlerts } from "./appointment-communication";
+import {
+  communicationAlertStatuses,
+  currentFailedWhatsApp,
+  isSameManualWhatsAppAppointment,
+  manualWhatsAppAuditActions,
+  summarizeAppointmentCommunicationAlerts,
+} from "./appointment-communication";
 import type { AppointmentCommunicationAlert } from "@shared/appointment-communication";
 
 export type AppointmentNotificationEventType =
@@ -649,6 +655,8 @@ export interface IStorage {
   // Audit log
   getAuditLogs(limit?: number): Promise<AuditLog[]>;
   createAuditLog(log: CreateAuditLogRequest): Promise<AuditLog>;
+  getManualWhatsAppAudit(appointmentId: number): Promise<AuditLog[]>;
+  recordManualWhatsAppAudit(appointment: Appointment, eventId: number, log: CreateAuditLogRequest): Promise<boolean>;
 
   // Barber compensation
   getBarberCompensationRules(barberId?: number): Promise<BarberCompensationRule[]>;
@@ -2021,6 +2029,36 @@ export class DatabaseStorage implements IStorage {
   async createAuditLog(log: CreateAuditLogRequest): Promise<AuditLog> {
     const [entry] = await db.insert(auditLogs).values(log).returning();
     return entry;
+  }
+
+  async getManualWhatsAppAudit(appointmentId: number): Promise<AuditLog[]> {
+    return await db.select().from(auditLogs).where(and(
+      eq(auditLogs.entityType, "appointment"),
+      eq(auditLogs.entityId, appointmentId),
+      inArray(auditLogs.action, Object.values(manualWhatsAppAuditActions)),
+    )).orderBy(desc(auditLogs.createdAt), desc(auditLogs.id)).limit(50);
+  }
+
+  async recordManualWhatsAppAudit(appointment: Appointment, eventId: number, log: CreateAuditLogRequest): Promise<boolean> {
+    return await db.transaction(async (tx) => {
+      // Serialize the audit action with changes to the appointment and concurrent retries.
+      const [current] = await tx.select().from(appointments).where(eq(appointments.id, appointment.id)).for("update");
+      if (!current || !isSameManualWhatsAppAppointment(current, appointment)) return false;
+      const events = await tx.select().from(appointmentNotificationEvents).where(and(
+        eq(appointmentNotificationEvents.appointmentId, appointment.id),
+        eq(appointmentNotificationEvents.eventRevision, appointment.notificationRevision),
+      ));
+      if (!currentFailedWhatsApp(current, events, new Date()).some(({ event }) => event.id === eventId)) return false;
+
+      const [existing] = await tx.select({ id: auditLogs.id }).from(auditLogs).where(and(
+        eq(auditLogs.entityType, "appointment"),
+        eq(auditLogs.entityId, appointment.id),
+        eq(auditLogs.action, log.action),
+        eq(auditLogs.metadata, log.metadata ?? ""),
+      )).limit(1);
+      if (!existing) await tx.insert(auditLogs).values(log);
+      return true;
+    });
   }
 
   async getBarberCompensationRules(barberId?: number): Promise<BarberCompensationRule[]> {
@@ -3667,6 +3705,22 @@ export class MemoryStorage implements IStorage {
     };
     this.auditLogs.push(entry);
     return entry;
+  }
+
+  async getManualWhatsAppAudit(appointmentId: number): Promise<AuditLog[]> {
+    return this.auditLogs.filter((log) => log.entityType === "appointment" && log.entityId === appointmentId
+      && Object.values(manualWhatsAppAuditActions).some((action) => log.action === action))
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id - a.id).slice(0, 50);
+  }
+
+  async recordManualWhatsAppAudit(appointment: Appointment, eventId: number, log: CreateAuditLogRequest): Promise<boolean> {
+    const current = this.appointments.find((item) => item.id === appointment.id);
+    if (!current || !isSameManualWhatsAppAppointment(current, appointment)
+      || !currentFailedWhatsApp(current, this.appointmentNotificationEvents, new Date()).some(({ event }) => event.id === eventId)) return false;
+    const existing = this.auditLogs.some((entry) => entry.entityType === "appointment"
+      && entry.entityId === appointment.id && entry.action === log.action && entry.metadata === log.metadata);
+    if (!existing) await this.createAuditLog(log);
+    return true;
   }
 
   async getBarberCompensationRules(barberId?: number): Promise<BarberCompensationRule[]> {

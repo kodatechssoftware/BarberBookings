@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { summarizeAppointmentCommunication } from "../../server/appointment-communication";
+import {
+  buildManualWhatsAppDraft,
+  currentFailedWhatsApp,
+  summarizeAppointmentCommunication,
+} from "../../server/appointment-communication";
 
 type Event = Parameters<typeof summarizeAppointmentCommunication>[1][number];
 const now = new Date("2031-06-03T08:00:00Z");
@@ -26,6 +30,43 @@ function event(patch: Partial<Event> = {}): Event {
     ...patch,
   };
 }
+
+test("manual drafts use current local time and normalize both Portuguese and international numbers", () => {
+  const subject = { ...appointment, locationId: 1, barberId: 1, customerName: "Cliente QA", customerPhone: "912 345 678", whatsappOptIn: true };
+  const shop = { name: "Barbearia QA", timezone: "Europe/Lisbon" };
+  const builder = (kind: Parameters<typeof buildManualWhatsAppDraft>[2], patch: Partial<typeof subject> = {}) =>
+    buildManualWhatsAppDraft({ ...subject, ...patch }, 10, kind, shop, "Barbeiro QA", "test-secret");
+  for (const [kind, wording] of [
+    ["confirmation", "Confirmamos"], ["reminder", "Lembramos"], ["reschedule", "reagendada"], ["cancellation", "cancelada"],
+  ] as const) {
+    const { draft, number } = builder(kind);
+    assert.equal(number, "351912345678");
+    assert.equal(draft.unavailable, null);
+    for (const fragment of [wording, "Cliente QA", "4 de junho de 2031", "11:00", "Barbeiro QA", "Barbearia QA"]) {
+      assert.ok(draft.message.includes(fragment), draft.message);
+    }
+  }
+  assert.equal(builder("confirmation", { customerPhone: "0044 7700 900123" }).number, "447700900123");
+  for (const customerPhone of ["", "123", "ext 912345678", "+351351912345678"]) {
+    assert.equal(builder("reminder", { customerPhone }).draft.unavailable, "no_phone");
+  }
+  assert.equal(builder("reminder", { whatsappOptIn: false }).draft.unavailable, "no_opt_in");
+  assert.notEqual(builder("reschedule").draft.snapshot, builder("reschedule", { customerPhone: "+447700900123" }).draft.snapshot);
+  assert.notEqual(builder("reschedule").draft.snapshot, builder("reschedule", { startTime: now }).draft.snapshot);
+});
+
+test("manual action is reserved for an actionable failure at the current revision", () => {
+  const failure = event({ whatsappStatus: "failed", errorCode: "META_ERROR_131026" });
+  assert.equal(currentFailedWhatsApp(appointment, [failure], now).length, 1);
+  assert.equal(currentFailedWhatsApp(appointment, [failure, event({ id: 2, whatsappStatus: "pending" })], now).length, 0);
+  assert.equal(currentFailedWhatsApp(appointment, [{ ...failure, deliveredAt: now }], now).length, 0);
+  assert.equal(currentFailedWhatsApp(appointment, [{ ...failure, whatsappStatus: "unknown" }], now).length, 0);
+  assert.equal(currentFailedWhatsApp(appointment, [failure], start).length, 0);
+  assert.equal(currentFailedWhatsApp({ ...appointment, status: "completed" }, [failure], now).length, 0);
+  assert.equal(currentFailedWhatsApp({ ...appointment, notificationRevision: 3 }, [failure], now).length, 0);
+  assert.equal(currentFailedWhatsApp({ ...appointment, status: "cancelled" }, [failure], now).length, 0);
+  assert.equal(currentFailedWhatsApp({ ...appointment, status: "cancelled" }, [{ ...failure, eventType: "appointment_cancelled" }], now).length, 1);
+});
 
 test("summary distinguishes the provider's recorded WhatsApp states", () => {
   for (const whatsapp of ["pending", "accepted", "sent", "delivered", "read", "failed", "skipped", "unknown"]) {

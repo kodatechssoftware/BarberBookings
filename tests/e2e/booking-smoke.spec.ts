@@ -1121,10 +1121,35 @@ test.describe("admin navigation", () => {
         { appointmentId: second.id, notifications: [{ kind: "cancellation", email: "sent" }] },
       ] });
     });
+    const suggested = "Olá, Comunicação QA! Confirmamos a sua marcação com Barbeiro de teste.";
+    const manualActions: string[] = [];
+    let opened = false;
+    let contacted = false;
+    await page.context().route("https://wa.me/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>WhatsApp simulado</title>" }));
+    await page.route("**/api/appointments/*/communication/manual-whatsapp", (route) => {
+      const input = route.request().postDataJSON();
+      expect(input.eventId).toBe(11);
+      expect(input.snapshot).toBe("a".repeat(64));
+      manualActions.push(input.action);
+      if (input.action === "open") {
+        opened = true;
+        return route.fulfill({ json: { url: "https://wa.me/447700900123?text=" + encodeURIComponent(suggested) } });
+      }
+      if (input.action === "copy") return route.fulfill({ json: { message: suggested } });
+      contacted = true;
+      return route.fulfill({ json: { recorded: true } });
+    });
     await page.route("**/api/appointments/*/communication", (route) => route.fulfill({
       json: {
-        current: [{ kind: "confirmation", whatsapp: "failed", email: "missing", needsAttention: true }],
+        current: [{ kind: "confirmation", whatsapp: laterDelivery ? "delivered" : "failed", email: "missing", needsAttention: !laterDelivery }],
         history: [{ kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime }],
+        manualWhatsApp: {
+          drafts: laterDelivery ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "a".repeat(64), message: suggested, unavailable: null }],
+          history: [
+            ...(contacted ? [{ id: 2, kind: "confirmation", eventId: 11, action: "contacted", actor: "Administrador", at: first.startTime }] : []),
+            ...(opened ? [{ id: 1, kind: "confirmation", eventId: 11, action: "opened", actor: "Administrador", at: first.startTime }] : []),
+          ],
+        },
       },
     }));
 
@@ -1149,6 +1174,29 @@ test.describe("admin navigation", () => {
     await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
     await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
     await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
+    await communication.getByText("Preparar contacto manual").click();
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectNoHorizontalOverflow(page);
+      await expect(communication.getByRole("textbox", { name: "Mensagem sugerida" })).toHaveValue(suggested);
+      await expect(communication.getByRole("button", { name: "Contactar por WhatsApp" })).toBeVisible();
+      await communication.screenshot({ path: testInfo.outputPath(`contacto-whatsapp-${width}.png`), animations: "disabled" });
+    }
+    await communication.getByRole("button", { name: "Copiar mensagem" }).click();
+    await expect(communication.getByRole("status")).toHaveText(/Mensagem copiada|mensagem está selecionada/);
+    const popupPromise = page.waitForEvent("popup");
+    await communication.getByRole("button", { name: "Contactar por WhatsApp" }).click();
+    const popup = await popupPromise;
+    await popup.waitForURL("https://wa.me/**");
+    expect(new URL(popup.url()).searchParams.get("text")).toBe(suggested);
+    await popup.close();
+    await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
+    await communication.getByRole("button", { name: "Marcar como contactado" }).click();
+    await expect(communication.getByRole("button", { name: "Contacto registado" })).toBeDisabled();
+    expect(manualActions).toEqual(["copy", "open", "contacted"]);
+    await communication.getByText("Histórico de contacto manual").click();
+    await expect(communication.getByText(/Abertura iniciada · Confirmação · Administrador/)).toBeVisible();
+    await expect(communication.getByText(/Contacto registado · Confirmação · Administrador/)).toBeVisible();
     await communication.getByText("Histórico recente de comunicação").click();
     await expect(communication.getByText("Lido", { exact: true })).toBeVisible();
     await communication.screenshot({ path: testInfo.outputPath("detalhes-comunicacao-320.png"), animations: "disabled" });
