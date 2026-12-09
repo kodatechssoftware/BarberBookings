@@ -165,8 +165,7 @@ export default function AvailabilityPromotionTab({
   const [lastSlotExpiry, setLastSlotExpiry] = useState(0);
   const [title, setTitle] = useState("Vagas disponíveis");
   const [imageFormat, setImageFormat] = useState<AvailabilitySocialFormat>("story");
-  const [isRendering, setIsRendering] = useState(false);
-  const [renderError, setRenderError] = useState("");
+  const [preview, setPreview] = useState<{ input: AvailabilitySocialImageInput; error?: string }>();
   const [isInstagramPreparationOpen, setIsInstagramPreparationOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [storyDownloaded, setStoryDownloaded] = useState(false);
@@ -302,7 +301,6 @@ export default function AvailabilityPromotionTab({
   const isAvailabilitySelectionPending = !hasAvailabilityError && (
     isLoadingBookingWindow || (canQueryAvailability && (!inputsReady || isLoadingAppointments))
   );
-  const imageActionsDisabled = !hasAvailability || selectedAvailableSlots.length === 0 || isRendering || Boolean(renderError);
 
   const dateLabel = formatPromotionDate(selectedDateKey, timeZone);
   const businessName = location?.name?.trim() || shopBranding.name;
@@ -327,6 +325,10 @@ export default function AvailabilityPromotionTab({
     slots: selectedAvailableSlots,
     visual: { ...visualSettings, backgroundImageUrl },
   }), [backgroundImageUrl, businessName, dateLabel, imageFormat, logoUrl, selectedBarber?.name, selectedService?.name, selectedAvailableSlots, template, title, visualSettings]);
+  const currentPreview = preview?.input === imageInput ? preview : undefined;
+  const isRendering = !currentPreview;
+  const renderError = currentPreview?.error;
+  const imageActionsDisabled = !hasAvailability || selectedAvailableSlots.length === 0 || isRendering || Boolean(renderError);
 
   useEffect(() => setLinkCopied(false), [publicBookingUrl]);
 
@@ -334,14 +336,14 @@ export default function AvailabilityPromotionTab({
     const canvas = canvasRef.current;
     if (!canvas) return;
     let cancelled = false;
-    setIsRendering(true);
-    setRenderError("");
     void renderAvailabilitySocialImage(canvas, imageInput)
-      .catch((error) => {
-        if (!cancelled) setRenderError(error instanceof Error ? error.message : "Não foi possível gerar a pré-visualização.");
+      .then((rendered) => {
+        if (!cancelled && rendered) setPreview({ input: imageInput });
       })
-      .finally(() => {
-        if (!cancelled) setIsRendering(false);
+      .catch((error) => {
+        if (!cancelled) {
+          setPreview({ input: imageInput, error: error instanceof Error ? error.message : "Não foi possível gerar a pré-visualização." });
+        }
       });
     return () => {
       cancelled = true;
@@ -395,7 +397,8 @@ export default function AvailabilityPromotionTab({
   };
 
   const getPng = async () => {
-    if (imageActionsDisabled || !selectedDate) throw new Error("A pré-visualização ainda não está pronta.");
+    const canvas = canvasRef.current;
+    if (imageActionsDisabled || !selectedDate || !canvas) throw new Error("A pré-visualização ainda não está pronta.");
     const assertSlotsInFuture = () => {
       const now = Date.now();
       if (selectedAvailableSlots.some((slot) => calendarTimeInTimeZone(selectedDate, slot, timeZone).getTime() <= now)) {
@@ -404,8 +407,6 @@ export default function AvailabilityPromotionTab({
       }
     };
     assertSlotsInFuture();
-    const canvas = document.createElement("canvas");
-    await renderAvailabilitySocialImage(canvas, imageInput);
     const png = await availabilityCanvasToPng(canvas);
     assertSlotsInFuture();
     return png;

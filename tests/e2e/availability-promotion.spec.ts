@@ -800,12 +800,22 @@ test("service and generic stories download the same pixels as their previews", a
   const getCanvasText = () => page.evaluate(() => (window as Window & {
     promotionDrawnText: DrawnText[];
   }).promotionDrawnText);
+  const getEncodedSurfaces = () => page.evaluate(() => (window as Window & {
+    promotionEncodedSurfaces: boolean[];
+  }).promotionEncodedSurfaces);
   await page.addInitScript(() => {
     const nativeText = CanvasRenderingContext2D.prototype.fillText;
     const nativeDrawImage = CanvasRenderingContext2D.prototype.drawImage;
+    const nativeToBlob = HTMLCanvasElement.prototype.toBlob;
     const surfaceText = new WeakMap<HTMLCanvasElement, DrawnText[]>();
     const displayedText: DrawnText[] = [];
+    const encodedSurfaces: boolean[] = [];
     Object.defineProperty(window, "promotionDrawnText", { value: displayedText });
+    Object.defineProperty(window, "promotionEncodedSurfaces", { value: encodedSurfaces });
+    HTMLCanvasElement.prototype.toBlob = function (...args) {
+      encodedSurfaces.push(this.hasAttribute("data-format"));
+      return Reflect.apply(nativeToBlob, this, args);
+    };
     CanvasRenderingContext2D.prototype.fillText = function (text, x, y, maxWidth) {
       if (this.canvas.width === 1080 && [1920, 1080].includes(this.canvas.height)) {
         const draws = surfaceText.get(this.canvas) ?? [];
@@ -922,9 +932,10 @@ test("service and generic stories download the same pixels as their previews", a
       }
     }
     const preview = await canvas.evaluate((element: HTMLCanvasElement) => element.toDataURL("image/png").split(",")[1]);
-    const downloaded = page.waitForEvent("download");
-    await download.click();
-    const png = await downloaded;
+    const previousEncodings = (await getEncodedSurfaces()).length;
+    const [png] = await Promise.all([page.waitForEvent("download"), download.click()]);
+    expect(await png.failure(), label).toBeNull();
+    expect((await getEncodedSurfaces()).slice(previousEncodings), label).toEqual([true]);
     const pngPath = await png.path();
     expect(pngPath).not.toBeNull();
     const dimensions = await pngDimensions(pngPath!);
@@ -968,8 +979,26 @@ test("service and generic stories download the same pixels as their previews", a
   await expect(canvas).toHaveAttribute("data-custom-background", "true");
   await verifyExport("story-com-servico", false, 4);
 
-  await service.click();
-  await page.getByRole("option", { name: "Sem serviço específico" }).click();
+  const releasePreview = await page.evaluateHandle(() => {
+    const loadFonts = document.fonts.load;
+    const pending = Promise.withResolvers<void>();
+    document.fonts.load = async (...args) => {
+      await pending.promise;
+      return loadFonts.apply(document.fonts, args);
+    };
+    return () => {
+      document.fonts.load = loadFonts;
+      pending.resolve();
+    };
+  });
+  try {
+    await service.click();
+    await page.getByRole("option", { name: "Sem serviço específico" }).click();
+    await expect(download).toBeDisabled();
+  } finally {
+    await releasePreview.evaluate((release) => release());
+    await releasePreview.dispose();
+  }
   await page.setViewportSize({ width: 390, height: 844 });
   await verifyExport("story-sem-servico-quatro-fotografia", true, 4);
   await page.getByRole("button", { name: /Publicação quadrada/ }).click();
