@@ -6959,6 +6959,10 @@ test.describe("booking rules", () => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const createdIds: number[] = [];
+    const servicesResponse = await request.get("/api/services");
+    expect(servicesResponse.ok()).toBe(true);
+    const [service] = await servicesResponse.json();
+    expect(service).toBeTruthy();
     const createBarber = async (name: string, email: string, isVisible: boolean) => {
       const response = await request.post("/api/barbers", {
         data: {
@@ -6967,7 +6971,7 @@ test.describe("booking rules", () => {
           email,
           color: "#14B8A6",
           isVisible,
-          serviceIds: [],
+          serviceIds: isVisible ? [service.id] : [],
           compensationModel: "commission",
           commissionPercent: 40,
         },
@@ -6984,10 +6988,6 @@ test.describe("booking rules", () => {
     const ownBarber = await createBarber(`Barber Own ${suffix}`, ownEmail, true);
     const otherBarber = await createBarber(`Barber Other ${suffix}`, otherEmail, true);
     const hiddenBarber = await createBarber(`Barber Hidden ${suffix}`, hiddenEmail, false);
-    const servicesResponse = await request.get("/api/services?includeHidden=true");
-    expect(servicesResponse.ok()).toBe(true);
-    const [service] = await servicesResponse.json();
-    expect(service).toBeTruthy();
     const exportDate = futureThursdayIso(6, 11, 0);
     const exportDateKey = dateKeyFromIso(exportDate);
     const ownCustomerName = `Own Export ${suffix}`;

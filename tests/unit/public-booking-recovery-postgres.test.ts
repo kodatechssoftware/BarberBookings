@@ -136,14 +136,43 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     assert.equal(originalLedger.applied.length, 12);
     const off = await start("off");
     assert.equal((await fetch(off.base + bookingRecoveryPaths.status)).status, 200);
+    const legacy = process.env.LEGACY_BOOKING_WORKTREE ? await start("off", process.env.LEGACY_BOOKING_WORKTREE) : null;
+    const { rows: [previousBarber] } = await pool.query("SELECT id FROM barbers WHERE is_visible ORDER BY id LIMIT 1");
+    const { rows: [previousService] } = await pool.query("SELECT id FROM services WHERE is_visible ORDER BY id LIMIT 1");
+    const historicalBooking = await post(legacy?.base ?? off.base, "/api/appointments", {
+      barberId: previousBarber.id, serviceId: previousService.id, startTime: startTime(30),
+      customerName: "Local Pre-Migration Fixture", customerPhone: "+351910000023", whatsappOptIn: true,
+    });
+    assert.equal(historicalBooking.status, 201, await historicalBooking.clone().text());
+    const { id: historicalId } = await historicalBooking.json();
     await stopChild(off.child);
+
+    const historicalState = async () => (await pool.query(`
+      SELECT
+        (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.name) FROM schema_migrations m WHERE name < '0037') AS ledger,
+        (SELECT md5(to_jsonb(a)::text) FROM appointments a WHERE id = $1) AS booking,
+        (SELECT jsonb_agg(md5(to_jsonb(e)::text) ORDER BY e.id)
+          FROM appointment_notification_events e WHERE appointment_id = $1) AS events
+    `, [historicalId])).rows[0];
+    const historicalBefore = await historicalState();
+    assert.equal(historicalBefore.ledger.length, 12);
+    assert.ok(historicalBefore.booking && historicalBefore.events?.length);
 
     await pool.query("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role");
     await pool.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role");
     const amended = await runSchemaMigrations(pool, { environment: env });
     assert.deepEqual(amended.applied, newMigrations);
     assert.equal(amended.alreadyApplied, 12);
-    assert.deepEqual((await runSchemaMigrations(pool, { environment: env })).applied, []);
+    assert.deepEqual(await runSchemaMigrations(pool, { environment: env }), { applied: [], alreadyApplied: 15 });
+    assert.deepEqual(await historicalState(), historicalBefore);
+    const { rows: [emailIndex] } = await pool.query(`
+      SELECT i.indisvalid, i.indisready, pg_get_indexdef(i.indexrelid) AS definition
+      FROM pg_index i
+      WHERE i.indrelid = 'appointment_notification_events'::regclass
+        AND i.indexrelid = 'appointment_notification_events_email_sending_idx'::regclass
+    `);
+    assert.ok(emailIndex?.indisvalid && emailIndex.indisready);
+    assert.match(emailIndex.definition, /\(email_attempted_at, id\).*email_status.*sending.*email_provider_message_id IS NULL/);
     const acl = await pool.query(`
       SELECT c.relrowsecurity, r.rolname,
         has_table_privilege(r.rolname, c.oid, 'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') AS access
@@ -357,7 +386,6 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       const previousBrowser = await post(first.base, "/api/appointments", input(6));
       assert.equal(previousBrowser.status, 201, await previousBrowser.clone().text());
       const previousAppointment = await previousBrowser.json();
-      const legacy = process.env.LEGACY_BOOKING_WORKTREE ? await start("off", process.env.LEGACY_BOOKING_WORKTREE) : null;
       if (legacy) {
         assert.equal((await fetch(legacy.base + bookingRecoveryPaths.status)).status, 404);
         assert.equal((await post(legacy.base, "/api/appointments", input(9))).status, 201);
@@ -783,6 +811,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         const browser = await chromium.launch();
         try {
           const page = await browser.newPage({ viewport: { width: 390, height: 900 } });
+          await page.addInitScript(() => localStorage.setItem("barberbookings:location-id", "1"));
           await page.goto(first.base + "/admin");
           await page.getByPlaceholder("Introduza o email ou nome de utilizador").fill("admin");
           await page.locator('input[type="password"]').fill(env.ADMIN_INITIAL_PASSWORD);

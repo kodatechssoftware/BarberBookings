@@ -90,7 +90,8 @@ function downloadBlob(blob: Blob, fileName: string) {
   anchor.href = url;
   anchor.download = fileName;
   anchor.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 0);
+  // Give the browser time to consume the URL before releasing the Blob.
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
 
 async function copyTextWithFallback(value: string) {
