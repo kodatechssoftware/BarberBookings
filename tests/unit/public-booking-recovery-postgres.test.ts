@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { fork, spawn } from "node:child_process";
+import { fork, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createHash, createHmac } from "node:crypto";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
@@ -54,11 +54,18 @@ function post(url: string, route: string, body: unknown, headers: HeadersInit = 
   });
 }
 
-async function stopChild(child: ReturnType<typeof fork>) {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  const exited = once(child, "exit");
-  child.kill("SIGKILL");
-  await exited;
+async function stopChild(child: ChildProcess) {
+  try {
+    if (child.exitCode === null && child.signalCode === null) {
+      const exited = once(child, "exit");
+      child.kill("SIGKILL");
+      await exited;
+    }
+  } finally {
+    // On Windows a terminated child can have descendants holding inherited pipes.
+    child.stdout?.destroy();
+    child.stderr?.destroy();
+  }
 }
 
 test("booking attempts survive dropped responses, concurrent instances and process termination", { timeout: 240_000 }, async (t) => {
@@ -71,7 +78,12 @@ test("booking attempts survive dropped responses, concurrent instances and proce
   const databaseUrl = `postgresql://postgres:booking-recovery-tests@127.0.0.1:${dbPort}/booking_recovery_test`;
   let started = false;
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 5 });
-  const children: ReturnType<typeof fork>[] = [];
+  const children = new Set<ChildProcess>();
+  function trackChild<T extends ChildProcess>(child: T) {
+    children.add(child);
+    child.once("close", () => children.delete(child));
+    return child;
+  }
   const env = {
     ...process.env, TZ: "UTC", NODE_ENV: "development", APP_ENV: "development",
     USE_MEMORY_STORAGE: "false", DATABASE_URL: databaseUrl, DATABASE_SCHEMA: "public", DATABASE_POOL_MAX: "4",
@@ -94,15 +106,14 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     // Windows cannot deliver a POSIX SIGTERM via child.kill(). The same registered
     // application handler is exercised through test IPC on that platform.
     const forwardTerm = 'process.on("message", (value) => { if (value === "terminate") process.emit("SIGTERM", "SIGTERM"); });';
-    const child = fork(path.resolve(checkout, "server/index.ts"), [], {
+    const child = trackChild(fork(path.resolve(checkout, "server/index.ts"), [], {
       cwd: checkout, env: { ...env, PORT: String(appPort), PUBLIC_URL: base, PUBLIC_BOOKING_RECOVERY_MODE: mode, SHUTDOWN_GRACE_PERIOD_MS: gracePeriod },
       execArgv: ["--import", "tsx", "--import", `data:text/javascript,${encodeURIComponent(forwardTerm)}`],
       stdio: ["ignore", "pipe", "pipe", "ipc"],
-    });
+    }));
     let output = "";
     child.stdout?.on("data", (chunk) => { output += chunk; });
     child.stderr?.on("data", (chunk) => { output += chunk; });
-    children.push(child);
     await until(async () => {
       if (child.exitCode !== null) throw new Error(output);
       return fetch(base + "/health").then((response) => response.ok, () => false);
@@ -120,13 +131,13 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     } finally {
       await bootstrap.end();
     }
-    const push = spawn(process.execPath, [path.resolve("node_modules/drizzle-kit/bin.cjs"), "push", "--force"], {
+    const push = trackChild(spawn(process.execPath, [path.resolve("node_modules/drizzle-kit/bin.cjs"), "push", "--force"], {
       env, stdio: ["ignore", "pipe", "pipe"],
-    });
+    }));
     let pushOutput = "";
     push.stdout.on("data", (chunk) => { pushOutput += chunk; });
     push.stderr.on("data", (chunk) => { pushOutput += chunk; });
-    const [exit] = await once(push, "exit");
+    const [exit] = await once(push, "close");
     assert.equal(exit, 0, pushOutput);
     const previous = path.join(temp, "previous");
     const migrations = path.resolve("migrations");
@@ -235,6 +246,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       let committedBody: unknown;
       const proxy = http.createServer((request, socket) => {
         const upstream = http.request(submitting.base + request.url, {
+          agent: false,
           method: request.method, headers: { ...request.headers, host: new URL(submitting.base).host },
         }, (response) => {
           const statusCode = response.statusCode;
@@ -242,6 +254,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
           response.setEncoding("utf8").on("data", (chunk) => { body += chunk; });
           response.on("end", () => { committedBody = { statusCode, body: JSON.parse(body) }; socket.destroy(); });
         });
+        upstream.once("error", () => socket.destroy());
         request.pipe(upstream);
       }).listen(0, "127.0.0.1");
       await once(proxy, "listening");
@@ -741,10 +754,10 @@ test("booking attempts survive dropped responses, concurrent instances and proce
             },
           });
         `;
-        const child = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", shim], {
+        const child = trackChild(spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", shim], {
           env: { ...env, QA_EMAIL_PHASE: phase, QA_EVENT_ID: String(event.id) },
           stdio: ["ignore", "pipe", "pipe"],
-        });
+        }));
         let output = "";
         child.stdout.on("data", (chunk) => { output += chunk; });
         child.stderr.on("data", (chunk) => { output += chunk; });
@@ -784,10 +797,10 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         await pool.end();
         if (providerCalls !== 0) process.exitCode = 1;
       `;
-      const worker = spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", recover], {
+      const worker = trackChild(spawn(process.execPath, ["--import", "tsx", "--input-type=module", "-e", recover], {
         env: { ...env, QA_APPOINTMENT_IDS: JSON.stringify(bookingIds) }, stdio: "pipe",
-      });
-      const [code] = await once(worker, "exit");
+      }));
+      const [code] = await once(worker, "close");
       assert.equal(code, 0);
       const { rows: outcomes } = await pool.query(
         "SELECT email_status, email_attempted_at, email_provider_message_id FROM appointment_notification_events WHERE appointment_id=ANY($1::integer[])",
@@ -922,7 +935,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       assert.equal((await post(first.base, bookingRecoveryPaths.attempt, { barberId, serviceId, startTime })).status, 429);
     });
   } finally {
-    await Promise.all(children.map(stopChild));
+    await Promise.all(Array.from(children, stopChild));
     await pool.end();
     if (started) await postgres.stop();
     await rm(temp, { recursive: true, force: true });

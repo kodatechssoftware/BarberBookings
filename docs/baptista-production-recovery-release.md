@@ -52,6 +52,15 @@ Os testes da base `f5b9eb5` também falharam na preparação do histórico de cl
 
 A execução final de marcações passou 127/127. A primeira bateria comparável da candidata passou 122/127. As falhas no aviso de blacklist e em quatro verificações de feedback de pagamento passaram em execução focada e em duas novas baterias completas. A causa da intermitência continua indeterminada. Numa dessas baterias, o cenário de ausência falhou ao criar a marcação que preparava o conflito. A preparação recebeu um profissional dedicado e uma hora fixa. Os três ensaios focados e a bateria final passaram.
 
+## Estabilização da candidata
+
+- Blacklist. A prova usa um contacto e um barbeiro próprios, verifica que o aviso precede as escritas e exige um `DELETE` seguido de um `POST` bem-sucedidos, uma única marcação e a remoção efetiva da entrada. O teste deixou de depender da notificação temporária de sucesso. As repetições também revelaram colisões com dados da execução anterior e com um seletor de botão demasiado abrangente.
+- Pagamentos. O teste mantém a resposta suspensa até observar o estado pendente e só então liberta o sucesso ou a falha simulada. Continua a verificar o estado dos controlos, a recuperação depois de erro e o número de pedidos.
+- Stories. O PNG é codificado a partir do canvas da pré-visualização concluída para a seleção atual. O teste atrasa o redesenho, verifica que o botão permanece indisponível e compara o ficheiro descarregado com a pré-visualização.
+- Recuperação. O ensaio regista os processos filhos, fecha os canais de saída após terminação e evita conexões reutilizáveis no proxy que descarta a resposta. Executar com `node --import tsx --test tests/unit/public-booking-recovery-postgres.test.ts`, com as variáveis de ensaio acima, e exigir que o processo termine naturalmente. O teste completo continua a incluir perda de resposta após COMMIT, SIGTERM, terminação forçada, concorrência, manutenção e rollback.
+
+A estabilização mantém os passos de publicação e o manifesto de 15 migrations. Para voltar a publicar a candidata, validar sempre o SHA que incorpora estas últimas correções e reservar o artefacto de rollback desse mesmo protocolo.
+
 ## Decisão
 
 GO para revisão da candidata local. NO-GO para publicação até repetir o preflight autorizado na ligação real, confirmar um ponto de recuperação atual, reservar um artefacto de rollback compatível e confirmar os controlos da janela. TypeScript, build, as três migrations, recuperação PostgreSQL, reconciliação e fallback simulado, testes de Stories e as verificações de Admin, agenda e disponibilidade passaram localmente. A prova após COMMIT perdeu o HTTP 201 e terminou à força o processo que confirmou. Outra instância devolveu o recibo original, com uma marcação, um evento de confirmação e zero tentativas externas.

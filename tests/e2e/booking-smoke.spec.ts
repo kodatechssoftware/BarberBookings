@@ -1980,30 +1980,38 @@ test.describe("admin navigation", () => {
   test("warns before manually booking a blacklisted customer", async ({ page, request }) => {
     await loginAdminRequest(request);
 
-    const blacklistedPhone = "+34612696001";
+    const nationalNumber = `6${String(Date.now()).slice(-8)}`;
+    const blacklistedPhone = `+34${nationalNumber}`;
+    const customerName = `Cliente QA blacklist ${nationalNumber.slice(-4)}`;
     const blacklistResponse = await request.post("/api/admin/blacklist", {
       data: {
         phone: blacklistedPhone,
         reason: "Teste aviso marcacao manual",
       },
     });
-    expect(blacklistResponse.ok(), await blacklistResponse.text()).toBe(true);
-
-    const [barbersResponse, servicesResponse] = await Promise.all([
-      request.get("/api/barbers"),
-      request.get("/api/services"),
-    ]);
-    expect(barbersResponse.ok()).toBe(true);
+    expect(blacklistResponse.status(), await blacklistResponse.text()).toBe(201);
+    const { id: blacklistId } = await blacklistResponse.json();
+    const blacklistPath = `/api/admin/blacklist/${blacklistId}`;
+    const bookingPath = "/api/appointments/block";
+    const servicesResponse = await request.get("/api/services");
     expect(servicesResponse.ok()).toBe(true);
-
-    const [barber] = await barbersResponse.json();
     const [service] = await servicesResponse.json();
+    const barberResponse = await request.post("/api/barbers", {
+      data: { name: `Blacklist QA ${blacklistId}`, specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(barberResponse.ok(), await barberResponse.text()).toBe(true);
+    const barber = await barberResponse.json();
+    const mutations: string[] = [];
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (path === blacklistPath || path === bookingPath) mutations.push(`${request.method()} ${path}`);
+    });
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAdmin(page);
     await page.getByRole("tab", { name: "Agenda" }).click();
     await advanceAgendaToNextOpenDay(page, 7);
-    await page.getByRole("button", { name: /manual/i }).click();
+    await page.getByRole("button", { name: "Marcação manual", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: /manual/i });
     await expect(dialog).toBeVisible();
@@ -2012,8 +2020,8 @@ test.describe("admin navigation", () => {
     const manualCountrySelect = dialog.getByLabel("País do telemóvel da marcação manual");
     await selectPhoneCountry(page, manualCountrySelect, "Espanha", "+34");
     await expect(dialog.locator("#manual-booking-phone")).toHaveAttribute("placeholder", "612 34 56 78");
-    await dialog.locator("#manual-booking-name").fill("Cliente Manual");
-    await dialog.locator("#manual-booking-phone").fill("612696001");
+    await dialog.locator("#manual-booking-name").fill(customerName);
+    await dialog.locator("#manual-booking-phone").fill(nationalNumber);
     await clickFirstEnabledManualTime(dialog);
     await dialog.getByRole("button", { name: /Criar/i }).click();
 
@@ -2022,10 +2030,16 @@ test.describe("admin navigation", () => {
     await expect(warningDialog).toContainText(blacklistedPhone);
     await expect(warningDialog).toContainText("Para criar esta marcação, remova primeiro o cliente da blacklist.");
     await expect(warningDialog.getByRole("button", { name: "Criar na mesma" })).toHaveCount(0);
-    await expect(warningDialog.getByRole("button", { name: "Remover da blacklist e criar" })).toBeVisible();
-    await warningDialog.getByRole("button", { name: "Remover da blacklist e criar" }).click();
+    expect(mutations).toEqual([]);
+    const [removed, created] = await Promise.all([
+      page.waitForResponse((response) => response.request().method() === "DELETE" && new URL(response.url()).pathname === blacklistPath),
+      page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === bookingPath),
+      warningDialog.getByRole("button", { name: "Remover da blacklist e criar" }).click(),
+    ]);
+    expect(removed.status()).toBe(200);
+    expect(created.status()).toBe(201);
     await expect(warningDialog).not.toBeVisible();
-    await expect(page.getByText("Registo(s) processado(s) com sucesso.", { exact: true })).toBeVisible();
+    await expect(dialog).not.toBeVisible();
 
     const blacklistAfterResponse = await request.get("/api/admin/blacklist");
     expect(blacklistAfterResponse.ok()).toBe(true);
@@ -2035,12 +2049,13 @@ test.describe("admin navigation", () => {
     const appointmentsResponse = await request.get(`/api/appointments?barberId=${barber.id}`);
     expect(appointmentsResponse.ok()).toBe(true);
     const appointments = await appointmentsResponse.json();
-    expect(appointments).toEqual(expect.arrayContaining([
+    expect(appointments.filter((appointment: any) => appointment.customerName === customerName)).toEqual([
       expect.objectContaining({
         customerPhone: blacklistedPhone,
-        customerName: "Cliente Manual",
+        customerName,
       }),
-    ]));
+    ]);
+    expect(mutations).toEqual([`DELETE ${blacklistPath}`, `POST ${bookingPath}`]);
   });
 
   test("uses manual and automatic service agenda labels", async ({ page, request }) => {
@@ -7400,11 +7415,12 @@ test.describe("admin mutation pending states", () => {
     const statusPath = `/api/appointments/${appointment.id}/status`;
     let requestCount = 0;
     let submittedPaymentMethod: string | undefined;
+    const responseGate = Promise.withResolvers<void>();
 
     await page.route((url) => url.pathname === statusPath, async (route) => {
       requestCount += 1;
       submittedPaymentMethod = route.request().postDataJSON()?.paymentMethod;
-      await new Promise((resolve) => setTimeout(resolve, 2_200));
+      await responseGate.promise;
       await route.continue();
     });
 
@@ -7448,6 +7464,7 @@ test.describe("admin mutation pending states", () => {
       await expect(paymentDialog.getByRole("status", { name: "A processar pagamento..." })).toBeVisible();
       await expectNoHorizontalOverflow(page);
 
+      responseGate.resolve();
       await expect(paymentDialog).not.toBeVisible({ timeout: 7_500 });
       expect(requestCount).toBe(1);
       expect(submittedPaymentMethod).toBe("cash");
@@ -7455,6 +7472,7 @@ test.describe("admin mutation pending states", () => {
       const updated = (await appointmentResponse.json()).find((candidate: any) => candidate.id === appointment.id);
       expect(updated).toMatchObject({ status: "completed", paymentMethod: "cash" });
     } finally {
+      responseGate.resolve();
       await page.unroute((url) => url.pathname === statusPath);
     }
   });
@@ -7468,10 +7486,11 @@ test.describe("admin mutation pending states", () => {
       const { appointment, barber, startTime } = await createPendingAppointment(request, `Pending ${label} QA`, weeksBack, hour);
       const statusPath = `/api/appointments/${appointment.id}/status`;
       let requestCount = 0;
+      const responseGate = Promise.withResolvers<void>();
 
       await page.route((url) => url.pathname === statusPath, async (route) => {
         requestCount += 1;
-        await new Promise((resolve) => setTimeout(resolve, 650));
+        await responseGate.promise;
         await route.continue();
       });
 
@@ -7480,13 +7499,16 @@ test.describe("admin mutation pending states", () => {
         await detailsDialog.getByRole("button", { name: "Feita" }).click();
         const paymentDialog = page.getByRole("alertdialog", { name: "Como foi pago?" });
         await paymentDialog.locator(`[data-payment-method="${paymentMethod}"]`).click();
+        await expect.poll(() => requestCount).toBe(1);
         await expect(paymentDialog.getByRole("status", { name: "A processar pagamento..." })).toBeVisible();
+        responseGate.resolve();
         await expect(paymentDialog).not.toBeVisible({ timeout: 5_000 });
         expect(requestCount).toBe(1);
         const appointmentResponse = await request.get(`/api/appointments?barberId=${barber.id}&date=${dateKeyFromIso(startTime)}`);
         const updated = (await appointmentResponse.json()).find((candidate: any) => candidate.id === appointment.id);
         expect(updated).toMatchObject({ status: "completed", paymentMethod });
       } finally {
+        responseGate.resolve();
         await page.unroute((url) => url.pathname === statusPath);
       }
     });
@@ -7496,15 +7518,18 @@ test.describe("admin mutation pending states", () => {
     const { appointment, startTime } = await createPendingAppointment(request, "Pending Retry QA", 12, 12);
     const statusPath = `/api/appointments/${appointment.id}/status`;
     let attempt = 0;
+    const serverErrorGate = Promise.withResolvers<void>();
+    const networkErrorGate = Promise.withResolvers<void>();
 
     await page.route((url) => url.pathname === statusPath, async (route) => {
       attempt += 1;
-      await new Promise((resolve) => setTimeout(resolve, 350));
       if (attempt === 1) {
+        await serverErrorGate.promise;
         await route.fulfill({ status: 500, contentType: "application/json", body: JSON.stringify({ message: "Falha simulada" }) });
         return;
       }
       if (attempt === 2) {
+        await networkErrorGate.promise;
         await route.abort("timedout");
         return;
       }
@@ -7520,14 +7545,18 @@ test.describe("admin mutation pending states", () => {
       const giftButton = paymentDialog.locator('[data-payment-method="gift"]');
 
       await cashButton.click();
+      await expect.poll(() => attempt).toBe(1);
       await expect(cashButton).toBeDisabled();
+      serverErrorGate.resolve();
       await expect(cashButton).toBeEnabled({ timeout: 5_000 });
       await expect(paymentDialog.getByRole("status", { name: "A processar pagamento..." })).not.toBeVisible();
       await expect(page.getByText("Falha simulada", { exact: true })).toBeVisible();
       expect(attempt).toBe(1);
 
       await cardButton.click();
+      await expect.poll(() => attempt).toBe(2);
       await expect(cardButton).toBeDisabled();
+      networkErrorGate.resolve();
       await expect(cardButton).toBeEnabled({ timeout: 5_000 });
       await expect(paymentDialog.getByRole("status", { name: "A processar pagamento..." })).not.toBeVisible();
       expect(attempt).toBe(2);
@@ -7536,6 +7565,8 @@ test.describe("admin mutation pending states", () => {
       await expect(paymentDialog).not.toBeVisible({ timeout: 5_000 });
       expect(attempt).toBe(3);
     } finally {
+      serverErrorGate.resolve();
+      networkErrorGate.resolve();
       await page.unroute((url) => url.pathname === statusPath);
     }
   });
