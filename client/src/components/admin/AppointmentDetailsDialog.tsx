@@ -969,7 +969,8 @@ export function AppointmentDetailsDialog({
     <Dialog
       open={open}
       onOpenChange={(nextOpen) => {
-        if (!nextOpen && isAppointmentMutationPending) return;
+        // The confirmation owns dismissal while its parent form is underneath it.
+        if (!nextOpen && (isPaymentDialogOpen || isAppointmentMutationPending)) return;
         onOpenChange(nextOpen);
       }}
     >
