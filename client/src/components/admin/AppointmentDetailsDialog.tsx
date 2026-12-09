@@ -1218,6 +1218,12 @@ export function AppointmentDetailsDialog({
       >
         <AlertDialogContent
           aria-busy={isAppointmentMutationPending}
+          onKeyDownCapture={(event) => {
+            if (event.key !== "Escape") return;
+            event.preventDefault();
+            event.stopPropagation();
+            if (!isAppointmentMutationPending) setIsPaymentDialogOpen(false);
+          }}
           className="overflow-hidden border-white/10 bg-card text-white"
         >
           <AlertDialogHeader>
