@@ -3913,6 +3913,8 @@ export default function Admin() {
             key={activeLocationId ?? "default"}
             alerts={communicationAlerts.data}
             appointments={appointmentsById}
+            locationId={activeLocationId}
+            timeZone={activeLocationTimeZone}
             getBarberName={getBarberName}
             isLoadingAppointments={isLoadingWeeklyAppointments}
             onRefreshAppointments={() => { void refetchAgenda(); }}

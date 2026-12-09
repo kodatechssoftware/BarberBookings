@@ -53,6 +53,8 @@ import {
   getManualWhatsAppHistory,
   isSameManualWhatsAppAppointment,
   manualWhatsAppAuditActions,
+  communicationContact,
+  contactableNotifications,
   manualWhatsAppAuditScope,
 } from "./appointment-communication";
 import {
@@ -4542,7 +4544,7 @@ export async function registerRoutes(
 
     const session = getAppSession(req);
     const barberId = session.role === "barber" ? Number(session.barberId) : undefined;
-    const alerts = await storage.getAppointmentCommunicationAlerts(Number(res.locals.locationId), new Date(), barberId);
+    const alerts = await storage.getAppointmentCommunicationAlerts(Number(res.locals.locationId), new Date(), sessionSecret, barberId);
     return res.json(alerts);
   });
 
@@ -4584,10 +4586,16 @@ export async function registerRoutes(
       storage.getAppointmentNotificationEvents(appointment.id),
       storage.getManualWhatsAppAudit(appointment.id),
     ]);
-    const details = getAppointmentCommunicationDetails(appointment, events);
-    const drafts = (await getManualWhatsAppDrafts(appointment, events)).map(({ draft }) => draft);
+    const now = new Date();
     const history = getManualWhatsAppHistory(logs, events, appointment.locationId);
-    if (drafts.length || history.length) details.manualWhatsApp = { drafts, history };
+    const contacted = new Set(history.filter(({ action }) => action === "contacted").map(({ eventId }) => eventId));
+    const details = getAppointmentCommunicationDetails(appointment, events, now, contacted);
+    const drafts = (await getManualWhatsAppDrafts(appointment, events)).map(({ draft }) => draft);
+    const contacts = contactableNotifications(appointment, events, now)
+      .filter(({ event }) => !contacted.has(event.id))
+      .map(({ event, summary }) => communicationContact(appointment, event.id, summary.kind, sessionSecret));
+    if (contacts.length) details.contacts = contacts;
+    if (drafts.length || history.length) details.manualWhatsApp = { drafts, history: history.slice(0, 50) };
     return res.json(details);
   });
 
@@ -4609,15 +4617,20 @@ export async function registerRoutes(
     const { eventId, snapshot, action } = input.data;
     const stale = () => res.status(409).json({ message: "A marcação ou a comunicação foi atualizada. Reveja a informação atual." });
     const events = await storage.getAppointmentNotificationEvents(appointment.id);
-    const validated = (await getManualWhatsAppDrafts(appointment, events))
+    const validated = action === "contacted" ? null : (await getManualWhatsAppDrafts(appointment, events))
       .find(({ draft }) => draft.eventId === eventId && draft.snapshot === snapshot);
-    if (!validated) return stale();
-    if (action === "copy") {
+    if (action === "contacted") {
+      const contact = contactableNotifications(appointment, events, new Date()).find(({ event }) => event.id === eventId);
+      if (!contact) return stale();
+      if (communicationContact(appointment, eventId, contact.summary.kind, sessionSecret).snapshot !== snapshot
+        && !(await getManualWhatsAppDrafts(appointment, events)).some(({ draft }) => draft.eventId === eventId && draft.snapshot === snapshot)) return stale();
+    } else if (!validated) return stale();
+    if (action === "copy" && validated) {
       const current = await storage.getAppointment(appointment.id);
       if (!current || !isSameManualWhatsAppAppointment(current, appointment) || current.startTime.getTime() <= Date.now()) return stale();
       return res.json({ message: validated.draft.message });
     }
-    if (validated.draft.unavailable) {
+    if (action === "open" && validated?.draft.unavailable) {
       return res.status(422).json({ message: "O contacto por WhatsApp não está disponível. Pode copiar a mensagem e usar outro canal." });
     }
 
@@ -4628,12 +4641,13 @@ export async function registerRoutes(
       action: manualWhatsAppAuditActions[auditAction],
       entityType: "appointment",
       entityId: appointment.id,
-      summary: action === "open" ? "Abertura manual do WhatsApp iniciada" : "Contacto manual por WhatsApp registado",
+      summary: action === "open" ? "Abertura manual do WhatsApp iniciada" : "Contacto manual registado",
       metadata: manualWhatsAppAuditScope(eventId, appointment.locationId),
     });
     if (!recorded) return stale();
     if (action === "contacted") return res.json({ recorded: true });
 
+    if (!validated) return stale();
     const url = `https://wa.me/${validated.number}?text=${encodeURIComponent(validated.draft.message)}`;
     return res.json({ url });
   });

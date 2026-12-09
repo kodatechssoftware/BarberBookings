@@ -7,7 +7,7 @@ import bcrypt from "bcryptjs";
 import express from "express";
 import {
   appointmentCommunicationAlertsRoute, appointmentCommunicationRoute, appointmentManualWhatsAppRoute,
-  type AppointmentCommunicationDetails,
+  type AppointmentCommunicationAlert, type AppointmentCommunicationDetails,
 } from "../../shared/appointment-communication";
 import { locationInputSchema } from "../../shared/locations";
 
@@ -177,22 +177,38 @@ test("communication API is scoped and reads actual notification states without s
   const openedView: AppointmentCommunicationDetails = await (await read(admin)).json();
   assert.deepEqual(openedView.manualWhatsApp?.history.map(({ action }) => action), ["opened"]);
   assert.equal(openedView.current[0]?.whatsapp, "failed");
-  const recorded = await Promise.all([act("contacted", ownSession), act("contacted", ownSession)]);
+  const alerts = await readAlerts(ownSession);
+  assert.equal(alerts.headers.get("cache-control"), "no-store");
+  const [unresolved]: AppointmentCommunicationAlert[] = await alerts.json();
+  assert.equal(unresolved.appointmentId, fixture.id);
+  assert.equal(unresolved.customerName, fixture.customerName);
+  assert.equal(unresolved.startTime, fixture.startTime.toISOString());
+  const [listContact] = unresolved.notifications;
+  const [detailContact] = openedView.contacts ?? [];
+  assert.ok(detailContact);
+  assert.deepEqual(listContact, { ...detailContact, email: "missing" });
+  assert.equal(JSON.stringify(unresolved).includes(wamid), false);
+  assert.equal(JSON.stringify(unresolved).includes("447700900123"), false);
+  assert.equal((await act("contacted", colleagueSession, secondLocation.id, listContact.snapshot)).status, 404);
+  assert.equal((await act("contacted", admin, 1, listContact.snapshot)).status, 404);
+  await storage.updateAppointment(fixture.id, { customerEmail: "updated@example.test" });
+  assert.equal((await act("contacted", ownSession, secondLocation.id, listContact.snapshot)).status, 409);
+  await storage.updateAppointment(fixture.id, { customerEmail: null });
+  const recorded = await Promise.all([
+    act("contacted", ownSession, secondLocation.id, listContact.snapshot),
+    act("contacted", ownSession, secondLocation.id, detailContact.snapshot),
+  ]);
   assert.ok(recorded.every(({ status }) => status === 200));
   const historyView: AppointmentCommunicationDetails = await (await read(admin)).json();
   assert.deepEqual(historyView.manualWhatsApp?.history.map(({ action, actor }) => [action, actor]),
     [["contacted", owner.name], ["opened", owner.name]]);
   assert.equal(historyView.current[0]?.whatsapp, "failed");
+  assert.equal(historyView.current[0]?.needsAttention, false);
+  assert.equal(historyView.contacts, undefined);
   assert.deepEqual((await storage.getAppointmentNotificationEvents(fixture.id)).map(({ id }) => id), [event.id]);
   assert.equal(JSON.stringify(await storage.getManualWhatsAppAudit(fixture.id)).includes("447700900123"), false);
-  const alerts = await readAlerts(ownSession);
-  assert.equal(alerts.headers.get("cache-control"), "no-store");
-  assert.deepEqual(await alerts.json(), [
-    { appointmentId: fixture.id, notifications: [{ kind: "confirmation", email: "missing" }] },
-  ]);
-  assert.deepEqual(await (await readAlerts(admin)).json(), [
-    { appointmentId: fixture.id, notifications: [{ kind: "confirmation", email: "missing" }] },
-  ]);
+  assert.deepEqual(await (await readAlerts(ownSession)).json(), []);
+  assert.deepEqual(await (await readAlerts(admin)).json(), []);
   assert.deepEqual(await (await readAlerts(admin, 1)).json(), []);
   assert.deepEqual(await (await readAlerts(colleagueSession)).json(), []);
   assert.equal((await storage.getAppointment(fixture.id))?.status, "booked");
@@ -228,4 +244,15 @@ test("communication API is scoped and reads actual notification states without s
     body: JSON.stringify({ action: "open", eventId: rescheduleEvent.id, snapshot: missing.snapshot }),
   });
   assert.equal(missingResponse.status, 422);
+  const [newAlert]: AppointmentCommunicationAlert[] = await (await readAlerts(admin)).json();
+  assert.equal(newAlert.notifications[0]?.eventId, rescheduleEvent.id);
+  assert.equal(newAlert.notifications[0]?.kind, "reschedule");
+  const resolvedWithoutPhone = await fetch(base + appointmentManualWhatsAppRoute.replace(":id", String(fixture.id)), {
+    method: "POST",
+    headers: { cookie: admin, "x-location-id": String(secondLocation.id), "content-type": "application/json" },
+    body: JSON.stringify({ action: "contacted", eventId: rescheduleEvent.id, snapshot: newAlert.notifications[0].snapshot }),
+  });
+  assert.equal(resolvedWithoutPhone.status, 200);
+  assert.deepEqual(await (await readAlerts(admin)).json(), []);
+  assert.equal((await storage.getAppointmentNotificationEvents(fixture.id)).find(({ id }) => id === rescheduleEvent.id)?.whatsappStatus, "failed");
 });

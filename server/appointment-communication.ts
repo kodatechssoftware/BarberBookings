@@ -6,6 +6,7 @@ import type {
   AppointmentCommunication,
   AppointmentCommunicationAlert,
   AppointmentCommunicationDetails,
+  AppointmentCommunicationContact,
   AppointmentCommunicationKind,
   AppointmentEmailStatus,
   AppointmentManualWhatsAppAudit,
@@ -57,6 +58,9 @@ function emailStatus(event: CommunicationNotification, whatsapp: AppointmentWhat
 }
 
 export type CommunicationAppointment = Pick<Appointment, "id" | "startTime" | "status" | "notificationRevision">;
+export type CommunicationContactAppointment = CommunicationAppointment & Pick<Appointment,
+  "locationId" | "barberId" | "serviceId" | "customerName" | "customerPhone" | "customerEmail" | "whatsappOptIn">;
+
 export const communicationAlertStatuses = ["booked", "cancelled", "late_cancelled"] as const;
 
 function currentCommunication(
@@ -103,6 +107,21 @@ export function currentFailedWhatsApp(appointment: CommunicationAppointment, eve
     .filter(({ summary }) => summary.needsAttention && summary.whatsapp === "failed");
 }
 
+export function contactableNotifications(appointment: CommunicationAppointment, events: readonly CommunicationNotification[], now: Date) {
+  return currentCommunication(appointment, events, now).filter(({ summary }) => summary.needsAttention);
+}
+
+export function communicationContact(
+  appointment: CommunicationContactAppointment, eventId: number, kind: AppointmentCommunicationKind, secret: string,
+): AppointmentCommunicationContact {
+  const snapshot = createHmac("sha256", secret).update(JSON.stringify([
+    "manual-contact", eventId, kind, appointment.id, appointment.locationId, appointment.barberId, appointment.serviceId,
+    appointment.startTime, appointment.status, appointment.notificationRevision, appointment.customerName,
+    appointment.customerPhone, appointment.customerEmail, appointment.whatsappOptIn,
+  ])).digest("hex");
+  return { eventId, kind, snapshot };
+}
+
 export function isSameManualWhatsAppAppointment(current: Appointment | undefined, expected: Appointment) {
   return Boolean(current
     && current.id === expected.id
@@ -113,6 +132,8 @@ export function isSameManualWhatsAppAppointment(current: Appointment | undefined
     && current.startTime.getTime() === expected.startTime.getTime()
     && current.customerName === expected.customerName
     && current.customerPhone === expected.customerPhone
+    && current.customerEmail === expected.customerEmail
+    && current.serviceId === expected.serviceId
     && current.whatsappOptIn === expected.whatsappOptIn);
 }
 
@@ -136,7 +157,8 @@ export function buildManualWhatsAppDraft(
   const unavailable = !number ? "no_phone" : !appointment.whatsappOptIn ? "no_opt_in" : null;
   const timeZone = shop.timezone;
   const day = new Intl.DateTimeFormat("pt-PT", { dateStyle: "long", timeZone }).format(appointment.startTime);
-  const hour = new Intl.DateTimeFormat("pt-PT", { timeStyle: "short", timeZone }).format(appointment.startTime);
+  const hour = new Intl.DateTimeFormat("pt-PT", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone })
+    .format(appointment.startTime).replace(":", "h");
   const slot = `para ${day} às ${hour} com ${barber}`;
   const sentence: Record<AppointmentCommunicationKind, string> = {
     confirmation: `Confirmamos a sua marcação ${slot}.`,
@@ -184,6 +206,7 @@ export function getAppointmentCommunicationDetails(
   appointment: CommunicationAppointment,
   events: readonly CommunicationNotification[],
   now = new Date(),
+  contacted: ReadonlySet<number> = new Set(),
 ): AppointmentCommunicationDetails {
   const current = currentCommunication(appointment, events, now);
   const currentIds = new Set(current.map(({ event }) => event.id));
@@ -196,26 +219,38 @@ export function getAppointmentCommunicationDetails(
       && email !== "sent" && email !== "failed" && email !== "unknown") return [];
     return [{ kind, whatsapp, email, startTime: event.appointmentStartTime.toISOString() }];
   }).slice(0, 10);
-  return { current: current.map(({ summary }) => summary), history };
+  return {
+    current: current.map(({ event, summary }) => contacted.has(event.id) ? { ...summary, needsAttention: false } : summary),
+    history,
+  };
 }
 
 export function summarizeAppointmentCommunicationAlerts(
-  rows: ReadonlyArray<{ appointment: CommunicationAppointment; notification: CommunicationNotification }>,
+  rows: ReadonlyArray<{ appointment: CommunicationContactAppointment; notification: CommunicationNotification; contacted: boolean }>,
   now: Date,
+  secret: string,
 ): AppointmentCommunicationAlert[] {
-  const candidates = new Map<number, { appointment: CommunicationAppointment; events: CommunicationNotification[] }>();
-  for (const { appointment, notification } of rows) {
-    const group = candidates.get(appointment.id);
-    if (group) group.events.push(notification);
-    else candidates.set(appointment.id, { appointment, events: [notification] });
+  const candidates = new Map<number, {
+    appointment: CommunicationContactAppointment; events: CommunicationNotification[]; contacted: Set<number>;
+  }>();
+  for (const { appointment, notification, contacted } of rows) {
+    const group = candidates.get(appointment.id) ?? { appointment, events: [], contacted: new Set<number>() };
+    group.events.push(notification);
+    if (contacted) group.contacted.add(notification.id);
+    candidates.set(appointment.id, group);
   }
 
   return Array.from(candidates.values())
     .sort((a, b) => a.appointment.startTime.getTime() - b.appointment.startTime.getTime() || a.appointment.id - b.appointment.id)
-    .flatMap(({ appointment, events }) => {
-      const notifications = summarizeAppointmentCommunication(appointment, events, now)
-        .filter(({ needsAttention }) => needsAttention)
-      .map(({ kind, email, whatsapp }) => ({ kind, email, ...(whatsapp !== "failed" ? { whatsapp } : {}) }));
-      return notifications.length > 0 ? [{ appointmentId: appointment.id, notifications }] : [];
+    .flatMap(({ appointment, events, contacted }) => {
+      const notifications = contactableNotifications(appointment, events, now)
+        .filter(({ event }) => !contacted.has(event.id))
+        .map(({ event, summary: { kind, email, whatsapp } }) => ({
+          ...communicationContact(appointment, event.id, kind, secret), email, ...(whatsapp !== "failed" ? { whatsapp } : {}),
+        }));
+      return notifications.length ? [{
+        appointmentId: appointment.id, customerName: appointment.customerName,
+        startTime: appointment.startTime.toISOString(), notifications,
+      }] : [];
     });
 }

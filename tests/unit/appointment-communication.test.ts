@@ -42,7 +42,7 @@ test("manual drafts use current local time and normalize both Portuguese and int
     const { draft, number } = builder(kind);
     assert.equal(number, "351912345678");
     assert.equal(draft.unavailable, null);
-    for (const fragment of [wording, "Cliente QA", "4 de junho de 2031", "11:00", "Barbeiro QA", "Barbearia QA"]) {
+    for (const fragment of [wording, "Cliente QA", "4 de junho de 2031", "11h00", "Barbeiro QA", "Barbearia QA"]) {
       assert.ok(draft.message.includes(fragment), draft.message);
     }
   }
