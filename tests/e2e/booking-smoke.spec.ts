@@ -1203,6 +1203,132 @@ test.describe("admin navigation", () => {
     }
   });
 
+  test("opens failed communication from the Admin alert and keeps confirmations in details", async ({ page, request }, testInfo) => {
+    await loginAdminRequest(request);
+    const [service] = await (await request.get("/api/services")).json();
+    const barberResponse = await request.post("/api/barbers", {
+      data: { name: "Barbeiro de teste", specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(barberResponse.ok(), await barberResponse.text()).toBe(true);
+    const { id: barberId } = await barberResponse.json();
+    await createManualAppointmentForCurrentWeek(request, { name: "Comunicação QA", phone: "+447700900123", hour: 17, barberId });
+    await createManualAppointmentForCurrentWeek(request, { name: "Email alternativo QA", phone: "+447700900124", hour: 18, barberId });
+    const data = await (await request.get("/api/appointments")).json();
+    const first = data.find((appointment: { customerName: string }) => appointment.customerName === "Comunicação QA");
+    const second = data.find((appointment: { customerName: string }) => appointment.customerName === "Email alternativo QA");
+    let laterDelivery = false;
+    let alertRequests = 0;
+    const scriptErrors: string[] = [];
+    page.on("pageerror", (error) => scriptErrors.push(error.message));
+    await page.route("**/api/admin/appointment-communication/alerts", (route) => {
+      alertRequests += 1;
+      return route.fulfill({ json: laterDelivery ? [] : [
+        { appointmentId: first.id, notifications: [{ kind: "confirmation", email: "missing" }, { kind: "reminder", email: "failed" }] },
+        { appointmentId: second.id, notifications: [{ kind: "cancellation", email: "sent" }] },
+      ] });
+    });
+    const suggested = "Olá, Comunicação QA! Confirmamos a sua marcação com Barbeiro de teste.";
+    const manualActions: string[] = [];
+    let opened = false;
+    let contacted = false;
+    await page.context().route("https://wa.me/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>WhatsApp simulado</title>" }));
+    await page.route("**/api/appointments/*/communication/manual-whatsapp", (route) => {
+      const input = route.request().postDataJSON();
+      expect(input.eventId).toBe(11);
+      expect(input.snapshot).toBe("a".repeat(64));
+      manualActions.push(input.action);
+      if (input.action === "open") {
+        opened = true;
+        return route.fulfill({ json: { url: "https://wa.me/447700900123?text=" + encodeURIComponent(suggested) } });
+      }
+      if (input.action === "copy") return route.fulfill({ json: { message: suggested } });
+      contacted = true;
+      return route.fulfill({ json: { recorded: true } });
+    });
+    await page.route("**/api/appointments/*/communication", (route) => route.fulfill({
+      json: {
+        current: [{ kind: "confirmation", whatsapp: laterDelivery ? "delivered" : "failed", email: "missing", needsAttention: !laterDelivery }],
+        history: [{ kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime }],
+        manualWhatsApp: {
+          drafts: laterDelivery ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "a".repeat(64), message: suggested, unavailable: null }],
+          history: [
+            ...(contacted ? [{ id: 2, kind: "confirmation", eventId: 11, action: "contacted", actor: "Administrador", at: first.startTime }] : []),
+            ...(opened ? [{ id: 1, kind: "confirmation", eventId: 11, action: "opened", actor: "Administrador", at: first.startTime }] : []),
+          ],
+        },
+      },
+    }));
+
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAdmin(page);
+    const alerts = page.getByRole("region", { name: "Problemas de comunicação" });
+    await expect(alerts.getByRole("status")).toHaveText("2 marcações com problemas de comunicação");
+    await alerts.getByRole("button", { name: /Ver marcações/ }).click();
+    await expect(alerts.getByText("O email alternativo também falhou.", { exact: false })).toBeVisible();
+    await expect(alerts.getByText("Email alternativo enviado. Entrega por confirmar.", { exact: false })).toBeVisible();
+
+    for (const width of [1440, 768, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectNoHorizontalOverflow(page);
+      expect(await alerts.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
+      await alerts.screenshot({ path: testInfo.outputPath(`alertas-${width}.png`), animations: "disabled" });
+    }
+
+    await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
+    const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
+    const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
+    await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
+    await communication.getByText("Preparar contacto manual").click();
+    for (const width of [1440, 390, 320]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expectNoHorizontalOverflow(page);
+      await expect.poll(async () => {
+        const bounds = await communication.boundingBox();
+        return bounds && bounds.x >= 0 && bounds.x + bounds.width <= width + 1;
+      }).toBe(true);
+      await expect(communication.getByRole("textbox", { name: "Mensagem sugerida" })).toHaveValue(suggested);
+      await expect(communication.getByRole("button", { name: "Contactar por WhatsApp" })).toBeVisible();
+      await communication.screenshot({ path: testInfo.outputPath(`contacto-whatsapp-${width}.png`), animations: "disabled" });
+    }
+    await communication.getByRole("button", { name: "Copiar mensagem" }).click();
+    await expect(communication.getByRole("status")).toHaveText(/Mensagem copiada|mensagem está selecionada/);
+    const popupPromise = page.waitForEvent("popup");
+    await communication.getByRole("button", { name: "Contactar por WhatsApp" }).click();
+    const popup = await popupPromise;
+    await popup.waitForURL("https://wa.me/**");
+    expect(new URL(popup.url()).searchParams.get("text")).toBe(suggested);
+    await popup.close();
+    await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
+    await communication.getByRole("button", { name: "Marcar como contactado" }).click();
+    await expect(communication.getByRole("button", { name: "Contacto registado" })).toBeDisabled();
+    expect(manualActions).toEqual(["copy", "open", "contacted"]);
+    await communication.getByText("Histórico de contacto manual").click();
+    await expect(communication.getByText(/Abertura iniciada · Confirmação · Administrador/)).toBeVisible();
+    await expect(communication.getByText(/Contacto registado · Confirmação · Administrador/)).toBeVisible();
+    await communication.getByText("Histórico recente de comunicação").click();
+    await expect(communication.getByText("Lido", { exact: true })).toBeVisible();
+    await communication.screenshot({ path: testInfo.outputPath("detalhes-comunicacao-320.png"), animations: "disabled" });
+    await page.keyboard.press("Escape");
+    await expect(modal).not.toBeVisible();
+    await page.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await page.getByRole("button", { name: "Próximas", exact: true }).click();
+    await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
+    await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+    await expect(page.getByRole("tabpanel", { name: "Divulgar vagas" })).toBeVisible();
+    await expect(alerts).toBeVisible();
+    await page.getByRole("tab", { name: "Agenda", exact: true }).click();
+    await expect(page.getByText("Agenda semanal", { exact: true })).toBeVisible();
+    expect(alertRequests).toBe(1);
+
+    laterDelivery = true;
+    await page.reload();
+    await expect.poll(() => alertRequests).toBeGreaterThan(1);
+    await expect(alerts).toHaveCount(0);
+    expect(scriptErrors).toEqual([]);
+  });
+
   test("switches between day, week and month agenda views", async ({ page, request }) => {
     if (process.env.VISUAL_QA === "true") {
       await createConcurrentManualAppointmentsForCurrentWeek(request);
@@ -7370,7 +7496,7 @@ test.describe("admin mutation pending states", () => {
       const detailsDialog = await openAppointmentDetails(page, appointment.customerName, startTime);
       await detailsDialog.getByRole("button", { name: "Feita" }).click();
       const paymentDialog = page.getByRole("alertdialog", { name: "Como foi pago?" });
-      await expect(paymentDialog).toBeVisible();
+      await expect(paymentDialog.getByRole("button", { name: "Voltar" })).toBeFocused();
       await page.keyboard.press("Escape");
       await expect(paymentDialog).not.toBeVisible();
       await expect(detailsDialog).toBeVisible();
