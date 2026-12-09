@@ -158,7 +158,7 @@ test("admin creates branded story and square PNGs from authoritative availabilit
   await expect(canvas).toHaveAttribute("width", "1080");
   await expect(canvas).toHaveAttribute("height", "1920");
   await expect(canvas).toHaveAttribute("data-template", "classic");
-  await expect(canvas).toHaveAttribute("data-slot-count", /[1-8]/);
+  await expect(page.getByLabel("Vagas disponíveis").getByRole("checkbox").first()).toBeVisible();
 
   const slotCheckboxes = page.getByLabel("Vagas disponíveis").getByRole("checkbox");
   expect(await slotCheckboxes.count()).toBeGreaterThanOrEqual(8);

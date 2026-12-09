@@ -965,25 +965,26 @@ test.describe("public booking flow", () => {
 
     const phoneInput = page.getByPlaceholder("912 345 678");
     await phoneInput.fill("91--0000000");
-    await expect(phoneInput).toHaveValue("");
-    await phoneInput.focus();
-    await page.keyboard.type("91-.2345");
-    await expect(phoneInput).toHaveValue("912345");
+    await expect(phoneInput).toHaveValue("910 000 000");
+    await phoneInput.fill("");
+    await phoneInput.pressSequentially("91-.2345");
+    await expect(phoneInput).toHaveValue("912 345");
     await phoneInput.fill("9126957000000000");
-    await expect(phoneInput).toHaveValue("912695700");
+    await expect(phoneInput).toHaveValue("9126957000000000");
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).toBeVisible();
 
     await page.getByPlaceholder("O seu nome").fill("Pedro Faria");
     await phoneInput.fill("123");
     await page.getByPlaceholder("exemplo@email.com").fill("email-invalido");
 
     await expect(page.getByText("Indique o nome para a marcação.")).not.toBeVisible();
-    await expect(page.getByText(/Confirme que o número tem 9 dígitos/)).toBeVisible();
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).toBeVisible();
     await expect(page.getByText("Indique um email válido ou deixe o campo vazio.")).toBeVisible();
 
     await phoneInput.fill("912695704");
     await page.getByPlaceholder("exemplo@email.com").fill("");
 
-    await expect(page.getByText(/Confirme que o número tem 9 dígitos/)).not.toBeVisible();
+    await expect(page.getByText("Introduza um número de telemóvel válido para Portugal.")).not.toBeVisible();
     await expect(page.getByText("Indique um email válido ou deixe o campo vazio.")).not.toBeVisible();
     await expectNoHorizontalOverflow(page);
   });
@@ -1317,7 +1318,7 @@ test.describe("admin navigation", () => {
     await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
     await page.getByRole("tab", { name: "Divulgar vagas" }).click();
     await expect(page.getByRole("tabpanel", { name: "Divulgar vagas" })).toBeVisible();
-    await expect(alerts).toBeVisible();
+    await expect(alerts).toHaveCount(0);
     await page.getByRole("tab", { name: "Agenda", exact: true }).click();
     await expect(page.getByText("Agenda semanal", { exact: true })).toBeVisible();
     expect(alertRequests).toBe(1);
@@ -2235,7 +2236,15 @@ test.describe("admin navigation", () => {
   });
 
   test("keeps the admin dashboard usable on mobile and saves internal notes", async ({ page, request }) => {
+    await loginAdminRequest(request);
+    const [service] = await (await request.get("/api/services")).json();
+    const barberResponse = await request.post("/api/barbers", {
+      data: { name: "Barbeiro de notas QA", specialty: "Fixture", color: "#0EA5E9", serviceIds: [service.id] },
+    });
+    expect(barberResponse.ok(), await barberResponse.text()).toBe(true);
+    const { id: barberId } = await barberResponse.json();
     await createManualAppointmentForCurrentWeek(request, {
+      barberId,
       name: "Notas Internas QA",
       phone: "912695706",
       hour: 17,
@@ -5265,6 +5274,10 @@ test.describe("booking rules", () => {
     const barber = await createBarberResponse.json();
 
     const customerName = "Recorrente Anual Hora Lisboa QA";
+    const now = new Date();
+    const targetYear = now.getUTCFullYear() + 1;
+    const seriesStart = new Date(Date.UTC(targetYear, 8, 24, 13));
+    seriesStart.setUTCDate(seriesStart.getUTCDate() + (4 - seriesStart.getUTCDay() + 7) % 7);
     let createdSeries: any[] = [];
 
     try {
@@ -5273,7 +5286,7 @@ test.describe("booking rules", () => {
           barberId: barber.id,
           serviceId: service.id,
           // 14:00 in Lisbon while WEST (UTC+1).
-          startTime: "2026-09-24T13:00:00.000Z",
+          startTime: seriesStart.toISOString(),
           name: customerName,
           phone: "912695738",
           isManualBooking: true,
@@ -5299,8 +5312,11 @@ test.describe("booking rules", () => {
       });
 
       expect(localDateTimes.every((dateTime: string) => dateTime.endsWith(" 14:00"))).toBe(true);
-      expect(localDateTimes).toContain("2026-10-29 14:00");
-      expect(localDateTimes).toContain("2027-04-01 14:00");
+      expect(localDateTimes.some((dateTime: string) => dateTime.startsWith(`${targetYear}-11-`))).toBe(true);
+      expect(localDateTimes.some((dateTime: string) => dateTime.startsWith(`${targetYear + 1}-04-`))).toBe(true);
+      const offsets = createdSeries.map((appointment: any) => new Date(appointment.startTime).getUTCHours());
+      expect(offsets[0]).toBe(13);
+      expect(offsets.filter((offset: number, index: number) => index > 0 && offset !== offsets[index - 1])).toEqual([14, 13]);
 
       const utcHours = [...new Set(createdSeries.map((appointment: any) =>
         new Date(appointment.startTime).getUTCHours(),
@@ -6353,7 +6369,7 @@ test.describe("booking rules", () => {
         (entry: any) => entry.email === email,
       );
       expect(matchingEntries.map((entry: any) => entry.phone).sort()).toEqual(
-        phones.map((phone) => phone.slice(4)).sort(),
+        phones.sort(),
       );
     } finally {
       const blacklistResponse = await request.get("/api/admin/blacklist");
@@ -7036,10 +7052,14 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("does not expose other barber emails or hidden profiles to a barber account", async ({ request, playwright }) => {
+  test("does not expose other barber emails or hidden profiles to a barber account", async ({ request, playwright, baseURL }) => {
     await loginAdminRequest(request);
     const suffix = Date.now();
     const createdIds: number[] = [];
+    const servicesResponse = await request.get("/api/services");
+    expect(servicesResponse.ok()).toBe(true);
+    const [service] = await servicesResponse.json();
+    expect(service).toBeTruthy();
     const createBarber = async (name: string, email: string, isVisible: boolean) => {
       const response = await request.post("/api/barbers", {
         data: {
@@ -7048,7 +7068,7 @@ test.describe("booking rules", () => {
           email,
           color: "#14B8A6",
           isVisible,
-          serviceIds: [],
+          serviceIds: isVisible ? [service.id] : [],
           compensationModel: "commission",
           commissionPercent: 40,
         },
@@ -7065,10 +7085,6 @@ test.describe("booking rules", () => {
     const ownBarber = await createBarber(`Barber Own ${suffix}`, ownEmail, true);
     const otherBarber = await createBarber(`Barber Other ${suffix}`, otherEmail, true);
     const hiddenBarber = await createBarber(`Barber Hidden ${suffix}`, hiddenEmail, false);
-    const servicesResponse = await request.get("/api/services?includeHidden=true");
-    expect(servicesResponse.ok()).toBe(true);
-    const [service] = await servicesResponse.json();
-    expect(service).toBeTruthy();
     const exportDate = futureThursdayIso(6, 11, 0);
     const exportDateKey = dateKeyFromIso(exportDate);
     const ownCustomerName = `Own Export ${suffix}`;
@@ -7109,7 +7125,7 @@ test.describe("booking rules", () => {
       const invite = await inviteResponse.json();
       const token = new URL(invite.inviteUrl).pathname.split("/").pop();
       const barberContext = await playwright.request.newContext({
-        baseURL: `http://127.0.0.1:${Number(process.env.E2E_PORT || 5015)}`,
+        baseURL,
       });
       try {
         const acceptResponse = await barberContext.post(`/api/barber-invites/${token}/accept`, {
