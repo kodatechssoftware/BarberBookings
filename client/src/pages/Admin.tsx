@@ -4201,7 +4201,8 @@ export default function Admin() {
         <AppointmentBlockDialog
           open={isBlocking}
           onOpenChange={(open) => {
-            if (!open && blockSubmissionRef.current) return;
+            // Keep the draft available until the blacklist confirmation has finished.
+            if (!open && (pendingManualBookingBlacklistWarning || isResolvingManualBookingBlacklistWarning || blockSubmissionRef.current)) return;
             setIsBlocking(open);
             if (!open) {
               setBlockData((current) => ({

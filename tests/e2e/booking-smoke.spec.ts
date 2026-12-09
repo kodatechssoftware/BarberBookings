@@ -1976,6 +1976,11 @@ test.describe("admin navigation", () => {
     await expect(warningDialog).toContainText(blacklistedPhone);
     await expect(warningDialog).toContainText("Para criar esta marcação, remova primeiro o cliente da blacklist.");
     await expect(warningDialog.getByRole("button", { name: "Criar na mesma" })).toHaveCount(0);
+    await page.keyboard.press("Escape");
+    await expect(warningDialog).not.toBeVisible();
+    await expect(dialog.locator("#manual-booking-name")).toHaveValue(customerName);
+    await dialog.getByRole("button", { name: /Criar/i }).click();
+    await expect(warningDialog).toBeVisible();
     expect(mutations).toEqual([]);
     const [removed, created] = await Promise.all([
       page.waitForResponse((response) => response.request().method() === "DELETE" && new URL(response.url()).pathname === blacklistPath),
@@ -7366,6 +7371,10 @@ test.describe("admin mutation pending states", () => {
       await detailsDialog.getByRole("button", { name: "Feita" }).click();
       const paymentDialog = page.getByRole("alertdialog", { name: "Como foi pago?" });
       await expect(paymentDialog).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(paymentDialog).not.toBeVisible();
+      await expect(detailsDialog).toBeVisible();
+      await detailsDialog.getByRole("button", { name: "Feita" }).click();
       await expect(paymentDialog).toContainText(
         "Esta escolha fica registada no relatório Excel e permite distinguir os pagamentos em dinheiro, Multibanco, vale/cupão e oferta.",
       );
