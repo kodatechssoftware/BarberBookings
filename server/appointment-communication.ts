@@ -1,4 +1,6 @@
-import type { Appointment, AppointmentNotificationEvent } from "@shared/schema";
+import { createHmac } from "node:crypto";
+import type { Appointment, AppointmentNotificationEvent, AuditLog } from "@shared/schema";
+import { isDigitsOnly, normalizePhoneNumber } from "@shared/phone-countries";
 import { appointmentEmailOutcomeTimeoutMs } from "@shared/appointment-email-outcome";
 import type {
   AppointmentCommunication,
@@ -6,6 +8,8 @@ import type {
   AppointmentCommunicationDetails,
   AppointmentCommunicationKind,
   AppointmentEmailStatus,
+  AppointmentManualWhatsAppAudit,
+  AppointmentManualWhatsAppDraft,
   AppointmentWhatsAppStatus,
 } from "@shared/appointment-communication";
 
@@ -91,6 +95,80 @@ function currentCommunication(
   return (["change", "reminder"] as const).flatMap((group) => {
     const entry = current.get(group);
     return entry ? [entry] : [];
+  });
+}
+
+export function currentFailedWhatsApp(appointment: CommunicationAppointment, events: readonly CommunicationNotification[], now: Date) {
+  return currentCommunication(appointment, events, now)
+    .filter(({ summary }) => summary.needsAttention && summary.whatsapp === "failed");
+}
+
+export function isSameManualWhatsAppAppointment(current: Appointment | undefined, expected: Appointment) {
+  return Boolean(current
+    && current.id === expected.id
+    && current.locationId === expected.locationId
+    && current.barberId === expected.barberId
+    && current.notificationRevision === expected.notificationRevision
+    && current.status === expected.status
+    && current.startTime.getTime() === expected.startTime.getTime()
+    && current.customerName === expected.customerName
+    && current.customerPhone === expected.customerPhone
+    && current.whatsappOptIn === expected.whatsappOptIn);
+}
+
+export const manualWhatsAppAuditActions = {
+  opened: "appointment.whatsapp_manual_opened",
+  contacted: "appointment.whatsapp_manual_contacted",
+} as const;
+
+export const manualWhatsAppAuditScope = (eventId: number, locationId: number) => JSON.stringify({ eventId, locationId });
+
+export function buildManualWhatsAppDraft(
+  appointment: Pick<Appointment, "id" | "locationId" | "barberId" | "customerName" | "customerPhone" | "whatsappOptIn" | "startTime" | "notificationRevision">,
+  eventId: number,
+  kind: AppointmentCommunicationKind,
+  shop: { name: string; timezone: string },
+  barber: string,
+  secret: string,
+): { draft: AppointmentManualWhatsAppDraft; number: string } {
+  const phone = appointment.customerPhone?.trim() ?? "";
+  const number = isDigitsOnly(phone) ? normalizePhoneNumber(phone).slice(1) : "";
+  const unavailable = !number ? "no_phone" : !appointment.whatsappOptIn ? "no_opt_in" : null;
+  const timeZone = shop.timezone;
+  const day = new Intl.DateTimeFormat("pt-PT", { dateStyle: "long", timeZone }).format(appointment.startTime);
+  const hour = new Intl.DateTimeFormat("pt-PT", { timeStyle: "short", timeZone }).format(appointment.startTime);
+  const slot = `para ${day} às ${hour} com ${barber}`;
+  const sentence: Record<AppointmentCommunicationKind, string> = {
+    confirmation: `Confirmamos a sua marcação ${slot}.`,
+    reminder: `Lembramos que tem uma marcação ${slot}.`,
+    reschedule: `A sua marcação foi reagendada ${slot}.`,
+    update: `A sua marcação foi atualizada e está agendada ${slot}.`,
+    cancellation: `A sua marcação ${slot} foi cancelada.`,
+  };
+  const message = `Olá, ${appointment.customerName.trim()}! ${sentence[kind]}\n\n${shop.name}`;
+  const snapshot = createHmac("sha256", secret)
+    .update(JSON.stringify([appointment.id, appointment.locationId, appointment.barberId, eventId, appointment.notificationRevision, kind, number, unavailable, message]))
+    .digest("hex");
+  return { draft: { eventId, kind, snapshot, message, unavailable }, number };
+}
+
+export function getManualWhatsAppHistory(
+  logs: readonly AuditLog[],
+  events: readonly CommunicationNotification[],
+  locationId: number,
+): AppointmentManualWhatsAppAudit[] {
+  const eventsById = new Map(events.map((event) => [event.id, event]));
+  return logs.flatMap((log) => {
+    const action = log.action === manualWhatsAppAuditActions.opened ? "opened"
+      : log.action === manualWhatsAppAuditActions.contacted ? "contacted" : null;
+    if (!action || !log.metadata) return [];
+    // Only the two numeric identifiers written by the manual contact handler are read.
+    const scope = /^\{"eventId":(\d+),"locationId":(\d+)\}$/.exec(log.metadata);
+    if (!scope || Number(scope[2]) !== locationId) return [];
+    const eventId = Number(scope[1]);
+    const kind = kinds.get(eventsById.get(eventId)?.eventType ?? "");
+    if (!kind) return [];
+    return [{ id: log.id, eventId, kind, action, actor: log.actorName || "Utilizador", at: log.createdAt.toISOString() }];
   });
 }
 

@@ -1,14 +1,19 @@
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import { AlertTriangle } from "lucide-react";
 import {
   appointmentCommunicationRoute,
+  appointmentManualWhatsAppRoute,
   type AppointmentCommunication,
+  type AppointmentManualWhatsAppDraft,
+  type AppointmentManualWhatsAppAudit,
   type AppointmentCommunicationDetails,
   type AppointmentCommunicationKind,
   type AppointmentEmailStatus,
   type AppointmentWhatsAppStatus,
 } from "@shared/appointment-communication";
+import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
 import { locationHeaders } from "@/lib/location-context";
 import { cn } from "@/lib/utils";
@@ -42,7 +47,9 @@ const emailLabels: Record<AppointmentEmailStatus, string> = {
   not_sent: "Não enviado",
 };
 
-function CommunicationRow({ kind, whatsapp, email, needsAttention, startTime }: AppointmentCommunication & { startTime?: string }) {
+function CommunicationRow({
+  kind, whatsapp, email, needsAttention, startTime, children,
+}: AppointmentCommunication & { startTime?: string; children?: React.ReactNode }) {
   return (
     <li className={cn(
       "min-w-0 space-y-1 rounded-xl border border-white/10 bg-card px-3 py-2 text-sm",
@@ -76,7 +83,125 @@ function CommunicationRow({ kind, whatsapp, email, needsAttention, startTime }: 
             : "Sem entrega confirmada. Verifique se o cliente foi informado."}</span>
         </p>
       )}
+      {children}
     </li>
+  );
+}
+
+type ManualAction = "open" | "copy" | "contacted";
+
+function ManualWhatsAppContact({ draft, history, appointment, refresh }: {
+  draft: AppointmentManualWhatsAppDraft;
+  history: AppointmentManualWhatsAppAudit[];
+  appointment: { id: number; locationId?: number };
+  refresh: () => void;
+}) {
+  const [pending, setPending] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const messageField = useRef<HTMLTextAreaElement>(null);
+  const alreadyContacted = history.some(({ action, eventId }) => eventId === draft.eventId && action === "contacted");
+
+  async function act(action: ManualAction) {
+    if (pending) return;
+    let popup: Window | null = null;
+    if (action === "open") {
+      popup = window.open("about:blank", "_blank");
+      if (!popup) {
+        setFeedback("O navegador bloqueou a abertura do WhatsApp. Pode copiar a mensagem.");
+        return;
+      }
+      popup.opener = null;
+      const referrer = popup.document.createElement("meta");
+      referrer.name = "referrer";
+      referrer.content = "no-referrer";
+      popup.document.head.appendChild(referrer);
+    }
+
+    setPending(true);
+    setFeedback("");
+    try {
+      const response = await apiFetch(appointmentManualWhatsAppRoute.replace(":id", String(appointment.id)), {
+        method: "POST",
+        headers: { ...locationHeaders(appointment.locationId), "Content-Type": "application/json" },
+        body: JSON.stringify({ eventId: draft.eventId, snapshot: draft.snapshot, action }),
+      });
+      const result = await response.json();
+      if (!response.ok) {
+        setFeedback(response.status === 409
+          ? "A informação mudou. Reveja a mensagem atual antes de contactar."
+          : "Não foi possível preparar o contacto. Tente novamente.");
+        refresh();
+        popup?.close();
+        return;
+      }
+      if (action === "open" && popup && typeof result.url === "string") {
+        const url = new URL(result.url);
+        if (url.origin !== "https://wa.me" || !/^\/\d+$/.test(url.pathname)) throw new Error("invalid_chat_url");
+        popup.location.replace(url.href);
+        setFeedback("Reveja e envie a mensagem no WhatsApp.");
+      } else if (action === "copy" && typeof result.message === "string") {
+        try {
+          await navigator.clipboard.writeText(result.message);
+          setFeedback("Mensagem copiada.");
+        } catch {
+          messageField.current?.select();
+          setFeedback("A mensagem está selecionada para copiar.");
+        }
+      } else if (action === "contacted" && result.recorded === true) {
+        setFeedback("Contacto manual registado.");
+      } else {
+        throw new Error("invalid_manual_contact_result");
+      }
+      if (action !== "copy") refresh();
+    } catch {
+      popup?.close();
+      setFeedback("Não foi possível preparar o contacto. Tente novamente.");
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <details className="min-w-0 border-t border-white/10 pt-2">
+      <summary className="cursor-pointer rounded-sm text-sm font-medium text-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+        Preparar contacto manual
+      </summary>
+      <div className="mt-2 space-y-2">
+        <label className="block text-xs text-gray-200">
+          Mensagem sugerida
+          <textarea
+            ref={messageField}
+            readOnly
+            rows={4}
+            className="mt-1 block w-full min-w-0 resize-y rounded-md border border-white/20 bg-background px-2 py-1.5 text-sm text-white"
+            value={draft.message}
+          />
+        </label>
+        {draft.unavailable ? (
+          <p className="text-xs text-gray-300">{draft.unavailable === "no_phone"
+            ? "Sem número válido. Pode copiar a mensagem para outro canal."
+            : "Sem autorização WhatsApp registada. Pode copiar a mensagem para outro canal."}</p>
+        ) : (
+          <p className="text-xs text-gray-300">Confirme o envio no WhatsApp antes de registar o contacto.</p>
+        )}
+        <div className="flex flex-wrap gap-2">
+          {!draft.unavailable && (
+            <Button type="button" size="sm" disabled={pending} onClick={() => void act("open")}>
+              Contactar por WhatsApp
+            </Button>
+          )}
+          <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => void act("copy")}>
+            Copiar mensagem
+          </Button>
+          {!draft.unavailable && (
+            <Button type="button" size="sm" variant="outline" disabled={pending || alreadyContacted} onClick={() => void act("contacted")}>
+              {alreadyContacted ? "Contacto registado" : "Marcar como contactado"}
+            </Button>
+          )}
+        </div>
+        {feedback && <p role="status" className="text-xs text-gray-200">{feedback}</p>}
+      </div>
+    </details>
   );
 }
 
@@ -112,10 +237,38 @@ export function AppointmentCommunicationPanel({
         <>
           {communication.data.current.length > 0 ? (
             <ul className="space-y-2">
-              {communication.data.current.map((item) => <CommunicationRow key={item.kind} {...item} />)}
+              {communication.data.current.map((item) => {
+                const manual = communication.data?.manualWhatsApp;
+                const draft = manual?.drafts.find(({ kind }) => kind === item.kind);
+                return (
+                  <CommunicationRow key={item.kind} {...item}>
+                    {manual && draft && <ManualWhatsAppContact
+                      key={draft.snapshot}
+                      draft={draft}
+                      history={manual.history}
+                      appointment={appointment}
+                      refresh={() => { void communication.refetch(); }}
+                    />}
+                  </CommunicationRow>
+                );
+              })}
             </ul>
           ) : (
             <p className="text-sm text-gray-300">Sem comunicações registadas para o estado atual da marcação.</p>
+          )}
+          {!!communication.data.manualWhatsApp?.history.length && (
+            <details className="rounded-xl border border-white/10 bg-card px-3 py-2">
+              <summary className="cursor-pointer rounded-sm text-sm font-medium text-gray-200 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
+                Histórico de contacto manual
+              </summary>
+              <ul className="mt-2 space-y-1 text-xs text-gray-200">
+                {communication.data.manualWhatsApp.history.map(({ id, action, actor, at, kind }) => (
+                  <li key={id} className="break-words">
+                    {action === "opened" ? "Abertura iniciada" : "Contacto registado"} · {communicationKindLabels[kind]} · {actor} · {format(parseISO(at), "dd/MM/yyyy HH:mm")}
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
           {communication.data.history.length > 0 && (
             <details className="rounded-xl border border-white/10 bg-card px-3 py-2">

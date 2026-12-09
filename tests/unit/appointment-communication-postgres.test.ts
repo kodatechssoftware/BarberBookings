@@ -109,6 +109,21 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
         { appointmentId: 13, notifications: [confirmation] },
       ]);
       assert.deepEqual(await storage.getAppointmentCommunicationAlerts(101, now, 101), []);
+      const markFixture = await storage.getAppointment(11);
+      const currentFailed = (await storage.getAppointmentNotificationEvents(11)).find((event) => event.eventKey === "current-failure");
+      assert.ok(markFixture && currentFailed);
+      const { manualWhatsAppAuditActions, manualWhatsAppAuditScope } = await import("../../server/appointment-communication");
+      const audit = {
+        action: manualWhatsAppAuditActions.contacted, entityType: "appointment", entityId: 11,
+        actorType: "admin", actorId: 1, actorName: "Administrador", summary: "Contacto manual registado",
+        metadata: manualWhatsAppAuditScope(currentFailed.id, 100),
+      };
+      assert.deepEqual(await Promise.all(
+        Array.from({ length: 10 }, () => storage.recordManualWhatsAppAudit(markFixture, currentFailed.id, audit)),
+      ), Array(10).fill(true));
+      assert.equal((await storage.getManualWhatsAppAudit(11)).length, 1);
+      assert.equal((await storage.getAppointmentNotificationEvents(11)).length, 3);
+
       const providerId = "wamid.qa-delivery";
       const receipt = (status: string, timestamp: string) => ({
         id: providerId, status, timestamp,
@@ -131,6 +146,8 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       ]);
       const saved = await storage.getAppointmentNotificationEventByProviderId(providerId);
       assert.equal(saved?.whatsappStatus, "read");
+      assert.equal(await storage.recordManualWhatsAppAudit(markFixture, currentFailed.id, audit), false);
+      assert.equal((await storage.getManualWhatsAppAudit(11)).length, 1);
       assert.deepEqual(await storage.getAppointmentCommunicationAlerts(100, now, 100), [
         { appointmentId: 11, notifications: [reminder] },
       ]);

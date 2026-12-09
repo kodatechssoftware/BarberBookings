@@ -1,5 +1,6 @@
 export const appointmentCommunicationRoute = "/api/appointments/:id/communication";
 export const appointmentCommunicationAlertsRoute = "/api/admin/appointment-communication/alerts";
+export const appointmentManualWhatsAppRoute = "/api/appointments/:id/communication/manual-whatsapp";
 
 export type AppointmentCommunicationKind =
   | "confirmation"
@@ -30,6 +31,27 @@ export type AppointmentCommunication = {
 export type AppointmentCommunicationDetails = {
   current: AppointmentCommunication[];
   history: Array<Omit<AppointmentCommunication, "needsAttention"> & { startTime: string }>;
+  manualWhatsApp?: {
+    drafts: AppointmentManualWhatsAppDraft[];
+    history: AppointmentManualWhatsAppAudit[];
+  };
+};
+
+export type AppointmentManualWhatsAppDraft = {
+  eventId: number;
+  kind: AppointmentCommunicationKind;
+  snapshot: string;
+  message: string;
+  unavailable: "no_phone" | "no_opt_in" | null;
+};
+
+export type AppointmentManualWhatsAppAudit = {
+  id: number;
+  eventId: number;
+  kind: AppointmentCommunicationKind;
+  action: "opened" | "contacted";
+  actor: string;
+  at: string;
 };
 
 export type AppointmentCommunicationAlert = {
