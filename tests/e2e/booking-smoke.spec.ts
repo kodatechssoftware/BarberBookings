@@ -1207,6 +1207,7 @@ test.describe("admin navigation", () => {
   });
 
   test("opens failed communication from the Admin alert and keeps confirmations in details", async ({ page, request }, testInfo) => {
+    test.setTimeout(60_000);
     await loginAdminRequest(request);
     const [service] = await (await request.get("/api/services")).json();
     const barberResponse = await request.post("/api/barbers", {
@@ -1241,7 +1242,11 @@ test.describe("admin navigation", () => {
     const suggested = "Olá, Comunicação QA! Confirmamos a sua marcação às 09h00 com Barbeiro de teste.";
     const manualActions: string[] = [];
     let opened = false;
+    let openFailure: "network" | "stale" | null = null;
+    let reminderIsScheduled = false;
+    await page.addInitScript(() => { window.open = () => { throw new Error("Popup forbidden in contact flow"); }; });
     await page.context().route("https://wa.me/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>WhatsApp simulado</title>" }));
+    await page.context().route("https://web.whatsapp.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<title>WhatsApp Web simulado</title>" }));
     await page.route("**/api/appointments/*/communication/manual-whatsapp", (route) => {
       const input = route.request().postDataJSON();
       if (input.eventId === 13) {
@@ -1251,6 +1256,8 @@ test.describe("admin navigation", () => {
       }
       expect(input.eventId).toBe(11);
       expect(input.snapshot).toBe((input.action === "contacted" ? "b" : "a").repeat(64));
+      if (input.action === "open" && openFailure === "network") return route.abort("internetdisconnected");
+      if (input.action === "open" && openFailure === "stale") return route.fulfill({ status: 409, json: { message: "Atualizada" } });
       manualActions.push(input.action);
       if (input.action === "open") {
         opened = true;
@@ -1265,7 +1272,10 @@ test.describe("admin navigation", () => {
       json: {
         current: [
           { eventId: 11, kind: "confirmation", whatsapp: laterDelivery ? "delivered" : "failed", email: "missing", needsAttention: !laterDelivery && !contacted },
-          { eventId: 12, kind: "reminder", whatsapp: "read", email: null, needsAttention: false },
+          reminderIsScheduled
+            ? { eventId: 12, kind: "reminder", whatsapp: "pending", email: null, needsAttention: false,
+              scheduledWhatsApp: { at: "2031-06-18T09:00:00.000Z", timeZone: "Europe/Lisbon" } }
+            : { eventId: 12, kind: "reminder", whatsapp: "read", email: null, needsAttention: false },
         ],
         contacts: laterDelivery || contacted ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "b".repeat(64) }],
         history: [
@@ -1279,6 +1289,7 @@ test.describe("admin navigation", () => {
           history: [
             ...(contacted ? [{ id: 2, kind: "confirmation", eventId: 11, action: "contacted", actor: "Administrador", at: recordedAt(1) }] : []),
             ...(opened ? [{ id: 1, kind: "confirmation", eventId: 11, action: "opened", actor: "Administrador", at: recordedAt(3) }] : []),
+            { id: 3, kind: "reschedule", eventId: 15, action: "contacted", actor: "Administrador", at: recordedAt(4) },
           ],
         },
       },
@@ -1339,27 +1350,49 @@ test.describe("admin navigation", () => {
     }
     await communication.getByRole("button", { name: "Copiar mensagem" }).click();
     await expect(communication.getByRole("status")).toHaveText(/Mensagem copiada|mensagem está selecionada/);
-    const popupPromise = page.waitForEvent("popup");
-    await communication.getByRole("button", { name: "Contactar por WhatsApp" }).click();
-    const popup = await popupPromise;
-    await popup.waitForURL("https://wa.me/**");
-    expect(new URL(popup.url()).searchParams.get("text")).toBe(suggested);
-    await popup.close();
+    const adminUrl = page.url();
+    const open = communication.getByRole("button", { name: "Contactar por WhatsApp", exact: true });
+    openFailure = "network";
+    await open.click();
+    await expect(communication.getByRole("status")).toHaveText("Não foi possível preparar o contacto. Tente novamente.");
+    openFailure = "stale";
+    await open.click();
+    await expect(communication.getByRole("status")).toHaveText(/informação mudou/);
+    expect(page.url()).toBe(adminUrl);
+    openFailure = null;
+    const tabCount = page.context().pages().length;
+    for (const [label, address] of [["Contactar por WhatsApp", "https://wa.me/447700900123"], ["Abrir no WhatsApp Web", "https://web.whatsapp.com/send"]]) {
+      await Promise.all([page.waitForURL(address + "?**"), communication.getByRole("button", { name: label, exact: true }).click()]);
+      const link = new URL(page.url());
+      expect(link.searchParams.get("text")).toBe(suggested);
+      if (label === "Abrir no WhatsApp Web") expect(link.searchParams.get("phone")).toBe("447700900123");
+      expect(page.context().pages().length).toBe(tabCount);
+      reminderIsScheduled = true;
+      await page.goto(adminUrl);
+      await alerts.getByRole("button", { name: /Ver marcações/ }).click();
+      await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
+      await communication.getByText("Preparar contacto manual").click();
+    }
+    await expect(current.getByText("Agendado para", { exact: false })).toContainText("18/06/2031 às 10h00");
     await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
     await expect(current.getByText("Contacto manual registado", { exact: true })).toHaveCount(0);
     await communication.getByRole("button", { name: "Marcar como contactado" }).click();
     await expect(current.getByText("Contacto manual registado", { exact: true })).toBeVisible();
-    expect(manualActions).toEqual(["copy", "open", "contacted"]);
+    expect(manualActions).toEqual(["copy", "open", "open", "contacted"]);
+    await expect(current.getByText("Contactar novamente", { exact: true })).toBeVisible();
+    await expect(current.getByText("Sem entrega confirmada.", { exact: false })).toHaveCount(0);
     const historyToggle = communication.getByText("Histórico de comunicação", { exact: true });
     const history = communication.locator("details").filter({ has: page.getByText("Histórico de comunicação", { exact: true }) });
     await expect(history).not.toHaveAttribute("open", "");
     await historyToggle.click();
-    await expect(history.getByRole("heading").first()).toHaveText("Contacto manual registado");
+    await expect(history.getByRole("heading").first()).toHaveText("Reagendamento da marcação");
     const readHistory = history.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Reagendamento da marcação", exact: true }) });
     await expect(readHistory.locator("time")).toHaveCount(2);
     await expect(readHistory.locator("time").first()).toHaveAttribute("datetime", first.startTime);
     await expect(readHistory.locator("time").last()).toHaveAttribute("datetime", recordedAt(2));
-    await expect(history.getByRole("heading").nth(2)).toHaveText("WhatsApp aberto");
+    await expect(history.getByRole("heading").nth(1)).toHaveText("Contacto manual registado");
+    await expect(history.getByRole("heading", { name: "Contacto manual registado", exact: true })).toHaveCount(1);
+    await expect(history.getByText("WhatsApp aberto", { exact: true })).toHaveCount(0);
     for (const kind of ["Reagendamento", "Lembrete", "Atualização", "Cancelamento"]) {
       await expect(history.getByRole("heading", { name: kind + " da marcação", exact: true })).toBeVisible();
     }

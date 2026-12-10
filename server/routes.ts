@@ -36,9 +36,10 @@ import {
   sendBookingCancellationConfirmation,
   sendBookingConfirmation,
 } from "./email";
-import { MetaWhatsAppTestError, sendMetaWhatsAppTestMessage } from "./whatsapp";
+import { areWhatsappNotificationsEnabled, MetaWhatsAppTestError, sendMetaWhatsAppTestMessage } from "./whatsapp";
 import {
   appointmentNotificationEventsEnabled,
+  appointmentNotificationWorkerEnabled,
   appointmentRemindersEnabled,
   bookingSlotIntervalMinutes,
   isDevelopmentDeployment,
@@ -5623,7 +5624,9 @@ export async function registerRoutes(
     const now = new Date();
     const history = getManualWhatsAppHistory(logs, events, appointment.locationId);
     const contacted = new Set(history.filter(({ action }) => action === "contacted").map(({ eventId }) => eventId));
-    const details = getAppointmentCommunicationDetails(appointment, events, now, history);
+    const reminderTimeZone = appointmentRemindersEnabled && appointmentNotificationWorkerEnabled && areWhatsappNotificationsEnabled()
+      ? requestLocationTimeZone(res) : undefined;
+    const details = getAppointmentCommunicationDetails(appointment, events, now, history, reminderTimeZone);
     const drafts = (await getManualWhatsAppDrafts(appointment, events)).map(({ draft }) => draft);
     const contacts = contactableNotifications(appointment, events, now)
       .filter(({ event }) => !contacted.has(event.id))

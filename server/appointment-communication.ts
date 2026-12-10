@@ -1,7 +1,8 @@
 import { createHmac } from "node:crypto";
 import type { Appointment, AppointmentNotificationEvent, AuditLog } from "@shared/schema";
-import { isDigitsOnly, normalizePhoneNumber } from "@shared/phone-countries";
+import { isDigitsOnly, normalizePhoneNumber, normalizeSupportedPhone } from "@shared/phone-countries";
 import { appointmentEmailOutcomeTimeoutMs } from "@shared/appointment-email-outcome";
+import { isAppointmentReminderDeliveryWindow } from "./appointment-reminders";
 import type {
   AppointmentCommunication,
   AppointmentCommunicationAlert,
@@ -21,7 +22,7 @@ export type CommunicationNotification = Pick<AppointmentNotificationEvent,
   | "whatsappAcceptedAt" | "emailStatus" | "emailErrorCode"
 > & Partial<Pick<AppointmentNotificationEvent,
   "emailAttemptedAt" | "processingCompletedAt" | "webhookFallbackClaimedAt"
-  | "whatsappAttemptedAt" | "emailSentAt" | "createdAt" | "responseStatus"
+  | "whatsappAttemptedAt" | "emailSentAt" | "createdAt" | "responseStatus" | "availableAt" | "processingStartedAt"
 >>;
 
 const kinds = new Map<string, AppointmentCommunicationKind>([
@@ -265,10 +266,11 @@ function communicationDisplay(
 }
 
 export function getAppointmentCommunicationDetails(
-  appointment: CommunicationAppointment & Pick<Appointment, "customerPhone">,
+  appointment: CommunicationAppointment & Pick<Appointment, "customerPhone"> & Partial<Pick<Appointment, "whatsappOptIn">>,
   events: readonly CommunicationNotification[],
   now = new Date(),
   manualHistory: readonly AppointmentManualWhatsAppAudit[] = [],
+  reminderTimeZone?: string,
 ): AppointmentCommunicationDetails {
   const current = currentCommunication(appointment, events, now);
   const currentIds = new Set(current.map(({ event }) => event.id));
@@ -286,9 +288,17 @@ export function getAppointmentCommunicationDetails(
   return {
     current: current.map(({ event, summary }) => {
       const manualContact = manualHistory.find(({ action, eventId }) => action === "contacted" && eventId === event.id);
+      const availableAt = event.availableAt;
+      const scheduledWhatsApp = reminderTimeZone && summary.kind === "reminder" && summary.whatsapp === "pending"
+        && appointment.status === "booked" && appointment.whatsappOptIn && normalizeSupportedPhone(appointment.customerPhone)
+        && availableAt && availableAt > now && !event.processingStartedAt && !event.processingCompletedAt
+        && !event.whatsappAttemptedAt && !event.emailAttemptedAt && summary.email === null
+        && isAppointmentReminderDeliveryWindow(appointment.startTime, availableAt, reminderTimeZone, availableAt)
+        ? { at: availableAt.toISOString(), timeZone: reminderTimeZone } : undefined;
       return {
         ...summary,
         ...communicationDisplay(appointment, event, summary.whatsapp, summary.email),
+        ...(scheduledWhatsApp && { scheduledWhatsApp }),
         ...(manualContact && { needsAttention: false, manualContact: { at: manualContact.at, actor: manualContact.actor } }),
       };
     }),
