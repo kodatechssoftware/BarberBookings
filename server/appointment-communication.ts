@@ -8,6 +8,7 @@ import type {
   AppointmentCommunicationDetails,
   AppointmentCommunicationContact,
   AppointmentCommunicationKind,
+  AppointmentCommunicationOmission,
   AppointmentEmailStatus,
   AppointmentManualWhatsAppAudit,
   AppointmentManualWhatsAppDraft,
@@ -18,7 +19,10 @@ export type CommunicationNotification = Pick<AppointmentNotificationEvent,
   | "id" | "appointmentId" | "eventType" | "eventRevision" | "appointmentStartTime"
   | "whatsappStatus" | "errorCode" | "sentAt" | "deliveredAt" | "readAt" | "failedAt"
   | "whatsappAcceptedAt" | "emailStatus" | "emailErrorCode"
-> & Partial<Pick<AppointmentNotificationEvent, "emailAttemptedAt" | "processingCompletedAt" | "webhookFallbackClaimedAt">>;
+> & Partial<Pick<AppointmentNotificationEvent,
+  "emailAttemptedAt" | "processingCompletedAt" | "webhookFallbackClaimedAt"
+  | "whatsappAttemptedAt" | "emailSentAt" | "createdAt" | "responseStatus"
+>>;
 
 const kinds = new Map<string, AppointmentCommunicationKind>([
   ["appointment_confirmation", "confirmation"],
@@ -202,11 +206,69 @@ export function summarizeAppointmentCommunication(
   return currentCommunication(appointment, events, now).map(({ summary }) => summary);
 }
 
+const recordedOmissions = new Map<string, AppointmentCommunicationOmission>([
+  ["EMAIL_MISSING", "no_email"],
+  ["WHATSAPP_DISABLED", "disabled"],
+  ["WHATSAPP_RECURRING_TEMPLATE_DISABLED", "disabled"],
+  ["STALE_EVENT", "stale"],
+  ["REMINDERS_DISABLED", "disabled"],
+  ["REMINDER_WINDOW_EXPIRED", "reminder_expired"],
+]);
+
+type CommunicationDisplay = AppointmentCommunicationDetails["current"][number];
+type CommunicationActivity = NonNullable<CommunicationDisplay["activity"]>;
+
+function communicationDisplay(
+  appointment: CommunicationAppointment & Pick<Appointment, "customerPhone">,
+  event: CommunicationNotification,
+  whatsapp: AppointmentWhatsAppStatus,
+  email: AppointmentEmailStatus | null,
+): Omit<CommunicationDisplay, keyof AppointmentCommunication> {
+  const noPhoneForRevision = event.eventRevision === appointment.notificationRevision && !appointment.customerPhone?.trim();
+  let whatsappOmission: AppointmentCommunicationOmission | undefined;
+  if (whatsapp === "skipped") {
+    whatsappOmission = event.errorCode === "WHATSAPP_OPT_IN_MISSING"
+      ? noPhoneForRevision ? "no_phone" : "no_consent"
+      : recordedOmissions.get(event.errorCode ?? "");
+  } else if (whatsapp === "failed" && event.responseStatus === null && !event.failedAt) {
+    if (event.errorCode === "INVALID_RECIPIENT") whatsappOmission = noPhoneForRevision ? "no_phone" : "invalid_phone";
+    if (event.errorCode === "META_NOT_CONFIGURED" || event.errorCode === "META_TEMPLATE_NOT_CONFIGURED"
+      || event.errorCode === "DEV_ALLOWLIST_BLOCKED" || event.errorCode === "META_RECURRING_TEMPLATE_DISABLED") {
+      whatsappOmission = "unavailable";
+    }
+  }
+  const emailOmission = email === "missing" || (email === "not_sent" && event.emailStatus === "skipped")
+    ? recordedOmissions.get(event.emailErrorCode ?? "") : undefined;
+
+  const whatsappMilestone: Partial<Record<AppointmentWhatsAppStatus, [CommunicationActivity["kind"], Date | null]>> = {
+    accepted: ["whatsapp_accepted", event.whatsappAcceptedAt],
+    sent: ["whatsapp_sent", event.sentAt],
+    delivered: ["whatsapp_delivered", event.deliveredAt],
+    read: ["whatsapp_read", event.readAt],
+    failed: ["whatsapp_failed", event.failedAt],
+  };
+  const [whatsappKind, whatsappAt] = whatsappMilestone[whatsapp] ?? [];
+  const milestones: Array<[CommunicationActivity["kind"] | undefined, Date | null | undefined]> = [
+    [whatsappKind, whatsappAt],
+    ["whatsapp_attempted", whatsappOmission ? null : event.whatsappAttemptedAt],
+    ["email_accepted", email === "sent" ? event.emailSentAt : null],
+    ["email_attempted", event.emailAttemptedAt],
+  ];
+  const [kind, at] = milestones.filter(([, date]) => date).sort((a, b) => b[1]!.getTime() - a[1]!.getTime())[0]
+    ?? ["registered", event.createdAt];
+  return {
+    eventId: event.id,
+    ...(whatsappOmission && { whatsappOmission }),
+    ...(emailOmission && { emailOmission }),
+    ...(kind && at && { activity: { at: at.toISOString(), kind } }),
+  };
+}
+
 export function getAppointmentCommunicationDetails(
-  appointment: CommunicationAppointment,
+  appointment: CommunicationAppointment & Pick<Appointment, "customerPhone">,
   events: readonly CommunicationNotification[],
   now = new Date(),
-  contacted: ReadonlySet<number> = new Set(),
+  manualHistory: readonly AppointmentManualWhatsAppAudit[] = [],
 ): AppointmentCommunicationDetails {
   const current = currentCommunication(appointment, events, now);
   const currentIds = new Set(current.map(({ event }) => event.id));
@@ -215,13 +277,25 @@ export function getAppointmentCommunicationDetails(
     if (!kind || event.appointmentId !== appointment.id || currentIds.has(event.id) || !event.appointmentStartTime) return [];
     const whatsapp = whatsappStatus(event);
     const email = emailStatus(event, whatsapp, now);
-    if (!["accepted", "sent", "delivered", "read", "failed"].includes(whatsapp)
-      && email !== "sent" && email !== "failed" && email !== "unknown") return [];
-    return [{ kind, whatsapp, email, startTime: event.appointmentStartTime.toISOString() }];
-  }).slice(0, 10);
+    const showOutcome = ["accepted", "sent", "delivered", "read", "failed"].includes(whatsapp)
+      || email === "sent" || email === "failed" || email === "unknown";
+    const display = communicationDisplay(appointment, event, whatsapp, email);
+    if (!showOutcome && !display.whatsappOmission && !display.emailOmission) return [];
+    return [{ showOutcome, item: { ...display, kind, whatsapp, email, startTime: event.appointmentStartTime.toISOString() } }];
+  });
   return {
-    current: current.map(({ event, summary }) => contacted.has(event.id) ? { ...summary, needsAttention: false } : summary),
-    history,
+    current: current.map(({ event, summary }) => {
+      const manualContact = manualHistory.find(({ action, eventId }) => action === "contacted" && eventId === event.id);
+      return {
+        ...summary,
+        ...communicationDisplay(appointment, event, summary.whatsapp, summary.email),
+        ...(manualContact && { needsAttention: false, manualContact: { at: manualContact.at, actor: manualContact.actor } }),
+      };
+    }),
+    history: [
+      ...history.filter(({ showOutcome }) => showOutcome).slice(0, 10),
+      ...history.filter(({ showOutcome }) => !showOutcome).slice(0, 10),
+    ].map(({ item }) => item),
   };
 }
 
