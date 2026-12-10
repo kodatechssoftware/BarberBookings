@@ -578,7 +578,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         const { chromium } = await import("@playwright/test");
         const browser = await chromium.launch();
         try {
-          for (const [width, week] of [[1440, 11], [390, 12], [320, 13]]) {
+          for (const [width, week] of [[1440, 11], [390, 12], [320, 41]]) {
             const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "Europe/Lisbon" });
             try {
               const page = await context.newPage();
