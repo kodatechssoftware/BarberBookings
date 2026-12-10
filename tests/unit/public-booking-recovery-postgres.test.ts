@@ -793,7 +793,10 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       for (const id of bookingIds) {
         const result = await fetch(first.base + "/api/appointments/" + id + "/communication", { headers });
         assert.equal(result.status, 200, await result.clone().text());
-        assert.deepEqual((await result.json()).current, [{ kind: "confirmation", whatsapp: "failed", email: "unknown", needsAttention: true }]);
+        const [communication] = (await result.json()).current;
+        const { kind, whatsapp, email, needsAttention } = communication;
+        assert.deepEqual({ kind, whatsapp, email, needsAttention }, { kind: "confirmation", whatsapp: "failed", email: "unknown", needsAttention: true });
+        assert.ok(communication.eventId > 0);
       }
       const alerts = await (await fetch(first.base + "/api/admin/appointment-communication/alerts", { headers })).json();
       for (const id of bookingIds) {
