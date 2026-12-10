@@ -80,9 +80,18 @@ function CommunicationTime({ at }: { at: string }) {
   return <time dateTime={at} className="whitespace-nowrap">{format(parseISO(at), "dd/MM/yyyy HH:mm")}</time>;
 }
 
+function ReminderTime({ schedule }: { schedule: NonNullable<CommunicationDisplay["scheduledWhatsApp"]> }) {
+  const { at, timeZone } = schedule;
+  const instant = parseISO(at);
+  const day = new Intl.DateTimeFormat("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).format(instant);
+  const hour = new Intl.DateTimeFormat("pt-PT", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone })
+    .format(instant).replace(":", "h");
+  return <>Agendado para <time dateTime={at}>{day} às {hour}</time></>;
+}
+
 function CommunicationChannel({ label, status, tone, omission }: {
   label: string;
-  status: string;
+  status: React.ReactNode;
   tone?: string;
   omission?: AppointmentCommunicationOmission;
 }) {
@@ -96,30 +105,36 @@ function CommunicationChannel({ label, status, tone, omission }: {
 }
 
 function CommunicationRow({
-  kind, whatsapp, email, needsAttention, whatsappOmission, emailOmission, activity, manualContact, startTime, children,
+  kind, whatsapp, email, needsAttention, whatsappOmission, emailOmission, activity, manualContact, scheduledWhatsApp, startTime, children,
 }: CommunicationDisplay & { startTime?: string; children?: React.ReactNode }) {
   const whatsappUnsent = whatsappOmission !== undefined;
-  const showAttention = needsAttention && (!whatsappUnsent || email === "unknown");
+  const showAttention = needsAttention && !manualContact && (!whatsappUnsent || email === "unknown");
   const sharedOmission = whatsappOmission === emailOmission ? whatsappOmission : undefined;
   return (
     <li className="min-w-0 space-y-2 py-3 text-sm first:pt-0 last:pb-0">
       <h4 className="font-medium leading-snug text-white">{communicationKindTitle(kind)}</h4>
       {startTime && <p className="text-xs text-gray-300">Marcação: <CommunicationTime at={startTime} /></p>}
-      <dl className="grid gap-x-5 gap-y-2 break-words min-[420px]:grid-cols-2">
+      <dl className="space-y-2 break-words">
         <CommunicationChannel
           label="WhatsApp"
-          status={whatsappUnsent ? "Não enviado" : whatsappLabels[whatsapp]}
+          status={scheduledWhatsApp ? <ReminderTime schedule={scheduledWhatsApp} /> : whatsappUnsent ? "Não enviado" : whatsappLabels[whatsapp]}
           tone={cn(
             (whatsapp === "delivered" || whatsapp === "read") && "text-emerald-200",
             !whatsappUnsent && whatsapp === "failed" && "text-amber-200",
           )}
           omission={sharedOmission ? undefined : whatsappOmission}
         />
+        {activity?.kind.startsWith("whatsapp_") && (
+          <div className="text-xs text-gray-300">
+            <dt className="sr-only">Atividade WhatsApp</dt>
+            <dd>{activity.kind === "whatsapp_failed" ? "Falha registada em" : activityLabels[activity.kind] + " ·"} <CommunicationTime at={activity.at} /></dd>
+          </div>
+        )}
         {email && <CommunicationChannel label="Email" status={emailLabels[email]}
           omission={sharedOmission ? undefined : emailOmission ?? (email === "missing" ? "no_email" : undefined)} />}
       </dl>
       {sharedOmission && <p className="text-xs leading-relaxed text-gray-300">{omissionLabels[sharedOmission]}</p>}
-      {activity && (
+      {activity && !activity.kind.startsWith("whatsapp_") && (activity.kind !== "registered" || startTime) && (
         <p className="text-xs text-gray-300">{activityLabels[activity.kind]} · <CommunicationTime at={activity.at} /></p>
       )}
       {showAttention && (
@@ -133,7 +148,7 @@ function CommunicationRow({
       {manualContact && (
         <div className="text-xs text-gray-300">
           <p className="font-medium text-white">Contacto manual registado</p>
-          <p><CommunicationTime at={manualContact.at} /> · {manualContact.actor}</p>
+          <p>{manualContact.actor} · <CommunicationTime at={manualContact.at} /></p>
         </div>
       )}
       {children}
@@ -141,56 +156,59 @@ function CommunicationRow({
   );
 }
 
-type ManualAction = "open" | "copy";
+type ManualAction = "open" | "web" | "copy";
 
-function ManualWhatsAppContact({ draft, contact, appointment, refresh }: {
+function ManualWhatsAppContact({ draft, contact, appointment, refresh, handled }: {
   contact?: AppointmentCommunicationContact;
   draft: AppointmentManualWhatsAppDraft;
   appointment: { id: number; locationId?: number };
   refresh: () => void;
+  handled: boolean;
 }) {
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
   const messageField = useRef<HTMLTextAreaElement>(null);
+  const activeRequest = useRef(false);
 
   async function act(action: ManualAction) {
-    if (pending) return;
-    let popup: Window | null = null;
-    if (action === "open") {
-      popup = window.open("about:blank", "_blank");
-      if (!popup) {
-        setFeedback("O navegador bloqueou a abertura do WhatsApp. Pode copiar a mensagem.");
-        return;
-      }
-      popup.opener = null;
-      const referrer = popup.document.createElement("meta");
-      referrer.name = "referrer";
-      referrer.content = "no-referrer";
-      popup.document.head.appendChild(referrer);
-    }
-
+    if (activeRequest.current) return;
+    activeRequest.current = true;
     setPending(true);
     setFeedback("");
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 10_000);
     try {
       const response = await apiFetch(appointmentManualWhatsAppRoute.replace(":id", String(appointment.id)), {
         method: "POST",
         headers: { ...locationHeaders(appointment.locationId), "Content-Type": "application/json" },
-        body: JSON.stringify({ eventId: draft.eventId, snapshot: draft.snapshot, action }),
+        body: JSON.stringify({ eventId: draft.eventId, snapshot: draft.snapshot, action: action === "web" ? "open" : action }),
+        signal: controller.signal,
       });
-      const result = await response.json();
       if (!response.ok) {
         setFeedback(response.status === 409
           ? "A informação mudou. Reveja a mensagem atual antes de contactar."
           : "Não foi possível preparar o contacto. Tente novamente.");
         refresh();
-        popup?.close();
         return;
       }
-      if (action === "open" && popup && typeof result.url === "string") {
+      const result = await response.json();
+      if (action !== "copy" && typeof result.url === "string") {
         const url = new URL(result.url);
-        if (url.origin !== "https://wa.me" || !/^\/\d+$/.test(url.pathname)) throw new Error("invalid_chat_url");
-        popup.location.replace(url.href);
-        setFeedback("Reveja e envie a mensagem no WhatsApp.");
+        const text = url.searchParams.get("text");
+        if (url.origin !== "https://wa.me" || url.username || url.password || !/^\/[1-9]\d{6,14}$/.test(url.pathname) || !text) {
+          throw new Error("invalid_chat_url");
+        }
+        const phone = url.pathname.slice(1);
+        const destination = action === "web" ? new URL("https://web.whatsapp.com/send") : new URL("https://wa.me/" + phone);
+        if (action === "web") destination.searchParams.set("phone", phone);
+        destination.searchParams.set("text", text);
+        const link = document.createElement("a");
+        link.href = destination.href;
+        link.rel = "noreferrer";
+        document.body.append(link);
+        link.click();
+        link.remove();
+        return;
       } else if (action === "copy" && typeof result.message === "string") {
         try {
           await navigator.clipboard.writeText(result.message);
@@ -203,19 +221,20 @@ function ManualWhatsAppContact({ draft, contact, appointment, refresh }: {
       } else {
         throw new Error("invalid_manual_contact_result");
       }
-      if (action !== "copy") refresh();
     } catch {
-      popup?.close();
       setFeedback("Não foi possível preparar o contacto. Tente novamente.");
     } finally {
+      window.clearTimeout(timeout);
+      activeRequest.current = false;
       setPending(false);
     }
   }
 
   return (
     <details className="min-w-0 pt-1">
-      <summary className="cursor-pointer rounded-sm text-sm font-medium text-amber-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">
-        Preparar contacto manual
+      <summary className={cn("cursor-pointer rounded-sm text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
+        handled ? "text-gray-300" : "text-amber-100")}>
+        {handled ? "Contactar novamente" : "Preparar contacto manual"}
       </summary>
       <div className="mt-2 space-y-2">
         <label className="block text-xs text-gray-200">
@@ -237,7 +256,7 @@ function ManualWhatsAppContact({ draft, contact, appointment, refresh }: {
         )}
         <div className="flex flex-wrap gap-2">
           {!draft.unavailable && (
-            <Button type="button" size="sm" disabled={pending} onClick={() => void act("open")}>
+            <Button type="button" size="sm" variant={handled ? "outline" : "default"} disabled={pending} onClick={() => void act("open")}>
               Contactar por WhatsApp
             </Button>
           )}
@@ -246,6 +265,10 @@ function ManualWhatsAppContact({ draft, contact, appointment, refresh }: {
           </Button>
           {contact && <RecordContactButton appointment={appointment} contact={contact} disabled={pending} />}
         </div>
+        {!draft.unavailable && (
+          <Button type="button" size="sm" variant="ghost" className="h-auto px-0 py-1 text-gray-300 underline underline-offset-2"
+            disabled={pending} onClick={() => void act("web")}>Abrir no WhatsApp Web</Button>
+        )}
         {feedback && <p role="status" className="text-xs text-gray-200">{feedback}</p>}
       </div>
     </details>
@@ -269,10 +292,12 @@ function RecordContactButton({ appointment, contact, disabled }: {
   );
 }
 
-function CommunicationHistory({ history, manualWhatsApp }: AppointmentCommunicationDetails) {
+function CommunicationHistory({ current, history, manualWhatsApp }: AppointmentCommunicationDetails) {
   const entries = [
     ...history.map((item, index) => ({ event: item, key: "event-" + (item.eventId ?? index), at: item.activity?.at })),
-    ...(manualWhatsApp?.history ?? []).map((item) => ({ manual: item, key: "manual-" + item.id, at: item.at })),
+    ...(manualWhatsApp?.history ?? []).filter((item) => item.action === "contacted" && !current.some(
+      ({ eventId, kind }) => (eventId ?? manualWhatsApp?.drafts.find((draft) => draft.kind === kind)?.eventId) === item.eventId,
+    )).map((item) => ({ manual: item, key: "manual-" + item.id, at: item.at })),
   ].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
   if (!entries.length) return null;
 
@@ -284,7 +309,7 @@ function CommunicationHistory({ history, manualWhatsApp }: AppointmentCommunicat
       <ul className="mt-3 divide-y divide-white/10">
         {entries.map((entry) => "event" in entry ? <CommunicationRow key={entry.key} {...entry.event} needsAttention={false} /> : (
           <li key={entry.key} className="min-w-0 space-y-1 py-3 text-sm first:pt-0 last:pb-0">
-            <h4 className="font-medium text-white">{entry.manual.action === "opened" ? "WhatsApp aberto" : "Contacto manual registado"}</h4>
+            <h4 className="font-medium text-white">Contacto manual registado</h4>
             <p className="text-xs text-gray-300">{communicationKindTitle(entry.manual.kind)} · {entry.manual.actor}</p>
             <p className="text-xs text-gray-300"><CommunicationTime at={entry.manual.at} /></p>
           </li>
@@ -340,6 +365,7 @@ export function AppointmentCommunicationPanel({
                       key={draft.snapshot}
                       draft={draft}
                       contact={contact}
+                      handled={Boolean(manualContact)}
                       appointment={appointment}
                       refresh={() => { void communication.refetch(); }}
                     />}

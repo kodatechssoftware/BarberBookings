@@ -43,6 +43,7 @@ type AppointmentCommunicationDisplay = AppointmentCommunication & {
   whatsappOmission?: AppointmentCommunicationOmission;
   emailOmission?: AppointmentCommunicationOmission;
   activity?: AppointmentCommunicationActivity;
+  scheduledWhatsApp?: { at: string; timeZone: string };
   manualContact?: Pick<AppointmentManualWhatsAppAudit, "at" | "actor">;
 };
 

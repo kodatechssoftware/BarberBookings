@@ -125,6 +125,35 @@ test("the detail keeps booking times separate from recorded actions and only ass
   assert.deepEqual(getAppointmentCommunicationDetails({ ...appointment, customerPhone: "" }, [], now), { current: [], history: [] });
 });
 
+test("the detail marks only an eligible future reminder as scheduled, using the existing delivery window", () => {
+  const subject = { ...appointment, customerPhone: "912345678", whatsappOptIn: true };
+  const due = new Date("2031-06-03T10:00:00Z");
+  const reminder = event({ eventType: "appointment_reminder_day_before", availableAt: due });
+  const zone = "Europe/Lisbon";
+  const detail = (row = reminder, instant = now, booking = subject, timeZone: string | undefined = zone) =>
+    getAppointmentCommunicationDetails(booking, [row], instant, [], timeZone).current[0]?.scheduledWhatsApp;
+  assert.deepEqual(detail(), { at: due.toISOString(), timeZone: zone });
+  assert.equal(detail(reminder, due), undefined);
+  assert.equal(detail(reminder, new Date("2031-06-03T11:00:00Z")), undefined);
+  for (const patch of [
+    { eventRevision: 1 },
+    { processingStartedAt: now },
+    { processingCompletedAt: now },
+    { whatsappAttemptedAt: now },
+    { emailAttemptedAt: now },
+    { whatsappStatus: "failed" },
+    { whatsappStatus: "skipped" },
+    { whatsappStatus: "unknown" },
+    { availableAt: new Date("2031-06-04T08:00:00Z") },
+  ]) {
+    assert.equal(detail({ ...reminder, ...patch }), undefined);
+  }
+  assert.equal(detail(reminder, now, { ...subject, status: "cancelled" }), undefined);
+  assert.equal(detail(reminder, now, { ...subject, whatsappOptIn: false }), undefined);
+  assert.equal(detail(reminder, now, { ...subject, customerPhone: "" }), undefined);
+  assert.equal(getAppointmentCommunicationDetails(subject, [reminder], now).current[0]?.scheduledWhatsApp, undefined);
+});
+
 test("recorded read and delivery outrank contradictory or out-of-order receipts", () => {
   for (const [milestone, expected] of [
     [{ failedAt: now }, "failed"],
