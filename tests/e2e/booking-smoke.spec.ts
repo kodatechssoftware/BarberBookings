@@ -491,6 +491,7 @@ test.describe("public booking flow", () => {
     )).toBeVisible();
     await expect(page.getByText(/O indicativo é adicionado automaticamente/)).toHaveCount(0);
     await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
+    await expect(page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Confirmar" }).click();
 
     const createResponse = await createResponsePromise;
@@ -498,9 +499,9 @@ test.describe("public booking flow", () => {
     const appointment = await createResponse.json();
     expect(appointment.whatsappOptIn).toBe(true);
     expect(appointment.whatsappOptInAt).toBeTruthy();
-    await expect(page.getByRole("heading", { name: "Marcação Confirmada!" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Marcação confirmada!", exact: true })).toBeVisible();
     await expect(page.getByText("A confirmação e os detalhes da sua marcação serão enviados para o contacto indicado.")).toBeVisible();
-    await expect(page.getByText("Se não receber a confirmação por WhatsApp nos próximos minutos, verifique o seu email. Se ainda assim não receber, contacte diretamente a barbearia.")).toBeVisible();
+    await expect(page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toBeVisible();
 
     await page.goto(`/reschedule/${appointment.cancelToken}`);
     await expect(page.getByText(/Atual: .*16:00h/)).toBeVisible();
@@ -547,13 +548,14 @@ test.describe("public booking flow", () => {
 
     await page.getByPlaceholder("O seu nome").fill("Cliente Sem Email");
     await page.getByPlaceholder("912 345 678").fill("912695761");
+    await expect(page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Confirmar" }).click();
 
-    await expect(page.getByRole("heading", { name: "Marcação Confirmada!" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Marcação confirmada!", exact: true })).toBeVisible();
     expect(submittedBooking).toMatchObject({ whatsappOptIn: true, customerPhone: "+351912695761" });
     expect(submittedBooking).not.toHaveProperty("customerEmail");
     await expect(page.getByText("A confirmação e os detalhes da sua marcação serão enviados para o contacto indicado.")).toBeVisible();
-    await expect(page.getByText("Se não receber a confirmação nos próximos minutos, contacte diretamente a barbearia.")).toBeVisible();
+    await expect(page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toBeVisible();
   });
 
   test("automatically persists public WhatsApp opt-in without requiring email", async ({ request }) => {

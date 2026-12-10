@@ -603,11 +603,12 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         const { chromium } = await import("@playwright/test");
         const browser = await chromium.launch();
         try {
-          for (const [width, week] of [[1440, 11], [390, 12]]) {
+          for (const [width, week] of [[1440, 11], [390, 12], [320, 41]]) {
             const context = await browser.newContext({ viewport: { width, height: 900 }, timezoneId: "Europe/Lisbon" });
             try {
               const page = await context.newPage();
               const booking = input(week);
+              const notice = page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true });
               const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon",
                 year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(booking.startTime));
               const localTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon",
@@ -646,9 +647,11 @@ test("booking attempts survive dropped responses, concurrent instances and proce
               await page.getByRole("heading", { name: "A verificar a sua marcação" }).waitFor();
               await page.getByText("Ainda não foi possível verificar.", { exact: false }).waitFor();
               assert.ok(committedId);
+              assert.equal(await notice.count(), 0);
               await page.unroute("**" + bookingRecoveryPaths.result, loseLookup);
               await page.reload();
-              await page.getByRole("heading", { name: "Marcação confirmada" }).waitFor();
+              await page.getByRole("heading", { name: "Marcação confirmada!", exact: true }).waitFor();
+              await notice.waitFor();
               assert.ok(await page.getByText("Referência da marcação " + committedId).isVisible());
               assert.equal(writes, 1);
               assert.deepEqual(await counts(booking.startTime), existing(1));
