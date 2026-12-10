@@ -1260,12 +1260,16 @@ test.describe("admin navigation", () => {
       contacted = true;
       return route.fulfill({ json: { recorded: true } });
     });
+    const recordedAt = (offset: number) => new Date(new Date(first.startTime).getTime() - offset * 3_600_000).toISOString();
     await page.route("**/api/appointments/*/communication", (route) => route.fulfill({
       json: {
-        current: [{ kind: "confirmation", whatsapp: laterDelivery ? "delivered" : "failed", email: "missing", needsAttention: !laterDelivery && !contacted }],
+        current: [
+          { eventId: 11, kind: "confirmation", whatsapp: laterDelivery ? "delivered" : "failed", email: "missing", needsAttention: !laterDelivery && !contacted },
+          { eventId: 12, kind: "reminder", whatsapp: "read", email: null, needsAttention: false },
+        ],
         contacts: laterDelivery || contacted ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "b".repeat(64) }],
         history: [
-          { kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime },
+          { kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime, activity: { kind: "whatsapp_read", at: recordedAt(2) } },
           { kind: "reminder", whatsapp: "sent", email: null, startTime: first.startTime },
           { kind: "update", whatsapp: "accepted", email: null, startTime: first.startTime },
           { kind: "cancellation", whatsapp: "delivered", email: "sent", startTime: first.startTime },
@@ -1273,8 +1277,8 @@ test.describe("admin navigation", () => {
         manualWhatsApp: {
           drafts: laterDelivery ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "a".repeat(64), message: suggested, unavailable: null }],
           history: [
-            ...(contacted ? [{ id: 2, kind: "confirmation", eventId: 11, action: "contacted", actor: "Administrador", at: first.startTime }] : []),
-            ...(opened ? [{ id: 1, kind: "confirmation", eventId: 11, action: "opened", actor: "Administrador", at: first.startTime }] : []),
+            ...(contacted ? [{ id: 2, kind: "confirmation", eventId: 11, action: "contacted", actor: "Administrador", at: recordedAt(1) }] : []),
+            ...(opened ? [{ id: 1, kind: "confirmation", eventId: 11, action: "opened", actor: "Administrador", at: recordedAt(3) }] : []),
           ],
         },
       },
@@ -1318,7 +1322,9 @@ test.describe("admin navigation", () => {
     await expect(communication.getByRole("heading", { name: "Confirmação da marcação", exact: true })).toBeVisible();
     await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
     await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
-    await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
+    await expect(communication.getByText("Sem email associado à marcação.", { exact: true })).toBeVisible();
+    const current = communication.getByRole("list", { name: "Comunicação atual" });
+    await expect(current.getByText("Lido", { exact: true })).toBeVisible();
     await communication.getByText("Preparar contacto manual").click();
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -1340,16 +1346,22 @@ test.describe("admin navigation", () => {
     expect(new URL(popup.url()).searchParams.get("text")).toBe(suggested);
     await popup.close();
     await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
+    await expect(current.getByText("Contacto manual registado", { exact: true })).toHaveCount(0);
     await communication.getByRole("button", { name: "Marcar como contactado" }).click();
-    await expect(communication.getByText("Contacto registado", { exact: true })).toBeVisible();
+    await expect(current.getByText("Contacto manual registado", { exact: true })).toBeVisible();
     expect(manualActions).toEqual(["copy", "open", "contacted"]);
-    await communication.getByText("Histórico de contacto manual").click();
-    await expect(communication.getByText(/Abertura iniciada · Confirmação da marcação · Administrador/)).toBeVisible();
-    await expect(communication.getByText(/Contacto registado · Confirmação da marcação · Administrador/)).toBeVisible();
-    await communication.getByText("Histórico recente de comunicação").click();
-    await expect(communication.getByText("Lido", { exact: true })).toBeVisible();
+    const historyToggle = communication.getByText("Histórico de comunicação", { exact: true });
+    const history = communication.locator("details").filter({ has: page.getByText("Histórico de comunicação", { exact: true }) });
+    await expect(history).not.toHaveAttribute("open", "");
+    await historyToggle.click();
+    await expect(history.getByRole("heading").first()).toHaveText("Contacto manual registado");
+    const readHistory = history.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Reagendamento da marcação", exact: true }) });
+    await expect(readHistory.locator("time")).toHaveCount(2);
+    await expect(readHistory.locator("time").first()).toHaveAttribute("datetime", first.startTime);
+    await expect(readHistory.locator("time").last()).toHaveAttribute("datetime", recordedAt(2));
+    await expect(history.getByRole("heading").nth(2)).toHaveText("WhatsApp aberto");
     for (const kind of ["Reagendamento", "Lembrete", "Atualização", "Cancelamento"]) {
-      await expect(communication.getByRole("heading", { name: new RegExp("^" + kind + " da marcação") })).toBeVisible();
+      await expect(history.getByRole("heading", { name: kind + " da marcação", exact: true })).toBeVisible();
     }
     await expect(communication.getByText("Aceite pelo fornecedor · entrega por confirmar", { exact: true })).toBeVisible();
     expect(await communication.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);

@@ -28,9 +28,27 @@ export type AppointmentCommunication = {
   needsAttention: boolean;
 };
 
+export type AppointmentCommunicationOmission =
+  | "no_phone" | "invalid_phone" | "no_email" | "no_consent"
+  | "disabled" | "stale" | "reminder_expired" | "unavailable";
+
+type AppointmentCommunicationActivity = {
+  at: string;
+  kind: "registered" | "whatsapp_attempted" | "whatsapp_accepted" | "whatsapp_sent"
+    | "whatsapp_delivered" | "whatsapp_read" | "whatsapp_failed" | "email_attempted" | "email_accepted";
+};
+
+type AppointmentCommunicationDisplay = AppointmentCommunication & {
+  eventId?: number;
+  whatsappOmission?: AppointmentCommunicationOmission;
+  emailOmission?: AppointmentCommunicationOmission;
+  activity?: AppointmentCommunicationActivity;
+  manualContact?: Pick<AppointmentManualWhatsAppAudit, "at" | "actor">;
+};
+
 export type AppointmentCommunicationDetails = {
-  current: AppointmentCommunication[];
-  history: Array<Omit<AppointmentCommunication, "needsAttention"> & { startTime: string }>;
+  current: AppointmentCommunicationDisplay[];
+  history: Array<Omit<AppointmentCommunicationDisplay, "needsAttention"> & { startTime: string }>;
   contacts?: AppointmentCommunicationContact[];
   manualWhatsApp?: {
     drafts: AppointmentManualWhatsAppDraft[];

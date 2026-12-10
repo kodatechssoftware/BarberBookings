@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   buildManualWhatsAppDraft,
   currentFailedWhatsApp,
+  getAppointmentCommunicationDetails,
   summarizeAppointmentCommunication,
 } from "../../server/appointment-communication";
 
@@ -74,6 +75,54 @@ test("summary distinguishes the provider's recorded WhatsApp states", () => {
     assert.equal(summary.whatsapp, whatsapp);
     assert.equal(summary.needsAttention, whatsapp === "failed");
   }
+});
+
+test("the detail explains verified omissions without changing event states or alert rules", () => {
+  for (const [phone, patch, whatsappOmission, emailOmission] of [
+    ["", { whatsappStatus: "skipped", errorCode: "WHATSAPP_OPT_IN_MISSING", emailStatus: "skipped", emailErrorCode: "EMAIL_MISSING" }, "no_phone", "no_email"],
+    ["", { whatsappStatus: "skipped", errorCode: "WHATSAPP_OPT_IN_MISSING", emailStatus: "sent" }, "no_phone", undefined],
+    ["912345678", { whatsappStatus: "skipped", errorCode: "WHATSAPP_OPT_IN_MISSING" }, "no_consent", undefined],
+    ["912345678", { whatsappStatus: "delivered", emailStatus: "skipped", emailErrorCode: "EMAIL_MISSING" }, undefined, "no_email"],
+    ["912345678", { whatsappStatus: "read", emailStatus: "sent" }, undefined, undefined],
+    ["", { whatsappStatus: "skipped", errorCode: "WHATSAPP_DISABLED" }, "disabled", undefined],
+    ["", { whatsappStatus: "skipped", errorCode: "unknown reason" }, undefined, undefined],
+    ["", { whatsappStatus: "failed", errorCode: "INVALID_RECIPIENT", responseStatus: null }, "no_phone", undefined],
+    ["123", { whatsappStatus: "failed", errorCode: "INVALID_RECIPIENT", responseStatus: null }, "invalid_phone", undefined],
+    ["", { whatsappStatus: "failed", errorCode: "META_ERROR_131026", failedAt: now, emailStatus: "skipped", emailErrorCode: "EMAIL_MISSING" }, undefined, "no_email"],
+    ["", { whatsappStatus: "pending", errorCode: "WHATSAPP_OPT_IN_MISSING" }, undefined, undefined],
+    ["", { whatsappStatus: "unknown", errorCode: "WHATSAPP_OPT_IN_MISSING" }, undefined, undefined],
+  ] as const) {
+    const subject = { ...appointment, customerPhone: phone };
+    const events = [event(patch)];
+    const detail = getAppointmentCommunicationDetails(subject, events, now);
+    const [{ kind, whatsapp, email, needsAttention }] = detail.current;
+    assert.deepEqual({ kind, whatsapp, email, needsAttention }, summarizeAppointmentCommunication(subject, events, now)[0]);
+    assert.equal(detail.current[0]?.whatsappOmission, whatsappOmission);
+    assert.equal(detail.current[0]?.emailOmission, emailOmission);
+  }
+});
+
+test("the detail keeps booking times separate from recorded actions and only associates manual contact with its event", () => {
+  const details = getAppointmentCommunicationDetails({ ...appointment, customerPhone: "" }, [
+    event({ id: 2, eventRevision: 1, whatsappStatus: "skipped", errorCode: "STALE_EVENT", emailStatus: "skipped", emailErrorCode: "STALE_EVENT", createdAt: new Date("2031-06-02T10:00:00Z") }),
+    event({ id: 3, whatsappStatus: "failed" }),
+    event({ id: 4, eventType: "appointment_reminder_day_before", whatsappStatus: "read", readAt: now }),
+    event({ id: 5, eventRevision: 1, whatsappStatus: "skipped", errorCode: "WHATSAPP_OPT_IN_MISSING" }),
+  ], now, [
+    { id: 1, eventId: 3, kind: "confirmation", action: "opened", actor: "QA aberto", at: now.toISOString() },
+    { id: 2, eventId: 3, kind: "confirmation", action: "contacted", actor: "QA contacto", at: now.toISOString() },
+  ]);
+  assert.deepEqual(details.current.map(({ eventId, whatsapp }) => [eventId, whatsapp]), [[3, "failed"], [4, "read"]]);
+  assert.deepEqual(details.current[0]?.manualContact, { actor: "QA contacto", at: now.toISOString() });
+  assert.equal(details.current[0]?.activity, undefined);
+  assert.equal(details.current[1]?.manualContact, undefined);
+  assert.deepEqual(details.current[1]?.activity, { at: now.toISOString(), kind: "whatsapp_read" });
+  const old = details.history.find(({ eventId }) => eventId === 2);
+  assert.equal(old?.startTime, start.toISOString());
+  assert.deepEqual(old?.activity, { at: "2031-06-02T10:00:00.000Z", kind: "registered" });
+  assert.equal(old?.whatsappOmission, "stale");
+  assert.equal(details.history.find(({ eventId }) => eventId === 5)?.whatsappOmission, "no_consent");
+  assert.deepEqual(getAppointmentCommunicationDetails({ ...appointment, customerPhone: "" }, [], now), { current: [], history: [] });
 });
 
 test("recorded read and delivery outrank contradictory or out-of-order receipts", () => {
