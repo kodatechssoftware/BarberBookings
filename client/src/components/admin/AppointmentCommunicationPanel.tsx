@@ -100,6 +100,7 @@ function CommunicationRow({
 }: CommunicationDisplay & { startTime?: string; children?: React.ReactNode }) {
   const whatsappUnsent = whatsappOmission !== undefined;
   const showAttention = needsAttention && (!whatsappUnsent || email === "unknown");
+  const sharedOmission = whatsappOmission === emailOmission ? whatsappOmission : undefined;
   return (
     <li className="min-w-0 space-y-2 py-3 text-sm first:pt-0 last:pb-0">
       <h4 className="font-medium leading-snug text-white">{communicationKindTitle(kind)}</h4>
@@ -112,10 +113,12 @@ function CommunicationRow({
             (whatsapp === "delivered" || whatsapp === "read") && "text-emerald-200",
             !whatsappUnsent && whatsapp === "failed" && "text-amber-200",
           )}
-          omission={whatsappOmission}
+          omission={sharedOmission ? undefined : whatsappOmission}
         />
-        {email && <CommunicationChannel label="Email" status={emailLabels[email]} omission={emailOmission ?? (email === "missing" ? "no_email" : undefined)} />}
+        {email && <CommunicationChannel label="Email" status={emailLabels[email]}
+          omission={sharedOmission ? undefined : emailOmission ?? (email === "missing" ? "no_email" : undefined)} />}
       </dl>
+      {sharedOmission && <p className="text-xs leading-relaxed text-gray-300">{omissionLabels[sharedOmission]}</p>}
       {activity && (
         <p className="text-xs text-gray-300">{activityLabels[activity.kind]} · <CommunicationTime at={activity.at} /></p>
       )}
