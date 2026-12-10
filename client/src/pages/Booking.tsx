@@ -296,6 +296,8 @@ const StepIndicator = ({ currentStep }: { currentStep: number }) => {
   );
 };
 
+const bookingConfirmationNotice = "Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.";
+
 export default function Booking() {
   const [initialPreference] = useState(getInitialBookingPreference);
   const [step, setStep] = useState(initialPreference.step);
@@ -844,12 +846,12 @@ export default function Booking() {
       <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12 text-center">
         <section className="w-full max-w-md space-y-5 rounded-xl border border-border bg-card p-6 text-foreground" aria-live="polite">
           <img src={shopBranding.logoUrl} alt={shopBranding.name} className="mx-auto h-16 w-16 object-contain" />
-          <h1 className="font-display text-2xl">{receipt ? "Marcação confirmada" : "A verificar a sua marcação"}</h1>
+          <h1 className="font-display text-2xl">{receipt ? "Marcação confirmada!" : "A verificar a sua marcação"}</h1>
           {receipt ? (
             <>
               <p>A marcação foi registada para {dateTime}.</p>
               <p className="text-sm text-muted-foreground">Referência da marcação {receipt.id}</p>
-              <p className="text-sm text-muted-foreground">Se não receber uma notificação, contacte a barbearia.</p>
+              <p className="text-sm text-muted-foreground">{bookingConfirmationNotice}</p>
               <Button variant="gold" onClick={() => { recovery.reset(); navigate("/"); }}>Voltar ao início</Button>
             </>
           ) : (
@@ -890,30 +892,15 @@ export default function Booking() {
           >
             <Check className="w-12 h-12 text-background" />
           </motion.div>
-          <h2 className="text-3xl font-display font-bold mb-4 text-white">Marcação Confirmada!</h2>
+          <h2 className="text-3xl font-display font-bold mb-4 text-white">Marcação confirmada!</h2>
           <p className="text-gray-400 mb-3">
             Obrigado, {customerDetails.name}. O seu horário está reservado para {format(selectedDate!, "dd 'de' MMMM", { locale: pt })} às {selectedTime}h.
           </p>
-          {customerDetails.email.trim() ? (
-            <>
-              <p className="mb-3 text-sm text-gray-500">
-                A confirmação e os detalhes da sua marcação serão enviados para o contacto indicado.
-              </p>
-              <p className="mb-8 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-xs leading-relaxed text-gray-500">
-                Se não receber a confirmação por WhatsApp nos próximos minutos, verifique o seu email. Se ainda assim não receber, contacte diretamente a barbearia.
-              </p>
-            </>
-          ) : (
-            <>
-              <p className="mb-3 text-sm text-gray-500">
-                A confirmação e os detalhes da sua marcação serão enviados para o contacto indicado.
-              </p>
-              <p className="mb-8 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-sm leading-relaxed text-gray-400">
-                Se não receber a confirmação nos próximos minutos, contacte diretamente a barbearia.
-              </p>
-            </>
-          )}
-          
+          <p className="mb-3 text-sm text-gray-500">
+            A confirmação e os detalhes da sua marcação serão enviados para o contacto indicado.
+          </p>
+          <p className="mb-8 text-sm leading-relaxed text-muted-foreground">{bookingConfirmationNotice}</p>
+
           <div className="space-y-4">
             <Link href="/">
               <Button variant="gold" className="w-full">Voltar ao Início</Button>
