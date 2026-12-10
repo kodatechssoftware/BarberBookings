@@ -1264,7 +1264,12 @@ test.describe("admin navigation", () => {
       json: {
         current: [{ kind: "confirmation", whatsapp: laterDelivery ? "delivered" : "failed", email: "missing", needsAttention: !laterDelivery && !contacted }],
         contacts: laterDelivery || contacted ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "b".repeat(64) }],
-        history: [{ kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime }],
+        history: [
+          { kind: "reschedule", whatsapp: "read", email: null, startTime: first.startTime },
+          { kind: "reminder", whatsapp: "sent", email: null, startTime: first.startTime },
+          { kind: "update", whatsapp: "accepted", email: null, startTime: first.startTime },
+          { kind: "cancellation", whatsapp: "delivered", email: "sent", startTime: first.startTime },
+        ],
         manualWhatsApp: {
           drafts: laterDelivery ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "a".repeat(64), message: suggested, unavailable: null }],
           history: [
@@ -1310,6 +1315,7 @@ test.describe("admin navigation", () => {
     await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
     const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
     const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
+    await expect(communication.getByRole("heading", { name: "Confirmação da marcação", exact: true })).toBeVisible();
     await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
     await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
     await expect(communication.getByText("Sem email", { exact: true })).toBeVisible();
@@ -1338,10 +1344,15 @@ test.describe("admin navigation", () => {
     await expect(communication.getByText("Contacto registado", { exact: true })).toBeVisible();
     expect(manualActions).toEqual(["copy", "open", "contacted"]);
     await communication.getByText("Histórico de contacto manual").click();
-    await expect(communication.getByText(/Abertura iniciada · Confirmação · Administrador/)).toBeVisible();
-    await expect(communication.getByText(/Contacto registado · Confirmação · Administrador/)).toBeVisible();
+    await expect(communication.getByText(/Abertura iniciada · Confirmação da marcação · Administrador/)).toBeVisible();
+    await expect(communication.getByText(/Contacto registado · Confirmação da marcação · Administrador/)).toBeVisible();
     await communication.getByText("Histórico recente de comunicação").click();
     await expect(communication.getByText("Lido", { exact: true })).toBeVisible();
+    for (const kind of ["Reagendamento", "Lembrete", "Atualização", "Cancelamento"]) {
+      await expect(communication.getByRole("heading", { name: new RegExp("^" + kind + " da marcação") })).toBeVisible();
+    }
+    await expect(communication.getByText("Aceite pelo fornecedor · entrega por confirmar", { exact: true })).toBeVisible();
+    expect(await communication.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     await communication.screenshot({ path: testInfo.outputPath("detalhes-comunicacao-320.png"), animations: "disabled" });
     await page.keyboard.press("Escape");
     await expect(modal).not.toBeVisible();

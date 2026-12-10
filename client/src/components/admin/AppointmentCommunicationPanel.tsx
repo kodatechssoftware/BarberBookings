@@ -28,6 +28,10 @@ export const communicationKindLabels: Record<AppointmentCommunicationKind, strin
   reminder: "Lembrete",
 };
 
+function communicationKindTitle(kind: AppointmentCommunicationKind) {
+  return `${communicationKindLabels[kind]} da marcação`;
+}
+
 const whatsappLabels: Record<AppointmentWhatsAppStatus, string> = {
   pending: "Pendente",
   accepted: "Aceite pela Meta",
@@ -58,7 +62,7 @@ function CommunicationRow({
       needsAttention && "border-amber-400/40",
     )}>
       <h4 className="font-medium text-white">
-        {communicationKindLabels[kind]}
+        {communicationKindTitle(kind)}
         {startTime && <span className="ml-2 text-xs font-normal text-gray-300">{format(parseISO(startTime), "dd/MM/yyyy HH:mm")}</span>}
       </h4>
       <dl className="space-y-1 break-words">
@@ -285,7 +289,7 @@ export function AppointmentCommunicationPanel({
               <ul className="mt-2 space-y-1 text-xs text-gray-200">
                 {communication.data.manualWhatsApp.history.map(({ id, action, actor, at, kind }) => (
                   <li key={id} className="break-words">
-                    {action === "opened" ? "Abertura iniciada" : "Contacto registado"} · {communicationKindLabels[kind]} · {actor} · {format(parseISO(at), "dd/MM/yyyy HH:mm")}
+                    {action === "opened" ? "Abertura iniciada" : "Contacto registado"} · {communicationKindTitle(kind)} · {actor} · {format(parseISO(at), "dd/MM/yyyy HH:mm")}
                   </li>
                 ))}
               </ul>
