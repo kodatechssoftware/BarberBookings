@@ -275,6 +275,7 @@ test("late Meta failure claims one reminder email while the delivery window is v
   assert.equal(await processAppointmentNotification(reminder.event.id, deps), "whatsapp");
   await reminder.storage.updateAppointmentNotificationEvent(reminder.event.id, {
     whatsappStatus: "failed",
+    emailStatus: "pending",
     failedAt: reminder.reminderAvailableAt,
   });
   const results = await Promise.all([

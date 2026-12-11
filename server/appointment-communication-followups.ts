@@ -24,6 +24,7 @@ type FailureRow = {
   appointment_id: number;
   event_id: number;
   event_type: AppointmentCommunicationEventType;
+  whatsapp_status: "failed" | "unconfirmed";
   failed_at: Date | string;
   email_status: string;
   email_sent_at: Date | string | null;
@@ -73,10 +74,24 @@ function toIso(value: Date | string | null) {
   return value === null ? null : new Date(value).toISOString();
 }
 
+// A missing receipt is an operational alert after the grace period, not a delivery failure.
+const unconfirmedWhatsApp = `(
+  event.whatsapp_status IN ('pending', 'accepted', 'sent', 'unknown')
+  AND event.whatsapp_attempted_at <= (statement_timestamp() AT TIME ZONE 'UTC') - interval '10 minutes'
+  AND appointment.start_time > (statement_timestamp() AT TIME ZONE 'UTC')
+  AND event.email_status <> 'sent'
+  AND (
+    event.event_type <> 'appointment_reminder_day_before'
+    OR timezone(location.timezone, statement_timestamp())::date =
+      timezone(location.timezone, event.appointment_start_time AT TIME ZONE 'UTC')::date - 1
+  )
+)`;
+
 function mapFailureRow(row: FailureRow): AppointmentCommunicationFailure {
   return {
     eventId: Number(row.event_id),
     eventType: row.event_type,
+    whatsappStatus: row.whatsapp_status,
     failedAt: new Date(row.failed_at).toISOString(),
     emailStatus: row.email_status,
     emailSentAt: toIso(row.email_sent_at),
@@ -121,8 +136,12 @@ export async function getAppointmentCommunicationFailures(
       SELECT appointment.id AS appointment_id,
         event.id AS event_id,
         event.event_type,
-        COALESCE(event.failed_at, event.updated_at, event.created_at) AS failed_at,
-        event.email_status,
+        CASE WHEN event.whatsapp_status = 'failed' THEN 'failed' ELSE 'unconfirmed' END AS whatsapp_status,
+        CASE WHEN event.whatsapp_status = 'failed' THEN COALESCE(event.failed_at, event.updated_at, event.created_at)
+          ELSE event.whatsapp_attempted_at END AS failed_at,
+        CASE WHEN event.email_status = 'sending' AND event.email_attempted_at <=
+          (statement_timestamp() AT TIME ZONE 'UTC') - interval '10 minutes'
+          THEN 'unknown' ELSE event.email_status END AS email_status,
         event.email_sent_at,
         followup.contacted_at,
         followup.contacted_by_user_id,
@@ -131,13 +150,14 @@ export async function getAppointmentCommunicationFailures(
       FROM ${table("appointment_notification_events")} event
       INNER JOIN ${table("appointments")} appointment
         ON appointment.id = event.appointment_id
+      INNER JOIN ${table("locations")} location ON location.id = appointment.location_id
       LEFT JOIN ${table("appointment_communication_followups")} followup
         ON followup.appointment_notification_event_id = event.id
       LEFT JOIN ${table("users")} user_account
         ON user_account.id = followup.contacted_by_user_id
       WHERE appointment.location_id = $1
         AND appointment.id = ANY($2::int[])
-        AND event.whatsapp_status = 'failed'
+        AND (event.whatsapp_status = 'failed' OR ${unconfirmedWhatsApp})
         AND event.event_type = ANY($3::text[])
         AND event.event_revision = appointment.notification_revision
         AND event.appointment_start_time = appointment.start_time
@@ -213,15 +233,17 @@ export async function markAppointmentCommunicationContacted(
     const eligible = await client.query<{
       event_id: number;
       event_type: AppointmentCommunicationEventType;
+      whatsapp_status: string;
     }>(`
-      SELECT event.id AS event_id, event.event_type
+      SELECT event.id AS event_id, event.event_type, event.whatsapp_status
       FROM ${table("appointment_notification_events")} event
       INNER JOIN ${table("appointments")} appointment
         ON appointment.id = event.appointment_id
+      INNER JOIN ${table("locations")} location ON location.id = appointment.location_id
       WHERE event.id = $1
         AND appointment.id = $2
         AND appointment.location_id = $3
-        AND event.whatsapp_status = 'failed'
+        AND (event.whatsapp_status = 'failed' OR ${unconfirmedWhatsApp})
         AND event.event_type = ANY($4::text[])
         AND event.event_revision = appointment.notification_revision
         AND event.appointment_start_time = appointment.start_time
@@ -262,7 +284,7 @@ export async function markAppointmentCommunicationContacted(
         ) VALUES ($1, $2, $3, $2, $4,
           'appointment.communication_manual_contact_recorded',
           'appointment_notification_event', $5,
-          'Contacto manual após falha de WhatsApp registado.', $6, $7::timestamp)
+          'Contacto manual sobre comunicação WhatsApp registado.', $6, $7::timestamp)
       `, [
         input.actor.actorType ?? "admin",
         input.actor.userId,
@@ -273,6 +295,7 @@ export async function markAppointmentCommunicationContacted(
           appointmentId: input.appointmentId,
           notificationEventId: input.eventId,
           eventType: event.event_type,
+          whatsappStatus: event.whatsapp_status === "failed" ? "failed" : "unconfirmed",
           contactMethod: input.contactMethod,
         }),
         timestamp,

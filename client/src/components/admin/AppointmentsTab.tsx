@@ -11,7 +11,7 @@ import { AppointmentDaySummary } from "@/components/admin/AppointmentDaySummary"
 import {
   getAppointmentContactLinks,
   getWeeklyAppointmentEnd,
-  hasPendingCommunicationFailure,
+  getCommunicationAttentionLabel,
   type WeeklyAgendaAppointment,
 } from "@/components/admin/WeeklyAgenda";
 import { useBusinessCopy } from "@/business/use-business-copy";
@@ -303,6 +303,7 @@ export function AppointmentsTab({
                       ? null
                       : Number(selectedBarberFilter);
                     const isMultiService = serviceAssignments.length > 1;
+                    const communicationAttention = getCommunicationAttentionLabel(appointment);
 
                     return (
                       <button
@@ -327,13 +328,13 @@ export function AppointmentsTab({
                           {!consultationMode && (
                             <p className="truncate text-xs text-gray-400">{appointment.customerPhone ? getAppointmentContactLinks(appointment.customerPhone).displayPhone : "Sem telemóvel"}</p>
                           )}
-                          {hasPendingCommunicationFailure(appointment) && (
+                          {communicationAttention && (
                             <span
                               className="mt-1 inline-flex max-w-full items-center gap-1 rounded-full border border-rose-400/40 bg-rose-200/30 px-2 py-0.5 text-[10px] font-semibold text-rose-800"
                               data-testid={`appointment-${appointment.id}-whatsapp-failure`}
                             >
                               <AlertTriangle className="h-3 w-3 shrink-0" />
-                              <span className="truncate">WhatsApp não entregue</span>
+                              <span className="truncate">{communicationAttention}</span>
                             </span>
                           )}
                         </div>

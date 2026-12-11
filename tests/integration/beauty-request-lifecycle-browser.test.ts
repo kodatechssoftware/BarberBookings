@@ -762,7 +762,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     assert.ok(await dbStorage.isAppointmentNotificationSuppressed(qaEventId));
     assert.equal(await dbStorage.claimAppointmentNotificationEvent(qaEventId), undefined);
     assert.equal(await dbStorage.claimAppointmentNotificationWhatsappAttempt(qaEventId), undefined);
-    assert.equal(await dbStorage.claimAppointmentNotificationWebhookFallback(qaEventId), undefined);
+    assert.equal(await dbStorage.claimAppointmentNotificationEmail(qaEventId), undefined);
     assert.equal((await databasePool.query("SELECT md5(to_jsonb(e)::text) AS digest FROM appointment_notification_events e WHERE id=$1", [qaEventId])).rows[0].digest, legacyBefore);
     await assert.rejects(qaProposals.requeueAppointmentRequestProposalEmail(databasePool, qaProposal, locationId,
       { actorType: "admin", actorUserId: adminUser.id }, { enabled: true }), { code: "QA_SUPPRESSED" });

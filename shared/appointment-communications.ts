@@ -17,6 +17,7 @@ export type AppointmentCommunicationEventType = (typeof appointmentCommunication
 export type AppointmentCommunicationFailure = {
   eventId: number;
   eventType: AppointmentCommunicationEventType;
+  whatsappStatus: "failed" | "unconfirmed";
   failedAt: string;
   emailStatus: string;
   emailSentAt: string | null;

@@ -617,7 +617,7 @@ export async function sendMetaTemplate(
     const isTimeout = error instanceof DOMException
       && (error.name === "TimeoutError" || error.name === "AbortError");
     return {
-      outcome: isTimeout ? "unknown" : "failed",
+      outcome: "unknown",
       provider: "meta",
       templateName,
       providerMessageId: null,
@@ -627,13 +627,7 @@ export async function sendMetaTemplate(
     };
   }
 
-  const responseText = await response.text();
-  let responseJson: unknown = null;
-  try {
-    responseJson = responseText ? JSON.parse(responseText) : null;
-  } catch {
-    responseJson = null;
-  }
+  const responseJson: unknown = await response.json().catch(() => null);
   const safeResponse = getSafeMetaResponse(responseJson);
   if (response.ok && safeResponse.wamid) {
     return {
@@ -647,8 +641,11 @@ export async function sendMetaTemplate(
     };
   }
 
+  const rejected = response.status >= 400 && response.status < 500
+    && ![408, 429].includes(response.status)
+    && safeResponse.providerStatus.startsWith("META_ERROR_");
   return {
-    outcome: "failed",
+    outcome: rejected ? "failed" : "unknown",
     provider: "meta",
     templateName,
     providerMessageId: null,

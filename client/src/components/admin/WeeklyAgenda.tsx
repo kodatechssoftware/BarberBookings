@@ -557,11 +557,16 @@ export function getAppointmentContactLinks(phone?: string | null) {
   };
 }
 
-export function hasPendingCommunicationFailure(appointment: WeeklyAgendaAppointment) {
-  return (appointment.communicationFailures ?? []).some((failure) => failure.contactedAt === null);
+export function getCommunicationAttentionLabel(appointment: WeeklyAgendaAppointment) {
+  const pending = (appointment.communicationFailures ?? []).filter((failure) => failure.contactedAt === null);
+  if (!pending.length) return null;
+  return pending.some((failure) => failure.whatsappStatus !== "unconfirmed")
+    ? "WhatsApp não entregue" : "WhatsApp sem confirmação";
 }
 
-function CommunicationFailureBadge({ compact = false }: { compact?: boolean }) {
+function CommunicationFailureBadge({ appointment, compact = false }: { appointment: WeeklyAgendaAppointment; compact?: boolean }) {
+  const label = getCommunicationAttentionLabel(appointment);
+  if (!label) return null;
   return (
     <span
       className={cn(
@@ -569,9 +574,10 @@ function CommunicationFailureBadge({ compact = false }: { compact?: boolean }) {
         compact ? "h-4 px-1 text-[8px]" : "px-2 py-0.5 text-[10px]",
       )}
       data-testid="appointment-whatsapp-failure-badge"
+      title={label}
     >
       <AlertTriangle className={compact ? "h-2.5 w-2.5 shrink-0" : "h-3 w-3 shrink-0"} />
-      {!compact && <span className="truncate">WhatsApp não entregue</span>}
+      {!compact && <span className="truncate">{label}</span>}
     </span>
   );
 }
@@ -801,8 +807,8 @@ export function WeeklyAgenda({
             </span>
           </div>
           <p className="mt-1 text-[11px] uppercase tracking-wide text-gray-500">{getStatusLabel(appointment.status)}</p>
-          {hasPendingCommunicationFailure(appointment) && (
-            <span className="mt-1 inline-flex"><CommunicationFailureBadge /></span>
+          {getCommunicationAttentionLabel(appointment) && (
+            <span className="mt-1 inline-flex"><CommunicationFailureBadge appointment={appointment} /></span>
           )}
           {Boolean((appointment.bufferBeforeMinutesSnapshot ?? 0) || (appointment.bufferAfterMinutesSnapshot ?? 0)) && (
             <p className="mt-1 text-[11px] text-gray-500">
@@ -841,8 +847,8 @@ export function WeeklyAgenda({
             <p className="truncate text-sm font-semibold text-white">{appointment.customerName}</p>
           </div>
           <p className="mt-1 truncate text-xs text-gray-400">{barber?.name || agendaCopy.professional.fallbackName} · {getAgendaServiceLabel(service, appointment.serviceNameSnapshot)}</p>
-          {hasPendingCommunicationFailure(appointment) && (
-            <span className="mt-1 inline-flex"><CommunicationFailureBadge /></span>
+          {getCommunicationAttentionLabel(appointment) && (
+            <span className="mt-1 inline-flex"><CommunicationFailureBadge appointment={appointment} /></span>
           )}
         </div>
       </button>
@@ -1216,7 +1222,7 @@ export function WeeklyAgenda({
                                           {format(start, "HH:mm")} - {appointment.customerName}
                                         </span>
                                         <span className="flex shrink-0 items-center gap-1">
-                                          {hasPendingCommunicationFailure(appointment) && <CommunicationFailureBadge compact />}
+                                          <CommunicationFailureBadge appointment={appointment} compact />
                                           <span className={cn("rounded-full", isTiny ? "h-2 w-2" : "h-2.5 w-2.5")} style={{ backgroundColor: color }} />
                                         </span>
                                       </div>
@@ -1560,7 +1566,7 @@ export function WeeklyAgenda({
                                 >
                                   {appointment.customerName}
                                 </span>
-                                {hasPendingCommunicationFailure(appointment) && <CommunicationFailureBadge compact />}
+                                <CommunicationFailureBadge appointment={appointment} compact />
                               </button>
                             );
                           })}

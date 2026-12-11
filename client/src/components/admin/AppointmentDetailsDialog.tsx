@@ -1306,7 +1306,8 @@ const manualContactMethodLabels: Record<AppointmentManualContactMethod, string> 
 function getAlternativeEmailLabel(failure: AppointmentCommunicationFailure) {
   if (failure.emailStatus === "sent") return "Email alternativo enviado";
   if (failure.emailStatus === "failed") return "O email alternativo também falhou";
-  if (failure.emailStatus === "pending") return "Email alternativo pendente";
+  if (failure.emailStatus === "pending" || failure.emailStatus === "sending") return "Email alternativo pendente";
+  if (failure.emailStatus === "unknown") return "Email alternativo sem confirmação";
   if (failure.emailStatus === "skipped") return "Email alternativo não enviado";
   return "Sem email alternativo";
 }
@@ -1837,11 +1838,12 @@ export function AppointmentDetailsDialog({
                   <MessageSquareText className="h-4 w-4 text-rose-700" /> Comunicação com a cliente
                 </h3>
                 <p className="mt-1 text-xs text-gray-400">
-                  Falhas definitivas de WhatsApp associadas à versão atual desta marcação.
+                  Comunicações WhatsApp falhadas ou sem confirmação nesta marcação.
                 </p>
               </div>
               {(appointment.communicationFailures ?? []).map((failure) => {
                 const isPending = failure.contactedAt === null;
+                const isUnconfirmed = failure.whatsappStatus === "unconfirmed";
                 const isSaving = pendingCommunicationEventId === failure.eventId;
                 return (
                   <article
@@ -1857,11 +1859,13 @@ export function AppointmentDetailsDialog({
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
                         <p className={cn("font-semibold", isPending ? "text-rose-800" : "text-emerald-800")}>
-                          {isPending ? "WhatsApp não entregue — contactar cliente" : "Cliente contactada manualmente"}
+                          {isPending
+                            ? (isUnconfirmed ? "WhatsApp sem confirmação — verificar com a cliente" : "WhatsApp não entregue — contactar cliente")
+                            : "Cliente contactada manualmente"}
                         </p>
                         <p className="mt-1 text-sm text-white">{communicationEventLabels[failure.eventType]}</p>
                         <p className="mt-1 text-xs text-gray-300">
-                          Falha em {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
+                          {isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
                         </p>
                       </div>
                       <span className={cn(

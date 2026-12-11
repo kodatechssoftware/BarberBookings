@@ -2953,6 +2953,7 @@ export async function registerRoutes(
     masterEnabled: beautyV2MasterEnabled,
     businessVertical: resolvedBusinessConfig.vertical,
     appointmentNotificationsEnabled: appointmentNotificationEventsEnabled,
+    appointmentRemindersEnabled,
     proposalEmailsEnabled: appointmentRequestProposalEmailsEnabled,
     clientLifecycleEmailsEnabled: appointmentRequestClientEmailsEnabled,
   } as const;

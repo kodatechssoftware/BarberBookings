@@ -74,13 +74,15 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
 
     await runCommand(process.execPath, [path.resolve("node_modules/drizzle-kit/bin.cjs"), "push", "--force"], environment);
     pool = new pg.Pool({ connectionString: databaseUrl, max: 12 });
-    // drizzle-kit reflects the current schema. Remove only the 0035 artifacts
-    // so the canonical migration itself is exercised by this test.
+    // Let the canonical migrations install these objects and their trigger protections.
     await pool.query(`
       DROP TABLE IF EXISTS appointment_request_client_communications;
       ALTER TABLE appointment_requests DROP COLUMN IF EXISTS whatsapp_opt_in_at;
+      DROP TABLE IF EXISTS beauty_qa_subjects;
+      DROP TABLE IF EXISTS beauty_qa_campaigns;
     `);
     for (const migration of [
+      "0003_appointment_notification_outbox.sql",
       "0021_appointment_availability_windows.sql",
       "0023_beauty_v2_feature_settings.sql",
       "0024_multi_service_appointment_engine.sql",
@@ -90,6 +92,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "0028_appointment_request_proposal_communications.sql",
       "0029_appointment_communication_followups.sql",
       "0035_appointment_request_lifecycle_consistency.sql",
+      "0036_beauty_qa_communication_suppression.sql",
     ]) {
       await copyFile(path.resolve("migrations", migration), path.join(migrationsDirectory, migration));
     }
@@ -376,10 +379,12 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       WHERE notification.appointment_request_id = $1 AND notification.notification_type = 'new_request'
     `, [recoveryRequest.request.id])).rows[0].email_status, "sent", "an abandoned lease is recovered after restart");
 
-    const approved = await engine.approveAppointmentRequestWithPool(pool, simple.request.id, 1, admin, options);
+    const approvalOptions = { ...options, appointmentRemindersEnabled: true,
+      now: () => new Date("2035-01-01T00:00:00.000Z") };
+    const approved = await engine.approveAppointmentRequestWithPool(pool, simple.request.id, 1, admin, approvalOptions);
     assert.equal(approved.request.status, "approved");
     assert.ok(approved.request.appointmentId);
-    const approvedRetry = await engine.approveAppointmentRequestWithPool(pool, simple.request.id, 1, admin, options);
+    const approvedRetry = await engine.approveAppointmentRequestWithPool(pool, simple.request.id, 1, admin, approvalOptions);
     assert.equal(approvedRetry.reused, true);
     assert.equal(approvedRetry.appointment.id, approved.request.appointmentId);
     assert.equal(Number((await pool.query(
@@ -397,10 +402,79 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     );
 
     const approvedAppointmentId = Number(approved.request.appointmentId);
+    assert.deepEqual((await pool.query(`
+      SELECT event_revision, available_at AT TIME ZONE 'UTC' AS available_at
+      FROM appointment_notification_events WHERE appointment_id = $1 AND event_type = 'appointment_reminder_day_before'
+    `, [approvedAppointmentId])).rows, [
+      { event_revision: 1, available_at: new Date("2035-01-03T10:00:00.000Z") },
+    ]);
     const confirmationEventId = Number((await pool.query(`
       SELECT id FROM appointment_notification_events
       WHERE appointment_id = $1 AND event_type = 'appointment_confirmation'
     `, [approvedAppointmentId])).rows[0].id);
+
+    // Cross-connection simulation of a worker restarting after the webhook has persisted a terminal receipt.
+    const { DatabaseStorage } = await import("../../server/storage");
+    const { recordMetaWebhookStatuses } = await import("../../server/meta-webhook");
+    const notifications = await import("../../server/appointment-notifications");
+    const workerStorage = new DatabaseStorage();
+    const webhookStorage = new DatabaseStorage();
+    const wamid = "wamid.local-pg-reconcile";
+    process.env.META_WHATSAPP_WABA_ID = "test-waba";
+    process.env.META_WHATSAPP_PHONE_NUMBER_ID = "test-phone";
+    const receiptTimestamp = String(Math.floor(Date.now() / 1000));
+    const payload = (status: string) => ({
+      object: "whatsapp_business_account",
+      entry: [{ id: "test-waba", changes: [{ field: "messages", value: { metadata: { phone_number_id: "test-phone" },
+        statuses: [{ id: wamid, status, timestamp: receiptTimestamp }] } }] }],
+    });
+    await workerStorage.updateAppointmentNotificationEvent(confirmationEventId, {
+      providerMessageId: wamid, whatsappStatus: "accepted", whatsappAttemptedAt: new Date(Date.now() - 11 * 60_000),
+      processingCompletedAt: new Date(), processingStartedAt: new Date(0),
+    });
+    const unconfirmed = await communicationFollowups.getAppointmentCommunicationFailures(pool, 1, [approvedAppointmentId], options);
+    assert.equal(unconfirmed.get(approvedAppointmentId)?.[0].whatsappStatus, "unconfirmed");
+    assert.equal((await communicationFollowups.getAppointmentCommunicationFailures(pool, 2, [approvedAppointmentId], options)).size, 0);
+    await recordMetaWebhookStatuses(payload("failed"), webhookStorage, async () => {});
+    assert.equal((await workerStorage.getAppointmentNotificationEvent(confirmationEventId))?.emailStatus, "pending");
+    const submitted: string[] = [];
+    const sendMockEmail = async (input: { idempotencyKey?: string }) => {
+      submitted.push(input.idempotencyKey ?? "");
+      return { sent: true, providerMessageId: "mock-pg-reconciled", errorCode: null };
+    };
+    const dependencies = {
+      ...notifications.defaultDependencies,
+      processingEnabled: true,
+      whatsappEnabled: true,
+      remindersEnabled: true,
+      storage: workerStorage,
+      sendWhatsApp: async () => { throw new Error("unexpected WhatsApp attempt"); },
+      sendConfirmationEmail: sendMockEmail,
+      sendCancellationEmail: sendMockEmail,
+      sendUpdatedEmail: sendMockEmail,
+      sendReminderEmail: sendMockEmail,
+      sendRescheduleEmail: sendMockEmail,
+      sendRecurringConfirmationEmail: sendMockEmail,
+    };
+    const workerClaim = await workerStorage.claimNextAppointmentNotificationEvent(new Date(Date.now() - 60_000));
+    assert.ok(workerClaim);
+    assert.equal(workerClaim.id, confirmationEventId, "restart can claim a confirmed failure after the original lease finished");
+    await Promise.all([
+      notifications.processClaimedAppointmentNotification(workerClaim, dependencies),
+      recordMetaWebhookStatuses(payload("failed"), webhookStorage,
+        (id) => notifications.processMetaLateFailureEmailFallback(id, { ...dependencies, storage: webhookStorage })),
+    ]);
+    assert.deepEqual(submitted, [`appointment:${approvedAppointmentId}:confirmation:1:email`]);
+    await recordMetaWebhookStatuses(payload("delivered"), webhookStorage, async () => {});
+    await recordMetaWebhookStatuses(payload("failed"), webhookStorage, async () => {});
+    const reconciled = await workerStorage.getAppointmentNotificationEvent(confirmationEventId);
+    assert.equal(reconciled?.whatsappStatus, "delivered");
+    assert.equal(reconciled.emailStatus, "sent");
+    assert.equal((await workerStorage.getMetaWebhookReceipts(wamid)).length, 2);
+    assert.equal((await communicationFollowups.getAppointmentCommunicationFailures(pool, 1, [approvedAppointmentId], options)).size, 0);
+    await workerStorage.updateAppointmentNotificationEvent(confirmationEventId, {
+      providerMessageId: null, whatsappAttemptedAt: null, processingCompletedAt: null, processingStartedAt: null,
+    });
     for (const nonFailureStatus of ["pending", "accepted", "sent", "delivered", "read", "unknown", "skipped"]) {
       await pool.query(`
         UPDATE appointment_notification_events
@@ -583,6 +657,10 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
 
     const multi = await engine.createAppointmentRequestWithPool(pool, 1, input("2035-01-05T10:00:00.000Z", true), options);
     const multiApproved = await engine.approveAppointmentRequestWithPool(pool, multi.request.id, 1, admin, options);
+    assert.equal((await pool.query(`
+      SELECT id FROM appointment_notification_events
+      WHERE appointment_id = $1 AND event_type = 'appointment_reminder_day_before'
+    `, [multiApproved.appointment.id])).rowCount, 0, "approval respects the disabled reminder flag");
     assert.equal(multiApproved.request.status, "approved");
     assert.equal(Number((await pool.query(`
       SELECT count(*) AS count FROM admin_notifications
@@ -1622,7 +1700,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     const accepted = await engine.respondToAppointmentRequestProposalWithPool(pool, {
       token: proposal.responseToken,
       decision: "accept",
-    }, { ...options, now: () => new Date("2035-01-02T00:00:00.000Z") });
+    }, { ...options, appointmentRemindersEnabled: true, now: () => new Date("2035-01-02T00:00:00.000Z") });
     assert.equal(accepted.request.status, "approved");
     assert.equal(Number((await pool.query(`
       SELECT count(*) AS count FROM admin_notifications
@@ -1636,8 +1714,14 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     const acceptedRetry = await engine.respondToAppointmentRequestProposalWithPool(pool, {
       token: proposal.responseToken,
       decision: "accept",
-    }, { ...options, now: () => new Date("2035-01-02T00:00:00.000Z") });
+    }, { ...options, appointmentRemindersEnabled: true, now: () => new Date("2035-01-02T00:00:00.000Z") });
     assert.equal(acceptedRetry.reused, true);
+    assert.deepEqual((await pool.query(`
+      SELECT event_revision, available_at AT TIME ZONE 'UTC' AS available_at
+      FROM appointment_notification_events WHERE appointment_id = $1 AND event_type = 'appointment_reminder_day_before'
+    `, [accepted.appointment.id])).rows, [
+      { event_revision: 1, available_at: new Date("2035-01-07T12:00:00.000Z") },
+    ]);
     const acceptedDetail = await engine.getAppointmentRequestWithPool(pool, proposed.request.id, 1, options);
     assert.equal(acceptedDetail?.requestedStartTime.toISOString(), "2035-01-08T10:00:00.000Z");
     assert.equal(acceptedDetail?.confirmedAppointment?.startTime.toISOString(), "2035-01-08T12:00:00.000Z");

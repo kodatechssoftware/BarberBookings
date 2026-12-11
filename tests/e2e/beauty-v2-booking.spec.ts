@@ -1021,6 +1021,7 @@ test("Admin appointment list keeps one row and filters multi-service appointment
       durationMinutes: 210, serviceNameSnapshot: "Manicure gel + Limpeza de pele + Extensão de pestanas",
       servicePriceCentsSnapshot: 11300, status: "booked", customerName: "Cliente Multi Profissional",
       communicationFailures: [{
+        whatsappStatus: "failed",
         eventId: 8801,
         eventType: "appointment_confirmation",
         failedAt: "2030-06-01T13:20:00.000Z",
@@ -1041,6 +1042,11 @@ test("Admin appointment list keeps one row and filters multi-service appointment
       ...common, id: 104, barberId: 21, serviceId: 11, startTime: "2030-06-01T17:00:00.000Z",
       durationMinutes: 60, serviceNameSnapshot: "Manicure gel + Limpeza de pele", servicePriceCentsSnapshot: 8000,
       status: "booked", customerName: "Cliente Serviços Simultâneos",
+      communicationFailures: [{
+        whatsappStatus: "unconfirmed", eventId: 8802, eventType: "appointment_confirmation",
+        failedAt: "2030-06-01T13:20:00.000Z", emailStatus: "not_needed", emailSentAt: null,
+        contactedAt: null, contactedByUserId: null, contactedByName: null, contactMethod: null,
+      }],
       serviceSegments: [
         { ...segment(1041, 0, 0, 11, 21, "2030-06-01T17:00:00.000Z", 60, "Manicure gel", 3500), appointmentId: 104 },
         { ...segment(1042, 1, 0, 12, 23, "2030-06-01T17:00:00.000Z", 60, "Limpeza de pele", 4500), appointmentId: 104 },
@@ -1128,6 +1134,7 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(multiRow).toHaveCount(1);
   const listFailureBadge = page.getByTestId("appointment-103-whatsapp-failure");
   await expect(listFailureBadge).toContainText("WhatsApp não entregue");
+  await expect(page.getByTestId("appointment-104-whatsapp-failure")).toContainText("WhatsApp sem confirmação");
   expect(await contrastRatio(listFailureBadge)).toBeGreaterThanOrEqual(4.5);
   await expect(multiRow).toContainText("14:30–18:00");
   await expect(multiRow).toContainText("210 min");
@@ -1220,6 +1227,10 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   details = page.getByRole("dialog", { name: "Detalhes da marcação" });
   await expect(details).toContainText("Em simultâneo");
   await expect(details).toContainText("18:00–19:00 · 60 min");
+  const unconfirmed = details.getByTestId("appointment-communication-failure-8802");
+  await expect(unconfirmed).toContainText("WhatsApp sem confirmação");
+  await expect(unconfirmed).toContainText("Tentativa em");
+  await expect(unconfirmed).not.toContainText("WhatsApp não entregue");
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await details.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await details.screenshot({ path: testInfo.outputPath("appointment-simultaneous-mobile.png") });

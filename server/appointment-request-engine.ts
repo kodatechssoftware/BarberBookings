@@ -15,6 +15,7 @@ import {
   type MultiServiceSegmentTerms,
 } from "@shared/multi-service-appointments";
 import { serializeSafeAuditMetadata } from "./audit-log-security";
+import { getAppointmentReminderAvailableAt } from "./appointment-reminders";
 import { classifyBeautyQaRequest, inheritBeautyQaAppointment } from "./beauty-qa-communications";
 import {
   cancelPendingRequestRemindersWithClient,
@@ -50,6 +51,7 @@ export type AppointmentRequestActor = {
 
 export type AppointmentRequestEngineOptions = Pick<MultiServiceEngineOptions, "masterEnabled" | "businessVertical"> & {
   appointmentNotificationsEnabled?: boolean;
+  appointmentRemindersEnabled?: boolean;
   proposalEmailsEnabled?: boolean;
   clientLifecycleEmailsEnabled?: boolean;
   responseTokenSecret?: string;
@@ -941,6 +943,21 @@ async function approveLockedRequest(
     }
     if (options.appointmentNotificationsEnabled) {
       await insertAppointmentConfirmation(client, table, created.appointment.id, startTime);
+      if (options.appointmentRemindersEnabled) {
+        const { rows: locations } = await client.query<{ timezone: string }>(
+          `SELECT timezone FROM ${table("locations")} WHERE id = $1`, [request.location_id],
+        );
+        const availableAt = getAppointmentReminderAvailableAt(startTime, locations[0].timezone, now);
+        if (availableAt) {
+          await client.query(`
+            INSERT INTO ${table("appointment_notification_events")} (
+              appointment_id, event_type, event_revision, event_key, available_at, appointment_start_time
+            ) VALUES ($1, 'appointment_reminder_day_before', 1, $2, $3, $4)
+            ON CONFLICT DO NOTHING
+          `, [created.appointment.id, `appointment:${created.appointment.id}:reminder_day_before:1`,
+            utcTimestamp(availableAt), utcTimestamp(startTime)]);
+        }
+      }
     }
     await client.query("RELEASE SAVEPOINT appointment_request_confirmation");
     return { request: mapRequest(updated.rows[0], rows), appointment: created.appointment, reused: false };
