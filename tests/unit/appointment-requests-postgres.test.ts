@@ -33,7 +33,7 @@ async function runCommand(command: string, args: string[], environment: NodeJS.P
   });
 }
 
-test("appointment request workflow is scoped, idempotent, atomic and concurrency-safe", { timeout: 240_000 }, async () => {
+test("appointment request workflow is scoped, idempotent, atomic and concurrency-safe", { timeout: 240_000 }, async (t) => {
   const databaseDir = await mkdtemp(path.join(tmpdir(), "barberbookings-request-pg-"));
   const migrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-request-migrations-"));
   const port = await availablePort();
@@ -423,10 +423,11 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     process.env.META_WHATSAPP_WABA_ID = "test-waba";
     process.env.META_WHATSAPP_PHONE_NUMBER_ID = "test-phone";
     const receiptTimestamp = String(Math.floor(Date.now() / 1000));
-    const payload = (status: string) => ({
+    const payload = (status: string, messageId = wamid, code = 131026) => ({
       object: "whatsapp_business_account",
       entry: [{ id: "test-waba", changes: [{ field: "messages", value: { metadata: { phone_number_id: "test-phone" },
-        statuses: [{ id: wamid, status, timestamp: receiptTimestamp }] } }] }],
+        statuses: [{ id: messageId, status, timestamp: receiptTimestamp,
+          ...(status === "failed" ? { errors: [{ code }] } : {}) }] } }] }],
     });
     await workerStorage.updateAppointmentNotificationEvent(confirmationEventId, {
       providerMessageId: wamid, whatsappStatus: "accepted", whatsappAttemptedAt: new Date(Date.now() - 11 * 60_000),
@@ -640,7 +641,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     assert.equal(contactedByEvent.get(phoneEventId)?.contactMethod, "phone");
     assert.equal(contactedByEvent.get(phoneEventId)?.emailStatus, "failed");
     assert.equal(contactedByEvent.get(otherEventId)?.contactMethod, "other");
-    assert.equal(contactedByEvent.get(otherEventId)?.emailStatus, "pending");
+    assert.equal(contactedByEvent.get(otherEventId)?.emailStatus, "skipped");
     const manualContactAudit = await pool.query<{ metadata: Record<string, unknown> | string }>(`
       SELECT metadata FROM audit_logs
       WHERE action = 'appointment.communication_manual_contact_recorded'
@@ -1988,6 +1989,138 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "SELECT count(*) AS count FROM appointment_request_segments WHERE request_id = $1",
       [simple.request.id],
     )).rows[0].count), 1, "legacy-compatible single-service requests keep their snapshot without creating a service set");
+
+    await t.test("manual contact fences fallback before the provider boundary and only for the current event", async () => {
+      submitted.length = 0;
+      const noFallback = async () => {};
+      const lateFallback = (id: number) => notifications.processMetaLateFailureEmailFallback(
+        id, { ...dependencies, storage: webhookStorage },
+      );
+      const mark = (appointmentId: number, eventId: number, locationId = 1) =>
+        communicationFollowups.markAppointmentCommunicationContacted(pool!, {
+          appointmentId, eventId, locationId, actor: { userId: 1, displayName: "Admin QA", actorType: "admin" },
+          contactMethod: "phone",
+        }, options);
+      const prepareReceipt = async (eventId: number, messageId: string) => {
+        await workerStorage.updateAppointmentNotificationEvent(eventId, {
+          whatsappStatus: "accepted", providerMessageId: messageId,
+          whatsappAttemptedAt: new Date(Date.now() - 11 * 60_000),
+          processingStartedAt: new Date(0), processingCompletedAt: new Date(),
+        });
+      };
+      for (const [index, order] of ["manual-first", "failure-first", "reserved", "in-flight", "email-accepted"].entries()) {
+        const request = await engine.createAppointmentRequestWithPool(
+          pool!, 1, input(`2040-01-0${index + 2}T10:00:00.000Z`), options,
+        );
+        const { appointment } = await engine.approveAppointmentRequestWithPool(pool!, request.request.id, 1, admin, options);
+        const [event] = await workerStorage.getAppointmentNotificationEvents(appointment.id);
+        assert.ok(event);
+        const messageId = `wamid.manual-${order}`;
+        await prepareReceipt(event.id, messageId);
+        const failure = payload("failed", messageId);
+        const sentBefore = submitted.length;
+        if (order === "manual-first") {
+          await assert.rejects(mark(appointment.id, event.id, 2));
+          assert.equal(await workerStorage.hasAppointmentNotificationManualContact(event.id), false);
+          await mark(appointment.id, event.id);
+          await recordMetaWebhookStatuses(failure, webhookStorage, lateFallback);
+          assert.equal(await workerStorage.claimAppointmentNotificationEmail(event.id), undefined);
+        } else if (order === "failure-first") {
+          await recordMetaWebhookStatuses(failure, webhookStorage, noFallback);
+          assert.equal((await workerStorage.getAppointmentNotificationEvent(event.id))?.emailStatus, "pending");
+          await mark(appointment.id, event.id);
+        } else if (order === "reserved") {
+          await recordMetaWebhookStatuses(failure, webhookStorage, noFallback);
+          const claimed = await workerStorage.getAppointmentNotificationEvent(event.id);
+          assert.ok(claimed);
+          const markBeforeSubmission = new DatabaseStorage();
+          const start = markBeforeSubmission.startReservedAppointmentNotificationEmail.bind(markBeforeSubmission);
+          markBeforeSubmission.startReservedAppointmentNotificationEmail = async (id, reason, send) => {
+            assert.equal((await workerStorage.getAppointmentNotificationEvent(id))?.emailStatus, "sending");
+            const manual = await mark(appointment.id, id);
+            assert.ok(manual.created);
+            return start(id, reason, send);
+          };
+          await Promise.all([
+            notifications.processClaimedAppointmentNotification(claimed, { ...dependencies, storage: markBeforeSubmission }),
+            recordMetaWebhookStatuses(failure, webhookStorage, (id) =>
+              notifications.processMetaLateFailureEmailFallback(id, { ...dependencies, storage: markBeforeSubmission })),
+          ]);
+        } else if (order === "in-flight") {
+          let started!: () => void;
+          let finish!: () => void;
+          const sending = new Promise<void>((resolve) => { started = resolve; });
+          const providerResponse = new Promise<void>((resolve) => { finish = resolve; });
+          const delivery = recordMetaWebhookStatuses(failure, webhookStorage, (id) =>
+            notifications.processMetaLateFailureEmailFallback(id, {
+              ...dependencies, storage: webhookStorage,
+              sendConfirmationEmail: async (params) => {
+                started();
+                await providerResponse;
+                return sendMockEmail(params);
+              },
+            }));
+          try {
+            await Promise.race([sending, delivery.then(() => assert.fail("provider never started"))]);
+            const manual = await mark(appointment.id, event.id);
+            assert.ok(manual.created);
+            assert.equal((await workerStorage.getAppointmentNotificationEvent(event.id))?.emailStatus, "sending");
+          } finally {
+            finish();
+            await delivery;
+          }
+        } else {
+          await recordMetaWebhookStatuses(failure, webhookStorage, lateFallback);
+          assert.equal((await workerStorage.getAppointmentNotificationEvent(event.id))?.emailStatus, "sent");
+          await mark(appointment.id, event.id);
+        }
+
+        const restarted = new DatabaseStorage();
+        const afterManualContact = await restarted.getAppointmentNotificationEvent(event.id);
+        assert.ok(afterManualContact);
+        await Promise.all([
+          notifications.processClaimedAppointmentNotification(afterManualContact, { ...dependencies, storage: restarted }),
+          recordMetaWebhookStatuses(failure, webhookStorage, lateFallback),
+        ]);
+        const saved = await restarted.getAppointmentNotificationEvent(event.id);
+        assert.equal(saved?.whatsappStatus, "failed");
+        const alreadySubmitted = order === "in-flight" || order === "email-accepted";
+        assert.equal(saved.emailStatus, alreadySubmitted ? "sent" : "skipped");
+        assert.equal(submitted.length, sentBefore + Number(alreadySubmitted));
+        assert.equal(saved.emailProviderMessageId, alreadySubmitted ? "mock-pg-reconciled" : null);
+        if (!alreadySubmitted) {
+          assert.equal(saved.emailErrorCode, "MANUAL_CONTACT_RECORDED");
+          assert.equal(saved.emailAttemptedAt, null);
+        }
+        await recordMetaWebhookStatuses(payload("read", messageId), webhookStorage, lateFallback);
+        assert.equal((await restarted.getAppointmentNotificationEvent(event.id))?.whatsappStatus, "read");
+        assert.equal((await restarted.getMetaWebhookReceipts(messageId)).length, 2);
+        assert.equal(await restarted.hasAppointmentNotificationManualContact(event.id), true);
+
+        if (order === "manual-first") {
+          // A separate event in the same revision and a real reschedule with a new revision remain eligible.
+          const { rows: [sameRevision] } = await pool!.query<{ id: number }>(`
+            INSERT INTO appointment_notification_events (
+              appointment_id, event_revision, event_type, event_key, appointment_start_time
+            ) SELECT id, notification_revision, 'appointment_updated', $2, start_time FROM appointments WHERE id = $1
+            RETURNING id
+          `, [appointment.id, `review:independent-event:${appointment.id}`]);
+          await prepareReceipt(sameRevision.id, "wamid.manual-independent-event");
+          await recordMetaWebhookStatuses(payload("failed", "wamid.manual-independent-event"), webhookStorage, lateFallback);
+          assert.equal((await restarted.getAppointmentNotificationEvent(sameRevision.id))?.emailStatus, "sent");
+
+          const moved = await restarted.rescheduleAppointment(appointment.id, 0, new Date("2040-01-02T14:00:00.000Z"));
+          assert.ok(moved);
+          assert.ok(moved.notificationEvent.eventRevision > event.eventRevision);
+          await prepareReceipt(moved.notificationEvent.id, "wamid.manual-new-revision");
+          await recordMetaWebhookStatuses(payload("failed", "wamid.manual-new-revision"), webhookStorage, lateFallback);
+          assert.equal((await restarted.getAppointmentNotificationEvent(moved.notificationEvent.id))?.emailStatus, "sent");
+          assert.deepEqual(submitted.slice(sentBefore), [
+            `review:independent-event:${appointment.id}:email`, `${moved.notificationEvent.eventKey}:email`,
+          ]);
+        }
+      }
+    });
   } finally {
     if (timeoutPool) await timeoutPool.end().catch(() => undefined);
     if (applicationPool) await applicationPool.end().catch(() => undefined);

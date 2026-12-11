@@ -13,6 +13,7 @@ import {
 } from "./email";
 import { getLocation } from "./location-store";
 import { reconcileMetaStatusReceipts } from "./meta-webhook";
+import { classifyMetaAppointmentError } from "./meta-appointment-errors";
 import {
   appointmentNotificationWorkerEnabled,
   appointmentRemindersEnabled,
@@ -58,6 +59,7 @@ export type AppointmentNotificationDependencies = {
     | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
     | "isAppointmentNotificationSuppressed"
     | "claimAppointmentNotificationEmail" | "applyAppointmentNotificationReceipt"
+    | "hasAppointmentNotificationManualContact" | "startReservedAppointmentNotificationEmail"
     | "updateAppointmentNotificationEvent"
     | "reconcileMetaWebhookReceipts" | "getAppointmentNotificationEventByProviderId"
     | "createMetaWebhookReceipt" | "getMetaWebhookReceipts"
@@ -158,21 +160,16 @@ async function submitReservedEmail(
   submit: () => Promise<EmailDeliveryResult>,
 ): Promise<Channel> {
   const skipReason = await eligibilityError();
-  const receipts = event.providerMessageId ? await deps.storage.getMetaWebhookReceipts(event.providerMessageId) : [];
-  const latest = await deps.storage.getAppointmentNotificationEvent(event.id);
   if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
-  const delivered = ["delivered", "read"].includes(latest?.whatsappStatus ?? "")
-    || receipts.some((receipt) => ["delivered", "read"].includes(receipt.status));
-  if (skipReason || delivered) {
-    await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: delivered ? "WHATSAPP_DELIVERED" : skipReason });
-    return "none";
-  }
-  let result: EmailDeliveryResult;
-  try {
-    result = await submit();
-  } catch {
-    result = { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
-  }
+  const submission = await deps.storage.startReservedAppointmentNotificationEmail(event.id, skipReason, async () => {
+    try {
+      return await submit();
+    } catch {
+      return { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
+    }
+  });
+  if (!submission) return "none";
+  const result = await submission.result;
   const unknown = ["EMAIL_NETWORK_ERROR", "EMAIL_UNEXPECTED_ERROR"].includes(result.errorCode ?? "")
     || (result.sent && !result.providerMessageId);
   await updateEvent(deps, event.id, {
@@ -366,6 +363,14 @@ async function processEmailFallback(eventId: number, deps: AppointmentNotificati
   if (!event || !["failed", "skipped"].includes(event.whatsappStatus)) return "none";
   if (event.emailStatus === "sent") return "email";
   if (!["not_needed", "pending"].includes(event.emailStatus) || (webhookOnly && event.emailStatus !== "pending")) return "none";
+  if (await deps.storage.hasAppointmentNotificationManualContact(eventId)) return "none";
+  if (event.whatsappStatus === "failed" && (event.providerStatus === "META_CONFIGURATION"
+    || classifyMetaAppointmentError(event.errorCode) !== "definitive")) {
+    if (event.emailStatus === "pending") {
+      await deps.storage.claimAppointmentNotificationEmail(eventId, "WHATSAPP_FALLBACK_NOT_ELIGIBLE");
+    }
+    return "none";
+  }
   if (event.eventType === "appointment_recurring_confirmation") {
     const snapshot = recurringSnapshot(event);
     if (snapshot) return recurringEmailFallback(event, snapshot, deps);

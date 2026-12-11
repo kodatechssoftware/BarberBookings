@@ -845,10 +845,16 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     const { recordMetaWebhookStatuses } = await import("../../server/meta-webhook");
     await recordMetaWebhookStatuses({ object: "whatsapp_business_account", entry: [{
       id: "qa-0036-waba", changes: [{ field: "messages", value: { metadata: { phone_number_id: "qa-0036-phone" },
-        statuses: [{ id: "wamid.qa-0036", status: "failed", timestamp: String(Math.floor(Date.now() / 1_000)) }] } }],
+        statuses: [{ id: "wamid.qa-0036", status: "failed", errors: [{ code: 131026 }],
+          timestamp: String(Math.floor(Date.now() / 1_000)) }] } }],
     }] }, dbStorage, (id) => qaLegacy.processMetaLateFailureEmailFallback(id, mockDependencies()));
     assert.equal((await databasePool.query("SELECT count(*)::int AS count FROM meta_webhook_receipts WHERE notification_event_id=$1", [qaEventId])).rows[0].count, 1);
     assert.equal(await qaLegacy.processMetaLateFailureEmailFallback(qaEventId, mockDependencies()), "none");
+    // Even an abandoned reservation manufactured in this disposable database
+    // cannot cross the new provider boundary for a classified event.
+    await databasePool.query("UPDATE appointment_notification_events SET email_status='sending' WHERE id=$1", [qaEventId]);
+    assert.equal(await dbStorage.startReservedAppointmentNotificationEmail(qaEventId, undefined,
+      async () => assert.fail("a classified event reached the provider")), undefined);
     const event = await dbStorage.getAppointmentNotificationEvent(qaEventId);
     assert.ok(event);
     assert.equal(await qaLegacy.processClaimedAppointmentNotification(event, mockDependencies()), "none");

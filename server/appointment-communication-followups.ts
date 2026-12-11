@@ -277,6 +277,13 @@ export async function markAppointmentCommunicationContacted(
     ]);
 
     if (inserted.rowCount) {
+      // Reuse the locked event row so a concurrent reservation also sees the suppression.
+      // A reservation already in flight is resolved at the provider boundary and keeps its history.
+      await client.query(`
+        UPDATE ${table("appointment_notification_events")}
+        SET email_status = 'skipped', email_error_code = 'MANUAL_CONTACT_RECORDED', updated_at = $2::timestamp
+        WHERE id = $1 AND email_status IN ('not_needed', 'pending') AND email_attempted_at IS NULL
+      `, [input.eventId, timestamp]);
       await client.query(`
         INSERT INTO ${table("audit_logs")} (
           actor_type, actor_id, actor_name, actor_user_id, location_id,

@@ -35,9 +35,9 @@ const failed: MetaTemplateDeliveryResult = {
   provider: "meta",
   templateName: "appointment_reminder_day_before",
   providerMessageId: null,
-  providerStatus: "META_ERROR_131000",
+  providerStatus: "META_ERROR_131026",
   responseStatus: 400,
-  errorCode: "META_ERROR_131000",
+  errorCode: "META_ERROR_131026",
 };
 
 async function fixture(startTime: Date, createdAt: Date, optIn = true) {
@@ -276,6 +276,7 @@ test("late Meta failure claims one reminder email while the delivery window is v
   await reminder.storage.updateAppointmentNotificationEvent(reminder.event.id, {
     whatsappStatus: "failed",
     emailStatus: "pending",
+    errorCode: "META_ERROR_131026",
     failedAt: reminder.reminderAvailableAt,
   });
   const results = await Promise.all([

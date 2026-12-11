@@ -1,5 +1,6 @@
 import { db } from "./db";
 import { receiptPrecedence, type AppointmentReceiptStatus } from "./appointment-notification-receipts";
+import { classifyMetaAppointmentError, persistedDefinitiveMetaErrors } from "./meta-appointment-errors";
 import {
   barbers,
   services,
@@ -29,6 +30,7 @@ import {
   businessExpenses,
   whatsappMessages,
   appointmentNotificationEvents,
+  appointmentCommunicationFollowups,
   metaWebhookReceipts,
   type Barber,
   type Service,
@@ -867,7 +869,11 @@ export interface IStorage {
   ): Promise<AppointmentNotificationEvent | undefined>;
   isAppointmentNotificationSuppressed?(id: number): Promise<boolean>;
   claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined>;
+  hasAppointmentNotificationManualContact(id: number): Promise<boolean>;
   claimAppointmentNotificationEmail(id: number, skipReason?: string): Promise<AppointmentNotificationEvent | undefined>;
+  startReservedAppointmentNotificationEmail<T>(
+    id: number, eligibilityError: string | undefined, submit: () => Promise<T>,
+  ): Promise<{ result: Promise<T> } | undefined>;
   applyAppointmentNotificationReceipt(id: number, status: AppointmentReceiptStatus, receipt: MetaWebhookReceipt): Promise<void>;
   updateAppointmentNotificationEvent(
     id: number,
@@ -2858,6 +2864,10 @@ export class DatabaseStorage implements IStorage {
         isNull(appointmentNotificationEvents.emailAttemptedAt),
         isNull(appointmentNotificationEvents.webhookFallbackClaimedAt),
         sql`NOT EXISTS (
+          SELECT 1 FROM ${appointmentCommunicationFollowups}
+          WHERE ${appointmentCommunicationFollowups.appointmentNotificationEventId} = ${appointmentNotificationEvents.id}
+        )`,
+        sql`NOT EXISTS (
           SELECT 1 FROM ${metaWebhookReceipts}
           WHERE ${metaWebhookReceipts.providerMessageId} = ${appointmentNotificationEvents.providerMessageId}
             AND ${metaWebhookReceipts.status} IN ('delivered', 'read')
@@ -2868,11 +2878,63 @@ export class DatabaseStorage implements IStorage {
     return event;
   }
 
+  async hasAppointmentNotificationManualContact(id: number): Promise<boolean> {
+    const [contact] = await db.select({ id: appointmentCommunicationFollowups.appointmentNotificationEventId })
+      .from(appointmentCommunicationFollowups)
+      .where(eq(appointmentCommunicationFollowups.appointmentNotificationEventId, id)).limit(1);
+    return Boolean(contact);
+  }
+
+  async startReservedAppointmentNotificationEmail<T>(
+    id: number, eligibilityError: string | undefined, submit: () => Promise<T>,
+  ): Promise<{ result: Promise<T> } | undefined> {
+    return db.transaction(async (tx) => {
+      // The Admin holds this same row lock until the manual contact and its audit are committed.
+      const [reserved] = await tx.select({ id: appointmentNotificationEvents.id })
+        .from(appointmentNotificationEvents)
+        .where(and(eq(appointmentNotificationEvents.id, id), eq(appointmentNotificationEvents.emailStatus, "sending")))
+        .for("update");
+      if (!reserved) return undefined;
+      // Read after acquiring the lock: a contact that committed while we waited must be visible.
+      const [state] = await tx.select({
+        manualContact: sql<boolean>`EXISTS (
+          SELECT 1 FROM ${appointmentCommunicationFollowups}
+          WHERE ${appointmentCommunicationFollowups.appointmentNotificationEventId} = ${id}
+        )`,
+        delivered: sql<boolean>`ane.whatsapp_status IN ('delivered', 'read') OR EXISTS (
+          SELECT 1 FROM ${metaWebhookReceipts}
+          WHERE ${metaWebhookReceipts.providerMessageId} = ane.provider_message_id
+            AND ${metaWebhookReceipts.status} IN ('delivered', 'read')
+        )`,
+        current: sql<boolean>`ane.appointment_id IS NULL OR EXISTS (
+          SELECT 1 FROM ${appointments} AS appt
+          WHERE appt.id = ane.appointment_id AND appt.notification_revision = ane.event_revision
+            AND appt.start_time = ane.appointment_start_time
+            AND CASE WHEN ane.event_type = 'appointment_cancelled' THEN appt.status IN ('cancelled', 'late_cancelled')
+              ELSE appt.status = 'booked' END
+        )`,
+        qaSuppressed: sql<boolean>`${sql.raw(qaLegacyEventSuppressedSql(beautyQaTable, "ane"))}`,
+      }).from(sql`${appointmentNotificationEvents} AS ane`).where(sql`ane.id = ${id}`);
+      if (!state || state.qaSuppressed) return undefined;
+      const skipReason = state.manualContact ? "MANUAL_CONTACT_RECORDED" :
+        state.delivered ? "WHATSAPP_DELIVERED" : !state.current ? "STALE_EVENT" : eligibilityError;
+      if (skipReason) {
+        await tx.update(appointmentNotificationEvents).set({
+          emailStatus: "skipped", emailErrorCode: skipReason, emailAttemptedAt: null, updatedAt: new Date(),
+        }).where(eq(appointmentNotificationEvents.id, id));
+        return undefined;
+      }
+      // Start the provider call under the lock. Release it without waiting for the external response.
+      return { result: submit() };
+    });
+  }
+
   async applyAppointmentNotificationReceipt(id: number, status: AppointmentReceiptStatus, receipt: MetaWebhookReceipt): Promise<void> {
     const now = new Date();
     const providerTimestamp = receipt.providerTimestamp;
     const statusAt = providerTimestamp ?? receipt.createdAt;
     const errorCode = receipt.errorCode ? `META_ERROR_${receipt.errorCode}` : "META_FAILED";
+    const definitiveFailure = status === "failed" && classifyMetaAppointmentError(receipt.errorCode) === "definitive";
     await db.update(appointmentNotificationEvents).set({
       whatsappStatus: status,
       providerStatus: status === "failed" ? errorCode : `META_${status.toUpperCase()}`,
@@ -2881,11 +2943,15 @@ export class DatabaseStorage implements IStorage {
       ...(status === "sent" ? { sentAt: statusAt } : {}),
       ...(status === "delivered" ? { deliveredAt: statusAt } : {}),
       ...(status === "read" ? { readAt: statusAt } : {}),
-      ...(status === "failed" ? {
-        failedAt: statusAt,
+      ...(status === "failed" ? { failedAt: statusAt } : {}),
+      ...(definitiveFailure ? {
         emailStatus: sql`CASE WHEN ${appointmentNotificationEvents.emailStatus} = 'not_needed'
           AND ${appointmentNotificationEvents.emailAttemptedAt} IS NULL
           AND ${appointmentNotificationEvents.webhookFallbackClaimedAt} IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM ${appointmentCommunicationFollowups}
+            WHERE ${appointmentCommunicationFollowups.appointmentNotificationEventId} = ${id}
+          )
           THEN 'pending' ELSE ${appointmentNotificationEvents.emailStatus} END`,
       } : {}),
       ...(status === "delivered" || status === "read" ? {
@@ -2896,9 +2962,15 @@ export class DatabaseStorage implements IStorage {
     }).where(and(
       eq(appointmentNotificationEvents.id, id),
       eq(appointmentNotificationEvents.providerMessageId, receipt.providerMessageId),
-      sql`${appointmentNotificationEvents.whatsappStatus} NOT IN (${sql.join(
-        receiptPrecedence.slice(receiptPrecedence.indexOf(status)).map((value) => sql`${value}`), sql`, `,
-      )})`,
+      or(
+        sql`${appointmentNotificationEvents.whatsappStatus} NOT IN (${sql.join(
+          receiptPrecedence.slice(receiptPrecedence.indexOf(status)).map((value) => sql`${value}`), sql`, `,
+        )})`,
+        definitiveFailure ? and(eq(appointmentNotificationEvents.whatsappStatus, "failed"),
+          sql`COALESCE(${appointmentNotificationEvents.errorCode}, '') NOT IN (${sql.join(
+            persistedDefinitiveMetaErrors.map((value) => sql`${value}`), sql`, `,
+          )})`) : undefined,
+      ),
       sql.raw(`NOT ${qaLegacyEventSuppressedSql(beautyQaTable, "appointment_notification_events")}`),
     ));
   }
@@ -4895,6 +4967,26 @@ export class MemoryStorage implements IStorage {
     return this.appointmentNotificationEvents[index];
   }
 
+  async hasAppointmentNotificationManualContact(_id: number): Promise<boolean> {
+    // Manual contact is available only in the PostgreSQL-backed Beauty v2 Admin.
+    return false;
+  }
+
+  async startReservedAppointmentNotificationEmail<T>(
+    id: number, eligibilityError: string | undefined, submit: () => Promise<T>,
+  ): Promise<{ result: Promise<T> } | undefined> {
+    const event = this.appointmentNotificationEvents.find((item) => item.id === id);
+    if (!event || event.emailStatus !== "sending") return undefined;
+    const delivered = ["delivered", "read"].includes(event.whatsappStatus) || this.metaWebhookReceipts.some((receipt) =>
+      receipt.providerMessageId === event.providerMessageId && ["delivered", "read"].includes(receipt.status));
+    const skipReason = delivered ? "WHATSAPP_DELIVERED" : eligibilityError;
+    if (skipReason) {
+      await this.updateAppointmentNotificationEvent(id, { emailStatus: "skipped", emailErrorCode: skipReason, emailAttemptedAt: null });
+      return undefined;
+    }
+    return { result: submit() };
+  }
+
   async claimAppointmentNotificationEmail(id: number, skipReason?: string): Promise<AppointmentNotificationEvent | undefined> {
     const index = this.appointmentNotificationEvents.findIndex((event) => event.id === id
       && ["failed", "skipped"].includes(event.whatsappStatus)
@@ -4919,11 +5011,15 @@ export class MemoryStorage implements IStorage {
 
   async applyAppointmentNotificationReceipt(id: number, status: AppointmentReceiptStatus, receipt: MetaWebhookReceipt): Promise<void> {
     const event = this.appointmentNotificationEvents.find((candidate) => candidate.id === id);
-    if (!event || event.providerMessageId !== receipt.providerMessageId
-      || receiptPrecedence.findIndex((value) => value === event.whatsappStatus) >= receiptPrecedence.indexOf(status)) return;
+    if (!event || event.providerMessageId !== receipt.providerMessageId) return;
+    const definitiveFailure = status === "failed" && classifyMetaAppointmentError(receipt.errorCode) === "definitive";
+    const strongerFailure = definitiveFailure && event.whatsappStatus === "failed"
+      && classifyMetaAppointmentError(event.errorCode) !== "definitive";
+    if (!strongerFailure && receiptPrecedence.findIndex((value) => value === event.whatsappStatus) >= receiptPrecedence.indexOf(status)) return;
     const statusAt = receipt.providerTimestamp ?? receipt.createdAt;
     const errorCode = receipt.errorCode ? `META_ERROR_${receipt.errorCode}` : "META_FAILED";
-    const emailPending = event.emailStatus === "not_needed" && !event.emailAttemptedAt && !event.webhookFallbackClaimedAt;
+    const emailPending = event.emailStatus === "not_needed" && !event.emailAttemptedAt && !event.webhookFallbackClaimedAt
+      && definitiveFailure;
     await this.updateAppointmentNotificationEvent(id, {
       whatsappStatus: status,
       providerStatus: status === "failed" ? errorCode : `META_${status.toUpperCase()}`,

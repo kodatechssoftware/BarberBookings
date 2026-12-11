@@ -2,6 +2,7 @@ import "dotenv/config";
 import type { RecurringNotificationSnapshot, WhatsappMessageStatus, WhatsappMessageType } from "@shared/schema";
 import { formatBusinessCopy, type CommunicationsCopy } from "@shared/business/copy/types";
 import { PHONE_COUNTRIES, normalizeSupportedPhone, type PhoneCountryCode } from "@shared/phone-countries";
+import { classifyMetaAppointmentHttpError } from "./meta-appointment-errors";
 
 import { storage } from "./storage";
 import {
@@ -641,15 +642,15 @@ export async function sendMetaTemplate(
     };
   }
 
-  const rejected = response.status >= 400 && response.status < 500
-    && ![408, 429].includes(response.status)
-    && safeResponse.providerStatus.startsWith("META_ERROR_");
+  const failureKind = classifyMetaAppointmentHttpError(
+    response.status, safeResponse.providerStatus, getNestedValue(responseJson, ["error", "is_transient"]) === true,
+  );
   return {
-    outcome: rejected ? "failed" : "unknown",
+    outcome: failureKind === "definitive" || failureKind === "configuration" ? "failed" : "unknown",
     provider: "meta",
     templateName,
     providerMessageId: null,
-    providerStatus: safeResponse.providerStatus,
+    providerStatus: `META_${failureKind.toUpperCase()}`,
     responseStatus: response.status,
     errorCode: safeResponse.providerStatus,
   };

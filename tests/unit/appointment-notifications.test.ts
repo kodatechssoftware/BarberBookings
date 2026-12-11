@@ -43,7 +43,7 @@ const token = "11111111-2222-4333-8444-555555555555";
 const accepted = (id = "wamid.accepted"): MetaTemplateDeliveryResult => ({ outcome: "accepted", provider: "meta",
   templateName: "appointment_confirmation_v1", providerMessageId: id, providerStatus: "META_ACCEPTED", responseStatus: 200, errorCode: null });
 const failed: MetaTemplateDeliveryResult = { outcome: "failed", provider: "meta", templateName: "template",
-  providerMessageId: null, providerStatus: "META_ERROR_1", responseStatus: 400, errorCode: "META_ERROR_1" };
+  providerMessageId: null, providerStatus: "META_ERROR_131026", responseStatus: 400, errorCode: "META_ERROR_131026" };
 const unknown: MetaTemplateDeliveryResult = { ...failed, outcome: "unknown", providerStatus: "META_TIMEOUT", responseStatus: null, errorCode: "META_TIMEOUT" };
 
 test("staff request email links to the authenticated Admin without public response tokens", () => {
@@ -765,15 +765,22 @@ test("the Meta adapter separates explicit rejection from network and unreadable 
   let respond: () => Promise<Response> = async () => { throw new TypeError("fetch failed"); };
   t.mock.method(globalThis, "fetch", () => respond());
   assert.equal((await send()).outcome, "unknown");
-  for (const [status, response, expected] of [
-    [200, "{}", "unknown"], [502, '{"error":{"code":2}}', "unknown"],
-    [429, '{"error":{"code":4}}', "unknown"], [400, "unreadable", "unknown"],
-    [400, '{"error":{"code":132001}}', "failed"],
+  for (const [status, response, expected, providerStatus] of [
+    [200, "{}", "unknown", "META_AMBIGUOUS"], [502, '{"error":{"code":2}}', "unknown", "META_AMBIGUOUS"],
+    [429, '{"error":{"code":4}}', "unknown", "META_TRANSIENT"], [400, "unreadable", "unknown", "META_AMBIGUOUS"],
+    [408, '{"error":{"code":131026}}', "unknown", "META_AMBIGUOUS"],
+    [400, '{"error":{"code":131056}}', "unknown", "META_TRANSIENT"],
+    [400, '{"error":{"code":131026,"is_transient":true}}', "unknown", "META_TRANSIENT"],
+    [400, '{"error":{"code":132001}}', "failed", "META_CONFIGURATION"],
+    [403, '{"error":{"code":131026}}', "failed", "META_CONFIGURATION"],
+    [400, '{"error":{"code":131026}}', "failed", "META_DEFINITIVE"],
+    [400, '{"error":{"code":999999}}', "unknown", "META_AMBIGUOUS"],
   ] as const) {
     respond = async (): Promise<Response> => new Response(response, { status });
     const result = await send();
     assert.equal(result.outcome, expected);
     assert.equal(result.responseStatus, status);
+    assert.equal(result.providerStatus, providerStatus);
   }
 });
 
@@ -1190,6 +1197,47 @@ function lateFallbackHandler(dependencies: AppointmentNotificationDependencies) 
   return (eventId: number) => processMetaLateFailureEmailFallback(eventId, dependencies);
 }
 
+test("transient, unclassified and configuration failures never start a fallback", async () => {
+  for (const [providerStatus, errorCode, outcome] of [
+    ["META_TRANSIENT", "META_ERROR_131056", "unknown"],
+    ["META_AMBIGUOUS", "META_RESPONSE_UNKNOWN", "unknown"],
+    ["META_CONFIGURATION", "META_ERROR_131026", "failed"],
+    ["META_CONFIGURATION", "META_ERROR_132001", "failed"],
+    ["META_ERROR_131016", "META_ERROR_131016", "failed"], // Pre-upgrade state.
+  ] as const) {
+    const { storage, appointment } = await fixture();
+    const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+    const counters = { wa: 0, email: 0 };
+    const dependencies = deps(storage, { ...failed, providerStatus, errorCode, outcome }, counters);
+    assert.equal(await processAppointmentNotification(event.id, dependencies), "none");
+    const saved = await storage.getAppointmentNotificationEvent(event.id);
+    assert.equal(saved?.whatsappStatus, outcome);
+    assert.equal(saved?.errorCode, errorCode);
+    assert.deepEqual(counters, { wa: 1, email: 0 });
+  }
+});
+
+test("failed Meta receipts preserve transient evidence and wait for an explicitly definitive receipt", async () => {
+  process.env.META_WHATSAPP_WABA_ID = "waba"; process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
+  const { storage, appointment } = await fixture(); const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+  const wamid = "wamid.transient-then-definitive";
+  const counters = { wa: 0, email: 0 };
+  const dependencies = deps(storage, accepted(wamid), counters);
+  await processAppointmentNotification(event.id, dependencies);
+  for (const [timestamp, errors] of [["100", []], ["200", [{ code: 131016 }]], ["300", [{ code: 132001 }]]] as const) {
+    await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp, errors: [...errors] }]),
+      storage, lateFallbackHandler(dependencies));
+  }
+  assert.equal((await storage.getAppointmentNotificationEvent(event.id))?.whatsappStatus, "failed");
+  assert.deepEqual(counters, { wa: 1, email: 0 });
+  const last = webhook(wamid, [{ status: "failed", timestamp: "400", errors: [{ code: 131026 }] }]);
+  await recordMetaWebhookStatuses(last, storage, lateFallbackHandler(dependencies));
+  await recordMetaWebhookStatuses(last, storage, lateFallbackHandler(dependencies));
+  assert.equal((await storage.getAppointmentNotificationEvent(event.id))?.errorCode, "META_ERROR_131026");
+  assert.equal((await storage.getMetaWebhookReceipts(wamid)).length, 4);
+  assert.deepEqual(counters, { wa: 1, email: 1 });
+});
+
 test("an early webhook batch with both failure and delivery is reconciled after the send response", async () => {
   process.env.META_WHATSAPP_WABA_ID = "waba"; process.env.META_WHATSAPP_PHONE_NUMBER_ID = "phone";
   const { storage, appointment } = await fixture();
@@ -1226,7 +1274,7 @@ for (const action of ["reschedule", "cancel", "contact"] as const) {
     if (action === "contact") assert.ok(await storage.updateAppointmentWithNotification(appointment.id, {
       customerEmail: "new@example.test", customerPhone: "+351910000001",
     }, true));
-    await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "100" }]),
+    await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "100", errors: [{ code: 131026 }] }]),
       storage, lateFallbackHandler(dependencies));
     const saved = await storage.getAppointmentNotificationEvent(event.id);
     assert.equal(saved?.whatsappStatus, "failed");
@@ -1250,7 +1298,7 @@ test("a positive receipt saved after the email reservation cancels the unsent fa
       storage, lateFallbackHandler(dependencies));
     return reserved;
   };
-  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "100" }]),
+  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "100", errors: [{ code: 131026 }] }]),
     storage, lateFallbackHandler(dependencies));
   const saved = await storage.getAppointmentNotificationEvent(event.id);
   assert.equal(saved?.whatsappStatus, "delivered");
@@ -1266,7 +1314,7 @@ test("an interrupted email reservation is never resubmitted by a restarted worke
   const counters = { wa: 0, email: 0 };
   const dependencies = deps(storage, accepted(wamid), counters);
   await processAppointmentNotification(event.id, dependencies);
-  const payload = webhook(wamid, [{ status: "failed", timestamp: "100" }]);
+  const payload = webhook(wamid, [{ status: "failed", timestamp: "100", errors: [{ code: 131026 }] }]);
   await recordMetaWebhookStatuses(payload, storage, async () => {
     assert.ok(await storage.claimAppointmentNotificationEmail(event.id));
   });
@@ -1282,7 +1330,7 @@ test("definitive failed webhook sends one email and a later read corrects the Wh
   const { storage, appointment } = await fixture(); const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
   await storage.updateAppointmentNotificationEvent(event.id, { providerMessageId: "wamid.late", whatsappStatus: "accepted" });
   const counters = { wa: 0, email: 0 }; const dependencies = deps(storage, accepted(), counters);
-  const payload = webhook("wamid.late", [{ status: "failed", timestamp: "400", errors: [{ code: 131000 }] }]);
+  const payload = webhook("wamid.late", [{ status: "failed", timestamp: "400", errors: [{ code: 131026 }] }]);
   await recordMetaWebhookStatuses(payload, storage, lateFallbackHandler(dependencies));
   await recordMetaWebhookStatuses(webhook("wamid.late", [{ status: "read", timestamp: "500" }]), storage,
     lateFallbackHandler(dependencies));
@@ -1309,7 +1357,7 @@ test("accepted appointment_updated followed by failed webhook uses the updated e
     updatedEmails += 1;
     return { sent: true, providerMessageId: "email.updated.late", errorCode: null };
   };
-  const payload = webhook("wamid.updated.late", [{ status: "failed", timestamp: "400" }]);
+  const payload = webhook("wamid.updated.late", [{ status: "failed", timestamp: "400", errors: [{ code: 131026 }] }]);
   await recordMetaWebhookStatuses(payload, storage, lateFallbackHandler(dependencies));
   await recordMetaWebhookStatuses(payload, storage, lateFallbackHandler(dependencies));
   assert.equal(updatedEmails, 1);
@@ -1323,7 +1371,7 @@ test("duplicate and concurrent failed webhooks claim and send only one late fall
     const wamid = `wamid.duplicate.${concurrent}`;
     await storage.updateAppointmentNotificationEvent(event.id, { providerMessageId: wamid, whatsappStatus: "accepted" });
     const counters = { wa: 0, email: 0 }; const handler = lateFallbackHandler(deps(storage, accepted(), counters));
-    const payload = webhook(wamid, [{ status: "failed", timestamp: "400" }]);
+    const payload = webhook(wamid, [{ status: "failed", timestamp: "400", errors: [{ code: 131026 }] }]);
     if (concurrent) await Promise.all([recordMetaWebhookStatuses(payload, storage, handler), recordMetaWebhookStatuses(payload, storage, handler)]);
     else { await recordMetaWebhookStatuses(payload, storage, handler); await recordMetaWebhookStatuses(payload, storage, handler); }
     assert.equal(counters.email, 1);
@@ -1353,7 +1401,7 @@ test("late failed webhook safely skips missing, already-sent and stale email fal
     });
     if (scenario === "stale") await storage.rescheduleAppointment(appointment.id, 0, starts[1]);
     const counters = { wa: 0, email: 0 };
-    const payload = webhook(wamid, [{ status: "failed", timestamp: "400" }]);
+    const payload = webhook(wamid, [{ status: "failed", timestamp: "400", errors: [{ code: 131026 }] }]);
     const handler = lateFallbackHandler(deps(storage, accepted(), counters));
     await recordMetaWebhookStatuses(payload, storage, handler); await recordMetaWebhookStatuses(payload, storage, handler);
     assert.equal(counters.email, 0);
@@ -1369,7 +1417,7 @@ test("accepted recurring Meta message uses one late fallback email and remains i
   const { storage, notificationEvent } = await recurringFixture(true);
   await storage.updateAppointmentNotificationEvent(notificationEvent.id, { providerMessageId: "wamid.recurring.late", whatsappStatus: "accepted" });
   const counters = { wa: 0, email: 0 }; const dependencies = deps(storage, accepted(), counters);
-  const payload = webhook("wamid.recurring.late", [{ status: "failed", timestamp: "400" }]);
+  const payload = webhook("wamid.recurring.late", [{ status: "failed", timestamp: "400", errors: [{ code: 131026 }] }]);
   await recordMetaWebhookStatuses(payload, storage, lateFallbackHandler(dependencies));
   await recordMetaWebhookStatuses(payload, storage, lateFallbackHandler(dependencies));
   assert.equal(counters.email, 1); assert.equal((await storage.getAppointmentNotificationEvent(notificationEvent.id))?.emailStatus, "sent");

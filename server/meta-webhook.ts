@@ -1,6 +1,7 @@
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import type { AppointmentNotificationDependencies } from "./appointment-notifications";
 import { isAppointmentReceiptStatus, receiptPrecedence } from "./appointment-notification-receipts";
+import { classifyMetaAppointmentError } from "./meta-appointment-errors";
 import { storage, type IStorage } from "./storage";
 import { sendMetaInboundAutoReply, type MetaTextDeliveryResult } from "./whatsapp";
 
@@ -154,7 +155,9 @@ export async function reconcileMetaStatusReceipts(
   const receipts = await store.getMetaWebhookReceipts(providerMessageId);
   // Persist the entire batch before reconciling so the email claim can see positive evidence.
   for (const status of receiptPrecedence) {
-    const receipt = receipts.find((item) => item.status === status);
+    const receipt = (status === "failed" ? receipts.find((item) => item.status === status
+      && classifyMetaAppointmentError(item.errorCode) === "definitive") : undefined)
+      ?? receipts.find((item) => item.status === status);
     if (receipt) await store.applyAppointmentNotificationReceipt(event.id, status, receipt);
   }
   const saved = await store.getAppointmentNotificationEvent(event.id);
