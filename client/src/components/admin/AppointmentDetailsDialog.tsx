@@ -68,11 +68,13 @@ import {
 import { getAppointmentCompletionTimingError } from "@shared/appointment-completion";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import { useBusinessConfig } from "@/business/use-business-config";
-import type {
-  AppointmentCommunicationEventType,
-  AppointmentCommunicationFailure,
-  AppointmentManualContactMethod,
+import {
+  isPendingAppointmentCommunicationFailure,
+  type AppointmentCommunicationEventType,
+  type AppointmentCommunicationFailure,
+  type AppointmentManualContactMethod,
 } from "@shared/appointment-communications";
+import type { AppointmentSmsStatus } from "@shared/appointment-sms";
 
 type AdminAppointment = {
   id: number;
@@ -1304,13 +1306,24 @@ const manualContactMethodLabels: Record<AppointmentManualContactMethod, string> 
 };
 
 function getAlternativeEmailLabel(failure: AppointmentCommunicationFailure) {
-  if (failure.emailStatus === "sent") return "Email alternativo enviado";
+  if (failure.emailStatus === "sent") return "Email aceite pelo fornecedor";
   if (failure.emailStatus === "failed") return "O email alternativo também falhou";
   if (failure.emailStatus === "pending" || failure.emailStatus === "sending") return "Email alternativo pendente";
   if (failure.emailStatus === "unknown") return "Email alternativo sem confirmação";
   if (failure.emailStatus === "skipped") return "Email alternativo não enviado";
   return "Sem email alternativo";
 }
+
+const smsStatusLabels: Record<AppointmentSmsStatus, string> = {
+  pending: "SMS pendente",
+  accepted: "SMS aceite pelo fornecedor",
+  sent: "SMS enviado",
+  delivered: "SMS entregue",
+  failed: "SMS não entregue",
+  unknown: "SMS sem confirmação",
+  skipped: "SMS não utilizado",
+  suppressed: "SMS suprimido",
+};
 
 export function AppointmentDetailsDialog({
   appointment,
@@ -1838,12 +1851,21 @@ export function AppointmentDetailsDialog({
                   <MessageSquareText className="h-4 w-4 text-rose-700" /> Comunicação com a cliente
                 </h3>
                 <p className="mt-1 text-xs text-gray-400">
-                  Comunicações WhatsApp falhadas ou sem confirmação nesta marcação.
+                  Estado das comunicações e do contacto com a cliente.
                 </p>
               </div>
               {(appointment.communicationFailures ?? []).map((failure) => {
-                const isPending = failure.contactedAt === null;
+                const isPending = isPendingAppointmentCommunicationFailure(failure);
                 const isUnconfirmed = failure.whatsappStatus === "unconfirmed";
+                const deliveredChannel = ["delivered", "read"].includes(failure.whatsappStatus) ? "WhatsApp"
+                  : failure.smsStatus === "delivered" ? "SMS" : null;
+                const resolved = Boolean(failure.contactedAt || deliveredChannel);
+                const canRecordContact = !resolved;
+                const title = failure.contactedAt ? "Cliente contactada manualmente"
+                  : deliveredChannel ? `Entrega confirmada por ${deliveredChannel}`
+                  : failure.smsStatus
+                    ? (isPending ? "Comunicação a verificar com a cliente" : "Comunicação em acompanhamento")
+                    : isUnconfirmed ? "WhatsApp sem confirmação — verificar com a cliente" : "WhatsApp não entregue — contactar cliente";
                 const isSaving = pendingCommunicationEventId === failure.eventId;
                 return (
                   <article
@@ -1852,32 +1874,41 @@ export function AppointmentDetailsDialog({
                       "rounded-2xl border p-4",
                       isPending
                         ? "border-rose-300/30 bg-rose-400/10"
-                        : "border-emerald-300/25 bg-emerald-400/5",
+                        : resolved ? "border-emerald-300/25 bg-emerald-400/5" : "border-border bg-muted/40",
                     )}
                     data-testid={`appointment-communication-failure-${failure.eventId}`}
                   >
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div>
-                        <p className={cn("font-semibold", isPending ? "text-rose-800" : "text-emerald-800")}>
-                          {isPending
-                            ? (isUnconfirmed ? "WhatsApp sem confirmação — verificar com a cliente" : "WhatsApp não entregue — contactar cliente")
-                            : "Cliente contactada manualmente"}
+                        <p className={cn("font-semibold", isPending ? "text-rose-800" : resolved ? "text-emerald-800" : "text-foreground")}>
+                          {title}
                         </p>
                         <p className="mt-1 text-sm text-white">{communicationEventLabels[failure.eventType]}</p>
                         <p className="mt-1 text-xs text-gray-300">
-                          {isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
+                          {failure.smsStatus ? "Comunicação de" : isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
                         </p>
                       </div>
                       <span className={cn(
                         "w-fit rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide",
                         isPending
                           ? "border-rose-400/40 bg-rose-200/25 text-rose-800"
-                          : "border-emerald-400/40 bg-emerald-200/25 text-emerald-800",
+                          : resolved ? "border-emerald-400/40 bg-emerald-200/25 text-emerald-800" : "border-border text-foreground",
                       )}>
-                        {isPending ? "Ação pendente" : "Resolvido"}
+                        {isPending ? "Ação pendente" : resolved ? "Resolvido" : "Em acompanhamento"}
                       </span>
                     </div>
-                    <p className="mt-3 text-xs text-gray-300">{getAlternativeEmailLabel(failure)}</p>
+                    <div className="mt-3 space-y-1 text-xs text-gray-300">
+                      {failure.smsStatus && (
+                        <>
+                          <p>{deliveredChannel === "WhatsApp" ? "WhatsApp entregue"
+                            : failure.whatsappStatus === "skipped" ? "WhatsApp não utilizado"
+                            : failure.whatsappStatus === "failed" ? "WhatsApp não entregue" : "WhatsApp sem confirmação"}</p>
+                          <p>{failure.smsReconciliationOverdue && ["accepted", "sent", "pending"].includes(failure.smsStatus)
+                            ? `${smsStatusLabels[failure.smsStatus]} · entrega por confirmar` : smsStatusLabels[failure.smsStatus]}</p>
+                        </>
+                      )}
+                      <p>{getAlternativeEmailLabel(failure)}</p>
+                    </div>
 
                     {isPending && canViewCustomer && (
                       <div className="mt-3 flex flex-wrap gap-2">
@@ -1908,7 +1939,7 @@ export function AppointmentDetailsDialog({
                       </div>
                     )}
 
-                    {isPending && canManageCommunicationFollowups && (
+                    {canRecordContact && canManageCommunicationFollowups && (
                       <div className="mt-4 border-t border-white/10 pt-3">
                         <p className="text-xs font-semibold text-white">Assinalar como contactada</p>
                         <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">

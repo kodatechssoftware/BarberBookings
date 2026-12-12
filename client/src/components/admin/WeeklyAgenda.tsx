@@ -14,7 +14,7 @@ import { useBusinessServiceIcon } from "@/business/use-business-service-icon";
 import { getProfessionalColorOptions, normalizeProfessionalColor } from "@/lib/professional-presentation";
 import { getAgendaServiceLabel } from "@shared/agenda-service-label";
 import { getOperationalAppointmentBounds } from "@shared/appointment-occupancy";
-import type { AppointmentCommunicationFailure } from "@shared/appointment-communications";
+import { isPendingAppointmentCommunicationFailure, type AppointmentCommunicationFailure } from "@shared/appointment-communications";
 
 export type WeeklyAgendaAppointment = {
   id: number;
@@ -558,8 +558,9 @@ export function getAppointmentContactLinks(phone?: string | null) {
 }
 
 export function getCommunicationAttentionLabel(appointment: WeeklyAgendaAppointment) {
-  const pending = (appointment.communicationFailures ?? []).filter((failure) => failure.contactedAt === null);
+  const pending = (appointment.communicationFailures ?? []).filter(isPendingAppointmentCommunicationFailure);
   if (!pending.length) return null;
+  if (pending.some(failure => failure.smsStatus)) return "Comunicação por verificar";
   return pending.some((failure) => failure.whatsappStatus !== "unconfirmed")
     ? "WhatsApp não entregue" : "WhatsApp sem confirmação";
 }

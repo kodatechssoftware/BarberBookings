@@ -1046,6 +1046,14 @@ test("Admin appointment list keeps one row and filters multi-service appointment
         whatsappStatus: "unconfirmed", eventId: 8802, eventType: "appointment_confirmation",
         failedAt: "2030-06-01T13:20:00.000Z", emailStatus: "not_needed", emailSentAt: null,
         contactedAt: null, contactedByUserId: null, contactedByName: null, contactMethod: null,
+      }, {
+        whatsappStatus: "failed", smsStatus: "delivered", eventId: 8803, eventType: "appointment_rescheduled",
+        failedAt: "2030-06-01T13:24:00.000Z", emailStatus: "not_needed", emailSentAt: null,
+        contactedAt: null, contactedByUserId: null, contactedByName: null, contactMethod: null,
+      }, {
+        whatsappStatus: "failed", smsStatus: "accepted", eventId: 8804, eventType: "appointment_updated",
+        failedAt: "2030-06-01T13:28:00.000Z", emailStatus: "pending", emailSentAt: null,
+        contactedAt: null, contactedByUserId: null, contactedByName: null, contactMethod: null,
       }],
       serviceSegments: [
         { ...segment(1041, 0, 0, 11, 21, "2030-06-01T17:00:00.000Z", 60, "Manicure gel", 3500), appointmentId: 104 },
@@ -1135,6 +1143,20 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   const listFailureBadge = page.getByTestId("appointment-103-whatsapp-failure");
   await expect(listFailureBadge).toContainText("WhatsApp não entregue");
   await expect(page.getByTestId("appointment-104-whatsapp-failure")).toContainText("WhatsApp sem confirmação");
+  await page.getByRole("button", { name: /Cliente Serviços Simultâneos/ }).click();
+  const smsDetails = page.getByRole("dialog", { name: "Detalhes da marcação" });
+  const deliveredSms = smsDetails.getByTestId("appointment-communication-failure-8803");
+  await expect(deliveredSms).toContainText("SMS entregue");
+  await expect(deliveredSms).toContainText("Entrega confirmada por SMS");
+  await expect(deliveredSms.getByTestId("appointment-mark-contacted-sms")).toHaveCount(0);
+  const acceptedSms = smsDetails.getByTestId("appointment-communication-failure-8804");
+  await expect(acceptedSms).toContainText("SMS aceite pelo fornecedor");
+  await expect(acceptedSms).toContainText("Em acompanhamento");
+  await expect(acceptedSms).not.toContainText("Entrega confirmada");
+  await page.setViewportSize({ width: 320, height: 780 });
+  expect(await smsDetails.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 720 });
   expect(await contrastRatio(listFailureBadge)).toBeGreaterThanOrEqual(4.5);
   await expect(multiRow).toContainText("14:30–18:00");
   await expect(multiRow).toContainText("210 min");
@@ -1178,7 +1200,7 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(communicationFailure).toContainText("WhatsApp não entregue — contactar cliente");
   expect(await contrastRatio(communicationFailure.getByText("WhatsApp não entregue — contactar cliente"))).toBeGreaterThanOrEqual(4.5);
   await expect(communicationFailure).toContainText("Confirmação da marcação");
-  await expect(communicationFailure).toContainText("Email alternativo enviado");
+  await expect(communicationFailure).toContainText("Email aceite pelo fornecedor");
   await expect(communicationFailure.getByTestId("appointment-open-sms")).toHaveAttribute("href", "sms:+351912345678");
   await details.screenshot({ path: testInfo.outputPath("appointment-whatsapp-failure-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
