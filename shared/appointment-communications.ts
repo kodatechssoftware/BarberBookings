@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AppointmentSmsStatus } from "./appointment-sms";
 
 export const appointmentManualContactMethodSchema = z.enum(["sms", "phone", "other"]);
 
@@ -17,7 +18,9 @@ export type AppointmentCommunicationEventType = (typeof appointmentCommunication
 export type AppointmentCommunicationFailure = {
   eventId: number;
   eventType: AppointmentCommunicationEventType;
-  whatsappStatus: "failed" | "unconfirmed";
+  whatsappStatus: "failed" | "unconfirmed" | "skipped" | "delivered" | "read";
+  smsStatus?: AppointmentSmsStatus;
+  smsReconciliationOverdue?: boolean;
   failedAt: string;
   emailStatus: string;
   emailSentAt: string | null;
@@ -30,5 +33,10 @@ export type AppointmentCommunicationFailure = {
 export function isPendingAppointmentCommunicationFailure(
   failure: AppointmentCommunicationFailure,
 ) {
-  return failure.contactedAt === null;
+  if (failure.contactedAt || failure.whatsappStatus === "delivered" || failure.whatsappStatus === "read"
+    || failure.smsStatus === "delivered" || failure.smsStatus === "suppressed") return false;
+  if (!failure.smsStatus) return true;
+  if (failure.emailStatus === "sent") return false;
+  if (["pending", "accepted", "sent"].includes(failure.smsStatus)) return failure.smsReconciliationOverdue === true;
+  return true;
 }

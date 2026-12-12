@@ -866,13 +866,14 @@ export interface IStorage {
     includeUnattemptedWhatsappOptIn?: boolean,
     availableBefore?: Date,
     includeReminders?: boolean,
+    includeSmsFallback?: boolean,
   ): Promise<AppointmentNotificationEvent | undefined>;
   isAppointmentNotificationSuppressed?(id: number): Promise<boolean>;
   claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined>;
   hasAppointmentNotificationManualContact(id: number): Promise<boolean>;
   claimAppointmentNotificationEmail(id: number, skipReason?: string): Promise<AppointmentNotificationEvent | undefined>;
   startReservedAppointmentNotificationEmail<T>(
-    id: number, eligibilityError: string | undefined, submit: () => Promise<T>,
+    id: number, eligibilityError: string | undefined, submit: () => Promise<T>, expectedEmail?: string,
   ): Promise<{ result: Promise<T> } | undefined>;
   applyAppointmentNotificationReceipt(id: number, status: AppointmentReceiptStatus, receipt: MetaWebhookReceipt): Promise<void>;
   updateAppointmentNotificationEvent(
@@ -2806,14 +2807,31 @@ export class DatabaseStorage implements IStorage {
     includeUnattemptedWhatsappOptIn = true,
     availableBefore = new Date(),
     includeReminders = true,
+    includeSmsFallback = false,
   ): Promise<AppointmentNotificationEvent | undefined> {
     return db.transaction(async (tx) => {
       const candidates = await tx.execute(sql`
         SELECT ane.id FROM ${appointmentNotificationEvents} AS ane
         LEFT JOIN ${appointments} AS appt ON appt.id = ane.appointment_id
         WHERE (ane.processing_completed_at IS NULL OR (
-          ane.email_status = 'pending' AND ane.whatsapp_status = 'failed'
-          AND ane.provider_message_id IS NOT NULL AND ane.email_attempted_at IS NULL AND ane.webhook_fallback_claimed_at IS NULL
+          ane.email_attempted_at IS NULL AND ane.webhook_fallback_claimed_at IS NULL
+          AND ((ane.email_status = 'pending' AND ane.whatsapp_status = 'failed' AND ane.provider_message_id IS NOT NULL
+            ${includeSmsFallback ? sql`AND NOT EXISTS (
+              SELECT 1 FROM ${sql.raw(beautyQaTable("appointment_sms_attempts"))} sms
+              WHERE sms.event_id = ane.id AND sms.status NOT IN ('failed', 'skipped')
+            )` : sql.empty()})
+            ${includeSmsFallback ? sql`OR (ane.email_status IN ('not_needed', 'pending') AND ane.whatsapp_status IN ('failed', 'skipped')
+              AND EXISTS (
+                SELECT 1 FROM ${sql.raw(beautyQaTable("appointment_sms_attempts"))} sms
+                WHERE sms.event_id = ane.id AND sms.status IN ('failed', 'skipped')
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM ${appointmentCommunicationFollowups} f WHERE f.appointment_notification_event_id = ane.id
+              )
+              AND NOT EXISTS (
+                SELECT 1 FROM ${metaWebhookReceipts} r WHERE r.provider_message_id = ane.provider_message_id
+                  AND r.status IN ('delivered', 'read')
+              ))` : sql.empty()})
         ))
           AND NOT ${sql.raw(qaLegacyEventSuppressedSql(beautyQaTable, "ane"))}
           AND ane.available_at <= ${utcTimestampParameter(availableBefore)}::timestamp
@@ -2886,9 +2904,15 @@ export class DatabaseStorage implements IStorage {
   }
 
   async startReservedAppointmentNotificationEmail<T>(
-    id: number, eligibilityError: string | undefined, submit: () => Promise<T>,
+    id: number, eligibilityError: string | undefined, submit: () => Promise<T>, expectedEmail?: string,
   ): Promise<{ result: Promise<T> } | undefined> {
     return db.transaction(async (tx) => {
+      if (expectedEmail !== undefined) {
+        await tx.execute(sql`
+          SELECT a.id FROM ${appointments} a JOIN ${appointmentNotificationEvents} e ON e.appointment_id = a.id
+          WHERE e.id = ${id} FOR UPDATE OF a
+        `);
+      }
       // The Admin holds this same row lock until the manual contact and its audit are committed.
       const [reserved] = await tx.select({ id: appointmentNotificationEvents.id })
         .from(appointmentNotificationEvents)
@@ -2910,6 +2934,7 @@ export class DatabaseStorage implements IStorage {
           SELECT 1 FROM ${appointments} AS appt
           WHERE appt.id = ane.appointment_id AND appt.notification_revision = ane.event_revision
             AND appt.start_time = ane.appointment_start_time
+            ${expectedEmail === undefined ? sql.empty() : sql`AND btrim(appt.customer_email) = ${expectedEmail}`}
             AND CASE WHEN ane.event_type = 'appointment_cancelled' THEN appt.status IN ('cancelled', 'late_cancelled')
               ELSE appt.status = 'booked' END
         )`,
@@ -2923,6 +2948,22 @@ export class DatabaseStorage implements IStorage {
           emailStatus: "skipped", emailErrorCode: skipReason, emailAttemptedAt: null, updatedAt: new Date(),
         }).where(eq(appointmentNotificationEvents.id, id));
         return undefined;
+      }
+      const { rows: [schema] } = await tx.execute(sql`
+        SELECT to_regclass(${beautyQaTable("appointment_sms_attempts")}) IS NOT NULL AS sms_available
+      `);
+      if (schema?.sms_available) {
+        const { rows: [sms] } = await tx.execute(sql`
+          SELECT status FROM ${sql.raw(beautyQaTable("appointment_sms_attempts"))} WHERE event_id = ${id}
+        `);
+        if (sms && !["failed", "skipped"].includes(String(sms.status))) {
+          const emailStatus = sms.status === "delivered" ? "not_needed" : sms.status === "suppressed" ? "skipped" : "pending";
+          await tx.update(appointmentNotificationEvents).set({
+            emailStatus, emailErrorCode: emailStatus === "skipped" ? "SMS_SUPPRESSED" : null,
+            emailAttemptedAt: null, webhookFallbackClaimedAt: null, updatedAt: new Date(),
+          }).where(eq(appointmentNotificationEvents.id, id));
+          return undefined;
+        }
       }
       // Start the provider call under the lock. Release it without waiting for the external response.
       return { result: submit() };
@@ -3004,12 +3045,19 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createMetaWebhookReceipt(receipt: CreateMetaWebhookReceiptRequest): Promise<{ receipt: MetaWebhookReceipt; created: boolean }> {
-    const [created] = await db.insert(metaWebhookReceipts).values(receipt)
-      .onConflictDoNothing({ target: metaWebhookReceipts.receiptKey }).returning();
-    if (created) return { receipt: created, created: true };
-    const [existing] = await db.select().from(metaWebhookReceipts)
-      .where(eq(metaWebhookReceipts.receiptKey, receipt.receiptKey)).limit(1);
-    return { receipt: existing, created: false };
+    return db.transaction(async (tx) => {
+      if (receipt.status === "delivered" || receipt.status === "read") {
+        // Serialize positive evidence with the fallback submission boundary.
+        await tx.select({ id: appointmentNotificationEvents.id }).from(appointmentNotificationEvents)
+          .where(eq(appointmentNotificationEvents.providerMessageId, receipt.providerMessageId)).for("update");
+      }
+      const [created] = await tx.insert(metaWebhookReceipts).values(receipt)
+        .onConflictDoNothing({ target: metaWebhookReceipts.receiptKey }).returning();
+      if (created) return { receipt: created, created: true };
+      const [existing] = await tx.select().from(metaWebhookReceipts)
+        .where(eq(metaWebhookReceipts.receiptKey, receipt.receiptKey)).limit(1);
+      return { receipt: existing, created: false };
+    });
   }
 
   async getMetaWebhookReceipts(providerMessageId: string): Promise<MetaWebhookReceipt[]> {

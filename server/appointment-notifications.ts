@@ -2,6 +2,7 @@ import type { Appointment, AppointmentNotificationEvent, RecurringNotificationSn
 import { z } from "zod";
 import type { CommunicationsCopy } from "@shared/business/copy/types";
 import { getAppointmentServiceName } from "@shared/appointment-service-terms";
+import { normalizePhoneNumber } from "@shared/phone-countries";
 import {
   sendBookingCancellationConfirmation,
   sendBookingConfirmation,
@@ -22,6 +23,7 @@ import {
   resolvedBusinessConfig,
 } from "./runtime-environment";
 import { isAppointmentReminderDeliveryWindow } from "./appointment-reminders";
+import type { AppointmentSmsFallback } from "./appointment-sms-fallback";
 import { storage, type IStorage } from "./storage";
 import {
   areWhatsappNotificationsEnabled,
@@ -77,6 +79,7 @@ export type AppointmentNotificationDependencies = {
   recurringWhatsappEnabled?: boolean;
   remindersEnabled?: boolean;
   deferWhatsappWhenDisabled?: boolean;
+  smsFallback?: AppointmentSmsFallback;
   now?: () => Date;
 };
 
@@ -158,6 +161,7 @@ async function submitReservedEmail(
   deps: AppointmentNotificationDependencies,
   eligibilityError: () => Promise<string | undefined>,
   submit: () => Promise<EmailDeliveryResult>,
+  expectedEmail?: string,
 ): Promise<Channel> {
   const skipReason = await eligibilityError();
   if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
@@ -167,7 +171,7 @@ async function submitReservedEmail(
     } catch {
       return { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
     }
-  });
+  }, expectedEmail);
   if (!submission) return "none";
   const result = await submission.result;
   const unknown = ["EMAIL_NETWORK_ERROR", "EMAIL_UNEXPECTED_ERROR"].includes(result.errorCode ?? "")
@@ -230,7 +234,7 @@ async function emailFallback(
         return deps.sendCancellationEmail({ ...common, lateCancellation: appointment.status === "late_cancelled",
           includeLateCancellationNotice: false });
     }
-  });
+  }, deps.smsFallback?.enabled ? common.customerEmail : undefined);
 }
 
 async function recurringEmailFallback(
@@ -377,7 +381,12 @@ async function processEmailFallback(eventId: number, deps: AppointmentNotificati
   } else {
     const appointment = event.appointmentId === null ? undefined : await deps.storage.getAppointment(event.appointmentId);
     if (eventType(event.eventType) && appointment) {
-      return emailFallback(appointment, event, await getNotificationDetails(appointment, deps), deps);
+      if (deps.smsFallback && !await deps.smsFallback.canContinueToEmail(event.id)) return "none";
+      // Re-read after the SMS boundary so a contact or schedule change cannot
+      // cause an email to be built from the earlier appointment snapshot.
+      const current = deps.smsFallback?.enabled ? await deps.storage.getAppointment(appointment.id) : appointment;
+      if (!current) return "none";
+      return emailFallback(current, event, await getNotificationDetails(current, deps), deps);
     }
   }
   await deps.storage.claimAppointmentNotificationEmail(event.id, "STALE_EVENT");
@@ -391,6 +400,7 @@ async function processClaimedCore(
   if (!deps.processingEnabled) return "none";
   if (event.providerMessageId) {
     await reconcileKnownMessage(event.providerMessageId, deps);
+    if (deps.smsFallback?.enabled) await processEmailFallback(event.id, deps);
     return "whatsapp";
   }
   if (event.whatsappStatus === "failed" || event.whatsappStatus === "skipped") {
@@ -432,10 +442,13 @@ async function processClaimedCore(
     return "deferred";
   }
 
-  if (!appointment.whatsappOptIn || !deps.whatsappEnabled) {
-    const reason = appointment.whatsappOptIn ? "WHATSAPP_DISABLED" : "WHATSAPP_OPT_IN_MISSING";
+  const knownInvalidPhone = deps.smsFallback?.isEnabledFor(appointment.locationId, event.createdAt)
+    && !normalizePhoneNumber(appointment.customerPhone);
+  if (!appointment.whatsappOptIn || !deps.whatsappEnabled || knownInvalidPhone) {
+    const reason = !appointment.whatsappOptIn ? "WHATSAPP_OPT_IN_MISSING"
+      : knownInvalidPhone ? "INVALID_RECIPIENT" : "WHATSAPP_DISABLED";
     const skipped = await skipUnattemptedWhatsapp(event, deps, reason, type);
-    return skipped ? emailFallback(appointment, skipped, details, deps) : "in_progress";
+    return skipped ? processEmailFallback(skipped.id, deps) : "in_progress";
   }
 
   const latestBeforeWhatsApp = await deps.storage.getAppointment(appointment.id);
@@ -484,6 +497,7 @@ export async function processAppointmentNotification(id: number, deps = defaultD
 
 export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000) {
   if (!deps.processingEnabled) return 0;
+  await deps.smsFallback?.reconcileInterrupted();
   let processed = 0;
   for (let count = 0; count < 25; count += 1) {
     const now = deps.now?.() ?? new Date();
@@ -492,6 +506,7 @@ export async function processPendingAppointmentNotifications(deps = defaultDepen
       deps.whatsappEnabled || deps.deferWhatsappWhenDisabled === false,
       now,
       deps.remindersEnabled === true,
+      deps.smsFallback?.enabled === true,
     );
     if (!event) break;
     await processClaimedAppointmentNotification(event, deps);
