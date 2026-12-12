@@ -395,6 +395,28 @@ test("Beauty SMS pilot uses PostgreSQL, fake providers and the existing outbox",
       assert.equal(emailCalls.length, 0);
     });
 
+    await t.test("late WhatsApp delivery after SMS submission preserves SMS history and prevents email", async () => {
+      resetCounters();
+      const row = await fixture();
+      const pilot = sms(accept);
+      await pilot.setPreference(row.locationId, row.phone, true);
+      await processMetaLateFailureEmailFallback(row.eventId, deps(pilot));
+      const attemptId = smsCalls[0].attemptId;
+      const { receipt } = await storage.createMetaWebhookReceipt({
+        receiptKey: "late-after-sms", providerMessageId: (await eventFor(row.eventId)).providerMessageId!,
+        status: "delivered", errorCode: null, providerTimestamp: now, wabaId: "qa", phoneNumberId: "qa",
+        payloadSummary: "{}",
+      });
+      await storage.applyAppointmentNotificationReceipt(row.eventId, "delivered", receipt);
+      assert.equal((await state(row.eventId)).status, "accepted");
+      await pilot.recordReceipt({ ...fail(), attemptId, receiptKey: "failure-after-whatsapp-delivery" });
+      await processMetaLateFailureEmailFallback(row.eventId, deps(pilot));
+      assert.equal((await state(row.eventId)).status, "failed");
+      assert.equal((await eventFor(row.eventId)).whatsappStatus, "delivered");
+      assert.equal(smsCalls.length, 1);
+      assert.equal(emailCalls.length, 0);
+    });
+
     await t.test("late WhatsApp evidence, stale revisions, QA and opt-in isolation protect the next channel", async () => {
       resetCounters();
       const pilot = sms(deliver);
