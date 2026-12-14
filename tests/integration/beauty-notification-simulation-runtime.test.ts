@@ -168,9 +168,13 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     browser = await chromium.launch({ headless: true, args: [
       "--disable-background-networking", "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     ] });
-    const context = await browser.newContext({ baseURL, serviceWorkers: "block", viewport: { width: 320, height: 900 } });
-    await context.route("**/*", route => new URL(route.request().url()).origin === baseURL
-      ? route.continue() : route.abort("blockedbyclient"));
+    const newIsolatedContext = async () => {
+      const context = await browser!.newContext({ baseURL, serviceWorkers: "block", viewport: { width: 320, height: 900 } });
+      await context.route("**/*", route => new URL(route.request().url()).origin === baseURL
+        ? route.continue() : route.abort("blockedbyclient"));
+      return context;
+    };
+    const context = await newIsolatedContext();
     const page = await context.newPage();
     await page.goto("/booking");
     await page.getByTestId("beauty-v2-booking").waitFor();
@@ -238,6 +242,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
       const row = await read(f);
       return row?.started_at && row.sms === "pending" ? row : undefined;
     });
+    await context.close();
     await stopChild(child);
     // Simulate elapsed recovery time, without changing the saved attempt or its outcome.
     await db.query("UPDATE appointment_sms_attempts SET reserved_at=reserved_at-interval '2 minutes' WHERE id=$1", [pending.attempt_id]);
@@ -249,34 +254,38 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     assert.equal((await expectOutcome(e, "failed", "accepted", "pending")).attempt_id, acceptedSms.attempt_id);
     assert.equal((await db.query("SELECT count(*)::int AS n FROM appointment_sms_attempts")).rows[0].n, 4);
 
-    await page.goto("/admin");
-    await page.getByRole("tab", { name: "Marcações", exact: true }).click();
-    await page.getByRole("button", { name: "Próximas" }).click();
-    const deliveredBooking = page.getByRole("button", { name: /Abrir detalhes.*QA Simulation 0,/ });
+    const restartedContext = await newIsolatedContext();
+    const restartedLogin = await restartedContext.request.post("/api/admin/login", { data: { username: "admin", password } });
+    assert.equal(restartedLogin.status(), 200, await restartedLogin.text());
+    const adminPage = await restartedContext.newPage();
+    await adminPage.goto("/admin");
+    await adminPage.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await adminPage.getByRole("button", { name: "Próximas" }).click();
+    const deliveredBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 0,/ });
     assert.equal(await deliveredBooking.getByTestId(`appointment-${a}-whatsapp-failure`).count(), 0);
     await deliveredBooking.click();
-    const deliveredDialog = page.getByRole("dialog");
+    const deliveredDialog = adminPage.getByRole("dialog");
     await deliveredDialog.getByText("Entrega confirmada por WhatsApp", { exact: true }).waitFor();
     await deliveredDialog.getByText("Email alternativo dispensado", { exact: true }).waitFor();
     assert.equal(await deliveredDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     assert.equal(await deliveredDialog.getByTestId("appointment-mark-contacted-phone").count(), 0);
-    await page.keyboard.press("Escape");
+    await adminPage.keyboard.press("Escape");
     await deliveredDialog.waitFor({ state: "hidden" });
-    const fallbackBooking = page.getByRole("button", { name: /Abrir detalhes.*QA Simulation 2,/ });
+    const fallbackBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 2,/ });
     await fallbackBooking.click();
-    const fallbackDialog = page.getByRole("dialog");
+    const fallbackDialog = adminPage.getByRole("dialog");
     await fallbackDialog.getByText("Email aceite pelo fornecedor", { exact: true }).waitFor();
     await fallbackDialog.getByText("Entrega por confirmar", { exact: true }).waitFor();
     assert.equal(await fallbackDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
-    await page.keyboard.press("Escape");
+    await adminPage.keyboard.press("Escape");
     await fallbackDialog.waitFor({ state: "hidden" });
-    await page.getByRole("button", { name: /Abrir detalhes.*QA Simulation 5,/ }).click();
-    const dialog = page.getByRole("dialog");
+    await adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 5,/ }).click();
+    const dialog = adminPage.getByRole("dialog");
     await dialog.getByText("SMS a aguardar confirmação de entrega", { exact: true }).waitFor();
     await dialog.getByText("Email a aguardar resultado do SMS", { exact: true }).waitFor();
     assert.equal(await dialog.getByText("Email alternativo pendente", { exact: true }).count(), 0);
-    await page.keyboard.press("Escape");
-    await page.getByRole("button", { name: /Abrir detalhes.*QA Simulation 4,/ }).click();
+    await adminPage.keyboard.press("Escape");
+    await adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 4,/ }).click();
     await dialog.getByText("SMS aceite pelo fornecedor", { exact: true }).waitFor();
     await dialog.getByText("Email a aguardar resultado do SMS", { exact: true }).waitFor();
 
