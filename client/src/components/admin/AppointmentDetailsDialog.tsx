@@ -1308,6 +1308,11 @@ const manualContactMethodLabels: Record<AppointmentManualContactMethod, string> 
 function getAlternativeEmailLabel(failure: AppointmentCommunicationFailure) {
   if (failure.emailStatus === "sent") return "Email aceite pelo fornecedor";
   if (failure.emailStatus === "failed") return "O email alternativo também falhou";
+  if ((failure.emailStatus === "pending" || failure.emailStatus === "not_needed")
+    && failure.smsStatus && ["pending", "accepted", "sent", "unknown"].includes(failure.smsStatus)
+    && !["delivered", "read"].includes(failure.whatsappStatus)) {
+    return failure.contactedAt ? "Email alternativo não enviado" : "Email a aguardar resultado do SMS";
+  }
   if (failure.emailStatus === "pending" || failure.emailStatus === "sending") return "Email alternativo pendente";
   if (failure.emailStatus === "unknown") return "Email alternativo sem confirmação";
   if (failure.emailStatus === "skipped") return "Email alternativo não enviado";
@@ -1320,7 +1325,7 @@ const smsStatusLabels: Record<AppointmentSmsStatus, string> = {
   sent: "SMS enviado",
   delivered: "SMS entregue",
   failed: "SMS não entregue",
-  unknown: "SMS sem confirmação",
+  unknown: "SMS a aguardar confirmação de entrega",
   skipped: "SMS não utilizado",
   suppressed: "SMS suprimido",
 };

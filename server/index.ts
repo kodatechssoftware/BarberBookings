@@ -1,3 +1,4 @@
+import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import "express-async-errors";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
@@ -11,7 +12,8 @@ import {
   staffRequestEmailsEnabled,
   validateRuntimeConfiguration,
 } from "./runtime-environment";
-import { startAppointmentNotificationWorker } from "./appointment-notifications";
+import { defaultDependencies, startAppointmentNotificationWorker } from "./appointment-notifications";
+import { assertSimulationDatabase, createSimulatedNotificationDependencies } from "./beauty-notification-simulation";
 import { startAdminRequestNotificationWorker } from "./admin-notification-worker";
 import { startAppointmentRequestProposalEmailWorker } from "./appointment-request-proposal-emails";
 import { startAppointmentRequestClientEmailWorker } from "./appointment-request-client-communications";
@@ -201,6 +203,9 @@ finishHttpConfiguration();
 
 (async () => {
   startupTimings.sync("runtime-validation", validateRuntimeConfiguration);
+  if (beautyNotificationSimulation) {
+    await assertSimulationDatabase(pool, beautyNotificationSimulation);
+  }
   if (authRuntimeMode === "canonical") {
     await startupTimings.measure("canonical-auth-foundation", () => validateCanonicalAuthFoundation(pool));
   }
@@ -230,7 +235,13 @@ finishHttpConfiguration();
     || appointmentRequestExpirationWorkerEnabled) {
     // Measure scheduling, not the unawaited first tick or later interval work.
     const finishWorkers = startupTimings.start("workers");
-    if (appointmentNotificationWorkerEnabled) startAppointmentNotificationWorker();
+    if (appointmentNotificationWorkerEnabled) {
+      const simulationDependencies = beautyNotificationSimulation
+        ? await createSimulatedNotificationDependencies(pool, beautyNotificationSimulation, defaultDependencies)
+        : undefined;
+      startAppointmentNotificationWorker(undefined, simulationDependencies);
+      if (simulationDependencies) log("Beauty notification simulation ready (local adapters only)");
+    }
     if (staffRequestEmailsEnabled) startAdminRequestNotificationWorker();
     if (appointmentRequestProposalEmailsEnabled) startAppointmentRequestProposalEmailWorker();
     if (appointmentRequestClientEmailWorkerEnabled) startAppointmentRequestClientEmailWorker();
@@ -294,7 +305,7 @@ finishHttpConfiguration();
   const port = parseInt(process.env.PORT || "5000", 10);
   startupTimings.totalBeforeListen();
   const finishListen = startupTimings.start("http-listen");
-  httpServer.listen(port, () => {
+  httpServer.listen({ port, host: beautyNotificationSimulation ? "127.0.0.1" : undefined }, () => {
     finishListen();
     finishStartup();
     startupTimings.mark("listening");
