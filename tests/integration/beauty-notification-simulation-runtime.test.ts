@@ -253,11 +253,12 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await page.getByRole("tab", { name: "Marcações", exact: true }).click();
     await page.getByRole("button", { name: "Próximas" }).click();
     const deliveredBooking = page.getByRole("button", { name: /Abrir detalhes.*QA Simulation 0,/ });
-    assert.equal(await deliveredBooking.getByTestId("appointment-whatsapp-failure-badge").count(), 0);
+    assert.equal(await deliveredBooking.getByTestId(`appointment-${a}-whatsapp-failure`).count(), 0);
     await deliveredBooking.click();
     const deliveredDialog = page.getByRole("dialog");
     await deliveredDialog.getByText("Entrega confirmada por WhatsApp", { exact: true }).waitFor();
     await deliveredDialog.getByText("Email alternativo dispensado", { exact: true }).waitFor();
+    assert.equal(await deliveredDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     assert.equal(await deliveredDialog.getByTestId("appointment-mark-contacted-phone").count(), 0);
     await page.keyboard.press("Escape");
     await deliveredDialog.waitFor({ state: "hidden" });
@@ -266,6 +267,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     const fallbackDialog = page.getByRole("dialog");
     await fallbackDialog.getByText("Email aceite pelo fornecedor", { exact: true }).waitFor();
     await fallbackDialog.getByText("Entrega por confirmar", { exact: true }).waitFor();
+    assert.equal(await fallbackDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     await page.keyboard.press("Escape");
     await fallbackDialog.waitFor({ state: "hidden" });
     await page.getByRole("button", { name: /Abrir detalhes.*QA Simulation 5,/ }).click();

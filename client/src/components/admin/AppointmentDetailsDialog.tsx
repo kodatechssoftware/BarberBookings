@@ -1703,7 +1703,7 @@ export function AppointmentDetailsDialog({
       <DialogContent
         mobileViewportAware
         aria-busy={isAppointmentMutationPending}
-        className="w-[calc(100vw-1rem)] overflow-y-auto border-white/10 bg-card text-white sm:max-w-xl"
+        className="w-[calc(100vw-1rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto border-white/10 bg-card text-white sm:max-w-xl"
       >
         <DialogHeader>
           <DialogTitle>Detalhes da marcação</DialogTitle>
