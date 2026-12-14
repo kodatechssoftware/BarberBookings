@@ -1,3 +1,4 @@
+import type { AppointmentSmsStatus } from "@shared/appointment-sms";
 import { createHmac } from "node:crypto";
 import type { Appointment, AppointmentNotificationEvent, AuditLog } from "@shared/schema";
 import { isDigitsOnly, normalizePhoneNumber, normalizeSupportedPhone } from "@shared/phone-countries";
@@ -16,7 +17,7 @@ import type {
   AppointmentWhatsAppStatus,
 } from "@shared/appointment-communication";
 
-export type CommunicationNotification = Pick<AppointmentNotificationEvent,
+export type CommunicationNotification = { smsStatus?: AppointmentSmsStatus; smsOverdue?: boolean } & Pick<AppointmentNotificationEvent,
   | "id" | "appointmentId" | "eventType" | "eventRevision" | "appointmentStartTime"
   | "whatsappStatus" | "errorCode" | "sentAt" | "deliveredAt" | "readAt" | "failedAt"
   | "whatsappAcceptedAt" | "emailStatus" | "emailErrorCode"
@@ -95,8 +96,12 @@ function currentCommunication(
     if (!previous || previous.event.id < event.id) {
       current.set(group, {
         event,
-        summary: { kind, whatsapp, email, needsAttention: actionable && (whatsapp === "failed"
-          || (email === "unknown" && whatsapp !== "delivered" && whatsapp !== "read")) },
+        summary: { kind, whatsapp, email, ...(event.smsStatus ? { sms: event.smsStatus } : {}),
+          needsAttention: actionable && (event.smsStatus
+            ? (whatsapp !== "delivered" && whatsapp !== "read" && event.smsStatus !== "delivered"
+              && event.smsStatus !== "suppressed" && email !== "sent" &&
+              (!["pending", "accepted", "sent"].includes(event.smsStatus) || event.smsOverdue === true))
+            : (whatsapp === "failed" || (email === "unknown" && whatsapp !== "delivered" && whatsapp !== "read"))) },
       });
     }
   }
@@ -283,7 +288,7 @@ export function getAppointmentCommunicationDetails(
       || email === "sent" || email === "failed" || email === "unknown";
     const display = communicationDisplay(appointment, event, whatsapp, email);
     if (!showOutcome && !display.whatsappOmission && !display.emailOmission) return [];
-    return [{ showOutcome, item: { ...display, kind, whatsapp, email, startTime: event.appointmentStartTime.toISOString() } }];
+    return [{ showOutcome, item: { ...display, kind, whatsapp, email, ...(event.smsStatus ? { sms: event.smsStatus } : {}), startTime: event.appointmentStartTime.toISOString() } }];
   });
   return {
     current: current.map(({ event, summary }) => {

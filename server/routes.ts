@@ -1,3 +1,7 @@
+import { withSmsStatuses } from "./notification-sms-status";
+import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
+import { notificationOperationsRoute, notificationPreferenceInput, notificationPreferenceRoute } from "@shared/notification-operations";
+import { changeNotificationPreference, getNotificationPreferencePolicy, notificationPreference, readNotificationTimeline } from "./notification-operations";
 import type { Express } from "express";
 import type { Server } from "http";
 import type { NextFunction, Request, Response } from "express";
@@ -5612,13 +5616,36 @@ export async function registerRoutes(
       buildManualWhatsAppDraft(appointment, event.id, summary.kind, shop, barber.name, sessionSecret));
   }
 
+  app.get(notificationOperationsRoute, requireAuth, async (req, res) => {
+    const appointment = await getScopedCommunicationAppointment(req, res);
+    if (!appointment) return;
+    if (authRuntimeMode !== "canonical") return res.sendStatus(403);
+    const policy = beautyNotificationSimulation?.policy ?? getNotificationPreferencePolicy();
+    const [events, preference] = await Promise.all([readNotificationTimeline(pool, appointment), notificationPreference(pool, appointment, policy)]);
+    return res.json({ events, preference });
+  });
+
+  app.put(notificationPreferenceRoute, requireAuth, async (req, res) => {
+    const appointment = await getScopedCommunicationAppointment(req, res);
+    if (!appointment) return;
+    const context = getCanonicalRequestAuthContext(req);
+    if (authRuntimeMode !== "canonical" || !context || (!hasCanonicalCapability(context, "appointments.manage_team", appointment.locationId)
+      && !hasCanonicalOwnCapability(context, "appointments.manage_own", appointment.barberId, appointment.locationId))) return res.sendStatus(403);
+    const input = notificationPreferenceInput.safeParse(req.body);
+    if (!req.is("application/json") || !input.success) return res.sendStatus(400);
+    const policy = beautyNotificationSimulation?.policy ?? getNotificationPreferencePolicy();
+    if (!policy || !(await notificationPreference(pool, appointment, policy)).version) return res.sendStatus(409);
+    if (!await changeNotificationPreference(pool, appointment, policy, input.data, context.user.id)) return res.sendStatus(409);
+    return res.sendStatus(204);
+  });
+
   app.get(appointmentCommunicationRoute, requireAuth, async (req, res) => {
     const appointment = await getScopedCommunicationAppointment(req, res);
     if (!appointment) return;
     if (!appointmentNotificationEventsEnabled) return res.json(null);
 
     const [events, logs] = await Promise.all([
-      storage.getAppointmentNotificationEvents(appointment.id),
+      storage.getAppointmentNotificationEvents(appointment.id).then(events => withSmsStatuses(pool, events, [appointment.id])),
       storage.getManualWhatsAppAudit(appointment.id),
     ]);
     const now = new Date();
@@ -5660,7 +5687,7 @@ export async function registerRoutes(
       }
     }
     const stale = () => res.status(409).json({ message: "A marcação ou a comunicação foi atualizada. Reveja a informação atual." });
-    const events = await storage.getAppointmentNotificationEvents(appointment.id);
+    const events = await withSmsStatuses(pool, await storage.getAppointmentNotificationEvents(appointment.id), [appointment.id]);
     const validated = action === "contacted" ? null : (await getManualWhatsAppDrafts(appointment, events))
       .find(({ draft }) => draft.eventId === eventId && draft.snapshot === snapshot);
     if (action === "contacted") {

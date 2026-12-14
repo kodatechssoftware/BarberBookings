@@ -43,6 +43,7 @@ test("communication API is scoped and reads actual notification states without s
   const { storage } = await import("../../server/storage");
   const { assignBarberToLocation, createLocation, updateLocation } = await import("../../server/location-store");
   const { recordMetaWebhookStatuses } = await import("../../server/meta-webhook");
+  const { defaultDependencies, processMetaLateFailureEmailFallback } = await import("../../server/appointment-notifications");
   const { registerRoutes } = await import("../../server/routes");
 
   const app = express();
@@ -142,7 +143,9 @@ test("communication API is scoped and reads actual notification states without s
         },
       }],
     }],
-  });
+  }, storage, eventId => processMetaLateFailureEmailFallback(eventId, {
+    ...defaultDependencies, processingEnabled: true,
+  }));
   await receipt("failed", "200", true);
   await receipt("sent", "100");
   const failed = await read(admin);

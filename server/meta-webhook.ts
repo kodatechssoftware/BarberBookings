@@ -1,3 +1,4 @@
+import { classifyMetaAppointmentError } from "./meta-appointment-errors";
 import { createHash, createHmac, timingSafeEqual } from "crypto";
 import type { AppointmentNotificationEvent, MetaWebhookReceipt } from "@shared/schema";
 import type { AppointmentNotificationDependencies } from "./appointment-notifications";
@@ -166,7 +167,10 @@ async function applyReceipt(
 
   let current: AppointmentNotificationEvent | undefined = event;
   while (current?.id === event.id && current.providerMessageId === receipt.providerMessageId) {
-    if (nextRank < 1 || nextRank <= (progression.get(current.whatsappStatus) ?? -1)) return current;
+    const strengthensFailure = receipt.status === "failed" && current.whatsappStatus === "failed"
+      && classifyMetaAppointmentError(receipt.errorCode) === "definitive"
+      && classifyMetaAppointmentError(current.errorCode) !== "definitive";
+    if (nextRank < 1 || (!strengthensFailure && nextRank <= (progression.get(current.whatsappStatus) ?? -1))) return current;
     const updated = await store.updateAppointmentNotificationEvent(event.id, patch, {
       whatsappStatus: current.whatsappStatus,
       providerMessageId: receipt.providerMessageId,

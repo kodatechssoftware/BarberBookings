@@ -273,7 +273,7 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 21, "a fresh empty application schema must apply the 18 DEV migrations and the 3 recovery migrations");
+  assert.equal(freshRun.applied.length, 23, "a fresh empty application schema must apply the 18 DEV migrations and the 3 recovery migrations");
   assert.ok(freshRun.applied.includes("0037_public_booking_recovery.sql"));
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
@@ -312,7 +312,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 21);
+  assert.equal(secondFreshRun.alreadyApplied, 23);
 
   const firstRun = await runSchemaMigrations(pool, {
     schemaName: schema,
@@ -1031,6 +1031,8 @@ try {
     "0037_public_booking_recovery.sql",
     "0038_public_booking_write_fence.sql",
     "0039_appointment_email_outcome.sql",
+    "0040_simulated_sms_fallback.sql",
+    "0041_notification_preference_audit.sql",
   ]);
   assert.equal(compensationMigrationRun.alreadyApplied, 13);
   assert.equal(Number((await pool.query(`
@@ -1174,7 +1176,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondCompensationRun.applied.length, 0);
-  assert.equal(secondCompensationRun.alreadyApplied, 21);
+  assert.equal(secondCompensationRun.alreadyApplied, 23);
 
   const indexes = new Set((await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [schema])).rows.map((row) => row.indexname));
   for (const index of [

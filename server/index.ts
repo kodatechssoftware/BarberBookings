@@ -1,3 +1,4 @@
+import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import "express-async-errors";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
@@ -9,7 +10,8 @@ import {
   recurringExpensesEnabled,
   validateRuntimeConfiguration,
 } from "./runtime-environment";
-import { startAppointmentNotificationWorker } from "./appointment-notifications";
+import { defaultDependencies, startAppointmentNotificationWorker } from "./appointment-notifications";
+import { assertSimulationDatabase, createSimulatedNotificationDependencies } from "./beauty-notification-simulation";
 import {
   materializeAllDueRecurringExpenseOccurrences,
   startRecurringExpenseMaterializationWorker,
@@ -202,6 +204,7 @@ finishHttpConfiguration();
   if (authRuntimeMode === "canonical") {
     await startupTimings.measure("canonical-auth-foundation", () => validateCanonicalAuthFoundation(pool));
   }
+  if (beautyNotificationSimulation) await assertSimulationDatabase(pool, beautyNotificationSimulation);
   await assertBookingRecoveryReady();
   const finishStartup = startupTimings.start("starting-to-listen");
   log(`starting BarberBookings API (${getSafeDatabaseTarget()} appPoolMax=${pool.options.max})`);
@@ -222,7 +225,11 @@ finishHttpConfiguration();
     await materializeAllDueRecurringExpenseOccurrences();
   }
   const finishWorkers = startupTimings.start("workers");
-  const stopNotifications = startAppointmentNotificationWorker(undefined, undefined, appointmentNotificationWorkerEnabled);
+  const simulationDependencies = beautyNotificationSimulation
+    ? await createSimulatedNotificationDependencies(pool, beautyNotificationSimulation, defaultDependencies)
+    : undefined;
+  if (simulationDependencies) log("Baptista notification simulation ready (local adapters only)");
+  const stopNotifications = startAppointmentNotificationWorker(undefined, simulationDependencies, appointmentNotificationWorkerEnabled);
   const stopRecurringExpenses = recurringExpenseWorkerEnabled
     ? startRecurringExpenseMaterializationWorker(undefined, undefined, false)
     : async () => {};
@@ -320,7 +327,7 @@ finishHttpConfiguration();
 
   startupTimings.totalBeforeListen();
   const finishListen = startupTimings.start("http-listen");
-  httpServer.listen(port, () => {
+  httpServer.listen({ port, host: beautyNotificationSimulation ? "127.0.0.1" : undefined }, () => {
     finishListen();
     finishStartup();
     startupTimings.mark("listening");
