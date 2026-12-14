@@ -175,7 +175,7 @@ export async function getAppointmentCommunicationFailures(
         ON user_account.id = followup.contacted_by_user_id
       WHERE appointment.location_id = $1
         AND appointment.id = ANY($2::int[])
-        AND (event.whatsapp_status = 'failed' OR ${unconfirmedWhatsApp} OR sms.status IS NOT NULL)
+        AND (event.whatsapp_status IN ('failed', 'delivered', 'read') OR ${unconfirmedWhatsApp} OR sms.status IS NOT NULL)
         AND event.event_type = ANY($3::text[])
         AND event.event_revision = appointment.notification_revision
         AND event.appointment_start_time = appointment.start_time

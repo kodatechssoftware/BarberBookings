@@ -1316,6 +1316,8 @@ function getAlternativeEmailLabel(failure: AppointmentCommunicationFailure) {
   if (failure.emailStatus === "pending" || failure.emailStatus === "sending") return "Email alternativo pendente";
   if (failure.emailStatus === "unknown") return "Email alternativo sem confirmação";
   if (failure.emailStatus === "skipped") return "Email alternativo não enviado";
+  if (failure.emailStatus === "not_needed" && (["delivered", "read"].includes(failure.whatsappStatus)
+    || failure.smsStatus === "delivered")) return "Email alternativo dispensado";
   return "Sem email alternativo";
 }
 
@@ -1866,8 +1868,10 @@ export function AppointmentDetailsDialog({
                   : failure.smsStatus === "delivered" ? "SMS" : null;
                 const resolved = Boolean(failure.contactedAt || deliveredChannel);
                 const canRecordContact = !resolved;
+                const emailAccepted = Boolean(failure.smsStatus && failure.emailStatus === "sent");
                 const title = failure.contactedAt ? "Cliente contactada manualmente"
                   : deliveredChannel ? `Entrega confirmada por ${deliveredChannel}`
+                  : emailAccepted ? "Email alternativo submetido"
                   : failure.smsStatus
                     ? (isPending ? "Comunicação a verificar com a cliente" : "Comunicação em acompanhamento")
                     : isUnconfirmed ? "WhatsApp sem confirmação — verificar com a cliente" : "WhatsApp não entregue — contactar cliente";
@@ -1890,7 +1894,7 @@ export function AppointmentDetailsDialog({
                         </p>
                         <p className="mt-1 text-sm text-white">{communicationEventLabels[failure.eventType]}</p>
                         <p className="mt-1 text-xs text-gray-300">
-                          {failure.smsStatus ? "Comunicação de" : isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
+                          {failure.smsStatus || deliveredChannel ? "Comunicação de" : isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
                         </p>
                       </div>
                       <span className={cn(
@@ -1899,23 +1903,25 @@ export function AppointmentDetailsDialog({
                           ? "border-rose-400/40 bg-rose-200/25 text-rose-800"
                           : resolved ? "border-emerald-400/40 bg-emerald-200/25 text-emerald-800" : "border-border text-foreground",
                       )}>
-                        {isPending ? "Ação pendente" : resolved ? "Resolvido" : "Em acompanhamento"}
+                        {isPending ? "Ação pendente" : resolved ? "Resolvido" : emailAccepted ? "Entrega por confirmar" : "Em acompanhamento"}
                       </span>
                     </div>
                     <div className="mt-3 space-y-1 text-xs text-gray-300">
                       {failure.smsStatus && (
                         <>
-                          <p>{deliveredChannel === "WhatsApp" ? "WhatsApp entregue"
+                          <p>{failure.whatsappStatus === "read" ? "WhatsApp lido"
+                            : failure.whatsappStatus === "delivered" ? "WhatsApp entregue"
                             : failure.whatsappStatus === "skipped" ? "WhatsApp não utilizado"
                             : failure.whatsappStatus === "failed" ? "WhatsApp não entregue" : "WhatsApp sem confirmação"}</p>
                           <p>{failure.smsReconciliationOverdue && ["accepted", "sent", "pending"].includes(failure.smsStatus)
                             ? `${smsStatusLabels[failure.smsStatus]} · entrega por confirmar` : smsStatusLabels[failure.smsStatus]}</p>
                         </>
                       )}
+                      {!failure.smsStatus && failure.whatsappStatus === "read" && <p>WhatsApp lido</p>}
                       <p>{getAlternativeEmailLabel(failure)}</p>
                     </div>
 
-                    {isPending && canViewCustomer && (
+                    {isPending && canViewCustomer && contactLinks.tel && (
                       <div className="mt-3 flex flex-wrap gap-2">
                         {contactLinks.sms && (
                           <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
