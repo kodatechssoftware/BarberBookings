@@ -87,7 +87,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
   const common = {
     ...safeEnv, DOTENV_CONFIG_PATH: emptyEnv, TEST_BLOCKED_EGRESS: blockedPath, TZ: "UTC",
     NODE_ENV: "development", APP_ENV: "development", BUSINESS_VERTICAL: "beauty", DATABASE_SCHEMA: "public",
-    AUTH_RUNTIME_MODE: "canonical", BEAUTY_V2_FEATURES_ENABLED: "true", DEMO_MODE: "false",
+    MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", AUTH_RUNTIME_MODE: "canonical", BEAUTY_V2_FEATURES_ENABLED: "true", DEMO_MODE: "false",
     PUBLIC_URL: baseURL, PORT: String(httpPort), PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
     SESSION_SECRET: "local-disposable-simulation-new-browser-secret",
     APPOINTMENT_NOTIFICATION_EVENTS_ENABLED: "true", NOTIFICATION_OUTBOX_WORKER_ENABLED: "true",
@@ -137,6 +137,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     started = true;
     const root = new pg.Pool({ connectionString: dsn + "/postgres" });
     pools.push(root);
+    await root.query("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role");
     for (const name of [databaseName, "beauty_normal_test"]) {
       await root.query(`CREATE DATABASE ${name} ENCODING 'UTF8' LC_COLLATE 'C' LC_CTYPE 'C' TEMPLATE template0`);
     }
@@ -169,7 +170,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
       "--disable-background-networking", "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     ] });
     const newIsolatedContext = async () => {
-      const context = await browser!.newContext({ baseURL, serviceWorkers: "block", viewport: { width: 320, height: 900 } });
+      const context = await browser!.newContext({ baseURL, serviceWorkers: "block", extraHTTPHeaders: { "x-location-id": "1" }, viewport: { width: 320, height: 900 } });
       await context.route("**/*", route => new URL(route.request().url()).origin === baseURL
         ? route.continue() : route.abort("blockedbyclient"));
       return context;
@@ -232,6 +233,43 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     assert.equal(unknownWa.wa_id, null);
     const acceptedSms = await expectOutcome(e, "failed", "accepted", "pending");
     assert.equal(acceptedSms.email_id, null);
+    const operationsPath = "/api/appointments/" + a + "/notification-operations";
+    assert.ok([401, 403].includes((await fetch(baseURL + operationsPath)).status));
+    const operations = await context.request.get(operationsPath);
+    assert.equal(operations.status(), 200, await operations.text());
+    const state = await operations.json();
+    assert.equal(state.preference.whatsappOptIn, true);
+    assert.equal(state.preference.smsOptIn, null);
+    assert.ok(state.events.some(event => event.activity.some(step => step.status === "delivered")));
+    assert.doesNotMatch(JSON.stringify(state), /contact_key|estimated_cost|monthly|budget|provider_message_id|wamid\./i);
+    for (const method of ["GET","PUT"]) {
+      assert.equal((await context.request.fetch("/api/admin/notification-sms/budget", { method })).status(), 404);
+    }
+    const preferenceRoute = operationsPath + "/sms-preference";
+    const preference = { optedIn: true, source: "customer_written", version: state.preference.version };
+    assert.equal((await context.request.put(preferenceRoute, { data: { ...preference, monthlyCents: 500 } })).status(), 400);
+    const { rows:[otherLocation] } = await db.query("INSERT INTO locations(name,slug) VALUES('QA secondary','qa-secondary') RETURNING id");
+    const scopedHeaders = { "x-location-id": String(otherLocation.id) };
+    assert.ok([403,404].includes((await context.request.get(operationsPath, { headers: scopedHeaders })).status()));
+    assert.ok([403,404].includes((await context.request.put(preferenceRoute, { headers: scopedHeaders, data: preference })).status()));
+    const { rows:[viewer] } = await db.query(`INSERT INTO users(username,email,display_name,password_hash,status)
+      VALUES('viewer','viewer@example.test','QA Viewer',$1,'active') RETURNING id`, [await bcrypt.hash(password, 4)]);
+    await db.query("INSERT INTO user_access_scopes(user_id,location_id,preset_key) VALUES($1,1,'consultation')", [viewer.id]);
+    const restricted = await newIsolatedContext();
+    const viewerLogin = await restricted.request.post("/api/admin/login", { data: { username: "viewer", password } });
+    assert.equal(viewerLogin.status(), 200, await viewerLogin.text());
+    assert.equal((await restricted.request.get(operationsPath)).status(), 403);
+    assert.equal((await restricted.request.put(preferenceRoute, { data: preference })).status(), 403);
+    await restricted.close();
+    const writes = await Promise.all([1, 2].map(() => context.request.put(preferenceRoute, { data: preference })));
+    assert.deepEqual(writes.map(r => r.status()).sort(), [204, 409], output);
+    assert.equal((await (await context.request.get(operationsPath)).json()).preference.smsOptIn, true);
+    const audit = await db.query("SELECT opted_in,source,actor_id FROM appointment_sms_preference_audit WHERE appointment_id=$1", [a]);
+    assert.deepEqual(audit.rows, [{ opted_in:true, source:"customer_written", actor_id:user.rows[0].id }]);
+    const grants = await db.query(`SELECT count(*)::int AS n FROM (VALUES ('anon'),('authenticated'),('service_role')) AS roles(name)
+      CROSS JOIN (VALUES ('appointment_sms_attempts'),('appointment_sms_budget_alerts'),('appointment_sms_preference_audit')) AS relations(name)
+      WHERE has_table_privilege(roles.name, relations.name, 'SELECT') OR has_table_privilege(roles.name,relations.name,'UPDATE')`);
+    assert.equal(grants.rows[0].n,0);
     assert.deepEqual((await db.query(`SELECT status FROM meta_webhook_receipts
       WHERE notification_event_id=$1 ORDER BY id`, [delivered.event_id])).rows.map(row => row.status), ["sent", "delivered"]);
     assert.deepEqual((await db.query(`SELECT status FROM appointment_sms_receipts
@@ -269,6 +307,13 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await deliveredDialog.getByText("Email alternativo dispensado", { exact: true }).waitFor();
     assert.equal(await deliveredDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     assert.equal(await deliveredDialog.getByTestId("appointment-mark-contacted-phone").count(), 0);
+    await deliveredDialog.getByText("Histórico de comunicações e preferências", { exact: true }).click();
+    await deliveredDialog.getByText("SMS · Autorizado", { exact: true }).waitFor();
+    const capture = process.env.NOTIFICATION_TEST_SCREENSHOTS;
+    if (capture) for (const width of [320,390,1366]) {
+      await adminPage.setViewportSize({ width, height: 900 });
+      await deliveredDialog.screenshot({ path: path.join(capture, "beauty-notificacoes-" + width + ".png"), animations:"disabled" });
+    }
     await adminPage.keyboard.press("Escape");
     await deliveredDialog.waitFor({ state: "hidden" });
     const fallbackBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 2,/ });

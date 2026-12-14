@@ -4,7 +4,7 @@ import type { Pool, PoolClient } from "pg";
 import { smsAllowsEmail, type AppointmentSmsStatus } from "@shared/appointment-sms";
 import { appointmentCommunicationEventTypes, type AppointmentCommunicationEventType } from "@shared/appointment-communications";
 import { normalizePhoneNumber } from "@shared/phone-countries";
-import { beautyQaTable as table, qaLegacyEventSuppressedSql } from "./beauty-qa-communications";
+import { notificationTable as table, notificationManualContactSql, notificationSuppressedSql } from "./notification-sms-profile";
 import { isAppointmentReminderDeliveryWindow } from "./appointment-reminders";
 import { classifyMetaAppointmentError } from "./meta-appointment-errors";
 import { measureSmsSegments, type SmsOutcome, type SmsProvider, type SmsReceipt, type SmsSubmission } from "./sms-provider";
@@ -82,7 +82,7 @@ type Attempt = {
 
 type Reservation = { decision: "email" | "hold" } | { attemptId: string; eventId: number };
 
-function contactKey(policy: SmsPilotPolicy, recipient: string) {
+export function smsContactKey(policy: Pick<SmsPilotPolicy, "businessKey" | "contactKeySecret">, recipient: string) {
   return createHmac("sha256", policy.contactKeySecret).update(policy.businessKey).update("\0").update(recipient).digest("hex");
 }
 
@@ -154,8 +154,8 @@ async function readEvent(client: PoolClient, id: number) {
       (e.event_revision = a.notification_revision AND e.appointment_start_time = a.start_time
         AND CASE WHEN e.event_type = 'appointment_cancelled' THEN a.status IN ('cancelled', 'late_cancelled')
           ELSE a.status = 'booked' END) AS current,
-      EXISTS (SELECT FROM ${table("appointment_communication_followups")} f WHERE f.appointment_notification_event_id = e.id) AS manual,
-      ${qaLegacyEventSuppressedSql(table, "e")} AS suppressed,
+      ${notificationManualContactSql("e")} AS manual,
+      ${notificationSuppressedSql("e")} AS suppressed,
       (e.whatsapp_status IN ('delivered', 'read') OR EXISTS (
         SELECT FROM ${table("meta_webhook_receipts")} r WHERE r.provider_message_id = e.provider_message_id
           AND r.status IN ('delivered', 'read'))) AS whatsapp_delivered
@@ -195,15 +195,15 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
   const timeoutMs = policy.submissionTimeoutMs ?? 5_000;
   if (policy.enabled) validate(policy, limits);
 
-  async function setPreference(locationId: number, phone: string, optedIn: boolean) {
+  async function setPreference(locationId: number, phone: string, optedIn: boolean, onlyIfMissing = false) {
     if (!policy.enabled || !policy.locationIds.includes(locationId)) throw new Error("SMS pilot location is disabled");
     const recipient = normalizePhoneNumber(phone);
     if (!recipient) throw new Error("Invalid SMS preference recipient");
     await pool.query(`
       INSERT INTO ${table("appointment_sms_preferences")} (location_id, contact_key, opted_in, updated_at)
       VALUES ($1, $2, $3, $4) ON CONFLICT (location_id, contact_key)
-      DO UPDATE SET opted_in = EXCLUDED.opted_in, updated_at = EXCLUDED.updated_at
-    `, [locationId, contactKey(policy, recipient), optedIn, now()]);
+      ${onlyIfMissing ? "DO NOTHING" : "DO UPDATE SET opted_in = EXCLUDED.opted_in, updated_at = EXCLUDED.updated_at"}
+    `, [locationId, smsContactKey(policy, recipient), optedIn, now()]);
   }
 
   async function recordReceipt(receipt: SmsReceipt): Promise<boolean> {
@@ -296,7 +296,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       if (!canSubmit(event, at)) return { decision: "hold" };
       const allowedTypes = policy.eventTypes ?? appointmentCommunicationEventTypes;
       const recipient = normalizePhoneNumber(event.customer_phone);
-      const key = recipient ? contactKey(policy, recipient) : null;
+      const key = recipient ? smsContactKey(policy, recipient) : null;
       const segments = allowedTypes.includes(event.event_type) ? measureSmsSegments(message(event)).segments : 0;
       let reason = !segments ? "EVENT_TYPE_DISABLED" : !key ? "PHONE_INELIGIBLE" :
         !await hasPreference(client, event.location_id, key) ? "SMS_OPT_IN_MISSING" : null;
@@ -315,6 +315,11 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13, $13)
       `, [attemptId, id, event.event_revision, event.appointment_id, event.location_id, policy.businessKey, key,
         reason ? "skipped" : "pending", reason, reason ? 0 : segments, reason ? 0 : segments * limits.segmentCostCents, month, at]);
+      if (!reason) await client.query(`
+        UPDATE ${table("appointment_notification_events")}
+        SET email_status = 'pending', updated_at = $2::timestamptz AT TIME ZONE 'UTC'
+        WHERE id = $1 AND email_status = 'not_needed' AND email_attempted_at IS NULL
+      `, [id, at]);
       return reason ? { decision: "email" } : { attemptId, eventId: id };
     });
   }
@@ -330,7 +335,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       if (!attempt) return undefined;
       const at = now();
       const recipient = normalizePhoneNumber(event?.customer_phone);
-      const key = recipient ? contactKey(policy, recipient) : null;
+      const key = recipient ? smsContactKey(policy, recipient) : null;
       const body = event && message(event);
       if (!event || !body || !key || key !== attempt.contact_key || !canSubmit(event, at)
         || measureSmsSegments(body).segments !== attempt.segments || at.getTime() - attempt.reserved_at.getTime() > 30_000) {

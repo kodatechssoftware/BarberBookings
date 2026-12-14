@@ -75,7 +75,7 @@ export async function createSimulatedNotificationDependencies(
   const fallback = createAppointmentSmsFallback(pool, provider, config.policy);
   // Only the reserved scenario numbers can acquire an opt-in in this mode.
   for (const phone of Object.keys(simulationPhones)) {
-    await fallback.setPreference(config.policy.locationIds[0], phone, config.smsOptIn.has(phone));
+    if (config.smsOptIn.has(phone)) await fallback.setPreference(config.policy.locationIds[0], phone, true, true);
   }
 
   const sendEmail = async ({ customerEmail }: { customerEmail: string }) =>

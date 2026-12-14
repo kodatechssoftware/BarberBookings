@@ -1,3 +1,4 @@
+import { NotificationOperations } from "@/components/admin/NotificationOperations";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -1983,6 +1984,11 @@ export function AppointmentDetailsDialog({
                 );
               })}
             </section>
+          )}
+
+          {open && canViewCustomer && (
+            <NotificationOperations key={appointment.id} appointmentId={appointment.id}
+              locationId={appointment.locationId} canEdit={canEditAppointment} />
           )}
 
           {canViewCustomer ? (

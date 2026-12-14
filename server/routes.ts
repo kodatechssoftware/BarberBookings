@@ -1,4 +1,7 @@
-﻿import type { Express } from "express";
+import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
+import { notificationOperationsRoute, notificationPreferenceInput, notificationPreferenceRoute } from "@shared/notification-operations";
+import { changeNotificationPreference, getNotificationPreferencePolicy, notificationPreference, readNotificationTimeline } from "./notification-operations";
+import type { Express } from "express";
 import type { Server } from "http";
 import { raw as expressRaw, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import {
@@ -9315,6 +9318,51 @@ export async function registerRoutes(
       email: String(req.query.email || ""),
       customerName: String(req.query.name || ""),
     });
+  });
+
+  async function scopedNotificationOperation(req: Request, res: Response, write: boolean) {
+    const id = parsePositiveInteger(req.params.id);
+    const locationId = Number(res.locals.locationId);
+    const appointment = id ? await storage.getAppointment(id) : undefined;
+    if (!appointment || appointment.locationId !== locationId) {
+      res.sendStatus(404);
+      return;
+    }
+    if (authRuntimeMode !== "canonical") {
+      res.sendStatus(403);
+      return;
+    }
+    if (!enforceCanonicalOwnOrTeamCapability(req, res, {
+      ownCapability: write ? "appointments.manage_own" : "customers.view_own",
+      teamCapability: write ? "appointments.manage_team" : "customers.view_team",
+      ownerProfessionalId: appointment.barberId, locationId,
+    })) return;
+    if (write && !enforceCanonicalOwnOrTeamCapability(req, res, {
+      ownCapability: "customers.view_own", teamCapability: "customers.view_team",
+      ownerProfessionalId: appointment.barberId, locationId,
+    })) return;
+    return appointment;
+  }
+
+  app.get(notificationOperationsRoute, requireAuth, async (req, res) => {
+    const appointment = await scopedNotificationOperation(req, res, false);
+    if (!appointment) return;
+    const policy = beautyNotificationSimulation?.policy ?? getNotificationPreferencePolicy();
+    const [events, preference] = await Promise.all([readNotificationTimeline(pool, appointment), notificationPreference(pool, appointment, policy)]);
+    res.setHeader("Cache-Control", "no-store");
+    return res.json({ events, preference });
+  });
+
+  app.put(notificationPreferenceRoute, requireAuth, async (req, res) => {
+    const appointment = await scopedNotificationOperation(req, res, true);
+    if (!appointment) return;
+    const input = notificationPreferenceInput.safeParse(req.body);
+    if (!req.is("application/json") || !input.success) return res.sendStatus(400);
+    const policy = beautyNotificationSimulation?.policy ?? getNotificationPreferencePolicy();
+    const actor = getCanonicalRequestAuthContext(req)?.user;
+    if (!policy || !actor || !(await notificationPreference(pool, appointment, policy)).version) return res.sendStatus(409);
+    if (!await changeNotificationPreference(pool, appointment, policy, input.data, actor.id)) return res.sendStatus(409);
+    return res.sendStatus(204);
   });
 
   app.patch("/api/admin/customers/notes", requireAuth, async (req, res) => {
