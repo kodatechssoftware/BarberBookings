@@ -1,3 +1,4 @@
+import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -168,6 +169,7 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       const forbidden = async () => { throw new Error("Unexpected provider call"); };
       const deps = {
         ...defaultDependencies,
+        processingEnabled: true,
         sendWhatsApp: forbidden,
         sendRescheduleEmail: forbidden,
         sendUpdatedEmail: forbidden,
@@ -187,8 +189,8 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
           (id, location_id, barber_id, start_time, customer_name, customer_email, customer_phone, cancel_token, notification_revision)
         VALUES (16,100,100,'2031-06-03 14:30','QA customer','notification@example.test','','fixture-16',2);
         INSERT INTO appointment_notification_events
-          (appointment_id,event_type,event_key,event_revision,appointment_start_time,whatsapp_status,provider_message_id)
-        VALUES (16,'appointment_confirmation','fixture-fallback',2,'2031-06-03 14:30','failed','wamid.qa-fallback');
+          (appointment_id,event_type,event_key,event_revision,appointment_start_time,whatsapp_status,provider_message_id,error_code)
+        VALUES (16,'appointment_confirmation','fixture-fallback',2,'2031-06-03 14:30','failed','wamid.qa-fallback','META_ERROR_131026');
       `);
       const fallbackEvent = await storage.getAppointmentNotificationEventByProviderId("wamid.qa-fallback");
       assert.ok(fallbackEvent);
@@ -203,7 +205,7 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       await pool.end();
     }
   } finally {
-    await pg.stop();
+    await stopEmbeddedPostgres(pg, databaseDir);
     await rm(databaseDir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
   }
 });

@@ -1,3 +1,7 @@
+import { z } from "zod";
+import { normalizePhoneNumber } from "@shared/phone-countries";
+import { classifyMetaAppointmentError } from "./meta-appointment-errors";
+import type { AppointmentSmsFallback } from "./appointment-sms-fallback";
 import type { Appointment, AppointmentNotificationEvent, RecurringNotificationSnapshot } from "@shared/schema";
 import { getAppointmentServiceName } from "@shared/appointment-service-terms";
 import { appointmentEmailOutcomeTimeoutMs, isAmbiguousAppointmentEmailError } from "@shared/appointment-email-outcome";
@@ -37,7 +41,7 @@ export type AppointmentNotificationDependencies = {
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
     | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
-    | "claimAppointmentNotificationEmailAttempt"
+    | "claimAppointmentNotificationEmailAttempt" | "startReservedNotificationEmail"
     | "markInterruptedAppointmentEmailsUnknown"
     | "claimAppointmentNotificationWebhookFallback" | "startAppointmentNotificationWebhookFallback"
     | "updateAppointmentNotificationEvent"
@@ -57,6 +61,7 @@ export type AppointmentNotificationDependencies = {
   recurringWhatsappEnabled?: boolean;
   remindersEnabled?: boolean;
   deferWhatsappWhenDisabled?: boolean;
+  smsFallback?: AppointmentSmsFallback;
   now?: () => Date;
 };
 
@@ -133,6 +138,13 @@ async function beginEmailFallback(deps: AppointmentNotificationDependencies, eve
   return (await deps.storage.claimAppointmentNotificationEmailAttempt(eventId)) !== undefined;
 }
 
+const emailSchema = z.string().email();
+
+function permitsFallback(event: AppointmentNotificationEvent) {
+  return event.whatsappStatus === "skipped" || (event.whatsappStatus === "failed"
+    && event.providerStatus !== "META_CONFIGURATION" && classifyMetaAppointmentError(event.errorCode) === "definitive");
+}
+
 function emailResultStatus(result: EmailDeliveryResult) {
   if (result.sent) return result.providerMessageId ? "sent" : "unknown";
   return isAmbiguousAppointmentEmailError(result.errorCode) ? "unknown" : "failed";
@@ -146,6 +158,18 @@ async function emailFallback(
   lateMetaFailure = false,
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
+  if (!permitsFallback(event)) return "none";
+  if (!lateMetaFailure && deps.smsFallback && !await deps.smsFallback.canContinueToEmail(event.id)) return "none";
+  const updatedAppointment = await deps.storage.getAppointment(appointment.id);
+  if (!isCurrentEvent(updatedAppointment, event)) {
+    await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
+    return "none";
+  }
+  appointment = updatedAppointment!;
+  if (appointment.customerEmail?.trim() && !emailSchema.safeParse(appointment.customerEmail.trim()).success) {
+    await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "EMAIL_INVALID" });
+    return "none";
+  }
   if (!appointment.customerEmail?.trim()) {
     await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "EMAIL_MISSING" });
     return "none";
@@ -175,7 +199,7 @@ async function emailFallback(
   if (!await beginEmailFallback(deps, event.id, lateMetaFailure)) return "none";
   const common = {
     customerName: appointment.customerName,
-    customerEmail: appointment.customerEmail,
+    customerEmail: appointment.customerEmail?.trim() ?? "",
     barberName: details.barberName,
     serviceName: details.serviceName,
     startTime: new Date(event.appointmentStartTime),
@@ -183,28 +207,34 @@ async function emailFallback(
     locationTimeZone: details.locationTimeZone,
     idempotencyKey: `${event.eventKey}:email`,
   };
-  let result: EmailDeliveryResult;
-  try {
-    if (event.eventType === "appointment_confirmation") {
-      result = await deps.sendConfirmationEmail({ ...common, cancelToken: appointment.cancelToken,
-        durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress,
-        depositRequired: appointment.depositRequired, depositReason: appointment.depositReason });
-    } else if (event.eventType === "appointment_rescheduled") {
-      result = await deps.sendRescheduleEmail({ ...common, cancelToken: appointment.cancelToken,
-        durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress });
-    } else if (event.eventType === "appointment_updated") {
-      result = await deps.sendUpdatedEmail({ ...common, cancelToken: appointment.cancelToken,
-        durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress });
-    } else if (event.eventType === "appointment_reminder_day_before") {
-      result = await deps.sendReminderEmail({ ...common, cancelToken: appointment.cancelToken,
-        durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress });
-    } else {
-      result = await deps.sendCancellationEmail({ ...common, lateCancellation: appointment.status === "late_cancelled",
-        includeLateCancellationNotice: false });
+  const submit = async (): Promise<EmailDeliveryResult> => {
+    try {
+      if (event.eventType === "appointment_confirmation") {
+        return await deps.sendConfirmationEmail({ ...common, cancelToken: appointment.cancelToken,
+          durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress,
+          depositRequired: appointment.depositRequired, depositReason: appointment.depositReason });
+      } else if (event.eventType === "appointment_rescheduled") {
+        return await deps.sendRescheduleEmail({ ...common, cancelToken: appointment.cancelToken,
+          durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress });
+      } else if (event.eventType === "appointment_updated") {
+        return await deps.sendUpdatedEmail({ ...common, cancelToken: appointment.cancelToken,
+          durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress });
+      } else if (event.eventType === "appointment_reminder_day_before") {
+        return await deps.sendReminderEmail({ ...common, cancelToken: appointment.cancelToken,
+          durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress });
+      } else {
+        return await deps.sendCancellationEmail({ ...common, lateCancellation: appointment.status === "late_cancelled",
+          includeLateCancellationNotice: false });
+      }
+    } catch {
+      return { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
     }
-  } catch {
-    result = { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
-  }
+  };
+  const submission = deps.storage.startReservedNotificationEmail
+    ? await deps.storage.startReservedNotificationEmail(event.id, common.customerEmail, Boolean(deps.smsFallback), submit)
+    : { result: submit() };
+  if (!submission) return "none";
+  const result = await submission.result;
   await updateEvent(deps, event.id, {
     emailStatus: emailResultStatus(result),
     emailProviderMessageId: result.providerMessageId,
@@ -221,6 +251,11 @@ async function recurringEmailFallback(
   lateMetaFailure = false,
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
+  if (!permitsFallback(event)) return "none";
+  if (snapshot.customerEmail?.trim() && !emailSchema.safeParse(snapshot.customerEmail.trim()).success) {
+    await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "EMAIL_INVALID" });
+    return "none";
+  }
   if (!snapshot.customerEmail?.trim()) {
     await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "EMAIL_MISSING" });
     return "none";
@@ -230,24 +265,30 @@ async function recurringEmailFallback(
     return "none";
   }
   if (!await beginEmailFallback(deps, event.id, lateMetaFailure)) return "none";
-  let result: EmailDeliveryResult;
-  try {
-    result = await deps.sendRecurringConfirmationEmail({
-      customerName: snapshot.customerName,
-      customerEmail: snapshot.customerEmail,
-      locationName: snapshot.location.name,
-      locationAddress: snapshot.location.address,
-      locationTimeZone: snapshot.location.timezone,
-      serviceName: snapshot.service.name,
-      barberName: snapshot.barber.name,
-      intervalWeeks: snapshot.recurrence.intervalWeeks,
-      durationMonths: snapshot.recurrence.durationMonths,
-      occurrences: snapshot.occurrences.map((occurrence) => new Date(occurrence.startTime)),
-      idempotencyKey: `${event.eventKey}:email`,
-    });
-  } catch {
-    result = { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
-  }
+  const submit = async (): Promise<EmailDeliveryResult> => {
+    try {
+      return await deps.sendRecurringConfirmationEmail({
+        customerName: snapshot.customerName,
+        customerEmail: snapshot.customerEmail?.trim() ?? "",
+        locationName: snapshot.location.name,
+        locationAddress: snapshot.location.address,
+        locationTimeZone: snapshot.location.timezone,
+        serviceName: snapshot.service.name,
+        barberName: snapshot.barber.name,
+        intervalWeeks: snapshot.recurrence.intervalWeeks,
+        durationMonths: snapshot.recurrence.durationMonths,
+        occurrences: snapshot.occurrences.map((occurrence) => new Date(occurrence.startTime)),
+        idempotencyKey: `${event.eventKey}:email`,
+      });
+    } catch {
+      return { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
+    }
+  };
+  const submission = deps.storage.startReservedNotificationEmail
+    ? await deps.storage.startReservedNotificationEmail(event.id, undefined, Boolean(deps.smsFallback), submit)
+    : { result: submit() };
+  if (!submission) return "none";
+  const result = await submission.result;
   await updateEvent(deps, event.id, {
     emailStatus: emailResultStatus(result),
     emailProviderMessageId: result.providerMessageId,
@@ -282,7 +323,7 @@ async function processRecurringConfirmation(
         whatsappResult = await deps.sendWhatsApp(params);
       } catch {
         whatsappResult = {
-          outcome: "failed", provider: "meta", templateName: templateName("appointment_recurring_confirmation") || "",
+          outcome: "unknown", provider: "meta", templateName: templateName("appointment_recurring_confirmation") || "",
           providerMessageId: null, providerStatus: "META_UNEXPECTED_ERROR", responseStatus: null,
           errorCode: "META_UNEXPECTED_ERROR",
         };
@@ -302,9 +343,12 @@ async function processRecurringConfirmation(
           (eventId) => processMetaLateFailureEmailFallback(eventId, deps));
         return "whatsapp";
       }
+      const saved = await deps.storage.getAppointmentNotificationEvent(event.id);
+      return saved ? recurringEmailFallback(saved, snapshot, deps) : "none";
     }
+    return "none";
   }
-  await updateEvent(deps, event.id, {
+  const skipped = await deps.storage.updateAppointmentNotificationEvent(event.id, {
     provider: "meta", templateName: templateName("appointment_recurring_confirmation"),
     whatsappStatus: "skipped",
     errorCode: snapshot.whatsappOptIn && !deps.whatsappEnabled
@@ -313,13 +357,18 @@ async function processRecurringConfirmation(
       ? "WHATSAPP_RECURRING_TEMPLATE_DISABLED"
       : "WHATSAPP_OPT_IN_MISSING",
   });
-  return recurringEmailFallback(event, snapshot, deps);
+  return skipped ? recurringEmailFallback(skipped, snapshot, deps) : "none";
 }
 
 export async function processMetaLateFailureEmailFallback(
   eventId: number,
   deps: AppointmentNotificationDependencies = defaultDependencies,
 ): Promise<Channel> {
+  if (!deps.processingEnabled) return "none";
+  const candidate = await deps.storage.getAppointmentNotificationEvent(eventId);
+  if (!candidate || !permitsFallback(candidate)) return "none";
+  if (candidate.eventType !== "appointment_recurring_confirmation" && deps.smsFallback
+    && !await deps.smsFallback.canContinueToEmail(eventId)) return "none";
   const claimed = await deps.storage.claimAppointmentNotificationWebhookFallback(eventId);
   if (!claimed) {
     const existing = await deps.storage.getAppointmentNotificationEvent(eventId);
@@ -432,24 +481,28 @@ async function processClaimedCore(
 
   // A reclaimed event with an external attempt has an ambiguous outcome. Never repeat WhatsApp.
   if (["accepted", "sent", "delivered", "read"].includes(event.whatsappStatus)) return "whatsapp";
-  if (event.whatsappAttemptedAt) {
+  if (event.whatsappAttemptedAt && event.whatsappStatus !== "failed" && event.whatsappStatus !== "skipped") {
     if (event.whatsappStatus === "pending") {
       await updateEvent(deps, event.id, { whatsappStatus: "unknown", providerStatus: "META_ATTEMPT_INTERRUPTED",
         errorCode: "META_ATTEMPT_INTERRUPTED" });
     }
+    return "none";
+  }
+  if (event.whatsappStatus === "failed" || event.whatsappStatus === "skipped") {
     return emailFallback(appointment!, event, details, deps);
   }
   if (appointment!.whatsappOptIn && !deps.whatsappEnabled) {
-    await updateEvent(deps, event.id, {
+    const skipped = await deps.storage.updateAppointmentNotificationEvent(event.id, {
       provider: "meta", templateName: templateName(type),
       whatsappStatus: "skipped", errorCode: "WHATSAPP_DISABLED",
     });
-    return emailFallback(appointment!, event, details, deps);
+    return skipped ? emailFallback(appointment!, skipped, details, deps) : "none";
   }
-  if (!appointment!.whatsappOptIn) {
-    await updateEvent(deps, event.id, { provider: "meta", templateName: templateName(type),
-      whatsappStatus: "skipped", errorCode: "WHATSAPP_OPT_IN_MISSING" });
-    return emailFallback(appointment!, event, details, deps);
+  if (!appointment!.whatsappOptIn || (deps.smsFallback?.isEnabledFor(appointment!.locationId, event.createdAt)
+    && !normalizePhoneNumber(appointment!.customerPhone))) {
+    const skipped = await deps.storage.updateAppointmentNotificationEvent(event.id, { provider: "meta", templateName: templateName(type),
+      whatsappStatus: "skipped", errorCode: appointment!.whatsappOptIn ? "INVALID_RECIPIENT" : "WHATSAPP_OPT_IN_MISSING" });
+    return skipped ? emailFallback(appointment!, skipped, details, deps) : "none";
   }
 
   const latestBeforeWhatsApp = await deps.storage.getAppointment(appointment!.id);
@@ -470,7 +523,7 @@ async function processClaimedCore(
       startTime: new Date(event.appointmentStartTime), timeZone: details.locationTimeZone,
       address: details.locationAddress, managementToken: appointment!.cancelToken });
   } catch {
-    result = { outcome: "failed", provider: "meta", templateName: templateName(type) || "", providerMessageId: null,
+    result = { outcome: "unknown", provider: "meta", templateName: templateName(type) || "", providerMessageId: null,
       providerStatus: "META_UNEXPECTED_ERROR", responseStatus: null, errorCode: "META_UNEXPECTED_ERROR" };
   }
   await updateEvent(deps, event.id, { provider: result.provider, templateName: result.templateName,
@@ -483,7 +536,8 @@ async function processClaimedCore(
     console.log(`Appointment WhatsApp accepted; event=${event.id}; type=${type}.`);
     return "whatsapp";
   }
-  return emailFallback(appointment!, event, details, deps);
+  const saved = await deps.storage.getAppointmentNotificationEvent(event.id);
+  return saved ? emailFallback(appointment!, saved, details, deps) : "none";
 }
 
 export async function processClaimedAppointmentNotification(
@@ -516,6 +570,7 @@ export async function processAppointmentNotification(id: number, deps = defaultD
 
 export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000, shouldClaim = () => true) {
   if (!deps.processingEnabled) return 0;
+  await deps.smsFallback?.reconcileInterrupted();
   if (shouldClaim()) {
     const now = deps.now?.() ?? new Date();
     await deps.storage.markInterruptedAppointmentEmailsUnknown(new Date(now.getTime() - appointmentEmailOutcomeTimeoutMs));
@@ -528,6 +583,7 @@ export async function processPendingAppointmentNotifications(deps = defaultDepen
       deps.whatsappEnabled || deps.deferWhatsappWhenDisabled === false,
       now,
       deps.remindersEnabled === true,
+      deps.smsFallback?.enabled === true,
     );
     if (!event) break;
     await processClaimedAppointmentNotification(event, deps);

@@ -1,3 +1,4 @@
+import type { AppointmentSmsStatus } from "./appointment-sms";
 export const appointmentCommunicationRoute = "/api/appointments/:id/communication";
 export const appointmentCommunicationAlertsRoute = "/api/admin/appointment-communication/alerts";
 export const appointmentManualWhatsAppRoute = "/api/appointments/:id/communication/manual-whatsapp";
@@ -25,6 +26,7 @@ export type AppointmentCommunication = {
   kind: AppointmentCommunicationKind;
   whatsapp: AppointmentWhatsAppStatus;
   email: AppointmentEmailStatus | null;
+  sms?: AppointmentSmsStatus;
   needsAttention: boolean;
 };
 

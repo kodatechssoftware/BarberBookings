@@ -105,14 +105,27 @@ function CommunicationChannel({ label, status, tone, omission }: {
 }
 
 function CommunicationRow({
-  kind, whatsapp, email, needsAttention, whatsappOmission, emailOmission, activity, manualContact, scheduledWhatsApp, startTime, children,
+  kind, whatsapp, email, sms, needsAttention, whatsappOmission, emailOmission, activity, manualContact, scheduledWhatsApp, startTime, children,
 }: CommunicationDisplay & { startTime?: string; children?: React.ReactNode }) {
   const whatsappUnsent = whatsappOmission !== undefined;
-  const showAttention = needsAttention && !manualContact && (!whatsappUnsent || email === "unknown");
+  const showAttention = needsAttention && !manualContact && (!whatsappUnsent || Boolean(sms) || email === "unknown");
+  const smsLabel = sms && {
+    pending: "Pendente", accepted: "Aceite pelo fornecedor", sent: "Enviado",
+    delivered: "Entrega confirmada", failed: "Falhou", unknown: "A aguardar confirmação de entrega",
+    skipped: "Indisponível", suppressed: "Não enviado",
+  }[sms];
+  const waitingForSms = sms && ["pending", "accepted", "sent", "unknown"].includes(sms)
+    && (!email || email === "pending" || email === "not_sent") && !manualContact && whatsapp !== "delivered" && whatsapp !== "read";
   const sharedOmission = whatsappOmission === emailOmission ? whatsappOmission : undefined;
+  const outcome = whatsapp === "delivered" || whatsapp === "read" ? "Entrega confirmada por WhatsApp"
+    : sms === "delivered" ? "Entrega confirmada por SMS"
+      : email === "sent" ? "Email aceite pelo fornecedor"
+        : waitingForSms || whatsapp === "unknown" || whatsapp === "accepted" || whatsapp === "sent"
+          ? "A aguardar confirmação de entrega" : null;
   return (
     <li className="min-w-0 space-y-2 py-3 text-sm first:pt-0 last:pb-0">
       <h4 className="font-medium leading-snug text-white">{communicationKindTitle(kind)}</h4>
+      {outcome && <p className="text-xs text-gray-200">{outcome}</p>}
       {startTime && <p className="text-xs text-gray-300">Marcação: <CommunicationTime at={startTime} /></p>}
       <dl className="space-y-2 break-words">
         <CommunicationChannel
@@ -130,8 +143,12 @@ function CommunicationRow({
             <dd>{activity.kind === "whatsapp_failed" ? "Falha registada em" : activityLabels[activity.kind] + " ·"} <CommunicationTime at={activity.at} /></dd>
           </div>
         )}
-        {email && <CommunicationChannel label="Email" status={emailLabels[email]}
-          omission={sharedOmission ? undefined : emailOmission ?? (email === "missing" ? "no_email" : undefined)} />}
+        {smsLabel && <CommunicationChannel label="SMS" status={smsLabel} />}
+        {waitingForSms ? <CommunicationChannel label="Email" status="A aguardar resultado do SMS" />
+          : sms === "delivered" && (!email || email === "pending" || email === "not_sent")
+          ? <CommunicationChannel label="Email" status="Não foi necessário enviar" />
+          : email && <CommunicationChannel label="Email" status={emailLabels[email]}
+            omission={sharedOmission ? undefined : emailOmission ?? (email === "missing" ? "no_email" : undefined)} />}
       </dl>
       {sharedOmission && <p className="text-xs leading-relaxed text-gray-300">{omissionLabels[sharedOmission]}</p>}
       {activity && !activity.kind.startsWith("whatsapp_") && (activity.kind !== "registered" || startTime) && (

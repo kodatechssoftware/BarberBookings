@@ -1,3 +1,4 @@
+import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import "express-async-errors";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
@@ -9,7 +10,8 @@ import {
   recurringExpensesEnabled,
   validateRuntimeConfiguration,
 } from "./runtime-environment";
-import { startAppointmentNotificationWorker } from "./appointment-notifications";
+import { defaultDependencies, startAppointmentNotificationWorker } from "./appointment-notifications";
+import { assertSimulationDatabase, createSimulatedNotificationDependencies } from "./beauty-notification-simulation";
 import {
   materializeAllDueRecurringExpenseOccurrences,
   startRecurringExpenseMaterializationWorker,
@@ -191,6 +193,7 @@ app.use((req, res, next) => {
 
 (async () => {
   validateRuntimeConfiguration();
+  if (beautyNotificationSimulation) await assertSimulationDatabase(pool, beautyNotificationSimulation);
   await assertBookingRecoveryReady();
   log(`starting BarberBookings API (${getSafeDatabaseTarget()} appPoolMax=${pool.options.max})`);
 
@@ -210,7 +213,11 @@ app.use((req, res, next) => {
   if (recurringExpenseWorkerEnabled) {
     await materializeAllDueRecurringExpenseOccurrences();
   }
-  const stopNotifications = startAppointmentNotificationWorker(undefined, undefined, appointmentNotificationWorkerEnabled);
+  const simulationDependencies = beautyNotificationSimulation
+    ? await createSimulatedNotificationDependencies(pool, beautyNotificationSimulation, defaultDependencies)
+    : undefined;
+  if (simulationDependencies) log("Baptista notification simulation ready (local adapters only)");
+  const stopNotifications = startAppointmentNotificationWorker(undefined, simulationDependencies, appointmentNotificationWorkerEnabled);
   const stopRecurringExpenses = recurringExpenseWorkerEnabled
     ? startRecurringExpenseMaterializationWorker(undefined, undefined, false)
     : async () => {};
@@ -298,7 +305,7 @@ app.use((req, res, next) => {
   process.once("SIGTERM", () => void shutdown("SIGTERM"));
   process.once("SIGINT", () => void shutdown("SIGINT"));
 
-  httpServer.listen(port, () => {
+  httpServer.listen({ port, host: beautyNotificationSimulation ? "127.0.0.1" : undefined }, () => {
     log(`serving on http://localhost:${port}`);
   });
 })().catch((error) => {

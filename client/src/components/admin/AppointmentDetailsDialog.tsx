@@ -50,6 +50,7 @@ import { createAppointmentTimeOptions } from "@/lib/appointment-time-options";
 import { getAppointmentContactLinks, getWeeklyAppointmentEnd } from "@/components/admin/WeeklyAgenda";
 import { AppointmentPaymentOptions } from "@/components/admin/AppointmentPaymentOptions";
 import { AppointmentCommunicationPanel } from "@/components/admin/AppointmentCommunicationPanel";
+import { NotificationOperations } from "@/components/admin/NotificationOperations";
 import { MutationPendingOverlay } from "@/components/ui/mutation-pending-overlay";
 import {
   isClockTimeAligned,
@@ -1050,7 +1051,10 @@ export function AppointmentDetailsDialog({
             </div>
           </div>
 
-          {open && canManageAppointment && <AppointmentCommunicationPanel appointment={appointment} />}
+          {open && canManageAppointment && <>
+            <AppointmentCommunicationPanel appointment={appointment} canRecordContact={canManageAppointment} />
+            <NotificationOperations key={appointment.id} appointmentId={appointment.id} locationId={appointment.locationId} canEdit={canManageAppointment} />
+          </>}
 
           {canManageAppointment ? (
           <div className="rounded-2xl border border-white/10 bg-background/50 p-4">
