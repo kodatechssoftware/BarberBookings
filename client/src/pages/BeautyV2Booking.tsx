@@ -30,6 +30,7 @@ import { useBarbers } from "@/hooks/use-barbers";
 import { usePublicBookingWindow } from "@/hooks/use-public-booking-window";
 import { useToast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/api";
+import { appointmentReceiptHref, appointmentReceiptPath, type AppointmentReceiptLink } from "@shared/appointment-receipts";
 import { apiRequest } from "@/lib/queryClient";
 import { locationHeaders, setActiveLocationId } from "@/lib/location-context";
 import { canBarberPerformService } from "@/lib/availability";
@@ -166,7 +167,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(DEFAULT_PHONE_COUNTRY.code);
   const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [submitted, setSubmitted] = useState<{ id: number } | null>(null);
+  const [submitted, setSubmitted] = useState<{ receipt?: AppointmentReceiptLink } | null>(null);
   const idempotencyKey = useRef(crypto.randomUUID());
   const { data: locations = [], isLoading: loadingLocations } = useLocations({ purpose: "booking" });
   const activeLocation = locations.find((location) => location.id === locationId);
@@ -286,7 +287,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         ...(separatedStarts ? { segmentStarts: separatedStarts } : {}),
       }, { headers: locationHeaders(locationId) });
       const result = await response.json();
-      setSubmitted({ id: result.request.id });
+      setSubmitted({ receipt: result.receipt });
     } catch (error) {
       toast({
         title: requestCopy.submitErrorTitle,
@@ -320,6 +321,10 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             {requestCopy.success.notice}
           </p>
         </div>
+        {submitted.receipt && <div className="space-y-2">
+          <Button asChild><a href={appointmentReceiptHref(submitted.receipt.token)}>Consultar pedido</a></Button>
+          <p className="text-sm text-muted-foreground">Guarde a ligação da consulta para voltar a acompanhar o pedido.</p>
+        </div>}
         <Button asChild variant="outline"><Link href="/">{requestCopy.success.backHome}</Link></Button>
       </CardContent>
     </Card>
@@ -337,6 +342,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     </header>
 
     <main className="mx-auto max-w-5xl space-y-5 px-4 py-5 sm:space-y-6 sm:py-7">
+      <Link href={appointmentReceiptPath} className="inline-block text-sm font-medium underline underline-offset-4">Consultar um pedido ou marcação</Link>
       {locations.length > 1 && <section className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-5">
         <h2 className="font-semibold text-foreground">Estabelecimento</h2>
         <div className="mt-3 grid gap-3 sm:grid-cols-2">{locations.map((location) => <button

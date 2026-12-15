@@ -4,6 +4,7 @@ import type {
   EmailDeliveryResult,
 } from "./email";
 import { sendAppointmentRequestLifecycleEmail } from "./email";
+import { getReceiptEmailUrl } from "./appointment-receipts";
 import { pool } from "./db";
 import { isQaRequestSuppressed, qaRequestSuppressedSql } from "./beauty-qa-communications";
 import {
@@ -310,7 +311,8 @@ export async function processNextAppointmentRequestClientEmail(
   if (await isQaRequestSuppressed(deps.databasePool, candidate.requestId)) return true;
   let result: EmailDeliveryResult;
   try {
-    result = await deps.sendEmail(candidate);
+    const receiptUrl = await getReceiptEmailUrl(deps.databasePool, "request", candidate.requestId, candidate.customerEmail);
+    result = await deps.sendEmail(receiptUrl ? { ...candidate, receiptUrl } : candidate);
   } catch {
     result = { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };
   }

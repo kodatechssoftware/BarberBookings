@@ -1,4 +1,5 @@
 import { NotificationOperations } from "@/components/admin/NotificationOperations";
+import { AppointmentReceiptLink } from "@/components/admin/AppointmentReceiptLink";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
 import { formatServiceScheduleClock, getServiceScheduleSpanMinutes, summarizeAppointmentServices } from "@shared/appointment-service-schedule";
@@ -1378,6 +1379,7 @@ export function AppointmentDetailsDialog({
   canChangeStatus = canManageAppointment,
   canCancelAppointment = canManageAppointment,
   canManageCommunicationFollowups = false,
+  canShareAppointmentReceipt = false,
   canManageInternalCosts = false,
   canManageAppointmentTerms = false,
   pendingAction = null,
@@ -1418,6 +1420,7 @@ export function AppointmentDetailsDialog({
   canChangeStatus?: boolean;
   canCancelAppointment?: boolean;
   canManageCommunicationFollowups?: boolean;
+  canShareAppointmentReceipt?: boolean;
   canManageInternalCosts?: boolean;
   canManageAppointmentTerms?: boolean;
   pendingAction?: AppointmentMutationPendingAction | null;
@@ -1982,6 +1985,13 @@ export function AppointmentDetailsDialog({
           {open && canViewCustomer && (
             <NotificationOperations key={appointment.id} appointmentId={appointment.id}
               locationId={appointment.locationId} canEdit={canEditAppointment} />
+          )}
+          {open && canShareAppointmentReceipt && (
+            appointment.serviceId !== null || appointment.serviceNameSnapshot != null
+            || appointment.servicePriceCentsSnapshot != null || Boolean(appointment.serviceSegments?.length)
+          ) && (
+            <AppointmentReceiptLink key={`receipt-${appointment.id}`} kind="appointments"
+              id={appointment.id} locationId={appointment.locationId} />
           )}
 
           {canViewCustomer ? (

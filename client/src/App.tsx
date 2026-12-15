@@ -12,6 +12,7 @@ import {
 } from "@/lib/page-preloads";
 import { applyShopBrandingToDocument } from "@/lib/branding";
 import { BusinessConfigProvider } from "@/business/BusinessConfigProvider";
+import { useBusinessConfig } from "@/business/use-business-config";
 import { useBusinessBranding } from "@/business/use-business-branding";
 
 const Home = lazy(() => import("@/pages/Home"));
@@ -23,6 +24,7 @@ const BarberInvite = lazy(() => import("@/pages/BarberInvite"));
 const UserInvite = lazy(() => import("@/pages/UserInvite"));
 const Setup = lazy(() => import("@/pages/Setup"));
 const AppointmentRequestProposal = lazy(() => import("@/pages/AppointmentRequestProposal"));
+const AppointmentReceipt = lazy(() => import("@/pages/AppointmentReceipt"));
 const TeamProfile = lazy(() => import("@/pages/TeamProfile"));
 const TeamDirectory = lazy(() => import("@/pages/TeamDirectory"));
 const NotFound = lazy(() => import("@/pages/not-found"));
@@ -36,6 +38,7 @@ function PageLoader() {
 }
 
 function Router() {
+  const isBeauty = useBusinessConfig().vertical === "beauty";
   return (
     <Suspense fallback={<PageLoader />}>
       <Switch>
@@ -49,6 +52,7 @@ function Router() {
         <Route path="/user-invite">{() => <UserInvite />}</Route>
         <Route path="/setup">{() => <Setup />}</Route>
         <Route path="/appointment-request/proposal">{() => <AppointmentRequestProposal />}</Route>
+        {isBeauty && <Route path="/consultar-marcacao">{() => <AppointmentReceipt />}</Route>}
         <Route path="/equipa">{() => <TeamDirectory />}</Route>
         <Route path="/equipa/:slug">{(params) => <TeamProfile slug={params.slug} />}</Route>
         <Route>{() => <NotFound />}</Route>

@@ -137,6 +137,7 @@ import {
   createAppointmentRequestWithPool,
   createManualSeparatedAppointmentWithPool,
   getAppointmentRequestWithPool,
+  inspectAppointmentReceiptWithPool,
   inspectAppointmentRequestProposalWithPool,
   listAgreedAppointmentRequestProfessionalsWithPool,
   listSeparatedServiceOffersWithPool,
@@ -147,6 +148,7 @@ import {
   respondToAppointmentRequestProposalWithPool,
   type AppointmentRequestActor,
 } from "./appointment-request-engine";
+import { appointmentReceiptsEnabled, issueAdminAppointmentReceipt } from "./appointment-receipts";
 import {
   getAppointmentRequestProposalSecureLink,
   requeueAppointmentRequestProposalEmail,
@@ -386,6 +388,10 @@ const publicAppointmentRequestRateLimiter = createFixedWindowRateLimiter({
 });
 const publicAppointmentProposalRateLimiter = createFixedWindowRateLimiter({
   maxAttempts: 20,
+  windowMs: 15 * 60 * 1_000,
+});
+const publicAppointmentReceiptRateLimiter = createFixedWindowRateLimiter({
+  maxAttempts: 30,
   windowMs: 15 * 60 * 1_000,
 });
 const publicAppointmentAvailabilityRateLimiter = createFixedWindowRateLimiter({
@@ -2589,6 +2595,18 @@ export async function registerRoutes(
     return res.json(visibleLocations);
   });
 
+  // The token binds the location. The public lookup does not use a selected
+  // shop or a location header to choose which information to disclose.
+  app.post("/api/appointment-receipts/inspect", async (req, res) => {
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    if (!applyPublicRequestRateLimit(req, res, publicAppointmentReceiptRateLimiter, "appointment-receipt")) return;
+    const body = z.object({ token: z.string().length(43) }).strict().safeParse(req.body);
+    const receipt = resolvedBusinessConfig.vertical === "beauty" && process.env.USE_MEMORY_STORAGE !== "true"
+      && body.success ? await inspectAppointmentReceiptWithPool(pool, body.data.token) : null;
+    if (!receipt) return res.status(404).json({ message: "Ligação de consulta inválida ou indisponível." });
+    return res.json(receipt);
+  });
+
   app.use("/api", async (req, res, next) => {
     const startedAt = performanceTimingsEnabled ? performance.now() : 0;
     try {
@@ -2966,6 +2984,41 @@ export async function registerRoutes(
     masterEnabled: beautyV2MasterEnabled,
     businessVertical: resolvedBusinessConfig.vertical,
   } as const;
+  const canIssueBeautyReceipt = beautyV2MasterEnabled && resolvedBusinessConfig.vertical === "beauty"
+    && process.env.USE_MEMORY_STORAGE !== "true";
+  app.get("/api/appointment-receipts/availability", async (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const enabled = canIssueBeautyReceipt && await appointmentReceiptsEnabled(pool, Number(res.locals.locationId));
+    return res.json({ enabled });
+  });
+  const receiptAdminRoutes = [
+    { path: "/api/admin/appointment-requests/:id/receipt-link", kind: "request" },
+    { path: "/api/admin/appointments/:id/receipt-link", kind: "appointment" },
+  ] as const;
+  const requireReceiptCustomerAccess = requireCapabilityAtLocation("customers.view_team", requireAdmin);
+  for (const { path, kind } of receiptAdminRoutes) {
+    app.post(path, requireTeamAppointmentsManage, requireReceiptCustomerAccess, async (req, res) => {
+      res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+      if (!applyRateLimit(req, res, adminAppointmentProposalCommunicationRateLimiter, "appointment-receipt-admin")) return;
+      const locationId = Number(res.locals.locationId);
+      const id = parsePositiveInteger(req.params.id);
+      const body = z.object({ rotate: z.boolean().optional() }).strict().safeParse(req.body);
+      if (!body.success) return res.status(400).json({ message: "Pedido de ligação inválido." });
+      const { rotate } = body.data;
+      const receipt = id !== null && canIssueBeautyReceipt && await appointmentReceiptsEnabled(pool, locationId)
+        ? await issueAdminAppointmentReceipt(pool, { kind, id, locationId }, rotate === true)
+        : null;
+      if (!receipt) return res.status(404).json({ message: "Ligação de consulta indisponível." });
+      recordAuditLog(req, {
+        action: rotate ? "appointment_receipt.rotated" : "appointment_receipt.shared",
+        entityType: kind === "request" ? "appointment_request" : "appointment",
+        entityId: id,
+        locationId,
+        summary: rotate ? "Ligação de consulta substituída." : "Ligação de consulta obtida.",
+      });
+      return res.json(receipt);
+    });
+  }
   async function getAppointmentsForConflictChecks(day: string, barberId?: number) {
     const multiService = beautyV2MasterEnabled && resolvedBusinessConfig.vertical === "beauty";
     const records = await attachAppointmentAvailabilityWindows(await storage.getAppointmentsRange(

@@ -23,6 +23,7 @@ const shopTimeZone = process.env.SHOP_TIME_ZONE?.trim() || "Europe/Lisbon";
 const emailFrom = fromEmail ? `${shopName} <${fromEmail}>` : "";
 
 interface SendConfirmationParams {
+  receiptUrl?: string;
   customerName: string;
   customerEmail: string;
   barberName: string;
@@ -109,6 +110,7 @@ export type StaffRequestNotificationEmailParams = {
 };
 
 export type AppointmentRequestProposalEmailParams = {
+  receiptUrl?: string;
   customerName: string;
   customerEmail: string;
   locationName: string;
@@ -122,6 +124,7 @@ export type AppointmentRequestProposalEmailParams = {
 };
 
 export type AppointmentRequestLifecycleEmailParams = {
+  receiptUrl?: string;
   communicationType: "request_received" | "request_refused" | "proposal_expired";
   customerName: string;
   customerEmail: string;
@@ -225,6 +228,10 @@ function renderServiceScheduleForEmail(services: AppointmentServiceScheduleEntry
     ${summary.totalPriceCents === null ? "" : `<p><strong>Total dos serviços:</strong> ${escapeHtml(formatServiceSchedulePrice(summary.totalPriceCents))}</p>`}`;
 }
 
+function renderReceiptEmailLink(url?: string) {
+  return url ? `<p><a href="${escapeHtml(url)}">Consultar pedido ou marcação</a></p>` : "";
+}
+
 export function buildAppointmentRequestProposalEmail(params: AppointmentRequestProposalEmailParams) {
   const requested = formatAppointmentForEmail(params.requestedStartTime, params.locationTimeZone);
   const proposed = formatAppointmentForEmail(params.proposedStartTime, params.locationTimeZone);
@@ -245,6 +252,7 @@ export function buildAppointmentRequestProposalEmail(params: AppointmentRequestP
         <p style="text-align: center; margin-top: 24px;">
           <a href="${escapeHtml(params.responseUrl)}" style="background-color: #8f4965; color: white; padding: 12px 20px; text-decoration: none; border-radius: 7px; font-weight: bold; display: inline-block;">Consultar e responder</a>
         </p>
+        ${renderReceiptEmailLink(params.receiptUrl)}
         <p style="font-size: 13px; color: #555; margin-top: 20px;">Pode aceitar ou recusar até ${escapeHtml(expires.date)}, às ${escapeHtml(expires.time)}. A marcação só fica confirmada depois de aceitar e de a disponibilidade ser novamente validada.</p>
       </div>
     `,
@@ -321,6 +329,7 @@ export function buildAppointmentRequestLifecycleEmail(params: AppointmentRequest
           <ul style="margin: 0; padding-left: 20px;">${services}</ul>
         </div>
         <p>${escapeHtml(content.detail)}</p>
+        ${renderReceiptEmailLink(params.receiptUrl)}
         <p style="font-size: 12px; color: #666; margin-top: 20px;">Esta é uma comunicação operacional sobre o seu pedido de marcação.</p>
       </div>
     `,
@@ -544,6 +553,7 @@ export function buildGoogleCalendarUrl({
 }
 
 export function buildBookingConfirmationEmail({
+  receiptUrl,
   customerName,
   barberName,
   serviceName,
@@ -570,6 +580,7 @@ export function buildBookingConfirmationEmail({
         <h2 style="color: #d4af37; text-align: center; margin-top: 0;">${escapeHtml(locationName)}</h2>
         <p>Olá <strong>${escapeHtml(customerName)}</strong>,</p>
         <p>A sua marcação foi confirmada com sucesso.</p>
+        ${renderReceiptEmailLink(receiptUrl)}
         <div style="background-color: #f9f9f9; padding: 16px; border-radius: 10px; margin: 20px 0;">
           ${serviceSchedule?.length ? "" : `<p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>`}
           <p style="margin: 6px 0;"><strong>Serviço:</strong> ${escapeHtml(serviceName)}</p>

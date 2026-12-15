@@ -4480,6 +4480,8 @@ export default function Admin() {
           canManageCommunicationFollowups={canManageTeamAppointments
             && canViewTeamCustomers
             && beautyV2Features?.notificationDeliveryStatus === true}
+          canShareAppointmentReceipt={beautyV2Features?.enabled === true && canManageTeamAppointments
+            && canViewTeamCustomers && canEditSelectedAppointment}
           canManageInternalCosts={canManageExpenses}
           canManageAppointmentTerms={canManageAppointmentTerms}
         />

@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,6 +12,8 @@ import EmbeddedPostgres from "embedded-postgres";
 import { chromium, type Browser } from "playwright";
 import pg from "pg";
 import type { PublicAppointmentRequestProposal } from "../../shared/appointment-requests";
+import { appointmentReceiptHref, type AppointmentReceiptLink, type PublicAppointmentReceipt } from "../../shared/appointment-receipts";
+import { formatServiceScheduleClock } from "../../shared/appointment-service-schedule";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { runDatabaseBootstrap } from "../../server/database-bootstrap";
 
@@ -194,6 +197,42 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     ]);
     await databasePool.query("UPDATE barbers SET user_id = $1 WHERE id = $2", [professionalUser.id, secondProfessionalId]);
 
+    const previousCheckout = process.env.BEAUTY_RECEIPT_COMPATIBILITY_CHECKOUT;
+    if (previousCheckout) {
+      const port = await availablePort();
+      const previousUrl = `http://127.0.0.1:${port}`;
+      const previous = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
+        cwd: previousCheckout,
+        env: { ...environment, PORT: String(port), PUBLIC_URL: previousUrl },
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+      let output = "";
+      previous.stdout.on("data", (chunk) => { output += chunk; });
+      previous.stderr.on("data", (chunk) => { output += chunk; });
+      try {
+        await waitForServer(previousUrl, () => output);
+        const availability = await fetch(`${previousUrl}/api/appointment-requests/availability`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            date: utcStart(10, 10).slice(0, 10),
+            services: [{ serviceId: firstServiceId, barberId: firstProfessionalId }],
+          }),
+        });
+        assert.equal(availability.status, 200);
+        assert.ok((await availability.json()).starts.length > 0);
+        assert.equal(Number((await databasePool.query("SELECT count(*) FROM beauty_appointment_receipts")).rows[0].count), 0);
+        console.log("The previous runtime starts and serves existing availability with migrations 0039 and 0040 before opt-in.");
+      } finally {
+        if (process.platform === "win32" && previous.pid && previous.exitCode === null) {
+          await runCommand("taskkill", ["/PID", String(previous.pid), "/T", "/F"], process.env).catch(() => undefined);
+        } else {
+          previous.kill();
+        }
+      }
+    }
+
+    await databasePool.query("UPDATE locations SET appointment_receipts_enabled = true WHERE id = $1", [locationId]);
     serverProcess = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
       cwd: process.cwd(), env: environment, stdio: ["ignore", "pipe", "pipe"],
     });
@@ -223,10 +262,15 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     });
     assert.equal(consultationLogin.status(), 200, await consultationLogin.text());
 
+    const inspectReceipt = (token: string) => publicContext.request.post("/api/appointment-receipts/inspect", { data: { token } });
+    const receiptEvidence = process.env.BEAUTY_RECEIPT_SCREENSHOTS;
+    if (receiptEvidence) await mkdir(receiptEvidence, { recursive: true });
+
     // Repeat the complete public request -> admin approval -> persisted calendar path three times.
     const approvedRequestIds: number[] = [];
     for (let iteration = 0; iteration < 3; iteration += 1) {
       const startTime = utcStart(14 + iteration, 10);
+      const idempotencyKey = randomUUID();
       const created = await publicPage.evaluate(async (input) => {
         const response = await fetch("/api/appointment-requests", {
           method: "POST",
@@ -240,12 +284,13 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
         customerEmail: `browser-${iteration + 1}@example.test`,
         customerPhone: `+35191000${String(iteration + 1).padStart(4, "0")}`,
         whatsappOptIn: iteration === 0,
-        idempotencyKey: `browser-request-cycle-${iteration + 1}`,
+        idempotencyKey,
         executionMode: "sequential",
         services: [{ serviceId: firstServiceId, barberId: firstProfessionalId }],
       });
       assert.equal(created.status, 201, JSON.stringify(created.body));
-      const requestId = Number((created.body as { request: { id: number } }).request.id);
+      const { request, receipt } = created.body as { request: { id: number }; receipt: AppointmentReceiptLink };
+      const requestId = request.id;
       approvedRequestIds.push(requestId);
       if (iteration === 0) {
         const duplicate = await publicPage.evaluate(async (input) => {
@@ -259,12 +304,30 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
           customerEmail: `browser-${iteration + 1}@example.test`,
           customerPhone: `+35191000${String(iteration + 1).padStart(4, "0")}`,
           whatsappOptIn: iteration === 0,
-          idempotencyKey: `browser-request-cycle-${iteration + 1}`,
+          idempotencyKey,
           executionMode: "sequential",
           services: [{ serviceId: firstServiceId, barberId: firstProfessionalId }],
         });
         assert.equal(duplicate.status, 200);
         assert.equal(Number((duplicate.body as { request: { id: number } }).request.id), requestId);
+        assert.equal((duplicate.body as { receipt: AppointmentReceiptLink }).receipt.token, receipt.token);
+        const pending = await inspectReceipt(receipt.token);
+        assert.equal(pending.status(), 200);
+        assert.equal(pending.headers()["cache-control"], "no-store");
+        const snapshot = await pending.json() as PublicAppointmentReceipt;
+        assert.equal(snapshot.status, "pending");
+        assert.equal(snapshot.services[0].professionalName, "Ana Lifecycle QA");
+        assert.equal(snapshot.startTime, startTime);
+        assert.doesNotMatch(JSON.stringify(snapshot), /customer|@example|cancelToken|barberId|serviceId|requestId/);
+        assert.equal((await consultationContext.request.post(
+          `/api/admin/appointment-requests/${requestId}/receipt-link`, { data: { rotate: true } },
+        )).status(), 403);
+        assert.equal((await publicContext.request.post(
+          `/api/appointments/cancel/${receipt.token}`,
+        )).ok(), false);
+        assert.equal((await publicContext.request.post(
+          "/api/appointment-request-proposals/respond", { data: { token: receipt.token, decision: "accept" } },
+        )).status(), 404);
       }
 
       const approval = await adminContext.request.post(`/api/admin/appointment-requests/${requestId}/approve`);
@@ -278,6 +341,9 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       assert.equal(body.status, "approved");
       assert.equal(body.confirmedAppointment?.segments[0]?.professionalName, "Ana Lifecycle QA");
       assert.equal(body.confirmedAppointment?.segments[0]?.serviceName, "Manicure Lifecycle QA");
+      const confirmed = await inspectReceipt(receipt.token);
+      assert.equal(confirmed.status(), 200);
+      assert.equal((await confirmed.json() as PublicAppointmentReceipt).status, "booked");
     }
 
     assert.equal(Number((await databasePool.query(
@@ -313,7 +379,10 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       ],
     } });
     assert.equal(proposalRequest.status(), 201, await proposalRequest.text());
-    const proposalRequestId = Number(((await proposalRequest.json()) as { request: { id: number } }).request.id);
+    const { request: proposedRequest, receipt: parallelReceipt } = await proposalRequest.json() as {
+      request: { id: number }; receipt: AppointmentReceiptLink;
+    };
+    const proposalRequestId = proposedRequest.id;
     const proposedStartTime = utcStart(22, 11);
     const proposed = await adminContext.request.post(`/api/admin/appointment-requests/${proposalRequestId}/propose`, { data: {
       startTime: proposedStartTime,
@@ -321,6 +390,11 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       commandKey: "browser-proposal-command-1",
     } });
     assert.equal(proposed.status(), 200, await proposed.text());
+    const activeReceipt = await (await inspectReceipt(parallelReceipt.token)).json() as PublicAppointmentReceipt;
+    assert.equal(activeReceipt.status, "proposed");
+    assert.equal(activeReceipt.startTime, proposedStartTime);
+    assert.equal(activeReceipt.services.length, 2);
+    assert.equal(activeReceipt.services[0].startTime, activeReceipt.services[1].startTime);
     const linkResponse = await adminContext.request.post(`/api/admin/appointment-requests/${proposalRequestId}/proposal-link`);
     assert.equal(linkResponse.status(), 200, await linkResponse.text());
     const proposalUrl = String(((await linkResponse.json()) as { url: string }).url).replace(/^https?:\/\/[^/]+/, baseUrl);
@@ -649,6 +723,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     // PostgreSQL engine regression suite.
     const lifecycleEmails = await import("../../server/appointment-request-client-communications");
     const deliveredKeys = new Set<string>();
+    const receiptEmailTokens: string[] = [];
     const processedEmails = await lifecycleEmails.processPendingAppointmentRequestClientEmails({
       databasePool,
       processingEnabled: true,
@@ -656,11 +731,14 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       sendEmail: async (params) => {
         assert.equal(deliveredKeys.has(params.idempotencyKey), false);
         deliveredKeys.add(params.idempotencyKey);
+        if (params.receiptUrl) receiptEmailTokens.push(new URLSearchParams(new URL(params.receiptUrl).hash.slice(1)).get("ref") ?? "");
         return { sent: true, providerMessageId: `mock-${deliveredKeys.size}`, errorCode: null };
       },
     });
     assert.ok(processedEmails >= 1, `expected mocked lifecycle email processing, received ${processedEmails}`);
     assert.equal(deliveredKeys.size, processedEmails);
+    assert.ok(receiptEmailTokens.length > 0);
+    assert.equal((await inspectReceipt(receiptEmailTokens[0])).status(), 200);
     assert.equal(Number((await databasePool.query(`
       SELECT count(*) AS count FROM appointment_request_client_communications
       WHERE email_status IN ('pending', 'retry', 'sending')
@@ -675,6 +753,18 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       INSERT INTO locations (name,slug,address,timezone,is_active)
       VALUES ('Other QA location','other-qa-location','Rua QA','Europe/Lisbon',true) RETURNING id
     `)).rows[0].id);
+    await databasePool.query("UPDATE locations SET appointment_receipts_enabled = true WHERE id = $1", [otherLocationId]);
+    const wrongLocationReceipt = await adminContext.request.post(
+      `/api/admin/appointment-requests/${proposalRequestId}/receipt-link`, {
+        headers: { "X-Location-Id": String(otherLocationId) }, data: { rotate: true },
+      },
+    );
+    assert.equal(wrongLocationReceipt.status(), 404);
+    const scopedReceipt = await publicContext.request.post("/api/appointment-receipts/inspect", {
+      headers: { "X-Location-Id": String(otherLocationId) }, data: { token: parallelReceipt.token },
+    });
+    assert.equal(scopedReceipt.status(), 200);
+    assert.equal((await scopedReceipt.json() as PublicAppointmentReceipt).location.name, activeReceipt.location.name);
     assert.equal((await adminContext.request.post(campaignEndpoint, {
       ...campaignInput, headers: { "X-Location-Id": String(otherLocationId) },
     })).status(), 403);
@@ -1073,6 +1163,23 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
           WHERE request_id = $3 AND status = 'replaced') AS closed
     `, [agreedCustomer, firstResponse.appointment?.id, agreedId])).rows[0];
     assert.deepEqual(agreedCounts, { appointments: 1, confirmations: 1, closed: 2 });
+    const agreedReceiptResponse = await adminContext.request.post(
+      `/api/admin/appointment-requests/${agreedId}/receipt-link`, { data: {} },
+    );
+    assert.equal(agreedReceiptResponse.status(), 200);
+    const agreedReceipt: AppointmentReceiptLink = await agreedReceiptResponse.json();
+    const agreedReceiptPage = await publicContext.newPage();
+    await agreedReceiptPage.setViewportSize({ width: 1440, height: 900 });
+    await agreedReceiptPage.goto(appointmentReceiptHref(agreedReceipt.token));
+    await agreedReceiptPage.getByRole("heading", { name: "Comprovativo de marcação" }).waitFor();
+    assert.ok((await agreedReceiptPage.getByTestId("appointment-service-schedule").innerText()).includes(timeLabel));
+    if (receiptEvidence) await agreedReceiptPage.screenshot({ path: path.join(receiptEvidence, "comprovativo-desktop.png") });
+    await agreedReceiptPage.evaluate(() => { window.print = () => document.body.setAttribute("data-print-called", "true"); });
+    await agreedReceiptPage.getByRole("button", { name: "Imprimir ou guardar em PDF" }).click();
+    assert.equal(await agreedReceiptPage.locator("body").getAttribute("data-print-called"), "true");
+    await agreedReceiptPage.emulateMedia({ media: "print" });
+    assert.equal(await agreedReceiptPage.getByRole("button", { name: "Copiar ligação" }).count(), 0);
+    await agreedReceiptPage.close();
     await requestDialog.getByRole("button", { name: "Close" }).click();
     await adminPage.setViewportSize({ width: 1440, height: 1000 });
     await adminPage.getByRole("tab", { name: "Agenda" }).click();
@@ -1150,8 +1257,12 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       await booking.getByRole("button", { name: "Enviar pedido de marcação" }).click();
       const drafted = await createResponse;
       assert.equal(drafted.status(), 201, await drafted.text());
-      const { request: draft } = await drafted.json();
+      const { request: draft, receipt: separatedReceipt } = await drafted.json();
       assert.equal(draft.separatedSchedule, true);
+      await booking.getByRole("link", { name: "Consultar pedido" }).click();
+      await booking.getByText("Pedido a aguardar confirmação", { exact: true }).waitFor();
+      assert.match(await booking.getByTestId("appointment-service-schedule").innerText(), /10:00–17:00/);
+      if (receiptEvidence) await booking.screenshot({ path: path.join(receiptEvidence, "pedido-pendente-mobile.png") });
 
       const manager = await separatedAdmin.newPage();
       manager.setDefaultTimeout(12_000);
@@ -1180,6 +1291,9 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
         SELECT a.id, a.cancel_token FROM appointment_requests r JOIN appointments a ON a.id = r.appointment_id WHERE r.id = $1
       `, [draft.id]);
       assert.ok(separatedAppointment?.id);
+      await booking.goto(appointmentReceiptHref(separatedReceipt.token));
+      await booking.getByRole("heading", { name: "Comprovativo de marcação" }).waitFor();
+      assert.match(await booking.getByTestId("appointment-service-schedule").innerText(), /16:00–17:00/);
       const gap = await separatedPublic.request.post("/api/appointment-requests/availability", { data: {
         date: targetDate, services: [{ serviceId: firstServiceId, barberId: firstProfessionalId }],
       } });
@@ -1201,6 +1315,15 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       await booking.getByRole("button", { name: "Confirmar nova data" }).click();
       await booking.getByRole("heading", { name: /reagendada/i }).waitFor();
       if (evidence) await booking.screenshot({ path: path.join(evidence, "reagendamento-separado-mobile.png") });
+      await booking.setViewportSize({ width: 320, height: 820 });
+      await booking.goto(appointmentReceiptHref(separatedReceipt.token));
+      await booking.getByRole("heading", { name: "Comprovativo de marcação" }).waitFor();
+      const movedSchedule = await booking.getByTestId("appointment-service-schedule").innerText();
+      assert.match(movedSchedule, /11:00–12:00/);
+      assert.match(movedSchedule, /18:00–19:00/);
+      assert.match(movedSchedule, /68,00/);
+      assert.equal(await booking.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+      if (receiptEvidence) await booking.screenshot({ path: path.join(receiptEvidence, "comprovativo-reagendado-320px.png"), fullPage: true });
       await manager.reload();
       await manager.getByRole("tab", { name: "Agenda" }).click();
       const agenda = manager.getByTestId("weekly-agenda");
@@ -1240,13 +1363,98 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       `);
       assert.equal(manualRows.rowCount, 1);
       await manual.waitFor({ state: "hidden" });
+      await agenda.getByRole("button", { name: /Abrir detalhes da marcação de Cliente QA Marcação Manual Separada/ }).first().click();
+      const manualDetails = manager.getByRole("dialog", { name: "Detalhes da marcação" });
+      await manualDetails.getByRole("button", { name: "Copiar ligação" }).click();
+      const manualLink = manualDetails.getByRole("textbox", { name: "Ligação de consulta da cliente" });
+      await manualLink.waitFor();
+      const manualToken = new URLSearchParams(new URL(await manualLink.inputValue()).hash.slice(1)).get("ref");
+      assert.ok(manualToken);
+      const manualReceipt = await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: manualToken } });
+      assert.equal((await manualReceipt.json() as PublicAppointmentReceipt).services.length, 2);
+      const gapLink = await separatedAdmin.request.post(
+        `/api/admin/appointments/${(await gapBooking.json()).id}/receipt-link`, { data: {} },
+      );
+      assert.equal(gapLink.status(), 200);
+      const gapToken = (await gapLink.json() as AppointmentReceiptLink).token;
+      const gapReceipt = await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: gapToken } });
+      assert.equal((await gapReceipt.json() as PublicAppointmentReceipt).services.length, 1);
       console.log("Separated appointment created in Admin; booking inside the free interval also persisted.");
       const cancellation = await separatedPublic.request.post(`/api/appointments/cancel/${separatedAppointment.cancel_token}`, { timeout: 12_000 });
       assert.equal(cancellation.status(), 200, await cancellation.text());
       assert.equal(Number((await databasePool.query(`
         SELECT count(*) FROM appointment_occupancy_periods WHERE appointment_id = $1
       `, [separatedAppointment.id])).rows[0].count), 0);
+      await booking.getByRole("button", { name: "Atualizar estado" }).click();
+      await booking.getByText("Marcação cancelada", { exact: true }).waitFor();
+      assert.equal(await booking.getByRole("button", { name: "Imprimir ou guardar em PDF" }).count(), 0);
+      if (receiptEvidence) await booking.screenshot({ path: path.join(receiptEvidence, "marcacao-cancelada-mobile.png") });
+
+      await databasePool.query("UPDATE appointments SET customer_email = 'updated@example.test' WHERE id = $1", [separatedAppointment.id]);
+      const revoked = await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: separatedReceipt.token } });
+      assert.equal(revoked.status(), 404);
+      const replacement = await separatedAdmin.request.post(
+        `/api/admin/appointment-requests/${draft.id}/receipt-link`, { data: { rotate: true } },
+      );
+      assert.equal(replacement.status(), 200);
+      const { token: newToken, reference: newReference }: AppointmentReceiptLink = await replacement.json();
+      assert.notEqual(newToken, separatedReceipt.token);
+      assert.equal(newReference, separatedReceipt.reference);
+      assert.equal((await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: newToken } })).status(), 200);
+      await databasePool.query("UPDATE locations SET appointment_receipts_enabled = false WHERE id = $1", [locationId]);
+      assert.equal((await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: newToken } })).status(), 200);
+      assert.equal((await separatedAdmin.request.post(
+        `/api/admin/appointment-requests/${draft.id}/receipt-link`, { data: { rotate: true } },
+      )).status(), 404);
+      assert.equal(Number((await databasePool.query(`
+        SELECT count(*) FROM appointment_service_segments WHERE appointment_id = $1
+      `, [separatedAppointment.id])).rows[0].count), 2);
+      const backupBin = process.env.BEAUTY_RECEIPT_PG_BIN;
+      if (backupBin) {
+        const program = (name: string) => path.join(backupBin, process.platform === "win32" ? `${name}.exe` : name);
+        const source = path.join(databaseDirectory, "receipts.dump");
+        const copy = path.join(databaseDirectory, "receipts-restore.dump");
+        const pgTarget = ["--host=127.0.0.1", `--port=${postgresPort}`, "--username=postgres", "--no-password"];
+        const backupEnv = { ...environment, PGPASSWORD: password };
+        await runCommand(program("pg_dump"), [...pgTarget, "--dbname=beauty_request_browser_test", "--format=custom", "--file", source], backupEnv);
+        await copyFile(source, copy);
+        const checksum = (file: Buffer) => createHash("sha256").update(file).digest("hex");
+        assert.equal(checksum(await readFile(source)), checksum(await readFile(copy)));
+        await databasePool.query("CREATE DATABASE beauty_receipt_restore_test TEMPLATE template0");
+        await runCommand(program("pg_restore"), [
+          ...pgTarget, "--dbname=beauty_receipt_restore_test", "--exit-on-error", "--single-transaction", copy,
+        ], backupEnv);
+        const restoredPool = new pg.Pool({ connectionString: `${postgresServerUrl}beauty_receipt_restore_test` });
+        try {
+          const ledger = "SELECT name, checksum FROM schema_migrations ORDER BY name";
+          assert.deepEqual((await restoredPool.query(ledger)).rows, (await databasePool.query(ledger)).rows);
+          const restored = await requestEngine.inspectAppointmentReceiptWithPool(restoredPool, newToken);
+          assert.equal(restored?.status, "cancelled");
+          assert.equal(restored?.reference, newReference);
+          assert.deepEqual(restored?.services.map((segment) =>
+            formatServiceScheduleClock(segment.startTime!, restored.location.timeZone)), ["11:00", "18:00"]);
+        } finally {
+          await restoredPool.end();
+        }
+        console.log("The disposable backup checksum, ledger and receipt for the separated plan survived restore into an empty database.");
+      }
+      await databasePool.query("UPDATE beauty_appointment_receipts SET expires_at = now() WHERE request_id = $1", [draft.id]);
+      const expired = await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: newToken } });
+      const invalidReceipt = await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: "A".repeat(43) } });
+      assert.equal(expired.status(), 404);
+      assert.equal(invalidReceipt.status(), 404);
+      assert.deepEqual(await expired.json(), await invalidReceipt.json());
+      assert.equal((await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { id: draft.id } })).status(), 404);
+      let limited = false;
+      for (let attempt = 0; attempt < 31 && !limited; attempt += 1) {
+        const guess = await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: "B".repeat(43) } });
+        limited = guess.status() === 429;
+      }
+      assert.equal(limited, true);
+      assert.ok(!separatedOutput.includes(separatedReceipt.token));
+      assert.ok(!separatedOutput.includes(newToken));
       assert.doesNotMatch(separatedOutput, /Unhandled|uncaught|HTTP 500/i);
+      console.log("Beauty receipts verified through browser and API, including scope, expiry, contact revocation and enumeration limits.");
       console.log("Both separated occupancy intervals were released by cancelling the logical booking.");
       await separatedPublic.close();
       await separatedAdmin.close();

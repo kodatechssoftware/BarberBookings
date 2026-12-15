@@ -13,6 +13,8 @@ import {
   type EmailDeliveryResult,
 } from "./email";
 import { getLocation } from "./location-store";
+import { pool } from "./db";
+import { getReceiptEmailUrl } from "./appointment-receipts";
 import { reconcileMetaStatusReceipts } from "./meta-webhook";
 import { classifyMetaAppointmentError } from "./meta-appointment-errors";
 import {
@@ -71,6 +73,7 @@ export type AppointmentNotificationDependencies = {
   getLocation: typeof getLocation;
   sendWhatsApp: (params: MetaAppointmentTemplateParams) => Promise<MetaTemplateDeliveryResult>;
   sendConfirmationEmail: typeof sendBookingConfirmation;
+  getConfirmationReceiptUrl?: (id: number, recipient: string) => Promise<string | undefined>;
   sendRescheduleEmail: typeof sendBookingRescheduled;
   sendUpdatedEmail: typeof sendBookingUpdated;
   sendCancellationEmail: typeof sendBookingCancellationConfirmation;
@@ -90,6 +93,8 @@ export const defaultDependencies: AppointmentNotificationDependencies = {
   getLocation,
   sendWhatsApp: sendMetaTemplate,
   sendConfirmationEmail: sendBookingConfirmation,
+  getConfirmationReceiptUrl: resolvedBusinessConfig.vertical === "beauty" && process.env.USE_MEMORY_STORAGE !== "true"
+    ? (id, recipient) => getReceiptEmailUrl(pool, "appointment", id, recipient) : undefined,
   sendRescheduleEmail: sendBookingRescheduled,
   sendUpdatedEmail: sendBookingUpdated,
   sendCancellationEmail: sendBookingCancellationConfirmation,
@@ -204,6 +209,9 @@ async function emailFallback(
     return emailAddressError(appointment.customerEmail);
   };
   const skipReason = await eligibilityError();
+  const receiptUrl = !skipReason && event.eventType === "appointment_confirmation"
+    ? await deps.getConfirmationReceiptUrl?.(appointment.id, appointment.customerEmail?.trim() ?? "")
+    : undefined;
   const reserved = await deps.storage.claimAppointmentNotificationEmail(event.id, skipReason);
   if (!reserved || skipReason) return "none";
 
@@ -222,6 +230,7 @@ async function emailFallback(
     switch (event.eventType) {
       case "appointment_confirmation":
         return deps.sendConfirmationEmail({ ...common, cancelToken: appointment.cancelToken,
+          ...(receiptUrl && { receiptUrl }),
           durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress,
           depositRequired: appointment.depositRequired, depositReason: appointment.depositReason });
       case "appointment_rescheduled":

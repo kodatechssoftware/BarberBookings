@@ -20,6 +20,7 @@ import {
 import { Button } from "@/components/ui/button-custom";
 import { Card, CardContent } from "@/components/ui/card";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
+import { AppointmentReceiptLink } from "@/components/admin/AppointmentReceiptLink";
 import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
 import { summarizeAppointmentServices, type AppointmentServiceScheduleEntry } from "@shared/appointment-service-schedule";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -607,6 +608,9 @@ export function AppointmentRequestsManager({
             <div><p className="text-gray-400">Cliente</p><p className="font-semibold">{detail.customerName}</p>{detail.customerPhone && <p>{detail.customerPhone}</p>}{detail.customerEmail && <p>{detail.customerEmail}</p>}</div>
             <div><p className="text-gray-400">Horário pedido</p><p className="font-semibold">{dateTime(detail.requestedStartTime)}</p><p className="mt-2 text-gray-400">Estado</p><p>{statusLabels[detail.status]}</p></div>
           </div>
+          {!readOnly && detail.status !== "approved" && (
+            <AppointmentReceiptLink key={detail.id} kind="appointment-requests" id={detail.id} locationId={locationId} />
+          )}
           <div className="space-y-2"><h3 className="font-semibold">Serviços pedidos</h3>
             <AppointmentServiceSchedule timeZone={timeZone} services={detail.segments.map((segment) => ({
               ...segment, name: segment.serviceNameSnapshot, professionalName: segment.barberName,

@@ -12,6 +12,7 @@ import {
   type EmailDeliveryResult,
 } from "./email";
 import { getPublicBaseUrl } from "./public-url";
+import { getReceiptEmailUrl } from "./appointment-receipts";
 import { serializeSafeAuditMetadata } from "./audit-log-security";
 import { appointmentRequestProposalEmailsEnabled } from "./runtime-environment";
 import { pool } from "./db";
@@ -421,6 +422,7 @@ export async function processNextAppointmentRequestProposalEmail(
       fingerprint: candidate.proposalFingerprint,
       responseTokenHash: candidate.responseTokenHash,
     }, deps.responseTokenSecret);
+    const receiptUrl = await getReceiptEmailUrl(deps.databasePool, "request", candidate.requestId, candidate.customerEmail);
     result = await deps.sendEmail({
       customerName: candidate.customerName,
       customerEmail: candidate.customerEmail,
@@ -431,6 +433,7 @@ export async function processNextAppointmentRequestProposalEmail(
       expiresAt: candidate.expiresAt,
       services: candidate.services,
       responseUrl: responseUrl(deps.publicBaseUrl, token),
+      ...(receiptUrl && { receiptUrl }),
       idempotencyKey: `appointment-request:${candidate.requestId}:proposal:${candidate.proposalRevision}:email:${candidate.deliveryRevision}`,
     });
   } catch (error) {

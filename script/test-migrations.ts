@@ -43,8 +43,9 @@ const migrationsDirectory = path.resolve(process.cwd(), "migrations");
 const qaMigration = "0036_beauty_qa_communication_suppression.sql";
 const smsMigration = "0037_beauty_simulated_sms_fallback.sql";
 const separatedSchedulingMigration = "0039_beauty_separated_service_scheduling.sql";
+const appointmentReceiptsMigration = "0040_beauty_appointment_receipts.sql";
 for (const name of await readdir(migrationsDirectory)) {
-  if (/^\d{4}_.+\.sql$/.test(name) && ![qaMigration, smsMigration, "0038_notification_preference_audit.sql", separatedSchedulingMigration].includes(name)) {
+  if (/^\d{4}_.+\.sql$/.test(name) && ![qaMigration, smsMigration, "0038_notification_preference_audit.sql", separatedSchedulingMigration, appointmentReceiptsMigration].includes(name)) {
     await copyFile(path.join(migrationsDirectory, name), path.join(preQaMigrationsDirectory, name));
   }
 }
@@ -306,8 +307,8 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 38,
-    "an empty legacy baseline must apply every migration through 0039");
+  assert.equal(freshRun.applied.length, 39,
+    "an empty legacy baseline must apply every migration through 0040");
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_extras")}`)).rows[0].count), 0);
@@ -409,7 +410,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 38);
+  assert.equal(secondFreshRun.alreadyApplied, 39);
 
   const firstRun = await runSchemaMigrations(pool, {
     schemaName: schema,
@@ -1265,10 +1266,11 @@ try {
     ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
   `);
   const qaRun = await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory });
-  assert.deepEqual(qaRun.applied, [qaMigration, smsMigration, "0038_notification_preference_audit.sql", separatedSchedulingMigration]);
+  assert.deepEqual(qaRun.applied, [qaMigration, smsMigration, "0038_notification_preference_audit.sql", separatedSchedulingMigration, appointmentReceiptsMigration]);
   assert.deepEqual(await qaBaseline(), qaBefore, "0036 does not reclassify or modify historical records");
   for (const name of ["beauty_qa_campaigns", "beauty_qa_subjects", "appointment_sms_preferences",
-    "appointment_sms_attempts", "appointment_sms_receipts", "appointment_sms_budget_alerts", "appointment_sms_preference_audit"]) {
+    "appointment_sms_attempts", "appointment_sms_receipts", "appointment_sms_budget_alerts", "appointment_sms_preference_audit",
+    "beauty_appointment_receipts"]) {
     assert.equal(Number((await pool.query(`SELECT count(*) FROM ${table(name)}`)).rows[0].count), 0);
     assert.equal((await pool.query("SELECT relrowsecurity FROM pg_class WHERE oid = $1::regclass", [table(name)])).rows[0].relrowsecurity, true);
     for (const role of ["anon", "authenticated", "service_role"]) {
@@ -1277,6 +1279,14 @@ try {
       }
     }
   }
+  for (const role of ["anon", "authenticated", "service_role"]) {
+    const functionName = `${table("revoke_beauty_appointment_receipt_on_contact_change")}()`;
+    assert.equal((await pool.query("SELECT has_function_privilege($1,$2,'EXECUTE') AS allowed",
+      [role, functionName])).rows[0].allowed, false);
+  }
+  assert.equal((await pool.query(`
+    SELECT 1 FROM ${table("locations")} WHERE appointment_receipts_enabled
+  `)).rowCount, 0);
   await pool.query(`
     ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" REVOKE ALL ON TABLES FROM anon, authenticated, service_role;
     ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" REVOKE ALL ON FUNCTIONS FROM anon, authenticated, service_role;
@@ -1660,7 +1670,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondCompensationRun.applied.length, 0);
-  assert.equal(secondCompensationRun.alreadyApplied, 38);
+  assert.equal(secondCompensationRun.alreadyApplied, 39);
 
   const indexes = new Set((await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [schema])).rows.map((row) => row.indexname));
   for (const index of [
@@ -2432,7 +2442,7 @@ try {
   assert.equal(inboundClaims.filter(Boolean).length, 1,
     "concurrent inbound messages from one sender must have exactly one auto-reply claim");
 
-  console.log("PASS: migrations 0007 through 0039, legacy data preservation, QA outbox security, transactional rollback and controlled re-execution passed on real PostgreSQL.");
+  console.log("PASS: migrations 0007 through 0040, legacy data preservation, QA outbox security, transactional rollback and controlled re-execution passed on real PostgreSQL.");
 } finally {
   if (applicationPool) await applicationPool.end();
   if (pool) await pool.end();

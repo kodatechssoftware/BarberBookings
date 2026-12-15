@@ -12,6 +12,13 @@ import type {
 } from "@shared/appointment-requests";
 import { appointmentStatuses, type AppointmentRequestStatus, type AppointmentStatus } from "@shared/schema";
 import type { AppointmentServiceScheduleEntry } from "@shared/appointment-service-schedule";
+import { appointmentReceiptTokenPattern, type PublicAppointmentReceipt } from "@shared/appointment-receipts";
+import {
+  appointmentReceiptsEnabled,
+  digestAppointmentReceipt,
+  issueAppointmentReceipt,
+  replayPublicRequestReceipt,
+} from "./appointment-receipts";
 import {
   MultiServiceAppointmentValidationError,
   planAppointmentServices,
@@ -742,14 +749,22 @@ export async function createAppointmentRequestWithPool(
       SELECT * FROM ${table("appointment_requests")}
       WHERE location_id = $1 AND idempotency_key = $2 FOR UPDATE
     `, [locationId, input.idempotencyKey]);
+    const receiptsEnabled = !options.qaCampaign && await appointmentReceiptsEnabled(client, locationId);
+    // The browser generates its retry key with crypto.randomUUID(). Legacy
+    // caller-chosen keys still deduplicate but cannot recover a capability.
+    const publicReplay = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
+      .test(input.idempotencyKey);
+    const receiptSubject = (id: number) => ({ kind: "request" as const, id, locationId });
     if (existing.rows[0]) {
       if (existing.rows[0].request_fingerprint !== fingerprint) {
         throw new AppointmentRequestError(409, "APPOINTMENT_REQUEST_IDEMPOTENCY_CONFLICT", "A chave de idempotência já foi usada noutro pedido.");
       }
       const rows = await loadSegments(client, existing.rows[0].id, table);
       const proposal = await loadActiveProposal(client, existing.rows[0].id, table);
+      const receipt = receiptsEnabled && publicReplay
+        ? await replayPublicRequestReceipt(client, receiptSubject(existing.rows[0].id)) : null;
       await client.query("COMMIT");
-      return { request: mapRequest(existing.rows[0], rows, proposal), reused: true };
+      return { request: mapRequest(existing.rows[0], rows, proposal), reused: true, ...(receipt && { receipt }) };
     }
 
     // Pending requests deliberately do not reserve the slot, but accepting a
@@ -808,8 +823,10 @@ export async function createAppointmentRequestWithPool(
       }
       const rows = await loadSegments(client, request.id, table);
       const proposal = await loadActiveProposal(client, request.id, table);
+      const receipt = receiptsEnabled && publicReplay
+        ? await replayPublicRequestReceipt(client, receiptSubject(request.id)) : null;
       await client.query("COMMIT");
-      return { request: mapRequest(request, rows, proposal), reused: true };
+      return { request: mapRequest(request, rows, proposal), reused: true, ...(receipt && { receipt }) };
     }
     const request = created.rows[0];
     if (executionMode === "separated") {
@@ -894,9 +911,11 @@ export async function createAppointmentRequestWithPool(
       createdAt: new Date(request.created_at),
     });
     await options.afterRequestNotificationCreated?.();
+    const receipt = receiptsEnabled
+      ? await issueAppointmentReceipt(client, receiptSubject(request.id), { publicReplay }) : null;
     await client.query("SET CONSTRAINTS ALL IMMEDIATE");
     await client.query("COMMIT");
-    return { request: mapRequest(request, insertedSegments), reused: false };
+    return { request: mapRequest(request, insertedSegments), reused: false, ...(receipt && { receipt }) };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -1870,21 +1889,17 @@ export async function respondToAppointmentRequestProposalWithPool(
   }
 }
 
-async function loadPublicProposalAppointment(
+async function loadPublicReceiptAppointment(
   client: PoolClient,
   table: ReturnType<typeof tableFactory>,
-  request: RequestRow,
-  proposal: ProposalRow,
-  original: SegmentRow[],
-): Promise<PublicProposalAppointment<Date> | null> {
-  if (request.status !== "approved" || request.appointment_id === null) return null;
-  // IDs are used only to compare the current plan with the request snapshot.
-  // The public response contains only the allowlisted customer-facing fields.
+  appointmentId: number,
+  locationId: number,
+) {
   const result = await client.query<{
     status: AppointmentStatus;
     start_time: Date;
     timezone: string;
-    schedule_changed: boolean;
+    reschedule_revision: number;
     services: Array<{
       serviceId: number | null;
       professionalId: number;
@@ -1897,7 +1912,7 @@ async function loadPublicProposalAppointment(
     }>;
   }>(`
     SELECT appointment.status, appointment.start_time AT TIME ZONE 'UTC' AS start_time, location.timezone,
-      (appointment.reschedule_revision > 0 OR appointment.start_time <> proposal.proposed_start_time) AS schedule_changed,
+      appointment.reschedule_revision,
       COALESCE((
         SELECT jsonb_agg(jsonb_build_object(
           'serviceId', segment.service_id,
@@ -1923,14 +1938,26 @@ async function loadPublicProposalAppointment(
         'executionStage', 0
       ))) AS services
     FROM ${table("appointments")} appointment
-    JOIN ${table("appointment_request_proposals")} proposal ON proposal.id = $3
     JOIN ${table("locations")} location ON location.id = appointment.location_id
     JOIN ${table("barbers")} professional ON professional.id = appointment.barber_id
     LEFT JOIN ${table("services")} service ON service.id = appointment.service_id
     WHERE appointment.id = $1 AND appointment.location_id = $2
-  `, [request.appointment_id, request.location_id, proposal.id]);
+  `, [appointmentId, locationId]);
   const appointment = result.rows[0];
   if (!appointment || !appointmentStatuses.includes(appointment.status)) return null;
+  return appointment;
+}
+
+async function loadPublicProposalAppointment(
+  client: PoolClient,
+  table: ReturnType<typeof tableFactory>,
+  request: RequestRow,
+  proposal: ProposalRow,
+  original: SegmentRow[],
+): Promise<PublicProposalAppointment<Date> | null> {
+  if (request.status !== "approved" || request.appointment_id === null) return null;
+  const appointment = await loadPublicReceiptAppointment(client, table, request.appointment_id, request.location_id);
+  if (!appointment) return null;
   const detailsChanged = appointment.services.length !== original.length
     || appointment.services.some((segment, index) => {
       const previous = original[index];
@@ -1944,7 +1971,8 @@ async function loadPublicProposalAppointment(
     status: appointment.status,
     startTime: new Date(appointment.start_time),
     timeZone: appointment.timezone,
-    scheduleChanged: appointment.schedule_changed,
+    scheduleChanged: appointment.reschedule_revision > 0
+      || new Date(appointment.start_time).getTime() !== new Date(proposal.proposed_start_time).getTime(),
     detailsChanged,
     services: appointment.services.map((segment) => ({
       name: segment.name,
@@ -1955,6 +1983,75 @@ async function loadPublicProposalAppointment(
       executionStage: segment.executionStage,
     })),
   };
+}
+
+export async function inspectAppointmentReceiptWithPool(
+  pool: Pool, token: string,
+): Promise<PublicAppointmentReceipt | null> {
+  if (!appointmentReceiptTokenPattern.test(token)) return null;
+  const table = tableFactory();
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const relation = await client.query<{ present: boolean }>(
+      "SELECT to_regclass($1) IS NOT NULL AS present", [table("beauty_appointment_receipts")],
+    );
+    if (!relation.rows[0].present) return null;
+    const digest = digestAppointmentReceipt(token);
+    const issued = await client.query<{
+      request_id: number | null; appointment_id: number | null; location_id: number;
+      name: string; address: string; timezone: string; public_reference: string;
+    }>(`
+      SELECT receipt.request_id, receipt.appointment_id, receipt.location_id, receipt.public_reference,
+        location.name, location.address, location.timezone
+      FROM ${table("beauty_appointment_receipts")} receipt
+      JOIN ${table("locations")} location ON location.id = receipt.location_id
+      WHERE receipt.token_digest = $1 AND receipt.revoked_at IS NULL AND receipt.expires_at > now()
+    `, [digest]);
+    const row = issued.rows[0];
+    if (!row) return null;
+    const request = row.request_id === null ? null : await loadRequest(client, row.request_id, table);
+    if (row.request_id !== null && request?.location_id !== row.location_id) return null;
+    const scope = {
+      reference: row.public_reference,
+      location: { name: row.name, address: row.address, timeZone: row.timezone },
+    };
+    const appointmentId = request?.appointment_id ?? row.appointment_id;
+    if (appointmentId !== null) {
+      const appointment = await loadPublicReceiptAppointment(client, table, appointmentId, row.location_id);
+      if (!appointment) return null;
+      return {
+        ...scope, status: appointment.status, startTime: new Date(appointment.start_time).toISOString(),
+        proposalExpiresAt: null,
+        services: appointment.services.map((segment) => ({
+          name: segment.name, professionalName: segment.professionalName,
+          startTime: segment.startTime, durationMinutes: segment.durationMinutes,
+          priceCents: segment.priceCents, executionStage: segment.executionStage,
+        })),
+      };
+    }
+    if (!request || request.status === "approved") return null;
+    const segments = await loadSegments(client, request.id, table);
+    const active = request.status === "proposed" ? await loadActiveProposal(client, request.id, table) : null;
+    const proposal = active?.revision === request.revision && active.expires_at > new Date() ? active : null;
+    const schedule = proposal ? formatProposalServices(segments, request.requested_start_time, proposal)
+      : segments.map((segment) => ({
+        name: segment.service_name_snapshot, professionalName: segment.barber_name ?? null,
+        startTime: new Date(segment.start_time), durationMinutes: segment.duration_minutes,
+        priceCents: segment.service_price_cents_snapshot, executionStage: segment.execution_stage ?? segment.position,
+      }));
+    return {
+      ...scope, status: request.status === "refused" ? "refused" : proposal ? "proposed" : "pending",
+      startTime: new Date(proposal?.proposed_start_time ?? request.requested_start_time).toISOString(),
+      services: schedule.map(({ name, professionalName, startTime, durationMinutes, priceCents, executionStage }) => ({
+        name, professionalName, startTime: startTime.toISOString(), durationMinutes, priceCents, executionStage,
+      })),
+      proposalExpiresAt: proposal ? new Date(proposal.expires_at).toISOString() : null,
+    };
+  } finally {
+    await client.query("ROLLBACK").catch(() => undefined);
+    client.release();
+  }
 }
 
 export async function inspectAppointmentRequestProposalWithPool(
