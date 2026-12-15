@@ -1,4 +1,5 @@
 import { NotificationOperations } from "@/components/admin/NotificationOperations";
+import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -1541,12 +1542,6 @@ export function AppointmentDetailsDialog({
     .sort((left, right) => left.position - right.position);
   const isMultiServiceAppointment = serviceSegments.length >= 2;
   const multiServiceProfessionals = Array.from(new Set(serviceSegments.map((segment) => getBarberName(segment.barberId))));
-  const multiServiceStages = Array.from(new Set(serviceSegments.map((segment) => segment.executionStage)))
-    .map((stage) => ({
-      stage,
-      segments: serviceSegments.filter((segment) => segment.executionStage === stage),
-    }))
-    .sort((left, right) => left.stage - right.stage);
   const finalPrice = appointment.servicePriceCentsSnapshot
     ?? services?.find((service) => service.id === appointment.serviceId)?.price
     ?? 0;
@@ -1746,9 +1741,9 @@ export function AppointmentDetailsDialog({
                 <p className="mt-1 font-semibold text-white">
                   {isMultiServiceAppointment ? `${serviceSegments.length} serviços` : serviceName}
                 </p>
-                <p className="mt-1 text-xs text-gray-400">
+                {!isMultiServiceAppointment && <p className="mt-1 text-xs text-gray-400">
                   {appointmentExtras.length > 0 ? "Preço do serviço" : "Preço final"}: {formatAppointmentPrice(finalPrice)}
-                </p>
+                </p>}
                 {appointment.manualOutsideHours && (
                   <span className="mt-2 inline-flex rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200">
                     Marcação fora do horário
@@ -1764,28 +1759,10 @@ export function AppointmentDetailsDialog({
             </div>
             {isMultiServiceAppointment && (
               <div className="mt-3 space-y-3 rounded-xl border border-primary/20 bg-primary/5 px-3 py-3" data-testid="appointment-multi-service-summary">
-                {multiServiceStages.map(({ stage, segments }) => (
-                  <div key={stage}>
-                    <p className="text-[11px] font-bold uppercase tracking-widest text-primary">
-                      {segments.length > 1 ? "Em simultâneo" : stage === 0 ? "Primeiro serviço" : "Serviço seguinte"}
-                    </p>
-                    <div className="mt-1.5 space-y-1.5">
-                      {segments.map((segment) => {
-                        const segmentStart = parseISO(segment.startTime);
-                        const segmentEnd = new Date(segmentStart.getTime() + segment.durationMinutes * 60000);
-                        return (
-                          <div key={segment.id} className="flex flex-col gap-0.5 text-sm sm:flex-row sm:items-center sm:justify-between sm:gap-3">
-                            <span className="font-semibold text-white">{segment.serviceNameSnapshot} · {getBarberName(segment.barberId)}</span>
-                            <span className="shrink-0 text-xs text-gray-300 sm:text-right">
-                              <span className="block">{format(segmentStart, "HH:mm")}–{format(segmentEnd, "HH:mm")} · {segment.durationMinutes} min</span>
-                              <span className="mt-0.5 block font-semibold text-primary">{formatAppointmentPrice(segment.servicePriceCentsSnapshot)}</span>
-                            </span>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </div>
-                ))}
+                <AppointmentServiceSchedule showTotal={false} services={serviceSegments.map((segment) => ({
+                  ...segment, name: segment.serviceNameSnapshot, professionalName: getBarberName(segment.barberId),
+                  priceCents: segment.servicePriceCentsSnapshot,
+                }))} />
               </div>
             )}
             {(appointment.availabilityWindows?.length ?? 0) > 0 && (
@@ -1812,14 +1789,9 @@ export function AppointmentDetailsDialog({
               </div>
             )}
             <div className="mt-3 space-y-2 rounded-xl border border-white/10 bg-card px-3 py-3 text-sm" data-testid="appointment-price-breakdown">
-              {isMultiServiceAppointment ? serviceSegments.map((segment) => (
-                <div key={segment.id} className="flex items-start justify-between gap-4">
-                  <span className="min-w-0 break-words text-gray-300">{segment.serviceNameSnapshot}</span>
-                  <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(segment.servicePriceCentsSnapshot)}</span>
-                </div>
-              )) : (
+              {(!isMultiServiceAppointment || appointmentExtras.length > 0) && (
                 <div className="flex items-start justify-between gap-4">
-                  <span className="min-w-0 break-words text-gray-300">Serviço</span>
+                  <span className="min-w-0 break-words text-gray-300">{isMultiServiceAppointment ? "Serviços" : "Serviço"}</span>
                   <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(finalPrice)}</span>
                 </div>
               )}

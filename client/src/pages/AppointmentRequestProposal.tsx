@@ -1,11 +1,11 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { format, parseISO } from "date-fns";
-import { pt } from "date-fns/locale";
+import { parseISO } from "date-fns";
 import { Check, Loader2, X } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button-custom";
 import { Card, CardContent } from "@/components/ui/card";
+import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { apiRequest } from "@/lib/queryClient";
 import { APPOINTMENT_REQUEST_PUBLIC_COPY as requestCopy } from "@shared/business/copy/appointment-request.pt";
 import type { PublicAppointmentRequestProposal, PublicProposalAppointment } from "@shared/appointment-requests";
@@ -15,17 +15,8 @@ function getFragmentToken() {
   return new URLSearchParams(window.location.hash.replace(/^#/, "")).get("token")?.trim() ?? "";
 }
 
-function formatDateTime(value: string) {
-  const formatted = format(parseISO(value), "EEEE, d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt });
-  return `${formatted.charAt(0).toLocaleUpperCase("pt-PT")}${formatted.slice(1)}`;
-}
-
-function formatShortDateTime(value: string) {
-  return format(parseISO(value), "dd/MM/yyyy, HH:mm", { locale: pt });
-}
-
-function money(cents: number) {
-  return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(cents / 100);
+function formatDateTime(value: string, timeZone?: string, dateStyle: "full" | "short" = "full") {
+  return new Intl.DateTimeFormat("pt-PT", { timeZone, dateStyle, timeStyle: "short" }).format(parseISO(value));
 }
 
 function currentAppointmentCopy(appointment: PublicProposalAppointment | null) {
@@ -62,7 +53,6 @@ function AcceptedProposal({ appointment }: { appointment: PublicProposalAppointm
     dateStyle: "full",
     timeStyle: "short",
   });
-  const clock = new Intl.DateTimeFormat("pt-PT", { timeZone: appointment?.timeZone, hour: "2-digit", minute: "2-digit" });
 
   return <section className="space-y-5" aria-labelledby="proposal-booking-status">
     <div className="space-y-2">
@@ -74,19 +64,7 @@ function AcceptedProposal({ appointment }: { appointment: PublicProposalAppointm
         <p className="text-xs font-semibold text-muted-foreground">{appointment.status === "booked" ? "Horário atual" : "Horário da marcação"}</p>
         <time className="mt-1 block font-bold text-foreground" dateTime={appointment.startTime}>{dateTime.format(parseISO(appointment.startTime))}</time>
       </div>
-      <ul className="space-y-2" aria-label="Serviços da marcação">
-        {appointment.services.map((service, index) => {
-          const inParallel = appointment.services.some((other, otherIndex) => otherIndex !== index
-            && other.executionStage === service.executionStage);
-          return <li key={index} className="rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
-            <p className="font-semibold text-foreground">{service.name}</p>
-            <p className="break-words text-muted-foreground">{service.professionalName} · {service.durationMinutes} min
-              {appointment.services.length > 1 && <> · <time dateTime={service.startTime}>{clock.format(parseISO(service.startTime))}</time></>}
-              {inParallel && " · em simultâneo"}
-            </p>
-          </li>;
-        })}
-      </ul>
+      <AppointmentServiceSchedule services={appointment.services} timeZone={appointment.timeZone} label="Serviços da marcação" />
     </div>}
     <Button asChild variant="outline"><Link href="/">{requestCopy.success.backHome}</Link></Button>
   </section>;
@@ -118,7 +96,6 @@ function ProposalLink({ token }: { token: string }) {
       return response.json();
     },
   });
-  const total = data && data.status !== "accepted" ? data.services.reduce((sum, service) => sum + service.priceCents, 0) : 0;
   const active = data?.status === "active" && data.canRespond;
   const inactiveMessage = data?.status === "expired"
     ? "Esta proposta expirou. Não foi criada qualquer marcação por esta proposta."
@@ -170,18 +147,12 @@ function ProposalLink({ token }: { token: string }) {
               <p className="mt-2 text-sm leading-relaxed text-muted-foreground">{requestCopy.proposal.description}</p>
             </div>
             <div className="rounded-2xl border border-primary/30 bg-primary/5 p-4">
-              <p className="text-lg font-bold capitalize text-foreground">{formatDateTime(data.proposedStartTime)}</p>
-              <p className="mt-1 text-xs text-muted-foreground">{requestCopy.proposal.validUntil} {formatShortDateTime(data.expiresAt)}</p>
+              <p className="text-lg font-bold capitalize text-foreground">{formatDateTime(data.proposedStartTime, data.timeZone)}</p>
+              <p className="mt-1 text-xs text-muted-foreground">{requestCopy.proposal.validUntil} {formatDateTime(data.expiresAt, data.timeZone, "short")}</p>
             </div>
             <div className="space-y-3">
               <h2 className="font-semibold text-foreground">{data.services.length === 1 ? "Serviço" : "Serviços"}</h2>
-              {data.services.map((service, index) => <div key={service.position} className="flex justify-between gap-3 rounded-xl border border-border bg-background px-3 py-2.5 text-sm">
-                <span className="text-foreground">{service.position + 1}. {service.name}<small className="mt-0.5 block text-muted-foreground">{service.durationMinutes} min{index > 0 && service.executionStage === data.services[index - 1].executionStage ? " · em simultâneo" : ""}</small></span>
-                <strong className="shrink-0 text-foreground">{money(service.priceCents)}</strong>
-              </div>)}
-              <div className="flex justify-between border-t border-border pt-3 font-bold text-foreground">
-                <span>Total</span><span className="text-primary">{money(total)}</span>
-              </div>
+              <AppointmentServiceSchedule services={data.services} timeZone={data.timeZone} />
             </div>
             {active && <p className="rounded-xl bg-secondary/60 px-4 py-3 text-sm leading-relaxed text-secondary-foreground">
               {requestCopy.proposal.availabilityNotice}

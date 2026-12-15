@@ -1,6 +1,10 @@
 ﻿import { Resend } from "resend";
 import "dotenv/config";
 import type { CommunicationsCopy } from "@shared/business/copy/types";
+import {
+  formatServiceScheduleClock, formatServiceSchedulePrice, summarizeAppointmentServices,
+  type AppointmentServiceScheduleEntry,
+} from "@shared/appointment-service-schedule";
 import { getPublicBaseUrl } from "./public-url";
 import { resolvedBusinessConfig } from "./runtime-environment";
 
@@ -109,7 +113,7 @@ export type AppointmentRequestProposalEmailParams = {
   requestedStartTime: Date;
   proposedStartTime: Date;
   expiresAt: Date;
-  services: Array<{ name: string; durationMinutes: number }>;
+  services: AppointmentServiceScheduleEntry<Date>[];
   responseUrl: string;
   idempotencyKey: string;
 };
@@ -204,9 +208,18 @@ export function buildAppointmentRequestProposalEmail(params: AppointmentRequestP
   const requested = formatAppointmentForEmail(params.requestedStartTime, params.locationTimeZone);
   const proposed = formatAppointmentForEmail(params.proposedStartTime, params.locationTimeZone);
   const expires = formatAppointmentForEmail(params.expiresAt, params.locationTimeZone);
-  const services = params.services.map((service) => `
-    <li style="margin: 6px 0;">${escapeHtml(service.name)} · ${service.durationMinutes} min</li>
-  `).join("");
+  const summary = summarizeAppointmentServices(params.services);
+  const services = params.services.map((service) => {
+    const start = service.startTime;
+    const end = start && new Date(start.getTime() + service.durationMinutes * 60_000);
+    const hours = start && end
+      ? `${formatServiceScheduleClock(start, params.locationTimeZone)}–${formatServiceScheduleClock(end, params.locationTimeZone)}`
+      : "";
+    return `<li style="margin: 6px 0;">${escapeHtml([
+      service.name, service.professionalName, hours, `${service.durationMinutes} min`,
+      service.priceCents === undefined ? "" : formatServiceSchedulePrice(service.priceCents),
+    ].filter(Boolean).join(" · "))}</li>`;
+  }).join("");
   return {
     subject: `Proposta de novo horário - ${params.locationName}`,
     html: `
@@ -219,6 +232,8 @@ export function buildAppointmentRequestProposalEmail(params: AppointmentRequestP
           <p style="margin: 6px 0;"><strong>Novo horário:</strong> ${escapeHtml(proposed.date)}, às ${escapeHtml(proposed.time)}</p>
           <p style="margin: 14px 0 4px;"><strong>Serviços:</strong></p>
           <ul style="margin: 0; padding-left: 20px;">${services}</ul>
+          ${summary.modeLabel ? `<p>${summary.modeLabel} · ${summary.totalServiceMinutes} min de serviços</p>` : ""}
+          ${summary.totalPriceCents === null ? "" : `<p><strong>Total dos serviços:</strong> ${escapeHtml(formatServiceSchedulePrice(summary.totalPriceCents))}</p>`}
         </div>
         <p style="text-align: center; margin-top: 24px;">
           <a href="${escapeHtml(params.responseUrl)}" style="background-color: #8f4965; color: white; padding: 12px 20px; text-decoration: none; border-radius: 7px; font-weight: bold; display: inline-block;">Consultar e responder</a>

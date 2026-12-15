@@ -304,6 +304,7 @@ export function toConsultationAppointmentRequest<T extends Record<string, unknow
       proposedStartTime: activeProposal.proposedStartTime,
       status: activeProposal.status,
       expiresAt: activeProposal.expiresAt,
+      services: activeProposal.services,
       communication: communication ? {
         emailStatus: communication.emailStatus,
         emailSentAt: communication.emailSentAt,

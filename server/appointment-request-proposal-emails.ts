@@ -4,6 +4,7 @@ import {
   AppointmentRequestError,
   appointmentRequestProposalTokenHash,
   generateAppointmentRequestProposalToken,
+  getRequestProposalServicesWithClient,
 } from "./appointment-request-engine";
 import {
   sendAppointmentRequestProposalEmail,
@@ -49,7 +50,7 @@ type ProposalEmailCandidate = {
   expiresAt: Date;
   locationName: string;
   locationTimeZone: string;
-  services: Array<{ name: string; durationMinutes: number }>;
+  services: AppointmentRequestProposalEmailParams["services"];
 };
 
 export type AppointmentRequestProposalEmailWorkerDependencies = {
@@ -310,22 +311,13 @@ async function claimNextProposalEmail(
       expires_at: Date;
       location_name: string;
       location_timezone: string;
-      services: Array<{ name: string; durationMinutes: number }>;
     }>(`
       SELECT proposal.id AS proposal_id, request.id AS request_id, request.location_id,
         proposal.revision AS proposal_revision, proposal.email_delivery_revision,
         proposal.email_attempts, proposal.command_key, proposal.proposal_fingerprint,
         proposal.response_token_hash, request.customer_name, request.customer_email,
         request.requested_start_time, proposal.proposed_start_time, proposal.expires_at,
-        location.name AS location_name, location.timezone AS location_timezone,
-        COALESCE((
-          SELECT jsonb_agg(jsonb_build_object(
-            'name', segment.service_name_snapshot,
-            'durationMinutes', segment.duration_minutes
-          ) ORDER BY segment.position)
-          FROM ${table("appointment_request_segments")} segment
-          WHERE segment.request_id = request.id
-        ), '[]'::jsonb) AS services
+        location.name AS location_name, location.timezone AS location_timezone
       FROM ${table("appointment_request_proposals")} proposal
       INNER JOIN ${table("appointment_requests")} request ON request.id = proposal.request_id
       INNER JOIN ${table("locations")} location ON location.id = request.location_id
@@ -346,6 +338,9 @@ async function claimNextProposalEmail(
       await client.query("COMMIT");
       return null;
     }
+    const services = await getRequestProposalServicesWithClient(
+      client, row.request_id, row.requested_start_time, row.proposed_start_time,
+    );
     await client.query(`
       UPDATE ${table("appointment_request_proposals")}
       SET email_status = 'sending', email_attempts = email_attempts + 1,
@@ -371,7 +366,7 @@ async function claimNextProposalEmail(
       expiresAt: new Date(row.expires_at),
       locationName: row.location_name,
       locationTimeZone: row.location_timezone || "Europe/Lisbon",
-      services: row.services,
+      services,
     };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

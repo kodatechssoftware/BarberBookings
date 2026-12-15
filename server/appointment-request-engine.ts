@@ -10,6 +10,7 @@ import type {
   PublicProposalAppointment,
 } from "@shared/appointment-requests";
 import { appointmentStatuses, type AppointmentRequestStatus, type AppointmentStatus } from "@shared/schema";
+import type { AppointmentServiceScheduleEntry } from "@shared/appointment-service-schedule";
 import {
   MultiServiceAppointmentValidationError,
   planAppointmentServices,
@@ -267,6 +268,7 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
       status: proposal.status,
       expiresAt: new Date(proposal.expires_at),
       createdAt: new Date(proposal.created_at),
+      services: formatProposalServices(segments, row.requested_start_time, proposal.proposed_start_time),
       communication: {
         emailStatus: proposal.email_status,
         emailDeliveryRevision: Number(proposal.email_delivery_revision),
@@ -276,6 +278,25 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
       },
     } : null,
   };
+}
+
+function formatProposalServices(rows: SegmentRow[], requestedStart: Date, proposedStart: Date) {
+  const shift = new Date(proposedStart).getTime() - new Date(requestedStart).getTime();
+  return rows.map((row) => ({
+    position: Number(row.position),
+    executionStage: Number(row.execution_stage ?? row.position),
+    name: row.service_name_snapshot,
+    professionalName: row.barber_name ?? null,
+    startTime: new Date(new Date(row.start_time).getTime() + shift),
+    durationMinutes: Number(row.duration_minutes),
+    priceCents: Number(row.service_price_cents_snapshot),
+  } satisfies AppointmentServiceScheduleEntry<Date> & { position: number }));
+}
+
+export async function getRequestProposalServicesWithClient(
+  client: PoolClient, requestId: number, requestedStart: Date, proposedStart: Date,
+) {
+  return formatProposalServices(await loadSegments(client, requestId, tableFactory()), requestedStart, proposedStart);
 }
 
 function segmentTerms(rows: SegmentRow[], barberIds?: number[]): MultiServiceSegmentTerms[] {
@@ -827,7 +848,7 @@ export async function getAppointmentRequestWithPool(
             'executionStage', COALESCE(segment.execution_stage, segment.position),
             'serviceName', segment.service_name_snapshot,
             'professionalName', professional.name,
-            'startTime', segment.start_time,
+            'startTime', segment.start_time AT TIME ZONE 'UTC',
             'durationMinutes', segment.duration_minutes,
             'priceCents', segment.service_price_cents_snapshot
           ) ORDER BY segment.position)
@@ -839,7 +860,7 @@ export async function getAppointmentRequestWithPool(
           'executionStage', 0,
           'serviceName', COALESCE(appointment.service_name_snapshot, legacy_service.name, 'Serviço'),
           'professionalName', legacy_professional.name,
-          'startTime', appointment.start_time,
+          'startTime', appointment.start_time AT TIME ZONE 'UTC',
           'durationMinutes', appointment.duration_minutes,
           'priceCents', COALESCE(appointment.service_price_cents_snapshot, legacy_service.price, 0)
         ))) AS segments
@@ -1730,6 +1751,7 @@ async function loadPublicProposalAppointment(
       professionalName: string;
       startTime: string;
       durationMinutes: number;
+      priceCents: number;
       executionStage: number;
     }>;
   }>(`
@@ -1743,6 +1765,7 @@ async function loadPublicProposalAppointment(
           'professionalName', professional.name,
           'startTime', segment.start_time AT TIME ZONE 'UTC',
           'durationMinutes', segment.duration_minutes,
+          'priceCents', segment.service_price_cents_snapshot,
           'executionStage', COALESCE(segment.execution_stage, segment.position)
         ) ORDER BY segment.position)
         FROM ${table("appointment_service_segments")} segment
@@ -1755,6 +1778,7 @@ async function loadPublicProposalAppointment(
         'professionalName', professional.name,
         'startTime', appointment.start_time AT TIME ZONE 'UTC',
         'durationMinutes', appointment.duration_minutes,
+        'priceCents', COALESCE(appointment.service_price_cents_snapshot, service.price, 0),
         'executionStage', 0
       ))) AS services
     FROM ${table("appointments")} appointment
@@ -1786,6 +1810,7 @@ async function loadPublicProposalAppointment(
       professionalName: segment.professionalName,
       startTime: new Date(segment.startTime),
       durationMinutes: segment.durationMinutes,
+      priceCents: segment.priceCents,
       executionStage: segment.executionStage,
     })),
   };
@@ -1815,6 +1840,9 @@ export async function inspectAppointmentRequestProposalWithPool(
       await client.query("COMMIT");
       return { status: "accepted", appointment };
     }
+    const location = await client.query<{ timezone: string }>(
+      `SELECT timezone FROM ${table("locations")} WHERE id = $1`, [request.location_id],
+    );
     await client.query("COMMIT");
     const status = proposal.status === "active" && proposal.expires_at <= (options.now?.() ?? new Date())
       ? "expired" : proposal.status;
@@ -1824,13 +1852,8 @@ export async function inspectAppointmentRequestProposalWithPool(
       canRespond: status === "active" && request.status === "proposed" && request.revision === proposal.revision,
       proposedStartTime: new Date(proposal.proposed_start_time),
       expiresAt: new Date(proposal.expires_at),
-      services: rows.map((row) => ({
-        position: Number(row.position),
-        executionStage: Number(row.execution_stage ?? row.position),
-        name: row.service_name_snapshot,
-        durationMinutes: Number(row.duration_minutes),
-        priceCents: Number(row.service_price_cents_snapshot),
-      })),
+      timeZone: location.rows[0]?.timezone,
+      services: formatProposalServices(rows, request.requested_start_time, proposal.proposed_start_time),
     };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

@@ -75,8 +75,10 @@ test("proposal email explains the change and keeps the response token in the URL
     proposedStartTime: new Date("2030-06-02T10:30:00.000Z"),
     expiresAt: new Date("2030-06-05T10:30:00.000Z"),
     services: [
-      { name: "Manicure", durationMinutes: 60 },
-      { name: "Pedicure", durationMinutes: 45 },
+      { name: "Manicure", professionalName: "Ana", durationMinutes: 60, priceCents: 3200,
+        startTime: new Date("2030-06-02T10:30:00Z"), executionStage: 0 },
+      { name: "Pedicure", professionalName: "Beatriz", durationMinutes: 45, priceCents: 2300,
+        startTime: new Date("2030-06-02T11:30:00Z"), executionStage: 1 },
     ],
     responseUrl: "https://beauty.example.test/appointment-request/proposal#token=safe-response-token",
     idempotencyKey: "proposal:1:email:1",
@@ -86,6 +88,10 @@ test("proposal email explains the change and keeps the response token in the URL
   assert.match(content.html, /Pedicure/);
   assert.match(content.html, /10:00/);
   assert.match(content.html, /11:30/);
+  assert.match(content.html, /Ana · 11:30–12:30 · 60 min · 32,00/);
+  assert.match(content.html, /Beatriz · 12:30–13:15 · 45 min · 23,00/);
+  assert.match(content.html, /Serviços consecutivos · 105 min de serviços/);
+  assert.match(content.html, /Total dos serviços:<\/strong> 55,00/);
   assert.match(content.html, /#token=safe-response-token/);
   assert.doesNotMatch(content.html, /\?token=/);
 });

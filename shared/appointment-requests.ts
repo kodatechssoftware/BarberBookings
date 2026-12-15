@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { AppointmentServiceScheduleEntry } from "./appointment-service-schedule";
 import { normalizePhoneNumber, supportedPhoneValidationMessage } from "./phone-countries";
 import type { AppointmentRequestProposalStatus, AppointmentRequestStatus, AppointmentStatus } from "./schema";
 
@@ -75,13 +76,7 @@ export type PublicProposalAppointment<Timestamp = string> = {
   timeZone: string;
   scheduleChanged: boolean;
   detailsChanged: boolean;
-  services: Array<{
-    name: string;
-    professionalName: string;
-    startTime: Timestamp;
-    durationMinutes: number;
-    executionStage: number;
-  }>;
+  services: Array<AppointmentServiceScheduleEntry<Timestamp> & { professionalName: string; startTime: Timestamp }>;
 };
 
 export type PublicAppointmentRequestProposal<Timestamp = string> = {
@@ -93,5 +88,6 @@ export type PublicAppointmentRequestProposal<Timestamp = string> = {
   canRespond: boolean;
   proposedStartTime: Timestamp;
   expiresAt: Timestamp;
-  services: Array<{ position: number; executionStage: number; name: string; durationMinutes: number; priceCents: number }>;
+  timeZone?: string;
+  services: Array<AppointmentServiceScheduleEntry<Timestamp> & { position: number; priceCents: number }>;
 };

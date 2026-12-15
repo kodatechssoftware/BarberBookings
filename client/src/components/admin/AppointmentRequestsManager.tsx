@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -19,6 +19,8 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
 import { Card, CardContent } from "@/components/ui/card";
+import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
+import type { AppointmentServiceScheduleEntry } from "@shared/appointment-service-schedule";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -62,6 +64,7 @@ type AppointmentRequest = {
     proposedStartTime: string;
     expiresAt: string;
     status: string;
+    services?: AppointmentServiceScheduleEntry[];
     communication: {
       emailStatus: "disabled" | "missing" | "pending" | "sending" | "retry" | "sent" | "failed";
       emailDeliveryRevision: number;
@@ -263,10 +266,6 @@ const historyEventCopy: Record<string, {
   },
 };
 
-function money(cents: number) {
-  return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(cents / 100);
-}
-
 function dateTime(value: string) {
   return format(parseISO(value), "d MMM yyyy, HH:mm", { locale: pt });
 }
@@ -395,7 +394,6 @@ export function AppointmentRequestsManager({
       return response.json();
     },
   });
-  const total = useMemo(() => detail?.segments.reduce((sum, segment) => sum + segment.servicePriceCentsSnapshot, 0) ?? 0, [detail]);
   const selectedProposalStart = proposalAvailability.data?.starts.includes(proposalTime)
     ? proposalTime
     : null;
@@ -596,24 +594,26 @@ export function AppointmentRequestsManager({
             <div><p className="text-gray-400">Cliente</p><p className="font-semibold">{detail.customerName}</p>{detail.customerPhone && <p>{detail.customerPhone}</p>}{detail.customerEmail && <p>{detail.customerEmail}</p>}</div>
             <div><p className="text-gray-400">Horário pedido</p><p className="font-semibold">{dateTime(detail.requestedStartTime)}</p><p className="mt-2 text-gray-400">Estado</p><p>{statusLabels[detail.status]}</p></div>
           </div>
-          <div className="space-y-2"><h3 className="font-semibold">Serviços</h3>{detail.segments.map((segment, index) => <div key={`${segment.position}-${segment.serviceId}`} className="flex justify-between gap-4 rounded-lg bg-background/50 p-3 text-sm"><span>{segment.position + 1}. {segment.serviceNameSnapshot}<small className="block text-gray-400">{segment.durationMinutes} min · {segment.barberName || "Profissional"}{index > 0 && segment.executionStage === detail.segments[index - 1].executionStage ? " · em simultâneo" : ""}</small></span><strong>{money(segment.servicePriceCentsSnapshot)}</strong></div>)}<div className="flex justify-between border-t border-white/10 pt-2 font-bold"><span>Total</span><span className="text-primary">{money(total)}</span></div></div>
+          <div className="space-y-2"><h3 className="font-semibold">Serviços pedidos</h3>
+            <AppointmentServiceSchedule timeZone={timeZone} services={detail.segments.map((segment) => ({
+              ...segment, name: segment.serviceNameSnapshot, professionalName: segment.barberName,
+              priceCents: segment.servicePriceCentsSnapshot,
+            }))} />
+          </div>
           {detail.confirmedAppointment && <section className="space-y-3 rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-4" data-testid="confirmed-appointment-summary">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" aria-hidden="true" />
               <div>
                 <h3 className="font-semibold text-emerald-200">Marcação efetivamente confirmada</h3>
                 <p className="mt-1 text-sm text-white">{dateTime(detail.confirmedAppointment.startTime)}</p>
-                <p className="mt-1 text-xs text-gray-300">Duração real: {detail.confirmedAppointment.durationMinutes} min · Estado: {detail.confirmedAppointment.status}</p>
               </div>
             </div>
             {detail.requestedStartTime !== detail.confirmedAppointment.startTime && <div className="grid gap-2 text-xs sm:grid-cols-2">
               <div className="rounded-lg bg-background/35 p-3"><span className="text-gray-400">Horário pedido</span><strong className="mt-1 block text-white">{dateTime(detail.requestedStartTime)}</strong></div>
               <div className="rounded-lg bg-background/35 p-3"><span className="text-gray-400">Horário confirmado</span><strong className="mt-1 block text-emerald-200">{dateTime(detail.confirmedAppointment.startTime)}</strong></div>
             </div>}
-            <div className="space-y-2">{detail.confirmedAppointment.segments.map((segment) => <div key={segment.position} className="rounded-lg bg-background/35 p-3 text-sm">
-              <strong>{segment.serviceName} — {segment.professionalName}</strong>
-              <small className="mt-1 block text-gray-300">{dateTime(segment.startTime)} · {segment.durationMinutes} min · {money(segment.priceCents)}</small>
-            </div>)}</div>
+            <AppointmentServiceSchedule timeZone={timeZone}
+              services={detail.confirmedAppointment.segments.map((segment) => ({ ...segment, name: segment.serviceName }))} />
           </section>}
           {(detail.clientCommunications?.length ?? 0) > 0 && <section className="space-y-2 rounded-xl border border-white/10 p-4 text-sm">
             <h3 className="font-semibold">Comunicações à cliente</h3>
@@ -639,6 +639,8 @@ export function AppointmentRequestsManager({
                 </div>
                 <p className="mt-2 text-xs text-gray-400">Disponível até {dateTime(detail.activeProposal.expiresAt)}.</p>
               </div>
+              {!!detail.activeProposal.services?.length &&
+                <AppointmentServiceSchedule services={detail.activeProposal.services} timeZone={timeZone} />}
               <div className={cn("rounded-lg border p-3", email.tone)} data-testid="proposal-email-status">
                 <div className="flex items-start gap-2">
                   <Mail className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
@@ -815,25 +817,11 @@ export function AppointmentRequestsManager({
                   <h3 id="proposal-summary-heading" className="font-semibold">{isAgreement ? "Rever marcação" : "Resumo da proposta"}</h3>
                   <p className="text-sm text-gray-200">{dateTimeInTimeZone(selectedProposalStart, timeZone)}</p>
                 </div>
-                <div className="text-sm sm:text-right">
-                  <p>{proposalAvailability.data.durationMinutes} min</p>
-                  <strong className="text-primary">{money(proposalAvailability.data.totalPriceCents)}</strong>
-                </div>
               </div>
-              <div className="space-y-2">
-                {proposalAvailability.data.segments.map((segment) => {
-                  const segmentStart = new Date(new Date(selectedProposalStart).getTime() + segment.startOffsetMinutes * 60_000);
-                  const isParallel = proposalAvailability.data!.segments.filter((candidate) => candidate.executionStage === segment.executionStage).length > 1;
-                  return <div key={`${segment.position}-${segment.serviceId}`} className="flex items-start justify-between gap-3 rounded-lg bg-background/40 px-3 py-2 text-sm">
-                    <span className="min-w-0">
-                      <strong className="block truncate">{segment.serviceName}</strong>
-                      <small className="text-gray-400">{segment.barberName || "Profissional"}{isParallel ? " · em simultâneo" : ""}</small>
-                      {isAgreement && <small className="block text-gray-400">{segment.durationMinutes} min · {money(segment.priceCents)}</small>}
-                    </span>
-                    <span className="shrink-0 font-medium">{timeInTimeZone(segmentStart, timeZone)}</span>
-                  </div>;
-                })}
-              </div>
+              <AppointmentServiceSchedule timeZone={timeZone} services={proposalAvailability.data.segments.map((segment) => ({
+                ...segment, name: segment.serviceName, professionalName: segment.barberName,
+                startTime: new Date(new Date(selectedProposalStart).getTime() + segment.startOffsetMinutes * 60_000),
+              }))} />
               <p className="text-xs text-gray-400">{isAgreement
                 ? "Ao confirmar, verificamos novamente a disponibilidade e registamos a notificação habitual de confirmação."
                 : "A disponibilidade será novamente validada ao enviar a proposta e quando a cliente a aceitar."}</p>

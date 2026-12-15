@@ -325,6 +325,15 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     assert.equal(linkResponse.status(), 200, await linkResponse.text());
     const proposalUrl = String(((await linkResponse.json()) as { url: string }).url).replace(/^https?:\/\/[^/]+/, baseUrl);
     await publicPage.goto(proposalUrl);
+    const activeSchedule = publicPage.getByTestId("appointment-service-schedule");
+    await activeSchedule.getByText("Ana Lifecycle QA", { exact: true }).waitFor();
+    assert.match(await activeSchedule.innerText(), /Beatriz Lifecycle QA/);
+    assert.match(await activeSchedule.innerText(), /68,00/);
+    assert.equal(await activeSchedule.locator("time").first().getAttribute("datetime"), proposedStartTime);
+    if (process.env.BEAUTY_AGREED_TIME_SCREENSHOTS) {
+      await mkdir(process.env.BEAUTY_AGREED_TIME_SCREENSHOTS, { recursive: true });
+      await publicPage.screenshot({ path: path.join(process.env.BEAUTY_AGREED_TIME_SCREENSHOTS, "proposta-servicos.png") });
+    }
     await publicPage.getByRole("button", { name: /Aceitar novo hor/i }).click();
     await publicPage.getByRole("heading", { name: /confirmada/i }).waitFor();
     assert.equal(await publicPage.getByRole("button", { name: /Aceitar novo hor/i }).count(), 0);
@@ -527,7 +536,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       assert.ok(booking);
       assert.deepEqual(Object.keys(booking).sort(), ["detailsChanged", "scheduleChanged", "services", "startTime", "status", "timeZone"]);
       for (const service of booking.services) {
-        assert.deepEqual(Object.keys(service).sort(), ["durationMinutes", "executionStage", "name", "professionalName", "startTime"]);
+        assert.deepEqual(Object.keys(service).sort(), ["durationMinutes", "executionStage", "name", "priceCents", "professionalName", "startTime"]);
       }
       await page.getByRole("heading", { name: heading, exact: true }).waitFor();
       assert.equal(await page.getByRole("button", { name: /Aceitar novo hor|Não aceitar este hor/i }).count(), 0);
