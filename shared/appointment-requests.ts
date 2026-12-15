@@ -49,6 +49,13 @@ export const appointmentRequestAvailabilitySchema = z.object({
 
 export const appointmentRequestProposalAvailabilitySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  barberIds: z.array(z.number().int().positive()).min(1).max(12).optional(),
+});
+
+export const appointmentRequestAgreedTimeSchema = z.object({
+  revision: z.number().int().positive(),
+  startTime: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
+  barberIds: z.array(z.number().int().positive()).min(1).max(12),
 });
 
 export const appointmentRequestListQuerySchema = z.object({
@@ -59,6 +66,7 @@ export type CreateAppointmentRequestInput = z.infer<typeof createAppointmentRequ
 export type AppointmentRequestExecutionMode = z.infer<typeof appointmentRequestExecutionModeSchema>;
 export type AppointmentRequestRefusalInput = z.infer<typeof appointmentRequestRefusalSchema>;
 export type AppointmentRequestProposalInput = z.infer<typeof appointmentRequestProposalSchema>;
+export type AppointmentRequestAgreedTimeInput = z.infer<typeof appointmentRequestAgreedTimeSchema>;
 export type AppointmentRequestProposalResponseInput = z.infer<typeof appointmentRequestProposalResponseSchema>;
 
 export type PublicProposalAppointment<Timestamp = string> = {

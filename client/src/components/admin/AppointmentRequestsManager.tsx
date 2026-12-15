@@ -30,8 +30,10 @@ import { dateKeyInTimeZone } from "@/lib/availability";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { RequestNotificationSettingsDialog } from "@/components/admin/RequestNotificationSettingsDialog";
+import type { AppointmentRequestAgreedTimeInput } from "@shared/appointment-requests";
 
 type RequestStatus = "pending" | "proposed" | "approved" | "refused";
+type RequestAction = "refuse" | "propose" | "confirm-agreed";
 type AppointmentRequest = {
   id: number;
   locationId: number;
@@ -99,6 +101,7 @@ type AppointmentRequest = {
     from_status?: string | null;
     to_status?: string | null;
     reason?: string | null;
+    metadata?: { approvalMode?: string } | null;
     created_at: string;
   }>;
 };
@@ -121,6 +124,8 @@ type ProposalAvailability = {
     priceCents: number;
   }>;
 };
+
+type AgreedProfessional = { serviceId: number; id: number; name: string };
 
 const statusLabels: Record<RequestStatus, string> = {
   pending: "Pendente",
@@ -195,6 +200,18 @@ const historyEventCopy: Record<string, {
     action: "Aprovada",
     icon: CheckCircle2,
     tone: "border-emerald-400/25 bg-emerald-400/10 text-emerald-200",
+  },
+  agreed_time_confirmed: {
+    title: "Horário acordado confirmado",
+    action: "Confirmado",
+    icon: CheckCircle2,
+    tone: "border-emerald-400/25 bg-emerald-400/10 text-emerald-200",
+  },
+  proposal_closed_by_agreement: {
+    title: "Proposta encerrada pela confirmação do horário acordado",
+    action: "Encerrada",
+    icon: MessageSquare,
+    tone: "border-violet-400/25 bg-violet-400/10 text-violet-200",
   },
   request_refused: {
     title: "Pedido recusado",
@@ -323,10 +340,13 @@ export function AppointmentRequestsManager({
 }) {
   const [status, setStatus] = useState<RequestStatus | "all">("pending");
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [action, setAction] = useState<"refuse" | "propose" | null>(null);
+  const [action, setAction] = useState<RequestAction | null>(null);
   const [reason, setReason] = useState("");
   const [proposalDate, setProposalDate] = useState("");
   const [proposalTime, setProposalTime] = useState("");
+  const [agreementRevision, setAgreementRevision] = useState(0);
+  const [barberIds, setBarberIds] = useState<number[]>([]);
+  const [decisionError, setDecisionError] = useState("");
   const { toast } = useToast();
   useEffect(() => {
     if (!openRequestId) return;
@@ -347,16 +367,29 @@ export function AppointmentRequestsManager({
     refetchInterval: selectedId !== null ? 10_000 : false,
     refetchOnWindowFocus: true,
   });
+  const isAgreement = action === "confirm-agreed";
+  const isScheduling = action === "propose" || isAgreement;
+  const professionals = useQuery<AgreedProfessional[]>({
+    queryKey: ["admin-appointment-request-agreed-professionals", locationId, selectedId],
+    enabled: !readOnly && isAgreement && selectedId !== null,
+    queryFn: () => requestJson(`/api/admin/appointment-requests/${selectedId}/agreed-professionals`, locationId),
+  });
+  const hasProfessionalSelection = Boolean(detail?.segments.length
+    && detail.segments.every((segment, index) => professionals.data?.some(
+      (candidate) => candidate.serviceId === segment.serviceId && candidate.id === barberIds[index],
+    )));
   const proposalAvailability = useQuery<ProposalAvailability>({
-    queryKey: ["admin-appointment-request-proposal-availability", locationId, selectedId, detail?.revision, proposalDate],
-    enabled: !readOnly && action === "propose" && selectedId !== null && Boolean(proposalDate),
+    queryKey: ["admin-appointment-request-proposal-availability", locationId, selectedId,
+      isAgreement ? agreementRevision : detail?.revision, proposalDate, isAgreement ? barberIds : null],
+    enabled: !readOnly && isScheduling && selectedId !== null && Boolean(proposalDate)
+      && (!isAgreement || hasProfessionalSelection),
     staleTime: 0,
     refetchOnMount: "always",
     queryFn: async () => {
       const response = await apiRequest(
         "POST",
         `/api/admin/appointment-requests/${selectedId}/proposal-availability`,
-        { date: proposalDate },
+        { date: proposalDate, ...(isAgreement ? { barberIds } : {}) },
         { headers: locationHeaders(locationId) },
       );
       return response.json();
@@ -373,22 +406,36 @@ export function AppointmentRequestsManager({
     }
   }, [proposalAvailability.data?.starts, proposalTime]);
 
-  const openProposalDialog = () => {
-    if (readOnly) return;
+  const openScheduleDialog = (kind: "propose" | "confirm-agreed") => {
+    if (readOnly || !detail) return;
     const today = dateKeyInTimeZone(new Date(), timeZone);
-    const reference = detail?.activeProposal?.proposedStartTime ?? detail?.requestedStartTime;
+    const reference = detail.activeProposal?.proposedStartTime ?? detail.requestedStartTime;
     const requestedDate = reference ? dateKeyInTimeZone(new Date(reference), timeZone) : today;
     setProposalDate(requestedDate >= today ? requestedDate : today);
     setProposalTime("");
-    setAction("propose");
+    setAgreementRevision(detail.revision);
+    setBarberIds(detail.segments.map((segment) => segment.barberId));
+    setDecisionError("");
+    setAction(kind);
   };
 
   const mutation = useMutation({
-    mutationFn: async (kind: "approve" | "refuse" | "propose") => {
+    mutationFn: async (kind: "approve" | RequestAction) => {
       if (readOnly) throw new Error("O modo de consulta não permite alterar pedidos.");
       if (!selectedId) throw new Error("Pedido inválido.");
       let body: unknown = {};
+      setDecisionError("");
       if (kind === "refuse") body = { reason: reason.trim() || null };
+      if (kind === "confirm-agreed") {
+        if (!selectedProposalStart || !hasProfessionalSelection) {
+          throw new Error("Escolha os profissionais e um dos horários disponíveis.");
+        }
+        body = {
+          revision: agreementRevision,
+          startTime: new Date(selectedProposalStart).toISOString(),
+          barberIds,
+        } satisfies Omit<AppointmentRequestAgreedTimeInput, "startTime"> & { startTime: string };
+      }
       if (kind === "propose") {
         if (!proposalDate || !proposalTime) throw new Error("Escolha a data e a hora propostas.");
         const startTime = new Date(proposalTime);
@@ -409,7 +456,7 @@ export function AppointmentRequestsManager({
     onSuccess: async (_result, kind) => {
       await queryClient.invalidateQueries({ queryKey: ["admin-appointment-requests", locationId] });
       await queryClient.invalidateQueries({ queryKey: ["admin-appointment-request", locationId, selectedId] });
-      if (kind === "approve") {
+      if (kind === "approve" || kind === "confirm-agreed") {
         await queryClient.invalidateQueries({
           predicate: (query) => {
             const root = query.queryKey[0];
@@ -419,8 +466,9 @@ export function AppointmentRequestsManager({
         });
       }
       toast({
-        title: kind === "approve" ? "Pedido aprovado" : kind === "refuse" ? "Pedido recusado" : "Proposta registada",
-        description: kind === "approve"
+        title: kind === "confirm-agreed" ? "Horário acordado confirmado"
+          : kind === "approve" ? "Pedido aprovado" : kind === "refuse" ? "Pedido recusado" : "Proposta registada",
+        description: kind === "approve" || kind === "confirm-agreed"
           ? "A marcação foi criada e a disponibilidade voltou a ser validada."
           : kind === "propose"
             ? "O novo horário ficou registado. Consulte o estado da comunicação no detalhe do pedido."
@@ -431,10 +479,20 @@ export function AppointmentRequestsManager({
       setProposalDate("");
       setProposalTime("");
     },
-    onError: (error: Error & { code?: string }) => {
+    onError: (error: Error & { code?: string }, kind) => {
       if (error.code === "APPOINTMENT_REQUEST_TIME_UNAVAILABLE") {
         setProposalTime("");
         void proposalAvailability.refetch();
+      }
+      if (kind === "confirm-agreed") {
+        setDecisionError(error instanceof TypeError
+          ? "Não foi possível receber a resposta. Pode voltar a confirmar a mesma seleção ou consultar o pedido."
+          : error.message);
+        if (error.code === "APPOINTMENT_REQUEST_REVISION_STALE" || error.code === "APPOINTMENT_REQUEST_TRANSITION_INVALID") {
+          setProposalTime("");
+          void queryClient.invalidateQueries({ queryKey: ["admin-appointment-request", locationId, selectedId] });
+          void queryClient.invalidateQueries({ queryKey: ["admin-appointment-requests", locationId] });
+        }
       }
       toast({
         title: error.code === "APPOINTMENT_REQUEST_TIME_UNAVAILABLE" ? "Horário indisponível" : "Não foi possível concluir",
@@ -619,7 +677,10 @@ export function AppointmentRequestsManager({
             <h3 className="font-semibold">Histórico</h3>
             <ol className="space-y-3" aria-label="Histórico do pedido">
               {detail.history!.map((event) => {
-                const presentation = historyEventCopy[event.event_type] ?? {
+                const eventType = event.metadata?.approvalMode === "agreed_time"
+                  ? event.event_type === "proposal_replaced" ? "proposal_closed_by_agreement" : "agreed_time_confirmed"
+                  : event.event_type;
+                const presentation = historyEventCopy[eventType] ?? {
                   title: "Atualização do pedido",
                   action: "Registada",
                   icon: Clock,
@@ -640,9 +701,10 @@ export function AppointmentRequestsManager({
               })}
             </ol>
           </div>}
-          {!readOnly && (detail.status === "pending" || detail.status === "proposed") && <div className="grid gap-2 sm:grid-cols-3">
-            <Button disabled={mutation.isPending || detail.status !== "pending"} onClick={() => mutation.mutate("approve")}><Check className="mr-2 h-4 w-4" />Aprovar</Button>
-            <Button variant="outline" disabled={mutation.isPending} onClick={openProposalDialog}><MessageSquare className="mr-2 h-4 w-4" />Propor horário</Button>
+          {!readOnly && (detail.status === "pending" || detail.status === "proposed") && <div className="grid gap-2 sm:grid-cols-2">
+            {detail.status === "pending" && <Button disabled={mutation.isPending} onClick={() => mutation.mutate("approve")}><Check className="mr-2 h-4 w-4" />Aprovar horário pedido</Button>}
+            <Button variant="outline" disabled={mutation.isPending} onClick={() => openScheduleDialog("confirm-agreed")}><CalendarClock className="mr-2 h-4 w-4" />Confirmar horário acordado</Button>
+            <Button variant="outline" disabled={mutation.isPending} onClick={() => openScheduleDialog("propose")}><MessageSquare className="mr-2 h-4 w-4" />Enviar proposta</Button>
             <Button variant="outline" className="border-red-400/30 text-red-300" disabled={mutation.isPending} onClick={() => setAction("refuse")}><X className="mr-2 h-4 w-4" />Recusar</Button>
           </div>}
         </div>}
@@ -652,11 +714,13 @@ export function AppointmentRequestsManager({
     <Dialog open={!readOnly && action !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setAction(null); }}>
       <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto border-white/10 bg-card text-white">
         <DialogHeader>
-          <DialogTitle>{action === "refuse" ? "Recusar pedido" : "Propor outro horário"}</DialogTitle>
+          <DialogTitle>{action === "refuse" ? "Recusar pedido" : isAgreement ? "Confirmar horário acordado" : "Enviar proposta"}</DialogTitle>
           <DialogDescription className="text-gray-400">
             {action === "refuse"
               ? "A decisão fica registada no histórico do pedido."
-              : "Escolha uma data e um dos horários disponíveis para todos os serviços e profissionais."}
+              : isAgreement
+                ? "Use esta opção se a cliente já aceitou o horário. A marcação é criada de imediato e qualquer proposta ativa fica encerrada."
+                : "Escolha uma data e um dos horários disponíveis para todos os serviços e profissionais."}
           </DialogDescription>
         </DialogHeader>
         {action === "refuse" ? <div className="space-y-2"><Label htmlFor="request-refusal-reason">Motivo opcional</Label><Textarea id="request-refusal-reason" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></div>
@@ -668,17 +732,52 @@ export function AppointmentRequestsManager({
                 type="date"
                 min={dateKeyInTimeZone(new Date(), timeZone)}
                 value={proposalDate}
+                disabled={mutation.isPending}
                 onChange={(event) => {
                   setProposalDate(event.target.value);
                   setProposalTime("");
+                  setDecisionError("");
                 }}
               />
             </div>
 
-            <section className="space-y-3" aria-labelledby="proposal-times-heading">
+            {isAgreement && <fieldset disabled={mutation.isPending} className="min-w-0 space-y-3">
+              <legend className="text-sm font-semibold">Profissionais por serviço</legend>
+              {professionals.isError
+                ? <div role="alert" className="space-y-2 text-sm text-red-200">
+                  <p>Não foi possível carregar os profissionais.</p>
+                  <Button size="sm" variant="outline" onClick={() => professionals.refetch()}>Tentar novamente</Button>
+                </div>
+                : professionals.isPending
+                  ? <p role="status" className="text-sm text-gray-300">A carregar profissionais…</p>
+                  : detail?.segments.map((segment, index) => {
+                    const choices = professionals.data.filter(({ serviceId }) => serviceId === segment.serviceId);
+                    return <div key={segment.position} className="min-w-0 space-y-1">
+                      <Label htmlFor={`agreed-professional-${segment.position}`}>{segment.serviceNameSnapshot}</Label>
+                      <select
+                        id={`agreed-professional-${segment.position}`}
+                        className="block h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                        value={choices.some(({ id }) => id === barberIds[index]) ? barberIds[index] : ""}
+                        onChange={(event) => {
+                          const id = Number(event.target.value);
+                          setBarberIds((current) => current.map((barberId, position) => position === index ? id : barberId));
+                          setProposalTime("");
+                          setDecisionError("");
+                        }}
+                      >
+                        <option value="">{choices.length ? "Selecione um profissional" : "Sem profissionais elegíveis"}</option>
+                        {choices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                      </select>
+                    </div>;
+                  })}
+            </fieldset>}
+
+            {(!isAgreement || hasProfessionalSelection) && <section className="space-y-3" aria-labelledby="proposal-times-heading">
               <div>
                 <h3 id="proposal-times-heading" className="text-sm font-semibold">Horários disponíveis</h3>
-                <p className="text-xs text-gray-400">A disponibilidade inclui os profissionais, buffers e a organização dos serviços.</p>
+                <p className="text-xs text-gray-400">{isAgreement
+                  ? "Os horários incluem as margens de tempo dos serviços e a disponibilidade dos profissionais."
+                  : "A disponibilidade inclui os profissionais, buffers e a organização dos serviços."}</p>
               </div>
               {proposalAvailability.isFetching ? <div className="flex min-h-24 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm text-gray-300" role="status">
                 <Loader2 className="h-5 w-5 animate-spin text-primary" /> A consultar disponibilidade…
@@ -696,19 +795,24 @@ export function AppointmentRequestsManager({
                     type="button"
                     size="sm"
                     variant="outline"
-                    className={cn(selected && "border-primary bg-primary font-semibold text-foreground hover:bg-primary/90 hover:text-foreground")}
+                    disabled={mutation.isPending}
+                    className={cn(selected && "border-primary bg-primary font-semibold hover:bg-primary/90",
+                      selected && (isAgreement ? "text-primary-foreground hover:text-primary-foreground" : "text-foreground hover:text-foreground"))}
                     aria-pressed={selected}
                     aria-label={`Escolher ${label}`}
-                    onClick={() => setProposalTime(start)}
+                    onClick={() => {
+                      setProposalTime(start);
+                      setDecisionError("");
+                    }}
                   >{label}</Button>;
                 })}
               </div>}
-            </section>
+            </section>}
 
             {selectedProposalStart && proposalAvailability.data && <section className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4" aria-labelledby="proposal-summary-heading" data-testid="proposal-summary">
               <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div>
-                  <h3 id="proposal-summary-heading" className="font-semibold">Resumo da proposta</h3>
+                  <h3 id="proposal-summary-heading" className="font-semibold">{isAgreement ? "Rever marcação" : "Resumo da proposta"}</h3>
                   <p className="text-sm text-gray-200">{dateTimeInTimeZone(selectedProposalStart, timeZone)}</p>
                 </div>
                 <div className="text-sm sm:text-right">
@@ -724,20 +828,25 @@ export function AppointmentRequestsManager({
                     <span className="min-w-0">
                       <strong className="block truncate">{segment.serviceName}</strong>
                       <small className="text-gray-400">{segment.barberName || "Profissional"}{isParallel ? " · em simultâneo" : ""}</small>
+                      {isAgreement && <small className="block text-gray-400">{segment.durationMinutes} min · {money(segment.priceCents)}</small>}
                     </span>
                     <span className="shrink-0 font-medium">{timeInTimeZone(segmentStart, timeZone)}</span>
                   </div>;
                 })}
               </div>
-              <p className="text-xs text-gray-400">A disponibilidade será novamente validada ao enviar a proposta e quando a cliente a aceitar.</p>
+              <p className="text-xs text-gray-400">{isAgreement
+                ? "Ao confirmar, verificamos novamente a disponibilidade e registamos a notificação habitual de confirmação."
+                : "A disponibilidade será novamente validada ao enviar a proposta e quando a cliente a aceitar."}</p>
             </section>}
+            {isAgreement && decisionError && <p role="alert" className="rounded-lg border border-red-400/25 bg-red-400/10 p-3 text-sm text-red-100">{decisionError}</p>}
           </div>}
-        <DialogFooter className="sticky bottom-0 -mx-6 -mb-6 mt-1 border-t border-white/10 bg-card p-4 sm:mx-0 sm:mb-0 sm:border-0 sm:p-0">
-          <Button variant="outline" onClick={() => setAction(null)}>Cancelar</Button>
+        <DialogFooter className="sticky bottom-0 -mx-6 -mb-6 mt-1 gap-2 border-t border-white/10 bg-card p-4 sm:mx-0 sm:mb-0 sm:gap-0 sm:border-0 sm:p-0">
+          <Button variant="outline" disabled={mutation.isPending} onClick={() => setAction(null)}>Cancelar</Button>
           <Button
-            disabled={mutation.isPending || (action === "propose" && (!selectedProposalStart || proposalAvailability.isFetching || proposalAvailability.isError))}
+            disabled={mutation.isPending || (isScheduling && (!selectedProposalStart || proposalAvailability.isFetching || proposalAvailability.isError))}
             onClick={() => action && mutation.mutate(action)}
-          >{mutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : action === "propose" ? "Registar proposta" : "Confirmar"}</Button>
+          >{mutation.isPending ? <Loader2 className="h-4 w-4 animate-spin" />
+            : action === "propose" ? "Registar proposta" : isAgreement ? "Confirmar marcação" : "Confirmar"}</Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

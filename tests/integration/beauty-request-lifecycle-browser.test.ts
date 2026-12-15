@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -169,24 +169,28 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     await databasePool.query(`INSERT INTO business_feature_settings (feature_name, location_id, enabled) VALUES
       ('appointmentRequests', $1, true),
       ('multiServiceAppointments', $1, true),
-      ('parallelServiceScheduling', $1, true)`, [locationId]);
+      ('parallelServiceScheduling', $1, true),
+      ('consultationRole', $1, true)`, [locationId]);
     await databasePool.query(`INSERT INTO parallel_service_compatibilities (
       location_id, first_service_id, second_service_id
     ) VALUES ($1, LEAST($2::int, $3::int), GREATEST($2::int, $3::int))`, [locationId, firstServiceId, secondServiceId]);
     const professionalPassword = "Beauty-Browser-Professional-QA!";
+    const consultationPassword = "Beauty-Browser-Consultation-QA!";
     const users = await databasePool.query<{ id: number }>(`
       INSERT INTO users (username, email, display_name, password_hash, status)
       VALUES ('admin', 'admin-browser@example.test', 'Admin QA', $1, 'active'),
-             ('professional-qa', 'professional-browser@example.test', 'Profissional QA', $2, 'active')
+             ('professional-qa', 'professional-browser@example.test', 'Profissional QA', $2, 'active'),
+             ('consultation-qa', 'consultation-browser@example.test', 'Consulta QA', $3, 'active')
       RETURNING id
     `, [
       await bcrypt.hash(environment.ADMIN_INITIAL_PASSWORD, 4),
       await bcrypt.hash(professionalPassword, 4),
+      await bcrypt.hash(consultationPassword, 4),
     ]);
-    const [adminUser, professionalUser] = users.rows;
+    const [adminUser, professionalUser, consultationUser] = users.rows;
     await databasePool.query(`INSERT INTO user_access_scopes (user_id, location_id, preset_key)
-      VALUES ($1, NULL, 'administrator'), ($2, $3, 'professional')`, [
-      adminUser.id, professionalUser.id, locationId,
+      VALUES ($1, NULL, 'administrator'), ($2, $3, 'professional'), ($4, $3, 'consultation')`, [
+      adminUser.id, professionalUser.id, locationId, consultationUser.id,
     ]);
     await databasePool.query("UPDATE barbers SET user_id = $1 WHERE id = $2", [professionalUser.id, secondProfessionalId]);
 
@@ -213,6 +217,11 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       data: { username: "professional-qa", password: professionalPassword },
     });
     assert.equal(professionalLogin.status(), 200, await professionalLogin.text());
+    const consultationContext = await browser.newContext({ baseURL: baseUrl, timezoneId: "Europe/Lisbon" });
+    const consultationLogin = await consultationContext.request.post("/api/admin/login", {
+      data: { username: "consultation-qa", password: consultationPassword },
+    });
+    assert.equal(consultationLogin.status(), 200, await consultationLogin.text());
 
     // Repeat the complete public request -> admin approval -> persisted calendar path three times.
     const approvedRequestIds: number[] = [];
@@ -946,10 +955,135 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     }
 
     console.log(`QA external deliveries: 0. Legitimate mock deliveries through workers: ${externalCalls.length}. Legitimate direct legacy deliveries: ${directDeliveries.length}.`);
+
+    // The administrative decision runs through the actual browser and API. Drop
+    // the first successful HTTP response after PostgreSQL commits.
+    const agreedCustomer = "Cliente Indisponível QA";
+    const day = utcStart(5, 9);
+    const targetTime = utcStart(5, 11);
+    await databasePool.query(`
+      INSERT INTO barber_services (barber_id, service_id, location_id) VALUES ($1, $2, $3)
+    `, [secondProfessionalId, firstServiceId, locationId]);
+    const agreedId = unavailableId;
+    const agreedProposalUrl = await proposeAndLink(
+      agreedId, utcStart(5, 13), "browser-agreed-original-proposal-1", new Date(Date.now() + 7 * 86_400_000),
+    );
+    const getChoices = `/api/admin/appointment-requests/${agreedId}/agreed-professionals`;
+    const confirmAgreed = `/api/admin/appointment-requests/${agreedId}/confirm-agreed`;
+    const { request: agreedRequest } = await (await adminContext.request.post(
+      `/api/admin/appointment-requests/${agreedId}/propose`, {
+        data: {
+          startTime: utcStart(5, 14), expiresAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+          commandKey: "browser-agreed-latest-proposal-1",
+        },
+      },
+    )).json();
+    const agreedCommand = { revision: agreedRequest.revision, startTime: targetTime, barberIds: [secondProfessionalId] };
+    const activeAgreedLink = (await (await adminContext.request.post(
+      `/api/admin/appointment-requests/${agreedId}/proposal-link`,
+    )).json()).url;
+    assert.equal((await publicContext.request.post(confirmAgreed, { data: agreedCommand })).status(), 401);
+    assert.equal((await professionalContext.request.get(getChoices)).status(), 200);
+    const consultationDetail = await consultationContext.request.get(`/api/admin/appointment-requests/${agreedId}`);
+    assert.equal(consultationDetail.status(), 200, await consultationDetail.text());
+    const visibleToConsultation = await consultationDetail.json();
+    assert.equal(visibleToConsultation.customerPhone, undefined);
+    assert.equal(visibleToConsultation.customerEmail, undefined);
+    assert.equal((await consultationContext.request.get(getChoices)).status(), 403);
+    assert.equal((await consultationContext.request.post(confirmAgreed, { data: agreedCommand })).status(), 403);
+
+    const adminPage = await adminContext.newPage();
+    await adminPage.setViewportSize({ width: 1440, height: 1000 });
+    await adminPage.goto("/admin");
+    await adminPage.getByRole("tab", { name: "Pedidos" }).click();
+    await adminPage.getByRole("button", { name: "Proposta registada", exact: true }).click();
+    await adminPage.getByText(agreedCustomer, { exact: true }).locator("xpath=../../..")
+      .getByRole("button", { name: "Ver e decidir" }).click();
+    const requestDialog = adminPage.getByRole("dialog", { name: "Pedido de marcação" });
+    await requestDialog.getByRole("heading", { name: "Proposta ativa" }).waitFor();
+    await requestDialog.getByRole("button", { name: "Confirmar horário acordado" }).click();
+    const agreedDialog = adminPage.getByRole("dialog", { name: "Confirmar horário acordado" });
+    const professionalSelect = agreedDialog.getByLabel("Manicure Lifecycle QA", { exact: true });
+    await professionalSelect.selectOption(String(secondProfessionalId));
+    const timeLabel = new Intl.DateTimeFormat("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" })
+      .format(new Date(targetTime));
+    await agreedDialog.getByRole("button", { name: `Escolher ${timeLabel}`, exact: true }).click();
+    const summary = agreedDialog.getByTestId("proposal-summary");
+    await summary.getByText("Beatriz Lifecycle QA", { exact: true }).waitFor();
+    assert.match(await summary.innerText(), /60 min/);
+    assert.match(await summary.innerText(), /28,00/);
+    assert.match(await summary.innerText(), new RegExp(timeLabel));
+
+    const evidence = process.env.BEAUTY_AGREED_TIME_SCREENSHOTS;
+    if (evidence) {
+      await mkdir(evidence, { recursive: true });
+      await summary.scrollIntoViewIfNeeded();
+      await adminPage.screenshot({ path: path.join(evidence, "confirmar-horario-desktop.png") });
+    }
+    await adminPage.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await agreedDialog.evaluate((element) => element.scrollWidth <= element.clientWidth), true);
+    if (evidence) {
+      await agreedDialog.evaluate((element) => { element.scrollTop = 0; });
+      await adminPage.screenshot({ path: path.join(evidence, "escolher-profissional-mobile.png") });
+    }
+    await summary.scrollIntoViewIfNeeded();
+    if (evidence) await adminPage.screenshot({ path: path.join(evidence, "confirmar-horario-mobile.png") });
+
+    let firstResponse: { appointment?: { id: number }; reused?: boolean } = {};
+    let replay: typeof firstResponse = {};
+    await adminPage.route(`**${confirmAgreed}`, async (route) => {
+      const response = await route.fetch();
+      if (!firstResponse.appointment) {
+        firstResponse = await response.json();
+        await route.abort("connectionreset");
+      } else {
+        replay = await response.json();
+        await route.fulfill({ response });
+      }
+    });
+    await agreedDialog.getByRole("button", { name: "Confirmar marcação" }).click();
+    await agreedDialog.getByRole("alert").filter({ hasText: "Não foi possível receber a resposta." }).waitFor();
+    assert.equal(firstResponse.reused, false);
+    await agreedDialog.getByRole("button", { name: "Confirmar marcação" }).click();
+    await agreedDialog.waitFor({ state: "hidden" });
+    assert.equal(replay.reused, true);
+    assert.equal(replay.appointment?.id, firstResponse.appointment?.id);
+    const professionalReplay = await professionalContext.request.post(confirmAgreed, { data: agreedCommand });
+    assert.equal(professionalReplay.status(), 200, await professionalReplay.text());
+    assert.equal((await professionalReplay.json()).reused, true);
+    await requestDialog.getByTestId("confirmed-appointment-summary").getByText(/Beatriz Lifecycle QA/).waitFor();
+    await requestDialog.getByText("Horário acordado confirmado", { exact: true }).first().waitFor();
+    await requestDialog.getByText("Proposta encerrada pela confirmação do horário acordado", { exact: true }).waitFor();
+    assert.equal((await respond(activeAgreedLink, "accept")).status(), 404);
+    assert.equal((await respond(agreedProposalUrl, "accept")).status(), 404);
+    const agreedCounts = (await databasePool.query(`
+      SELECT (SELECT count(*)::int FROM appointments WHERE customer_name = $1) AS appointments,
+        (SELECT count(*)::int FROM appointment_notification_events
+          WHERE appointment_id = $2 AND event_type = 'appointment_confirmation') AS confirmations,
+        (SELECT count(*)::int FROM appointment_request_proposals
+          WHERE request_id = $3 AND status = 'replaced') AS closed
+    `, [agreedCustomer, firstResponse.appointment?.id, agreedId])).rows[0];
+    assert.deepEqual(agreedCounts, { appointments: 1, confirmations: 1, closed: 2 });
+    await requestDialog.getByRole("button", { name: "Close" }).click();
+    await adminPage.setViewportSize({ width: 1440, height: 1000 });
+    await adminPage.getByRole("tab", { name: "Agenda" }).click();
+    const agenda = adminPage.getByTestId("weekly-agenda");
+    const agendaDay = agenda.getByTestId(`weekly-agenda-day-${day.slice(0, 10)}`);
+    await agenda.waitFor();
+    for (let week = 0; week < 2 && await agendaDay.count() === 0; week += 1) {
+      await agenda.getByRole("button", { name: "Semana seguinte" }).click();
+    }
+    await agendaDay.click();
+    const bookingOnAgenda = agenda.getByRole("button", { name: new RegExp(`Abrir detalhes da marcação de ${agreedCustomer}`) }).first();
+    await bookingOnAgenda.waitFor();
+    await bookingOnAgenda.scrollIntoViewIfNeeded();
+    if (evidence) await adminPage.screenshot({ path: path.join(evidence, "marcacao-na-agenda.png") });
+
     assert.doesNotMatch(serverOutput, /Unhandled|uncaught|HTTP 500/i);
     await publicContext.close();
     await adminContext.close();
     await professionalContext.close();
+    await consultationContext.close();
   } finally {
     if (browser) await browser.close().catch(() => undefined);
     if (serverProcess) {

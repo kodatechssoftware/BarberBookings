@@ -9,6 +9,7 @@ import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { runSchemaMigrations } from "../../server/migrations";
+import { isPendingAppointmentCommunicationFailure } from "../../shared/appointment-communications";
 import { MultiServiceAppointmentValidationError } from "../../shared/multi-service-appointments";
 
 process.env.TZ = "UTC";
@@ -472,7 +473,12 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     assert.equal(reconciled?.whatsappStatus, "delivered");
     assert.equal(reconciled.emailStatus, "sent");
     assert.equal((await workerStorage.getMetaWebhookReceipts(wamid)).length, 2);
-    assert.equal((await communicationFollowups.getAppointmentCommunicationFailures(pool, 1, [approvedAppointmentId], options)).size, 0);
+    const confirmedCommunication = (await communicationFollowups.getAppointmentCommunicationFailures(
+      pool, 1, [approvedAppointmentId], options,
+    )).get(approvedAppointmentId);
+    assert.equal(confirmedCommunication?.[0].eventId, confirmationEventId);
+    assert.equal(confirmedCommunication?.[0].whatsappStatus, "delivered");
+    assert.equal(confirmedCommunication?.some(isPendingAppointmentCommunicationFailure), false);
     await workerStorage.updateAppointmentNotificationEvent(confirmationEventId, {
       providerMessageId: null, whatsappAttemptedAt: null, processingCompletedAt: null, processingStartedAt: null,
     });
@@ -482,13 +488,15 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
         SET whatsapp_status = $2, failed_at = NULL, updated_at = '2035-01-04 09:00:00'
         WHERE id = $1
       `, [confirmationEventId, nonFailureStatus]);
-      assert.equal(
-        (await communicationFollowups.getAppointmentCommunicationFailures(
-          pool, 1, [approvedAppointmentId], options,
-        )).size,
-        0,
-        `${nonFailureStatus} is not a definitive WhatsApp failure`,
-      );
+      const entries = (await communicationFollowups.getAppointmentCommunicationFailures(
+        pool, 1, [approvedAppointmentId], options,
+      )).get(approvedAppointmentId) ?? [];
+      if (nonFailureStatus === "delivered" || nonFailureStatus === "read") {
+        assert.deepEqual(entries.map((entry) => entry.whatsappStatus), [nonFailureStatus]);
+        assert.equal(entries.some(isPendingAppointmentCommunicationFailure), false);
+      } else {
+        assert.deepEqual(entries, [], `${nonFailureStatus} without send evidence needs no follow-up`);
+      }
     }
     await pool.query(`
       UPDATE appointment_notification_events
@@ -1989,6 +1997,169 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "SELECT count(*) AS count FROM appointment_request_segments WHERE request_id = $1",
       [simple.request.id],
     )).rows[0].count), 1, "legacy-compatible single-service requests keep their snapshot without creating a service set");
+
+    await t.test("agreed time confirmation preserves the requested services and commits exactly one decision", async () => {
+      const db = pool!;
+      const agreedOptions = { ...options, now: () => new Date("2041-01-01T10:00:00Z"), appointmentRemindersEnabled: true };
+      const admin2 = { ...admin, actorId: 2, actorName: "Admin QA 2", actorUserId: 2 };
+      await db.query(`
+        INSERT INTO barber_services (barber_id, service_id, location_id)
+        VALUES (2, 1, 1), (3, 1, 1), (3, 2, 1) ON CONFLICT DO NOTHING
+      `);
+      const create = (day: number, multi = false, mode: "sequential" | "parallel" = "sequential") =>
+        engine.createAppointmentRequestWithPool(db, 1, input(`2041-01-${day}T09:00:00Z`, multi, mode), agreedOptions);
+      const decision = (req: { revision: number }, day: number, barberIds: number[], time = "11:00") => ({
+        revision: req.revision, startTime: new Date(`2041-01-${day}T${time}:00Z`), barberIds,
+      });
+      const confirm = (id: number, command: ReturnType<typeof decision>, actor = admin) =>
+        engine.confirmAgreedAppointmentRequestTimeWithPool(db, id, 1, command, actor, agreedOptions);
+      const expectCode = (code: string) => (error: unknown) =>
+        error instanceof Error && "code" in error && error.code === code;
+      const propose = (id: number, day: number) => engine.proposeAppointmentRequestTimeWithPool(db, id, 1, {
+        startTime: new Date(`2041-01-${day}T13:00:00Z`), expiresAt: new Date("2041-01-20T00:00:00Z"),
+        commandKey: `agreed-original-proposal-${id}`,
+      }, admin, agreedOptions);
+      const counts = async (id: number) => (await db.query(`
+        SELECT request.appointment_id,
+          (SELECT count(*)::int FROM appointments WHERE customer_name = request.customer_name) AS bookings,
+          (SELECT count(*)::int FROM appointment_notification_events
+            WHERE appointment_id = request.appointment_id AND event_type = 'appointment_confirmation') AS confirmations,
+          (SELECT count(*)::int FROM appointment_request_events
+            WHERE request_id = request.id AND to_status = 'approved' AND event_type IN ('request_approved', 'proposal_accepted')) AS decisions
+        FROM appointment_requests request WHERE id = $1
+      `, [id])).rows[0];
+
+      const simpleAgreed = (await create(10)).request;
+      const command = decision(simpleAgreed, 10, [2]);
+      const professionals = await engine.listAgreedAppointmentRequestProfessionalsWithPool(db, simpleAgreed.id, 1, agreedOptions);
+      assert.deepEqual(professionals.map(({ id }) => id), [1, 2, 3]);
+      await assert.rejects(engine.listAgreedAppointmentRequestProfessionalsWithPool(db, simpleAgreed.id, 2, agreedOptions),
+        expectCode("APPOINTMENT_REQUEST_NOT_FOUND"));
+      await assert.rejects(confirm(simpleAgreed.id, { ...command, barberIds: [1, 2] }),
+        expectCode("APPOINTMENT_REQUEST_PROFESSIONALS_INVALID"));
+      await assert.rejects(confirm(simpleAgreed.id, decision(simpleAgreed, 10, [2], "07:00")),
+        expectCode("APPOINTMENT_REQUEST_TIME_UNAVAILABLE"));
+      const [first, second] = await Promise.all([confirm(simpleAgreed.id, command), confirm(simpleAgreed.id, command, admin2)]);
+      assert.equal(first.appointment.id, second.appointment.id);
+      assert.deepEqual([first.reused, second.reused].sort(), [false, true]);
+      assert.deepEqual(await counts(simpleAgreed.id), {
+        appointment_id: first.appointment.id, bookings: 1, confirmations: 1, decisions: 1,
+      });
+      // Discard the original response and repeat the same command after commit.
+      assert.equal((await confirm(simpleAgreed.id, command)).appointment.id, first.appointment.id);
+      await assert.rejects(confirm(simpleAgreed.id, decision(simpleAgreed, 10, [1])),
+        expectCode("APPOINTMENT_REQUEST_TRANSITION_INVALID"));
+      const simpleDetail = await engine.getAppointmentRequestWithPool(db, simpleAgreed.id, 1, agreedOptions);
+      assert.equal(simpleDetail?.segments[0].barberId, 1, "original request is an immutable snapshot");
+      assert.equal(simpleDetail?.confirmedAppointment?.startTime.toISOString(), command.startTime.toISOString());
+      assert.equal(simpleDetail?.confirmedAppointment?.segments[0].professionalName, "Beatriz");
+      const history = simpleDetail?.history.find((event) => event.event_type === "request_approved");
+      assert.ok(history?.actor_name && history.created_at);
+      assert.deepEqual(history.metadata, { approvalMode: "agreed_time" });
+      const audit = await db.query(`
+        SELECT actor_user_id, created_at FROM audit_logs WHERE entity_type = 'appointment_request'
+          AND entity_id = $1 AND action = 'appointment_request.agreed_time_confirmed'
+      `, [simpleAgreed.id]);
+      assert.equal(audit.rowCount, 1);
+      assert.equal(audit.rows[0].actor_user_id, first.reused ? 2 : 1);
+      assert.ok(audit.rows[0].created_at);
+      assert.equal(Number((await db.query(`
+        SELECT count(*) FROM appointment_notification_events
+        WHERE appointment_id = $1 AND event_type = 'appointment_reminder_day_before'
+      `, [first.appointment.id])).rows[0].count), 1);
+
+      const sequential = (await create(11, true)).request;
+      const proposed = await propose(sequential.id, 11);
+      await assert.rejects(confirm(sequential.id, decision(sequential, 11, [3, 2])),
+        expectCode("APPOINTMENT_REQUEST_REVISION_STALE"));
+      const plan = await engine.previewAppointmentRequestProposalAvailabilityWithPool(db, sequential.id, 1, {
+        date: "2041-01-11", slotIntervalMinutes: 30, barberIds: [3, 2], now: agreedOptions.now(),
+      }, agreedOptions);
+      assert.deepEqual(plan.segments.map((segment) => segment.barberName), ["Carla", "Beatriz"]);
+      assert.equal(plan.durationMinutes, 75);
+      assert.equal(plan.totalPriceCents, 3000);
+      const other = (await create(11)).request;
+      await confirm(other.id, decision(other, 11, [2], "12:00"));
+      await assert.rejects(confirm(sequential.id, decision(proposed.request, 11, [3, 2])),
+        expectCode("APPOINTMENT_REQUEST_TIME_UNAVAILABLE"));
+      const stillProposed = await engine.getAppointmentRequestWithPool(db, sequential.id, 1, agreedOptions);
+      assert.equal(stillProposed?.revision, proposed.request.revision);
+      assert.equal(stillProposed?.activeProposal?.status, "active");
+      assert.deepEqual(await counts(sequential.id), { appointment_id: null, bookings: 0, confirmations: 0, decisions: 0 });
+      await assert.rejects(engine.confirmAgreedAppointmentRequestTimeWithPool(
+        db, sequential.id, 1, decision(proposed.request, 11, [3, 2], "15:00"), admin, {
+          ...agreedOptions,
+          afterAppointmentCreated: async () => { throw new Error("test: fail before commit"); },
+        },
+      ), /test: fail before commit/);
+      assert.equal((await engine.getAppointmentRequestWithPool(db, sequential.id, 1, agreedOptions))?.activeProposal?.status, "active");
+      assert.deepEqual(await counts(sequential.id), { appointment_id: null, bookings: 0, confirmations: 0, decisions: 0 });
+      const alternate = await confirm(sequential.id, decision(proposed.request, 11, [3, 2], "15:00"));
+      assert.equal((await counts(sequential.id)).confirmations, 1);
+      const confirmed = await engine.getAppointmentRequestWithPool(db, sequential.id, 1, agreedOptions);
+      assert.equal(confirmed?.activeProposal, null);
+      assert.deepEqual(confirmed?.confirmedAppointment?.segments.map(({ professionalName, executionStage }) =>
+        [professionalName, executionStage]), [["Carla", 0], ["Beatriz", 1]]);
+      assert.ok(confirmed?.history.some((event) => event.event_type === "proposal_replaced"));
+      assert.equal((await counts(sequential.id)).appointment_id, alternate.appointment.id);
+      await assert.rejects(engine.respondToAppointmentRequestProposalWithPool(db, {
+        token: proposed.responseToken, decision: "accept",
+      }, agreedOptions), expectCode("APPOINTMENT_REQUEST_PROPOSAL_STALE"));
+
+      await db.query(`
+        INSERT INTO business_feature_settings (feature_name, location_id, enabled)
+        VALUES ('parallelServiceScheduling', 1, true)
+        ON CONFLICT (feature_name, location_id) WHERE location_id IS NOT NULL DO UPDATE SET enabled = true;
+        INSERT INTO parallel_service_compatibilities (location_id, first_service_id, second_service_id)
+        VALUES (1, 1, 2) ON CONFLICT DO NOTHING;
+      `);
+      for (const [index, agreementWins] of [true, false].entries()) {
+        const day = 12 + index;
+        const parallel = (await create(day, true, "parallel")).request;
+        const waitableProposal = await propose(parallel.id, day);
+        await assert.rejects(confirm(parallel.id, decision(waitableProposal.request, day, [3, 3])),
+          expectCode("APPOINTMENT_REQUEST_TIME_UNAVAILABLE"));
+        let enter!: () => void;
+        let release!: () => void;
+        const entered = new Promise<void>((resolve) => { enter = resolve; });
+        const held = new Promise<void>((resolve) => { release = resolve; });
+        const holdCommit = { ...agreedOptions, afterAppointmentCreated: async () => { enter(); await held; } };
+        const agree = (opts: typeof agreedOptions) => engine.confirmAgreedAppointmentRequestTimeWithPool(
+          db, parallel.id, 1, decision(waitableProposal.request, day, [3, 2]), admin, opts,
+        );
+        const accept = (opts: typeof agreedOptions) => engine.respondToAppointmentRequestProposalWithPool(
+          db, { token: waitableProposal.responseToken, decision: "accept" }, opts,
+        );
+        const winner = agreementWins ? agree(holdCommit) : accept(holdCommit);
+        await Promise.race([entered, winner]);
+        const loser = agreementWins ? accept(agreedOptions) : agree(agreedOptions);
+        const rejected = assert.rejects(loser, expectCode(agreementWins
+          ? "APPOINTMENT_REQUEST_PROPOSAL_STALE" : "APPOINTMENT_REQUEST_TRANSITION_INVALID"));
+        let waitedForRequestLock = false;
+        const deadline = Date.now() + 3_000;
+        try {
+          while (!waitedForRequestLock && Date.now() < deadline) {
+            const { rows } = await db.query<{ waiting: boolean }>(`
+              SELECT EXISTS (
+                SELECT 1 FROM pg_stat_activity WHERE datname = current_database()
+                  AND wait_event_type = 'Lock' AND query LIKE '%"appointment_requests"%FOR UPDATE%'
+              ) AS waiting
+            `);
+            waitedForRequestLock = rows[0].waiting;
+            if (!waitedForRequestLock) await new Promise((resolve) => setTimeout(resolve, 20));
+          }
+        } finally {
+          release();
+        }
+        await Promise.all([winner, rejected]);
+        assert.ok(waitedForRequestLock, "the competing flow waited for the request lock");
+        const result = await engine.getAppointmentRequestWithPool(db, parallel.id, 1, agreedOptions);
+        assert.deepEqual(result?.confirmedAppointment?.segments.map(({ executionStage }) => executionStage), [0, 0]);
+        assert.deepEqual(await counts(parallel.id), {
+          appointment_id: result?.appointmentId, bookings: 1, confirmations: 1, decisions: 1,
+        });
+      }
+    });
 
     await t.test("manual contact fences fallback before the provider boundary and only for the current event", async () => {
       submitted.length = 0;

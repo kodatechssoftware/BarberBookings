@@ -64,6 +64,7 @@ import {
 } from "@shared/routes";
 import { z } from "zod";
 import {
+  appointmentRequestAgreedTimeSchema,
   appointmentRequestListQuerySchema,
   appointmentRequestAvailabilitySchema,
   appointmentRequestProposalAvailabilitySchema,
@@ -129,9 +130,11 @@ import { pool } from "./db";
 import {
   AppointmentRequestError,
   approveAppointmentRequestWithPool,
+  confirmAgreedAppointmentRequestTimeWithPool,
   createAppointmentRequestWithPool,
   getAppointmentRequestWithPool,
   inspectAppointmentRequestProposalWithPool,
+  listAgreedAppointmentRequestProfessionalsWithPool,
   listAppointmentRequestsWithPool,
   previewAppointmentRequestProposalAvailabilityWithPool,
   proposeAppointmentRequestTimeWithPool,
@@ -3675,6 +3678,37 @@ export async function registerRoutes(
     }
   });
 
+  app.post("/api/admin/appointment-requests/:id/confirm-agreed", requireTeamAppointmentsManage, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const requestId = parsePositiveInteger(req.params.id);
+      if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+      return res.json(await confirmAgreedAppointmentRequestTimeWithPool(
+        pool, requestId, Number(res.locals.locationId), appointmentRequestAgreedTimeSchema.parse(req.body),
+        await getAppointmentRequestActor(req), appointmentRequestOptions,
+      ));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.get("/api/admin/appointment-requests/:id/agreed-professionals", requireTeamAppointmentsManage, async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    try {
+      const requestId = parsePositiveInteger(req.params.id);
+      if (requestId === null) return res.status(400).json({ message: "Pedido inválido." });
+      return res.json(await listAgreedAppointmentRequestProfessionalsWithPool(
+        pool, requestId, Number(res.locals.locationId), appointmentRequestOptions,
+      ));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
   app.post("/api/admin/appointment-requests/:id/proposal-availability", requireTeamAppointmentsManage, async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
     try {
@@ -3692,6 +3726,7 @@ export async function registerRoutes(
         {
           date: input.date,
           slotIntervalMinutes: bookingSlotIntervalMinutes,
+          barberIds: input.barberIds,
         },
         appointmentRequestOptions,
       ));

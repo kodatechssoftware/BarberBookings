@@ -59,6 +59,8 @@ test("request reads support consultation while every mutation requires team mana
   }
   for (const route of [
     "/api/admin/appointment-requests/:id/approve\", requireTeamAppointmentsManage",
+    "/api/admin/appointment-requests/:id/confirm-agreed\", requireTeamAppointmentsManage",
+    "/api/admin/appointment-requests/:id/agreed-professionals\", requireTeamAppointmentsManage",
     "/api/admin/appointment-requests/:id/refuse\", requireTeamAppointmentsManage",
     "/api/admin/appointment-requests/:id/proposal-availability\", requireTeamAppointmentsManage",
     "/api/admin/appointment-requests/:id/propose\", requireTeamAppointmentsManage",

@@ -121,8 +121,9 @@ test("Beauty v2 operational and consultation profiles expose only their approved
   await page.getByRole("button", { name: "Ver detalhe" }).click();
   const detail = page.getByRole("dialog", { name: "Pedido de marcação" });
   await expect(detail).toContainText("Cliente Consulta QA");
-  await expect(detail.getByRole("button", { name: "Aprovar" })).toHaveCount(0);
-  await expect(detail.getByRole("button", { name: "Propor horário" })).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "Aprovar horário pedido" })).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "Confirmar horário acordado" })).toHaveCount(0);
+  await expect(detail.getByRole("button", { name: "Enviar proposta" })).toHaveCount(0);
   await expect(detail.getByRole("button", { name: "Recusar" })).toHaveCount(0);
   await expect(detail).not.toContainText("hidden@example.test");
   await page.keyboard.press("Escape");
@@ -702,8 +703,8 @@ test("authorized Admin can review and approve a request from the location-scoped
   await expect(page.getByRole("list", { name: "Histórico do pedido" })).toContainText("Pedido recebido");
   await expect(page.getByRole("list", { name: "Histórico do pedido" })).toContainText("Enviado pelo cliente");
   await expect(page.getByText("Em simultâneo")).toBeVisible();
-  await page.getByRole("button", { name: "Propor horário" }).click();
-  const proposalDialog = page.getByRole("dialog", { name: "Propor outro horário" });
+  await page.getByRole("button", { name: "Enviar proposta" }).click();
+  const proposalDialog = page.getByRole("dialog", { name: "Enviar proposta" });
   await expect(proposalDialog).toContainText("Escolha uma data e um dos horários disponíveis");
   await expect(proposalDialog.getByLabel("Hora")).toHaveCount(0);
   await expect(proposalDialog.getByRole("button", { name: "Escolher 10:00" })).toBeVisible();
@@ -742,7 +743,7 @@ test("authorized Admin can review and approve a request from the location-scoped
   expect(proposedStartTime).toBe("2030-06-03T09:00:00.000Z");
   expect(proposalAvailabilityDates).toEqual(expect.arrayContaining(["2030-06-02", "2030-06-04", "2030-06-05", "2030-06-03"]));
   await proposalDialog.getByRole("button", { name: "Cancelar" }).click();
-  await page.getByRole("button", { name: "Aprovar" }).click();
+  await page.getByRole("button", { name: "Aprovar horário pedido" }).click();
   await expect.poll(() => approvalCount).toBe(1);
   await expect(page.getByTestId("confirmed-appointment-summary")).toContainText("Horário confirmado");
   await expect(page.getByTestId("confirmed-appointment-summary")).toContainText("Mariana Silva");
