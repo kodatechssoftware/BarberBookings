@@ -42,6 +42,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AppointmentsTab, blockTimeOptions, type AppointmentBlockData, type AppointmentStatusFilter, type AppointmentViewMode } from "@/components/admin/AppointmentsTab";
 import { AppointmentBlockDialog } from "@/components/admin/AppointmentBlockDialog";
+import { ManualSeparatedAppointmentDialog } from "@/components/admin/ManualSeparatedAppointmentDialog";
 import {
   type AppointmentCompletionPayload,
   AppointmentDetailsDialog,
@@ -4700,6 +4701,12 @@ export default function Admin() {
               onStatusFilterChange={setSelectedAgendaStatusFilter}
               onException={openAgendaExceptionDialog}
               onManualBooking={openManualBookingDialog}
+              renderSeparatedManualBooking={canManageTeamAppointments && canCreateManualAppointment
+                && beautyV2Features?.multiServiceAppointments && activeLocationId
+                ? (day) => <ManualSeparatedAppointmentDialog locationId={activeLocationId}
+                    timeZone={activeLocation?.timezone || "Europe/Lisbon"} day={day}
+                    services={services ?? []} professionals={weeklyAgendaBarberOptions ?? []} />
+                : undefined}
               onCreateAtSlot={openManualBookingAtSlot}
               onMoveAppointment={handleMoveAppointment}
               onSelectAppointment={(appointment) => setSelectedAppointment(

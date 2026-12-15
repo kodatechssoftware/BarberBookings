@@ -13,6 +13,7 @@ export type MultiServiceSegmentTerms = {
   bufferBeforeMinutes?: number | null;
   bufferAfterMinutes?: number | null;
   executionStage?: number | null;
+  startOffsetMinutes?: number;
 };
 
 export type PlannedMultiServiceSegment = {
@@ -65,6 +66,7 @@ export class MultiServiceAppointmentValidationError extends Error {
       | "MULTI_SERVICE_TERMS_INVALID"
       | "MULTI_SERVICE_OUTSIDE_AVAILABILITY"
       | "MULTI_SERVICE_PARALLEL_BARBER_CONFLICT"
+      | "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID"
       | "MULTI_SERVICE_PARALLEL_COMPATIBILITY_INVALID",
     message: string,
   ) {
@@ -235,13 +237,39 @@ export function planAppointmentServices(
   }
 
   const stageStarts = new Map<number, number>();
+  const separated = terms.some((term) => term.startOffsetMinutes !== undefined);
+  if (separated && (terms.length < 2 || stages.some((stage, index) => stage !== index))) {
+    throw new MultiServiceAppointmentValidationError(
+      "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Escolha um horário distinto para cada serviço.",
+    );
+  }
   let cursor = startTime.getTime();
+  let occupiedServiceMinutes = 0;
+  let hasGap = false;
   for (const stage of orderedStages) {
+    if (separated) {
+      const offset = terms[stage].startOffsetMinutes;
+      const proposed = startTime.getTime() + (offset ?? NaN) * 60_000;
+      if (offset === undefined || !integerInRange(offset, 0, MAX_MULTI_SERVICE_DURATION_MINUTES - 1)
+        || (stage === 0 && offset !== 0) || proposed < cursor) {
+        throw new MultiServiceAppointmentValidationError(
+          "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Os serviços devem decorrer pela ordem escolhida e sem sobreposição.",
+        );
+      }
+      hasGap ||= proposed > cursor;
+      cursor = proposed;
+    }
     stageStarts.set(stage, cursor);
     const stageDuration = Math.max(...terms
       .filter((_segment, position) => stages[position] === stage)
       .map((segment) => segment.durationMinutes));
     cursor += stageDuration * 60_000;
+    occupiedServiceMinutes += stageDuration;
+  }
+  if (separated && !hasGap) {
+    throw new MultiServiceAppointmentValidationError(
+      "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Deixe pelo menos um intervalo entre serviços ou escolha serviços consecutivos.",
+    );
   }
   let totalPriceCents = 0;
   const segments = terms.map((segment, position): PlannedMultiServiceSegment => {
@@ -290,11 +318,17 @@ export function planAppointmentServices(
 
   const first = segments[0];
   const last = segments.reduce((latest, segment) => segment.endTime > latest.endTime ? segment : latest);
-  const durationMinutes = Math.round((cursor - startTime.getTime()) / 60_000);
+  const durationMinutes = occupiedServiceMinutes;
   if (durationMinutes > MAX_MULTI_SERVICE_DURATION_MINUTES) {
     throw new MultiServiceAppointmentValidationError(
       "MULTI_SERVICE_TERMS_INVALID",
       "A duração total dos serviços excede o limite permitido.",
+    );
+  }
+  if (separated && segments.some((segment, index) => segments.slice(0, index).some((previous) =>
+    previous.barberId === segment.barberId && previous.operationalEnd > segment.operationalStart))) {
+    throw new MultiServiceAppointmentValidationError(
+      "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Deixe tempo suficiente entre os serviços do mesmo profissional.",
     );
   }
   return {

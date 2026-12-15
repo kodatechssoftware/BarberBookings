@@ -1,5 +1,7 @@
 import { NotificationOperations } from "@/components/admin/NotificationOperations";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
+import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
+import { formatServiceScheduleClock, getServiceScheduleSpanMinutes, summarizeAppointmentServices } from "@shared/appointment-service-schedule";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -237,6 +239,7 @@ function EditAppointmentDialog({
   const [dateValue, setDateValue] = useState(format(parseISO(appointment.startTime), "yyyy-MM-dd"));
   const [timeValue, setTimeValue] = useState(format(parseISO(appointment.startTime), "HH:mm"));
   const [multiServiceStartTime, setMultiServiceStartTime] = useState(appointment.startTime);
+  const [multiServiceSegmentStarts, setMultiServiceSegmentStarts] = useState<string[]>([]);
   const [barberId, setBarberId] = useState(String(appointment.barberId));
   const [serviceId, setServiceId] = useState(
     isCustomAppointment ? "custom" : appointment.serviceId ? String(appointment.serviceId) : "none",
@@ -287,6 +290,13 @@ function EditAppointmentDialog({
     expectedRevision: appointment.rescheduleRevision,
     enabled: open && isMultiServiceAppointment,
   });
+  const separatedAvailability = multiServiceAvailability?.segmentStarts ? {
+    ...multiServiceAvailability,
+    segments: multiServiceAvailability.segments.map((segment) => ({
+      ...segment, barberName: barbers?.find(({ id }) => id === segment.barberId)?.name,
+    })),
+  } : undefined;
+  const selectedSegments = selectedSeparatedServiceStarts(separatedAvailability, multiServiceSegmentStarts);
   const multiServiceTimeOptions = useMemo(() => (multiServiceAvailability?.starts ?? []).map((startTime) => ({
     value: startTime,
     label: new Intl.DateTimeFormat("pt-PT", {
@@ -537,13 +547,14 @@ function EditAppointmentDialog({
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && isSavingRef.current) return;
     if (nextOpen) resetForm();
+    if (nextOpen) setMultiServiceSegmentStarts([]);
     setOpen(nextOpen);
   };
 
   const handleSave = async () => {
     if (isSavingRef.current) return;
     const newStartTime = isMultiServiceAppointment
-      ? new Date(multiServiceStartTime)
+      ? new Date(selectedSegments?.[0] ?? multiServiceStartTime)
       : new Date(`${dateValue}T${timeValue}`);
     const parsedBarberId = Number(barberId);
     const parsedServiceId = serviceId === "none" || serviceId === "custom" ? null : Number(serviceId);
@@ -556,7 +567,8 @@ function EditAppointmentDialog({
 
     const originalDate = format(parseISO(appointment.startTime), "yyyy-MM-dd");
     const startTimeChanged = newStartTime.getTime() !== parseISO(appointment.startTime).getTime();
-    const selectedClockTime = isMultiServiceAppointment
+    const selectedClockTime = selectedSegments
+      ? formatServiceScheduleClock(selectedSegments[0], separatedAvailability?.timeZone) : isMultiServiceAppointment
       ? multiServiceTimeOptions.find((option) => option.value === multiServiceStartTime)?.label ?? ""
       : timeValue;
     if (startTimeChanged && !isClockTimeAligned(selectedClockTime, bookingSlotIntervalMinutes)) {
@@ -577,6 +589,7 @@ function EditAppointmentDialog({
         await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
           startTime: newStartTime,
           expectedRevision: appointment.rescheduleRevision,
+          ...(selectedSegments ? { segmentStarts: selectedSegments } : {}),
         }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }),
@@ -734,11 +747,12 @@ function EditAppointmentDialog({
                 onChange={(event) => {
                   setDateValue(event.target.value);
                   if (isMultiServiceAppointment) setMultiServiceStartTime("");
+                  setMultiServiceSegmentStarts([]);
                 }}
                 className="bg-background border-white/10 text-white"
               />
             </div>
-            <div className="space-y-2">
+            {!separatedAvailability && <div className="space-y-2">
               <Label>Hora</Label>
               <Select
                 value={isMultiServiceAppointment ? multiServiceStartTime : timeValue}
@@ -769,9 +783,11 @@ function EditAppointmentDialog({
                 && multiServiceTimeOptions.length === 0 && (
                   <p className="text-xs text-amber-300">Não existe um horário em que todos os profissionais estejam disponíveis neste dia.</p>
                 )}
-            </div>
+            </div>}
           </div>
-          {isMultiServiceAppointment && (
+          {separatedAvailability ? <SeparatedServiceTimes availability={separatedAvailability}
+            values={multiServiceSegmentStarts} onChange={setMultiServiceSegmentStarts} disabled={isSaving} />
+            : isMultiServiceAppointment && (
             <div className="space-y-3 rounded-xl border border-primary/20 bg-primary/5 p-3" data-testid="multi-service-reschedule-editor">
               <div>
                 <p className="font-semibold text-white">Reagendar a marcação completa</p>
@@ -1218,7 +1234,7 @@ function EditAppointmentDialog({
             variant="gold"
             className="w-full"
             disabled={isSaving || (isMultiServiceAppointment
-              ? !multiServiceStartTime || isLoadingMultiServiceAvailability || isMultiServiceAvailabilityError
+              ? (separatedAvailability ? !selectedSegments : !multiServiceStartTime) || isLoadingMultiServiceAvailability || isMultiServiceAvailabilityError
               : !hasCompatibleService || availableBarbers.length === 0)}
             onClick={handleSave}
           >
@@ -1246,7 +1262,7 @@ function getStatusTimingMessage(appointment: AdminAppointment, status: Appointme
   if (status === "completed") {
     return getAppointmentCompletionTimingError({
       startTime: start,
-      durationMinutes: appointment.durationMinutes,
+      durationMinutes: getServiceScheduleSpanMinutes(start, appointment.durationMinutes, appointment.serviceSegments),
     }, now) ?? "";
   }
 
@@ -1541,6 +1557,9 @@ export function AppointmentDetailsDialog({
   const serviceSegments = [...(appointment.serviceSegments ?? [])]
     .sort((left, right) => left.position - right.position);
   const isMultiServiceAppointment = serviceSegments.length >= 2;
+  const serviceSchedule = summarizeAppointmentServices(serviceSegments.map((segment) => ({
+    ...segment, name: segment.serviceNameSnapshot,
+  })));
   const multiServiceProfessionals = Array.from(new Set(serviceSegments.map((segment) => getBarberName(segment.barberId))));
   const finalPrice = appointment.servicePriceCentsSnapshot
     ?? services?.find((service) => service.id === appointment.serviceId)?.price
@@ -1704,7 +1723,9 @@ export function AppointmentDetailsDialog({
         <DialogHeader>
           <DialogTitle>Detalhes da marcação</DialogTitle>
           <DialogDescription className="text-gray-400">
-            {format(start, "dd/MM/yyyy", { locale: pt })} · {format(start, "HH:mm")}–{format(end, "HH:mm")} · {appointment.durationMinutes} min
+            {format(start, "dd/MM/yyyy", { locale: pt })} · {serviceSchedule.gaps.length
+              ? `${appointment.durationMinutes} min de serviços em horários separados`
+              : `${format(start, "HH:mm")}–${format(end, "HH:mm")} · ${appointment.durationMinutes} min`}
           </DialogDescription>
         </DialogHeader>
 

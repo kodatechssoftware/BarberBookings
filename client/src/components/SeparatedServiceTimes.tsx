@@ -1,0 +1,78 @@
+import { useId } from "react";
+import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
+import { formatServiceScheduleClock } from "@shared/appointment-service-schedule";
+
+type TimedService = {
+  position: number;
+  barberId: number;
+  barberName?: string | null;
+  serviceName: string;
+  durationMinutes: number;
+  priceCents: number;
+  bufferBeforeMinutes?: number;
+  bufferAfterMinutes?: number;
+};
+
+export type SeparatedServiceAvailability = {
+  timeZone: string;
+  segments: TimedService[];
+  segmentStarts?: string[][];
+};
+
+function availableStarts(availability: SeparatedServiceAvailability, values: readonly string[], index: number) {
+  const service = availability.segments[index];
+  if (values.slice(0, index).filter(Boolean).length !== index) return [];
+  return (availability.segmentStarts?.[index] ?? []).filter((start) => values.slice(0, index).every((selected, position) => {
+    const previous = availability.segments[position];
+    const buffer = previous.barberId === service.barberId
+      ? (previous.bufferAfterMinutes ?? 0) + (service.bufferBeforeMinutes ?? 0)
+      : 0;
+    return Date.parse(start) >= Date.parse(selected) + (previous.durationMinutes + buffer) * 60_000;
+  }));
+}
+
+export function selectedSeparatedServiceStarts(
+  availability: SeparatedServiceAvailability | undefined, values: string[],
+): string[] | null {
+  if (!availability?.segmentStarts || availability.segments.length !== values.length
+    || !values.every((value, index) => availableStarts(availability, values, index).includes(value))) return null;
+  const hasGap = values.some((value, index) => index > 0
+    && Date.parse(value) > Date.parse(values[index - 1]) + availability.segments[index - 1].durationMinutes * 60_000);
+  return hasGap ? values : null;
+}
+
+export function SeparatedServiceTimes({ availability, values, onChange, disabled }: {
+  availability: SeparatedServiceAvailability;
+  values: string[];
+  onChange: (starts: string[]) => void;
+  disabled?: boolean;
+}) {
+  const key = useId();
+  const selected = selectedSeparatedServiceStarts(availability, values);
+  return <fieldset className="min-w-0 space-y-3" disabled={disabled} data-testid="separated-service-times">
+    <legend className="text-sm font-semibold">Horário de cada serviço</legend>
+    <p className="text-xs text-muted-foreground">Escolha os horários pela ordem dos serviços, com pelo menos um intervalo entre eles.</p>
+    {availability.segments.map((service, index) => {
+      const starts = availableStarts(availability, values, index);
+      const field = `${key}-${index}`;
+      return <div key={service.position} className="space-y-1">
+        <label htmlFor={field} className="block text-sm font-medium">
+          {service.serviceName}{service.barberName && <> · {service.barberName}</>}
+        </label>
+        <select id={field} disabled={starts.length === 0} value={starts.includes(values[index]) ? values[index] : ""}
+          className="h-10 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground"
+          onChange={(event) => onChange([...values.slice(0, index), event.target.value].filter(Boolean))}>
+          <option value="">{starts.length ? "Selecione uma hora" : index && !values[index - 1]
+            ? "Escolha o horário anterior" : "Sem horário disponível"}</option>
+          {starts.map((start) => <option key={start} value={start}>{formatServiceScheduleClock(start, availability.timeZone)}</option>)}
+        </select>
+      </div>;
+    })}
+    {selected ? <AppointmentServiceSchedule timeZone={availability.timeZone} services={availability.segments.map((service, index) => ({
+      ...service, name: service.serviceName, professionalName: service.barberName,
+      executionStage: index, startTime: selected[index],
+    }))} /> : values.length === availability.segments.length && <p role="status" className="text-xs text-muted-foreground">
+      Reveja os horários e deixe um intervalo entre serviços.
+    </p>}
+  </fieldset>;
+}

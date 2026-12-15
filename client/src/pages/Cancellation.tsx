@@ -15,6 +15,7 @@ import { motion } from "framer-motion";
 import { useBusinessBranding } from "@/business/use-business-branding";
 import { useBusinessServiceIcon } from "@/business/use-business-service-icon";
 import { AppointmentCommercialSummary } from "@/components/AppointmentCommercialSummary";
+import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import { formatBusinessCopy } from "@shared/business/copy/types";
 
@@ -175,7 +176,12 @@ export default function Cancellation() {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2">
+            {(appointment?.serviceSegments?.length ?? 0) > 1 ? <div className="mt-4">
+              <AppointmentServiceSchedule timeZone={appointment?.locationTimeZone} services={appointment!.serviceSegments!.map((segment) => ({
+                ...segment, name: segment.serviceNameSnapshot, professionalName: segment.barberName,
+                priceCents: segment.servicePriceCentsSnapshot,
+              }))} />
+            </div> : <div className="grid grid-cols-1 sm:grid-cols-2">
               <div className="flex items-start gap-3 border-b border-white/10 py-4 sm:border-r sm:pr-4">
                 <UserRound className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
                 <div>
@@ -191,8 +197,8 @@ export default function Cancellation() {
                   <p className="text-sm font-semibold text-white">{appointment?.serviceName}</p>
                 </div>
               </div>
-            </div>
-            {appointment && (
+            </div>}
+            {appointment && ((appointment.serviceSegments?.length ?? 0) <= 1 || appointment.extras?.length > 0) && (
               <AppointmentCommercialSummary
                 serviceName={appointment.serviceName}
                 servicePriceCents={appointment.price}

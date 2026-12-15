@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from "react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
 import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
@@ -280,6 +280,15 @@ type WeeklyAgendaAppointmentLayout = {
 
 function getWeeklyAppointmentKey(appointment: WeeklyAgendaAppointment) {
   return appointment.agendaEntryKey ?? String(appointment.id);
+}
+
+function agendaSegmentLabel(appointment: WeeklyAgendaAppointment) {
+  const { multiServiceSegmentPosition: position, serviceSegments } = appointment;
+  return position === undefined ? "" : ` · Serviço ${position + 1} de ${serviceSegments?.length ?? position + 1}`;
+}
+
+function countAgendaAppointments(entries: WeeklyAgendaAppointment[]) {
+  return new Set(entries.map(({ id }) => id)).size;
 }
 
 type WeeklyAgendaCrowdedGroup = {
@@ -602,6 +611,7 @@ export function WeeklyAgenda({
   onToday,
   onException,
   onManualBooking,
+  renderSeparatedManualBooking,
   onCreateAtSlot,
   onMoveAppointment,
   onSelectAppointment,
@@ -625,6 +635,7 @@ export function WeeklyAgenda({
   onToday?: () => void;
   onException: () => void;
   onManualBooking: (date?: Date) => void;
+  renderSeparatedManualBooking?: (date: Date) => ReactNode;
   onCreateAtSlot: (date: Date, time: string, barberId?: number) => void;
   onMoveAppointment: (appointmentId: number, date: Date, time: string) => void;
   onSelectAppointment: (appointment: WeeklyAgendaAppointment) => void;
@@ -778,7 +789,7 @@ export function WeeklyAgenda({
     const service = appointment.serviceId ? servicesById.get(appointment.serviceId) : undefined;
     const color = normalizeActiveColor(barber?.color);
     const serviceBadge = getAgendaServiceLabel(service, appointment.serviceNameSnapshot);
-    const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}`;
+    const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${agendaSegmentLabel(appointment)}`;
 
     return (
       <button
@@ -804,7 +815,7 @@ export function WeeklyAgenda({
           <div className="mt-1 flex min-w-0 items-center gap-2">
             <span className="inline-flex h-5 max-w-full min-w-0 items-center gap-1 rounded-full border border-white/10 bg-white/[0.06] px-2 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
               <ServiceIcon className="h-3 w-3 shrink-0" />
-              <span className="min-w-0 truncate">{serviceBadge}</span>
+              <span className="min-w-0 truncate">{serviceBadge}{agendaSegmentLabel(appointment)}</span>
             </span>
           </div>
           <p className="mt-1 text-[11px] uppercase tracking-wide text-gray-500">{getStatusLabel(appointment.status)}</p>
@@ -892,6 +903,7 @@ export function WeeklyAgenda({
                   )}
                 </div>
               )}
+              {renderSeparatedManualBooking?.(selectedDay)}
             </div>
           </div>
 
@@ -969,7 +981,7 @@ export function WeeklyAgenda({
                             </Button>
                           )}
                           <span className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-200">
-                            {getDailyAppointmentLabel(dayAppointments.length)}
+                            {getDailyAppointmentLabel(countAgendaAppointments(dayAppointments))}
                           </span>
                         </div>
                       </div>
@@ -1041,7 +1053,7 @@ export function WeeklyAgenda({
                             className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-bold uppercase text-gray-200"
                             data-testid={`weekly-agenda-day-count-${key}`}
                           >
-                            {dayAppointments.length}
+                            {countAgendaAppointments(dayAppointments)}
                           </span>
                         </div>
                         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
@@ -1074,7 +1086,7 @@ export function WeeklyAgenda({
                       </h3>
                     </div>
                     <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-semibold uppercase tracking-wide text-gray-300">
-                      {getDailyAppointmentLabel(selectedDayAppointments.length)}
+                      {getDailyAppointmentLabel(countAgendaAppointments(selectedDayAppointments))}
                     </span>
                   </div>
 
@@ -1190,7 +1202,7 @@ export function WeeklyAgenda({
                                   const serviceBadge = getAgendaServiceLabel(service, appointment.serviceNameSnapshot);
                                   const isCompact = height < 46 || laneWidth < 55;
                                   const isTiny = height < 32;
-                                  const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}`;
+                                  const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${agendaSegmentLabel(appointment)}`;
 
                                   return (
                                     <button
@@ -1230,7 +1242,7 @@ export function WeeklyAgenda({
                                       {!isCompact && (
                                         <div className="mt-1 flex min-w-0 items-center gap-1 text-[10px] font-semibold uppercase text-gray-200">
                                           <ServiceIcon className="h-3 w-3 shrink-0" />
-                                          <span className="truncate">{serviceBadge}</span>
+                                          <span className="truncate">{serviceBadge}{agendaSegmentLabel(appointment)}</span>
                                         </div>
                                       )}
                                     </button>
@@ -1260,7 +1272,7 @@ export function WeeklyAgenda({
                         <p className="text-sm font-bold text-white">{format(day, "EEE", { locale: pt })}</p>
                         <p className="text-xs text-gray-500">{format(day, "dd/MM")}</p>
                         <span className="mt-2 inline-flex h-6 items-center whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
-                          {getDailyAppointmentLabel((appointmentsByDay.get(getDateKey(day)) || []).length)}
+                          {getDailyAppointmentLabel(countAgendaAppointments(appointmentsByDay.get(getDateKey(day)) || []))}
                         </span>
                       </div>
                     ))}
@@ -1520,7 +1532,7 @@ export function WeeklyAgenda({
                             const service = appointment.serviceId ? servicesById.get(appointment.serviceId) : undefined;
                             const color = normalizeActiveColor(barber?.color);
                             const serviceBadge = getAgendaServiceLabel(service, appointment.serviceNameSnapshot);
-                            const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}`;
+                            const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${agendaSegmentLabel(appointment)}`;
 
                             return (
                               <button
@@ -1557,7 +1569,7 @@ export function WeeklyAgenda({
                                   )}
                                 >
                                   <ServiceIcon className="h-3 w-3 shrink-0" />
-                                  {!isTiny && <span className="truncate">{serviceBadge}</span>}
+                                  {!isTiny && <span className="truncate">{serviceBadge}{agendaSegmentLabel(appointment)}</span>}
                                 </span>
                                 <span
                                   className={cn(

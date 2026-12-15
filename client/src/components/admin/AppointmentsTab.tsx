@@ -16,6 +16,7 @@ import {
 } from "@/components/admin/WeeklyAgenda";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import type { PhoneCountryCode } from "@shared/phone-countries";
+import { summarizeAppointmentServices } from "@shared/appointment-service-schedule";
 
 export type AppointmentStatusFilter = AppointmentStatus | "all";
 export type AppointmentViewMode = "day" | "upcoming";
@@ -303,6 +304,9 @@ export function AppointmentsTab({
                       ? null
                       : Number(selectedBarberFilter);
                     const isMultiService = serviceAssignments.length > 1;
+                    const separated = summarizeAppointmentServices((appointment.serviceSegments ?? []).map((segment) => ({
+                      ...segment, name: segment.serviceNameSnapshot,
+                    }))).gaps.length > 0;
                     const communicationAttention = getCommunicationAttentionLabel(appointment);
 
                     return (
@@ -319,9 +323,9 @@ export function AppointmentsTab({
                       >
                         <div>
                           <p className="font-display text-lg font-bold text-primary">
-                            {format(start, "HH:mm")}–{format(end, "HH:mm")}
+                            {separated ? `Desde ${format(start, "HH:mm")}` : `${format(start, "HH:mm")}–${format(end, "HH:mm")}`}
                           </p>
-                          <p className="text-xs text-gray-500">{format(start, "dd/MM/yyyy")} · {appointment.durationMinutes} min</p>
+                          <p className="text-xs text-gray-500">{format(start, "dd/MM/yyyy")} · {appointment.durationMinutes} min{separated && " de serviços"}</p>
                         </div>
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-white">{appointment.customerName}</p>

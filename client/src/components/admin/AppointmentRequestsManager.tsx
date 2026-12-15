@@ -20,7 +20,8 @@ import {
 import { Button } from "@/components/ui/button-custom";
 import { Card, CardContent } from "@/components/ui/card";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
-import type { AppointmentServiceScheduleEntry } from "@shared/appointment-service-schedule";
+import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
+import { summarizeAppointmentServices, type AppointmentServiceScheduleEntry } from "@shared/appointment-service-schedule";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -45,6 +46,7 @@ type AppointmentRequest = {
   customerEmail?: string | null;
   customerPhone?: string | null;
   requestedStartTime: string;
+  separatedSchedule?: boolean;
   appointmentId?: number | null;
   refusalReason?: string | null;
   createdAt: string;
@@ -65,6 +67,7 @@ type AppointmentRequest = {
     expiresAt: string;
     status: string;
     services?: AppointmentServiceScheduleEntry[];
+    barberIds?: number[];
     communication: {
       emailStatus: "disabled" | "missing" | "pending" | "sending" | "retry" | "sent" | "failed";
       emailDeliveryRevision: number;
@@ -113,6 +116,8 @@ type ProposalAvailability = {
   date: string;
   timeZone: string;
   starts: string[];
+  separatedEligible?: boolean;
+  segmentStarts?: string[][];
   durationMinutes: number;
   totalPriceCents: number;
   segments: Array<{
@@ -343,6 +348,8 @@ export function AppointmentRequestsManager({
   const [reason, setReason] = useState("");
   const [proposalDate, setProposalDate] = useState("");
   const [proposalTime, setProposalTime] = useState("");
+  const [separateServices, setSeparateServices] = useState(false);
+  const [segmentStarts, setSegmentStarts] = useState<string[]>([]);
   const [agreementRevision, setAgreementRevision] = useState(0);
   const [barberIds, setBarberIds] = useState<number[]>([]);
   const [decisionError, setDecisionError] = useState("");
@@ -368,9 +375,11 @@ export function AppointmentRequestsManager({
   });
   const isAgreement = action === "confirm-agreed";
   const isScheduling = action === "propose" || isAgreement;
+  const isSeparated = Boolean(detail?.separatedSchedule || separateServices);
+  const isChangingProfessionals = isAgreement || isSeparated;
   const professionals = useQuery<AgreedProfessional[]>({
     queryKey: ["admin-appointment-request-agreed-professionals", locationId, selectedId],
-    enabled: !readOnly && isAgreement && selectedId !== null,
+    enabled: !readOnly && isScheduling && isChangingProfessionals && selectedId !== null,
     queryFn: () => requestJson(`/api/admin/appointment-requests/${selectedId}/agreed-professionals`, locationId),
   });
   const hasProfessionalSelection = Boolean(detail?.segments.length
@@ -379,22 +388,23 @@ export function AppointmentRequestsManager({
     )));
   const proposalAvailability = useQuery<ProposalAvailability>({
     queryKey: ["admin-appointment-request-proposal-availability", locationId, selectedId,
-      isAgreement ? agreementRevision : detail?.revision, proposalDate, isAgreement ? barberIds : null],
+      isAgreement ? agreementRevision : detail?.revision, proposalDate, isSeparated, isChangingProfessionals ? barberIds : null],
     enabled: !readOnly && isScheduling && selectedId !== null && Boolean(proposalDate)
-      && (!isAgreement || hasProfessionalSelection),
+      && (!isChangingProfessionals || hasProfessionalSelection),
     staleTime: 0,
     refetchOnMount: "always",
     queryFn: async () => {
       const response = await apiRequest(
         "POST",
         `/api/admin/appointment-requests/${selectedId}/proposal-availability`,
-        { date: proposalDate, ...(isAgreement ? { barberIds } : {}) },
+        { date: proposalDate, ...(isSeparated ? { separated: true } : {}), ...(isChangingProfessionals ? { barberIds } : {}) },
         { headers: locationHeaders(locationId) },
       );
       return response.json();
     },
   });
-  const selectedProposalStart = proposalAvailability.data?.starts.includes(proposalTime)
+  const selectedSegments = selectedSeparatedServiceStarts(proposalAvailability.data, segmentStarts);
+  const selectedProposalStart = isSeparated ? selectedSegments?.[0] ?? null : proposalAvailability.data?.starts.includes(proposalTime)
     ? proposalTime
     : null;
 
@@ -411,8 +421,10 @@ export function AppointmentRequestsManager({
     const requestedDate = reference ? dateKeyInTimeZone(new Date(reference), timeZone) : today;
     setProposalDate(requestedDate >= today ? requestedDate : today);
     setProposalTime("");
+    setSegmentStarts([]);
+    setSeparateServices(summarizeAppointmentServices(detail.activeProposal?.services ?? []).gaps.length > 0);
     setAgreementRevision(detail.revision);
-    setBarberIds(detail.segments.map((segment) => segment.barberId));
+    setBarberIds(detail.activeProposal?.barberIds ?? detail.segments.map((segment) => segment.barberId));
     setDecisionError("");
     setAction(kind);
   };
@@ -432,18 +444,17 @@ export function AppointmentRequestsManager({
           revision: agreementRevision,
           startTime: new Date(selectedProposalStart).toISOString(),
           barberIds,
-        } satisfies Omit<AppointmentRequestAgreedTimeInput, "startTime"> & { startTime: string };
+          ...(selectedSegments ? { segmentStarts: selectedSegments } : {}),
+        } satisfies Omit<AppointmentRequestAgreedTimeInput, "startTime" | "segmentStarts"> & { startTime: string; segmentStarts?: string[] };
       }
       if (kind === "propose") {
-        if (!proposalDate || !proposalTime) throw new Error("Escolha a data e a hora propostas.");
-        const startTime = new Date(proposalTime);
-        if (Number.isNaN(startTime.getTime()) || !proposalAvailability.data?.starts.includes(proposalTime)) {
-          throw new Error("Escolha um dos horários disponíveis.");
-        }
+        if (!proposalDate || !selectedProposalStart) throw new Error("Escolha a data e os horários da proposta.");
+        const startTime = new Date(selectedProposalStart);
         body = {
           startTime: startTime.toISOString(),
           expiresAt: new Date(Date.now() + 72 * 60 * 60 * 1_000).toISOString(),
           commandKey: crypto.randomUUID(),
+          ...(selectedSegments ? { segmentStarts: selectedSegments, barberIds } : {}),
         };
       }
       const response = await apiRequest("POST", `/api/admin/appointment-requests/${selectedId}/${kind}`, body, {
@@ -476,10 +487,12 @@ export function AppointmentRequestsManager({
       setReason("");
       setProposalDate("");
       setProposalTime("");
+      setSegmentStarts([]);
     },
     onError: (error: Error & { code?: string }, kind) => {
       if (error.code === "APPOINTMENT_REQUEST_TIME_UNAVAILABLE") {
         setProposalTime("");
+        setSegmentStarts([]);
         void proposalAvailability.refetch();
       }
       if (kind === "confirm-agreed") {
@@ -738,12 +751,22 @@ export function AppointmentRequestsManager({
                 onChange={(event) => {
                   setProposalDate(event.target.value);
                   setProposalTime("");
+                  setSegmentStarts([]);
                   setDecisionError("");
                 }}
               />
             </div>
 
-            {isAgreement && <fieldset disabled={mutation.isPending} className="min-w-0 space-y-3">
+            {!detail?.separatedSchedule && (isSeparated || proposalAvailability.data?.separatedEligible) &&
+              <label className="flex items-center gap-2 text-sm font-medium">
+                <input type="checkbox" checked={isSeparated} disabled={mutation.isPending} onChange={(event) => {
+                  setSeparateServices(event.target.checked);
+                  setProposalTime("");
+                  setSegmentStarts([]);
+                }} />
+                Serviços em horários separados
+              </label>}
+            {isChangingProfessionals && <fieldset disabled={mutation.isPending} className="min-w-0 space-y-3">
               <legend className="text-sm font-semibold">Profissionais por serviço</legend>
               {professionals.isError
                 ? <div role="alert" className="space-y-2 text-sm text-red-200">
@@ -764,6 +787,7 @@ export function AppointmentRequestsManager({
                           const id = Number(event.target.value);
                           setBarberIds((current) => current.map((barberId, position) => position === index ? id : barberId));
                           setProposalTime("");
+                          setSegmentStarts([]);
                           setDecisionError("");
                         }}
                       >
@@ -774,7 +798,7 @@ export function AppointmentRequestsManager({
                   })}
             </fieldset>}
 
-            {(!isAgreement || hasProfessionalSelection) && <section className="space-y-3" aria-labelledby="proposal-times-heading">
+            {(!isChangingProfessionals || hasProfessionalSelection) && <section className="space-y-3" aria-labelledby="proposal-times-heading">
               <div>
                 <h3 id="proposal-times-heading" className="text-sm font-semibold">Horários disponíveis</h3>
                 <p className="text-xs text-gray-400">{isAgreement
@@ -786,7 +810,9 @@ export function AppointmentRequestsManager({
               </div> : proposalAvailability.isError ? <div className="space-y-3 rounded-xl border border-red-400/25 bg-red-400/10 p-4 text-sm text-red-100" role="alert">
                 <p>{proposalAvailability.error instanceof Error ? proposalAvailability.error.message : "Não foi possível consultar os horários."}</p>
                 <Button size="sm" variant="outline" onClick={() => proposalAvailability.refetch()}>Tentar novamente</Button>
-              </div> : proposalAvailability.data?.starts.length === 0 ? <p className="rounded-xl border border-dashed border-white/15 p-5 text-center text-sm text-gray-300" role="status">
+              </div> : isSeparated && proposalAvailability.data ? <SeparatedServiceTimes availability={proposalAvailability.data}
+                values={segmentStarts} onChange={setSegmentStarts} disabled={mutation.isPending} />
+                : proposalAvailability.data?.starts.length === 0 ? <p className="rounded-xl border border-dashed border-white/15 p-5 text-center text-sm text-gray-300" role="status">
                 Não existem horários disponíveis nesta data. Escolha outro dia.
               </p> : <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" data-testid="proposal-available-times">
                 {proposalAvailability.data?.starts.map((start) => {
@@ -811,7 +837,7 @@ export function AppointmentRequestsManager({
               </div>}
             </section>}
 
-            {selectedProposalStart && proposalAvailability.data && <section className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4" aria-labelledby="proposal-summary-heading" data-testid="proposal-summary">
+            {!isSeparated && selectedProposalStart && proposalAvailability.data && <section className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4" aria-labelledby="proposal-summary-heading" data-testid="proposal-summary">
               <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                 <div>
                   <h3 id="proposal-summary-heading" className="font-semibold">{isAgreement ? "Rever marcação" : "Resumo da proposta"}</h3>

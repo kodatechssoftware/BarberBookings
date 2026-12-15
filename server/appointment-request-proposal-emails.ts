@@ -339,7 +339,7 @@ async function claimNextProposalEmail(
       return null;
     }
     const services = await getRequestProposalServicesWithClient(
-      client, row.request_id, row.requested_start_time, row.proposed_start_time,
+      client, row.request_id, row.requested_start_time, row.proposal_id,
     );
     await client.query(`
       UPDATE ${table("appointment_request_proposals")}

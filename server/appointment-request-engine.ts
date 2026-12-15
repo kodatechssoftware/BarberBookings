@@ -6,6 +6,7 @@ import type {
   AppointmentRequestProposalInput,
   AppointmentRequestRefusalInput,
   CreateAppointmentRequestInput,
+  ManualSeparatedAppointmentInput,
   PublicAppointmentRequestProposal,
   PublicProposalAppointment,
 } from "@shared/appointment-requests";
@@ -36,7 +37,7 @@ import {
   resolveExecutionTermsWithClient,
   validateMultiServiceAppointmentAvailabilityInTransaction,
   type MultiServiceEngineOptions,
-  type MultiServiceSelection,
+  withSeparatedServiceStarts,
 } from "./multi-service-appointment-engine";
 import {
   insertAppointmentRequestClientCommunicationWithClient,
@@ -74,6 +75,7 @@ type RequestRow = {
   whatsapp_opt_in: boolean;
   whatsapp_opt_in_at: Date | null;
   requested_start_time: Date;
+  separated_schedule?: boolean;
   idempotency_key: string;
   request_fingerprint: string;
   appointment_id: number | null;
@@ -105,6 +107,9 @@ type ProposalRow = {
   request_id: number;
   revision: number;
   proposed_start_time: Date;
+  segment_start_offsets?: number[] | null;
+  segment_barber_ids?: number[] | null;
+  segment_professional_names?: string[] | null;
   status: "active" | "accepted" | "rejected" | "replaced" | "expired" | "unavailable";
   response_token_hash: string;
   command_key: string;
@@ -227,6 +232,7 @@ function isAvailabilityError(error: unknown) {
         "MULTI_SERVICE_OUTSIDE_AVAILABILITY",
         "MULTI_SERVICE_PARALLEL_COMPATIBILITY_INVALID",
         "MULTI_SERVICE_PARALLEL_BARBER_CONFLICT",
+        "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID",
       ].includes(error.code));
 }
 
@@ -242,6 +248,7 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
     whatsappOptIn: Boolean(row.whatsapp_opt_in),
     whatsappOptInAt: row.whatsapp_opt_in_at ? new Date(row.whatsapp_opt_in_at) : null,
     requestedStartTime: new Date(row.requested_start_time),
+    separatedSchedule: row.separated_schedule === true,
     appointmentId: row.appointment_id === null ? null : Number(row.appointment_id),
     refusalReason: row.refusal_reason,
     decidedAt: row.decided_at ? new Date(row.decided_at) : null,
@@ -268,7 +275,8 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
       status: proposal.status,
       expiresAt: new Date(proposal.expires_at),
       createdAt: new Date(proposal.created_at),
-      services: formatProposalServices(segments, row.requested_start_time, proposal.proposed_start_time),
+      barberIds: proposal.segment_barber_ids ?? undefined,
+      services: formatProposalServices(segments, row.requested_start_time, proposal),
       communication: {
         emailStatus: proposal.email_status,
         emailDeliveryRevision: Number(proposal.email_delivery_revision),
@@ -280,23 +288,30 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
   };
 }
 
-function formatProposalServices(rows: SegmentRow[], requestedStart: Date, proposedStart: Date) {
-  const shift = new Date(proposedStart).getTime() - new Date(requestedStart).getTime();
+function formatProposalServices(rows: SegmentRow[], requestedStart: Date, proposal: ProposalRow) {
+  const proposed = new Date(proposal.proposed_start_time).getTime();
+  const requested = new Date(requestedStart).getTime();
   return rows.map((row) => ({
     position: Number(row.position),
-    executionStage: Number(row.execution_stage ?? row.position),
+    executionStage: proposal.segment_start_offsets ? row.position : Number(row.execution_stage ?? row.position),
     name: row.service_name_snapshot,
-    professionalName: row.barber_name ?? null,
-    startTime: new Date(new Date(row.start_time).getTime() + shift),
+    professionalName: proposal.segment_professional_names?.[row.position] ?? row.barber_name ?? null,
+    startTime: new Date(proposed + (proposal.segment_start_offsets
+      ? proposal.segment_start_offsets[row.position] * 60_000
+      : new Date(row.start_time).getTime() - requested)),
     durationMinutes: Number(row.duration_minutes),
     priceCents: Number(row.service_price_cents_snapshot),
   } satisfies AppointmentServiceScheduleEntry<Date> & { position: number }));
 }
 
 export async function getRequestProposalServicesWithClient(
-  client: PoolClient, requestId: number, requestedStart: Date, proposedStart: Date,
+  client: PoolClient, requestId: number, requestedStart: Date, proposalId: number,
 ) {
-  return formatProposalServices(await loadSegments(client, requestId, tableFactory()), requestedStart, proposedStart);
+  const table = tableFactory();
+  const { rows } = await client.query<ProposalRow>(`
+    SELECT * FROM ${table("appointment_request_proposals")} WHERE id = $1 AND request_id = $2
+  `, [proposalId, requestId]);
+  return formatProposalServices(await loadSegments(client, requestId, table), requestedStart, rows[0]);
 }
 
 function segmentTerms(rows: SegmentRow[], barberIds?: number[]): MultiServiceSegmentTerms[] {
@@ -316,8 +331,18 @@ function segmentTerms(rows: SegmentRow[], barberIds?: number[]): MultiServiceSeg
   }));
 }
 
-function selections(rows: SegmentRow[]): MultiServiceSelection[] {
-  return rows.map((segment) => ({ serviceId: Number(segment.service_id), barberId: Number(segment.barber_id) }));
+function termsForDecision(
+  request: RequestRow, rows: SegmentRow[], startTime: Date,
+  options: { barberIds?: number[]; segmentStarts?: Date[]; proposal?: ProposalRow | null } = {},
+) {
+  const proposal = options.proposal;
+  const terms = segmentTerms(rows, options.barberIds ?? proposal?.segment_barber_ids ?? undefined);
+  const origin = new Date(request.requested_start_time).getTime();
+  const offsets = proposal?.segment_start_offsets ?? (request.separated_schedule
+    ? rows.map((row) => (new Date(row.start_time).getTime() - origin) / 60_000)
+    : undefined);
+  const starts = options.segmentStarts ?? offsets?.map((offset) => new Date(startTime.getTime() + offset * 60_000));
+  return starts ? withSeparatedServiceStarts(terms, startTime, starts) : terms;
 }
 
 async function loadSegments(client: PoolClient, requestId: number, table: ReturnType<typeof tableFactory>) {
@@ -483,6 +508,102 @@ async function insertAppointmentConfirmation(
   `, [appointmentId, `appointment:${appointmentId}:confirmation:1`, utcTimestamp(startTime)]);
 }
 
+async function queueAppointmentConfirmationAndReminder(
+  client: PoolClient, table: ReturnType<typeof tableFactory>, appointmentId: number, locationId: number,
+  startTime: Date, now: Date, options: AppointmentRequestEngineOptions,
+) {
+  if (!options.appointmentNotificationsEnabled) return;
+  await insertAppointmentConfirmation(client, table, appointmentId, startTime);
+  if (!options.appointmentRemindersEnabled) return;
+  const { rows } = await client.query<{ timezone: string }>(
+    `SELECT timezone FROM ${table("locations")} WHERE id = $1`, [locationId],
+  );
+  const availableAt = getAppointmentReminderAvailableAt(startTime, rows[0].timezone, now);
+  if (!availableAt) return;
+  await client.query(`
+    INSERT INTO ${table("appointment_notification_events")} (
+      appointment_id, event_type, event_revision, event_key, available_at, appointment_start_time
+    ) VALUES ($1, 'appointment_reminder_day_before', 1, $2, $3, $4)
+    ON CONFLICT DO NOTHING
+  `, [appointmentId, `appointment:${appointmentId}:reminder_day_before:1`,
+    utcTimestamp(availableAt), utcTimestamp(startTime)]);
+}
+
+export async function listSeparatedServiceOffersWithPool(databasePool: Pool, locationId: number) {
+  const table = tableFactory();
+  const { rows } = await databasePool.query<{ installed: boolean }>(
+    "SELECT to_regclass($1) IS NOT NULL AS installed", [table("beauty_separated_service_offers")],
+  );
+  if (!rows[0].installed) return [];
+  const offers = await databasePool.query<{ service_id: number }>(`
+    SELECT eligible.service_id FROM ${table("beauty_separated_service_offers")} eligible
+    JOIN ${table("service_locations")} offer USING (service_id, location_id)
+    WHERE eligible.location_id = $1 AND offer.is_active ORDER BY eligible.service_id
+  `, [locationId]);
+  return offers.rows.map(({ service_id }) => Number(service_id));
+}
+
+export async function createManualSeparatedAppointmentWithPool(
+  databasePool: Pool, locationId: number, input: ManualSeparatedAppointmentInput, actor: AppointmentRequestActor,
+  options: AppointmentRequestEngineOptions = {},
+) {
+  const table = tableFactory();
+  const client = await databasePool.connect();
+  try {
+    await client.query("BEGIN");
+    await assertBeautyV2FeaturesEnabledWithClient(client, locationId, {
+      ...options, requiredFeatures: ["multiServiceAppointments"],
+    }, table);
+    await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", [`manual-separated:${input.commandKey}`]);
+    const fingerprint = stableFingerprint({ locationId, ...input });
+    const { rows: [previous] } = await client.query<{ id: number; location_id: number; fingerprint: string }>(`
+      SELECT appointment.id, appointment.location_id, service_set.manual_command_fingerprint AS fingerprint
+      FROM ${table("appointment_service_sets")} service_set
+      JOIN ${table("appointments")} appointment ON appointment.id = service_set.appointment_id
+      WHERE service_set.manual_command_key = $1
+    `, [input.commandKey]);
+    if (previous) {
+      if (previous.location_id !== locationId || previous.fingerprint !== fingerprint) {
+        throw new AppointmentRequestError(409, "APPOINTMENT_REQUEST_IDEMPOTENCY_CONFLICT", "Esta referência pertence a outra marcação.");
+      }
+      await client.query("COMMIT");
+      return { appointment: { id: previous.id }, reused: true };
+    }
+
+    const now = options.now?.() ?? new Date();
+    const startTime = input.segmentStarts[0];
+    if (startTime <= now) throw new AppointmentRequestAvailabilityError();
+    const currentTerms = await resolveAppointmentServiceTermsWithClient(client, locationId, input.services, table);
+    const terms = withSeparatedServiceStarts(currentTerms, startTime, input.segmentStarts);
+    const { appointment } = await createSequentialAppointmentInTransaction(client, {
+      ...input, locationId, startTime, cancelToken: randomUUID(),
+      manualCommand: { key: input.commandKey, fingerprint },
+    }, { ...options, requiredFeatures: ["multiServiceAppointments"], termsSnapshot: terms });
+    await client.query(`
+      INSERT INTO ${table("audit_logs")} (
+        actor_type, actor_id, actor_name, actor_user_id, actor_professional_id,
+        location_id, action, entity_type, entity_id, summary, metadata
+      ) VALUES ($1, $2, $3, $4, $5, $6, 'appointment.created_manual', 'appointment', $7, $8, $9)
+    `, [actor.actorType === "professional" ? "barber" : actor.actorType, actor.actorId ?? null,
+      actor.actorName ?? null, actor.actorUserId ?? null, actor.actorProfessionalId ?? null, locationId, appointment.id,
+      `Marcação manual: ${input.customerName}`, serializeSafeAuditMetadata({
+        appointmentProfessionalIds: Array.from(new Set(terms.map(({ barberId }) => barberId))),
+        serviceIds: terms.map(({ serviceId }) => serviceId),
+      })]);
+    await queueAppointmentConfirmationAndReminder(client, table, appointment.id, locationId, startTime, now, options);
+    await client.query("COMMIT");
+    return { appointment: { id: appointment.id }, reused: false };
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => undefined);
+    if (error instanceof MultiServiceConflictError || databaseCode(error) === "23P01") {
+      throw new AppointmentRequestAvailabilityError();
+    }
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 async function createConfirmedAppointment(
   client: PoolClient,
   request: RequestRow,
@@ -597,9 +718,13 @@ export async function createAppointmentRequestWithPool(
 
     const currentTerms = await resolveAppointmentServiceTermsWithClient(client, locationId, input.services, table);
     const executionMode = input.executionMode ?? "sequential";
-    const terms = await resolveExecutionTermsWithClient(
+    if ((executionMode === "separated") !== Boolean(input.segmentStarts)) {
+      throw new AppointmentRequestError(400, "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Escolha o horário de cada serviço.");
+    }
+    const executionTerms = await resolveExecutionTermsWithClient(
       client, locationId, currentTerms, options, table, false, executionMode,
     );
+    const terms = input.segmentStarts ? withSeparatedServiceStarts(executionTerms, input.startTime, input.segmentStarts) : executionTerms;
     const plan = planAppointmentServices(input.startTime, terms, 1);
     const fingerprint = stableFingerprint({
       locationId,
@@ -610,6 +735,7 @@ export async function createAppointmentRequestWithPool(
       whatsappOptIn: input.whatsappOptIn,
       executionMode,
       services: input.services,
+      ...(input.segmentStarts ? { segmentStarts: input.segmentStarts.map((start) => start.toISOString()) } : {}),
       ...(options.qaCampaign ? { qaCampaignId: options.qaCampaign.id } : {}),
     });
     const existing = await client.query<RequestRow>(`
@@ -686,6 +812,10 @@ export async function createAppointmentRequestWithPool(
       return { request: mapRequest(request, rows, proposal), reused: true };
     }
     const request = created.rows[0];
+    if (executionMode === "separated") {
+      await client.query(`UPDATE ${table("appointment_requests")} SET separated_schedule = true WHERE id = $1`, [request.id]);
+      request.separated_schedule = true;
+    }
     if (options.qaCampaign && !await classifyBeautyQaRequest(client, {
       campaignId: options.qaCampaign.id,
       actorUserId: options.qaCampaign.actorUserId,
@@ -920,7 +1050,8 @@ async function approveLockedRequest(
   }
   await client.query("SAVEPOINT appointment_request_confirmation");
   try {
-    const created = await createConfirmedAppointment(client, request, agreement?.terms ?? segmentTerms(rows), startTime, options);
+    const terms = agreement?.terms ?? termsForDecision(request, rows, startTime, { proposal });
+    const created = await createConfirmedAppointment(client, request, terms, startTime, options);
     await inheritBeautyQaAppointment(client, request.id, created.appointment.id);
     const nextRevision = request.revision + 1;
     const acceptedProposal = agreement ? null : proposal;
@@ -988,24 +1119,7 @@ async function approveLockedRequest(
         createdAt: now,
       });
     }
-    if (options.appointmentNotificationsEnabled) {
-      await insertAppointmentConfirmation(client, table, created.appointment.id, startTime);
-      if (options.appointmentRemindersEnabled) {
-        const { rows: locations } = await client.query<{ timezone: string }>(
-          `SELECT timezone FROM ${table("locations")} WHERE id = $1`, [request.location_id],
-        );
-        const availableAt = getAppointmentReminderAvailableAt(startTime, locations[0].timezone, now);
-        if (availableAt) {
-          await client.query(`
-            INSERT INTO ${table("appointment_notification_events")} (
-              appointment_id, event_type, event_revision, event_key, available_at, appointment_start_time
-            ) VALUES ($1, 'appointment_reminder_day_before', 1, $2, $3, $4)
-            ON CONFLICT DO NOTHING
-          `, [created.appointment.id, `appointment:${created.appointment.id}:reminder_day_before:1`,
-            utcTimestamp(availableAt), utcTimestamp(startTime)]);
-        }
-      }
-    }
+    await queueAppointmentConfirmationAndReminder(client, table, created.appointment.id, request.location_id, startTime, now, options);
     await client.query("RELEASE SAVEPOINT appointment_request_confirmation");
     return { request: mapRequest(updated.rows[0], rows), appointment: created.appointment, reused: false };
   } catch (error) {
@@ -1046,6 +1160,7 @@ export async function confirmAgreedAppointmentRequestTimeWithPool(
       revision: input.revision,
       startTime: input.startTime.toISOString(),
       barberIds: input.barberIds,
+      ...(input.segmentStarts ? { segmentStarts: input.segmentStarts.map((start) => start.toISOString()) } : {}),
     });
     if (request.status === "approved" && request.appointment_id !== null) {
       const { rowCount } = await client.query(`
@@ -1065,7 +1180,7 @@ export async function confirmAgreedAppointmentRequestTimeWithPool(
       throw new AppointmentRequestError(409, "APPOINTMENT_REQUEST_REVISION_STALE",
         "O pedido foi alterado entretanto. Reveja o pedido antes de confirmar.");
     }
-    const terms = segmentTerms(rows, input.barberIds);
+    const terms = termsForDecision(request, rows, input.startTime, input);
     const proposal = await loadActiveProposal(client, request.id, table, true);
     const result = await approveLockedRequest(
       client, table, request, rows, actor, input.startTime, proposal, options, { terms, fingerprint },
@@ -1199,13 +1314,14 @@ export async function previewAppointmentRequestProposalAvailabilityWithPool(
   databasePool: Pool,
   requestId: number,
   locationId: number,
-  input: { date: string; slotIntervalMinutes: number; now?: Date; barberIds?: number[] },
+  input: { date: string; slotIntervalMinutes: number; now?: Date; barberIds?: number[]; separated?: boolean },
   options: AppointmentRequestEngineOptions = {},
 ) {
   const table = tableFactory();
   const client = await databasePool.connect();
   let rows: SegmentRow[] = [];
   let names = new Map<number, string>();
+  let separated = Boolean(input.separated);
   try {
     await client.query("BEGIN");
     const request = await loadRequest(client, requestId, table);
@@ -1213,6 +1329,7 @@ export async function previewAppointmentRequestProposalAvailabilityWithPool(
       throw new AppointmentRequestError(404, "APPOINTMENT_REQUEST_NOT_FOUND", "Pedido não encontrado.");
     }
     rows = await loadSegments(client, request.id, table);
+    separated ||= request.separated_schedule === true;
     await assertRequestFeature(client, locationId, rows.length, options, table);
     if (!(["pending", "proposed"] as AppointmentRequestStatus[]).includes(request.status)) {
       throw new AppointmentRequestError(
@@ -1239,6 +1356,7 @@ export async function previewAppointmentRequestProposalAvailabilityWithPool(
   const preview = await previewSequentialAppointmentAvailabilityWithPool(databasePool, {
     locationId,
     date: input.date,
+    ...(separated ? { executionMode: "separated" as const } : {}),
     services: terms.map(({ serviceId, barberId }) => ({ serviceId, barberId })),
     slotIntervalMinutes: input.slotIntervalMinutes,
     now: input.now,
@@ -1314,7 +1432,11 @@ export async function proposeAppointmentRequestTimeWithPool(
     if (input.startTime <= now || input.expiresAt <= now || input.expiresAt > new Date(now.getTime() + 30 * 86_400_000)) {
       throw new AppointmentRequestError(400, "APPOINTMENT_REQUEST_PROPOSAL_TIME_INVALID", "A proposta ou a sua validade não é válida.");
     }
-    const fingerprint = stableFingerprint({ startTime: input.startTime.toISOString(), expiresAt: input.expiresAt.toISOString() });
+    const fingerprint = stableFingerprint({
+      startTime: input.startTime.toISOString(), expiresAt: input.expiresAt.toISOString(),
+      ...(input.segmentStarts ? { segmentStarts: input.segmentStarts.map((start) => start.toISOString()) } : {}),
+      ...(input.barberIds ? { barberIds: input.barberIds } : {}),
+    });
     const duplicate = await client.query<ProposalRow>(`
       SELECT * FROM ${table("appointment_request_proposals")}
       WHERE request_id = $1 AND command_key = $2
@@ -1327,12 +1449,18 @@ export async function proposeAppointmentRequestTimeWithPool(
       await client.query("COMMIT");
       return { request: mapRequest(request, rows, duplicate.rows[0]), proposal: mapRequest(request, rows, duplicate.rows[0]).activeProposal, responseToken: token, reused: true };
     }
+    const terms = termsForDecision(request, rows, input.startTime, input);
+    const separated = terms.some((term) => term.startOffsetMinutes !== undefined);
+    if (input.barberIds && !separated) {
+      throw new AppointmentRequestError(400, "APPOINTMENT_REQUEST_PROFESSIONALS_INVALID",
+        "A alteração dos profissionais nesta proposta requer horários separados.");
+    }
     try {
       await validateMultiServiceAppointmentAvailabilityInTransaction(client, {
         locationId: Number(request.location_id),
         startTime: input.startTime,
         manualOutsideHours: false,
-        services: selections(rows),
+        services: terms.map(({ serviceId, barberId }) => ({ serviceId, barberId })),
       }, {
         masterEnabled: options.masterEnabled,
         businessVertical: options.businessVertical,
@@ -1340,7 +1468,7 @@ export async function proposeAppointmentRequestTimeWithPool(
           ? ["appointmentRequests", "multiServiceAppointments"]
           : ["appointmentRequests"],
         minimumSegments: 1,
-        termsSnapshot: segmentTerms(rows),
+        termsSnapshot: terms,
       });
     } catch (error) {
       if (isAvailabilityError(error)) {
@@ -1387,7 +1515,20 @@ export async function proposeAppointmentRequestTimeWithPool(
         : "missing",
       request.customer_email && options.proposalEmailsEnabled ? utcTimestamp(now) : null,
     ]);
-    const proposal = created.rows[0];
+    let proposal = created.rows[0];
+    if (separated) {
+      const { rows: names } = await client.query<{ id: number; name: string }>(
+        `SELECT id, name FROM ${table("barbers")} WHERE id = ANY($1::int[])`, [terms.map((term) => term.barberId)],
+      );
+      const nameById = new Map(names.map(({ id, name }) => [id, name]));
+      const saved = await client.query<ProposalRow>(`
+        UPDATE ${table("appointment_request_proposals")}
+        SET segment_start_offsets = $2, segment_barber_ids = $3, segment_professional_names = $4
+        WHERE id = $1 RETURNING *
+      `, [proposal.id, terms.map((term) => term.startOffsetMinutes), terms.map((term) => term.barberId),
+        terms.map((term) => nameById.get(term.barberId) ?? "Profissional")]);
+      proposal = saved.rows[0];
+    }
     const updated = await client.query<RequestRow>(`
       UPDATE ${table("appointment_requests")}
       SET status = 'proposed', revision = $2,
@@ -1794,10 +1935,10 @@ async function loadPublicProposalAppointment(
     || appointment.services.some((segment, index) => {
       const previous = original[index];
       return segment.serviceId !== previous.service_id
-        || segment.professionalId !== previous.barber_id
+        || segment.professionalId !== (proposal.segment_barber_ids?.[index] ?? previous.barber_id)
         || segment.name !== previous.service_name_snapshot
         || segment.durationMinutes !== previous.duration_minutes
-        || segment.executionStage !== (previous.execution_stage ?? previous.position);
+        || segment.executionStage !== (proposal.segment_start_offsets ? previous.position : previous.execution_stage ?? previous.position);
     });
   return {
     status: appointment.status,
@@ -1853,7 +1994,7 @@ export async function inspectAppointmentRequestProposalWithPool(
       proposedStartTime: new Date(proposal.proposed_start_time),
       expiresAt: new Date(proposal.expires_at),
       timeZone: location.rows[0]?.timezone,
-      services: formatProposalServices(rows, request.requested_start_time, proposal.proposed_start_time),
+      services: formatProposalServices(rows, request.requested_start_time, proposal),
     };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

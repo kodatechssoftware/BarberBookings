@@ -73,6 +73,8 @@ import {
   appointmentRequestProposalSchema,
   appointmentRequestRefusalSchema,
   createAppointmentRequestSchema,
+  manualSeparatedAppointmentSchema,
+  separatedServiceStartsSchema,
 } from "@shared/appointment-requests";
 import { appointmentManualContactMethodSchema } from "@shared/appointment-communications";
 import {
@@ -107,6 +109,7 @@ import {
   isMinuteOfDayAligned,
 } from "@shared/booking-slot-interval";
 import { getAppointmentCompletionTimingError } from "@shared/appointment-completion";
+import { getServiceScheduleSpanMinutes } from "@shared/appointment-service-schedule";
 import { appointmentStatusTransitionError } from "@shared/appointment-status-transitions";
 import { appointmentIncludesProfessional } from "@shared/appointment-participants";
 import {
@@ -132,9 +135,11 @@ import {
   approveAppointmentRequestWithPool,
   confirmAgreedAppointmentRequestTimeWithPool,
   createAppointmentRequestWithPool,
+  createManualSeparatedAppointmentWithPool,
   getAppointmentRequestWithPool,
   inspectAppointmentRequestProposalWithPool,
   listAgreedAppointmentRequestProfessionalsWithPool,
+  listSeparatedServiceOffersWithPool,
   listAppointmentRequestsWithPool,
   previewAppointmentRequestProposalAvailabilityWithPool,
   proposeAppointmentRequestTimeWithPool,
@@ -2207,6 +2212,9 @@ type AppointmentLike = AppointmentServiceTermsLike & {
   bufferAfterMinutesSnapshot?: number;
   status?: string;
   availabilityWindows?: readonly AppointmentAvailabilityWindowInput[];
+  serviceSegments?: ReadonlyArray<Pick<AppointmentLike, "barberId" | "startTime" | "bufferBeforeMinutesSnapshot" | "bufferAfterMinutesSnapshot"> & {
+    durationMinutes: number; serviceId: number;
+  }>;
 };
 
 const activeAppointmentConflictStatuses: ReadonlySet<string> = new Set(["booked"]);
@@ -2252,7 +2260,9 @@ function getAppointmentStatusTimingError(
   if (status === "completed") {
     return getAppointmentCompletionTimingError({
       startTime,
-      durationMinutes: getEffectiveAppointmentDurationMinutes(appointment, serviceDurations),
+      durationMinutes: getServiceScheduleSpanMinutes(
+        startTime, getEffectiveAppointmentDurationMinutes(appointment, serviceDurations), appointment.serviceSegments,
+      ),
     }, now);
   }
 
@@ -2276,23 +2286,25 @@ function hasAppointmentConflict(
 ) {
   const candidateDuration = Math.max(1, Math.round((endTime.getTime() - startTime.getTime()) / 60_000));
   return appointments.some((appointment) => {
-    if (appointment.barberId !== barberId) return false;
     if (!conflictStatuses.has(appointment.status || "booked")) return false;
     if (ignoreAppointmentId !== undefined && appointment.id === ignoreAppointmentId) return false;
 
-    return appointmentOccupancyOverlaps({
+    const subjects = appointment.serviceSegments?.length
+      ? appointment.serviceSegments.map((segment) => ({ ...segment, availabilityWindows: undefined }))
+      : [appointment];
+    return subjects.some((subject) => subject.barberId === barberId && appointmentOccupancyOverlaps({
       startTime,
       durationMinutes: candidateDuration,
       bufferBeforeMinutes: candidateBuffers.before,
       bufferAfterMinutes: candidateBuffers.after,
       availabilityWindows: candidateAvailabilityWindows,
     }, {
-      startTime: appointment.startTime,
-      durationMinutes: getEffectiveAppointmentDurationMinutes(appointment, serviceDurations),
-      bufferBeforeMinutes: appointment.bufferBeforeMinutesSnapshot,
-      bufferAfterMinutes: appointment.bufferAfterMinutesSnapshot,
-      availabilityWindows: appointment.availabilityWindows,
-    });
+      startTime: subject.startTime,
+      durationMinutes: getEffectiveAppointmentDurationMinutes(subject, serviceDurations),
+      bufferBeforeMinutes: subject.bufferBeforeMinutesSnapshot,
+      bufferAfterMinutes: subject.bufferAfterMinutesSnapshot,
+      availabilityWindows: subject.availabilityWindows,
+    }));
   });
 }
 
@@ -2322,21 +2334,8 @@ function getOverlappingBookedAppointments<T extends AppointmentLike>(
   endTime: Date,
   serviceDurations: Map<number, number>,
 ): T[] {
-  return appointments.filter((appointment) => {
-    if (appointment.barberId !== barberId) return false;
-    if (appointment.status !== "booked") return false;
-
-    return appointmentOccupancyOverlaps({
-      startTime,
-      durationMinutes: Math.max(1, Math.round((endTime.getTime() - startTime.getTime()) / 60_000)),
-    }, {
-      startTime: appointment.startTime,
-      durationMinutes: getEffectiveAppointmentDurationMinutes(appointment, serviceDurations),
-      bufferBeforeMinutes: appointment.bufferBeforeMinutesSnapshot,
-      bufferAfterMinutes: appointment.bufferAfterMinutesSnapshot,
-      availabilityWindows: appointment.availabilityWindows,
-    });
-  });
+  return appointments.filter((appointment) => appointment.status === "booked"
+    && hasAppointmentConflict([appointment], barberId, startTime, endTime, serviceDurations));
 }
 
 function getAppointmentStatusLabel(status: Appointment["status"]) {
@@ -2967,6 +2966,13 @@ export async function registerRoutes(
     masterEnabled: beautyV2MasterEnabled,
     businessVertical: resolvedBusinessConfig.vertical,
   } as const;
+  async function getAppointmentsForConflictChecks(day: string, barberId?: number) {
+    const multiService = beautyV2MasterEnabled && resolvedBusinessConfig.vertical === "beauty";
+    const records = await attachAppointmentAvailabilityWindows(await storage.getAppointmentsRange(
+      multiService ? undefined : barberId, shiftCalendarDateKey(day, -1), shiftCalendarDateKey(day, 1),
+    ));
+    return multiService ? attachAppointmentServiceSegments(records) : records;
+  }
 
   app.get("/api/beauty-v2/features", async (_req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -3727,9 +3733,47 @@ export async function registerRoutes(
           date: input.date,
           slotIntervalMinutes: bookingSlotIntervalMinutes,
           barberIds: input.barberIds,
+          separated: input.separated,
         },
         appointmentRequestOptions,
       ));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.get("/api/admin/separated-appointments/offers", requireTeamAppointmentsManage, async (_req, res) => {
+    if (!beautyV2MasterEnabled || resolvedBusinessConfig.vertical !== "beauty" || process.env.USE_MEMORY_STORAGE === "true") return res.json([]);
+    return res.json(await listSeparatedServiceOffersWithPool(pool, Number(res.locals.locationId)));
+  });
+
+  app.post("/api/admin/separated-appointments/availability", requireTeamAppointmentsManage, async (req, res) => {
+    try {
+      const input = appointmentRequestAvailabilitySchema.parse(req.body);
+      return res.json(await previewSequentialAppointmentAvailabilityWithPool(pool, {
+        ...input, locationId: Number(res.locals.locationId), executionMode: "separated",
+        slotIntervalMinutes: bookingSlotIntervalMinutes,
+      }, { ...appointmentRequestOptions, requiredFeatures: ["multiServiceAppointments"] }));
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res, error);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
+  app.post("/api/admin/separated-appointments", requireTeamAppointmentsManage, async (req, res) => {
+    try {
+      const locationId = Number(res.locals.locationId);
+      const input = manualSeparatedAppointmentSchema.parse(req.body);
+      if (await storage.isBlacklisted(locationId, input.customerEmail ?? undefined, input.customerPhone)) {
+        return res.status(403).json({ message: AGENDA_PUBLIC_COPY.backend.bookingBlocked });
+      }
+      const result = await createManualSeparatedAppointmentWithPool(
+        pool, locationId, input, await getAppointmentRequestActor(req), appointmentRequestOptions,
+      );
+      return res.status(result.reused ? 200 : 201).json(result);
     } catch (error) {
       const sent = sendAppointmentRequestError(res, error);
       if (sent) return sent;
@@ -6487,11 +6531,7 @@ export async function registerRoutes(
         const locationBarberIds = await getBarberIdsForLocation(locationId);
         const allowedBarberIds = locationBarberIds === undefined ? null : new Set(locationBarberIds);
         const barbers = (await storage.getBarbers()).filter((barber) => !allowedBarberIds || allowedBarberIds.has(barber.id));
-        const existingAppointments = await attachAppointmentAvailabilityWindows(await storage.getAppointmentsRange(
-          undefined,
-          shiftCalendarDateKey(dateStr, -1),
-          shiftCalendarDateKey(dateStr, 1),
-        ));
+        const existingAppointments = await getAppointmentsForConflictChecks(dateStr);
         
         const visibleBarbers = barbers.filter((barber) =>
           barber.isVisible && barberCanPerformService(barberServiceMap, barber.id, input.serviceId),
@@ -6558,11 +6598,7 @@ export async function registerRoutes(
           return res.status(400).json({ message: scheduleError });
         }
 
-        const existingAppointments = await attachAppointmentAvailabilityWindows(await storage.getAppointmentsRange(
-          finalBarberId,
-          shiftCalendarDateKey(dateStr, -1),
-          shiftCalendarDateKey(dateStr, 1),
-        ));
+        const existingAppointments = await getAppointmentsForConflictChecks(dateStr, finalBarberId);
         if (
           hasAppointmentConflict(
             existingAppointments,
@@ -6984,7 +7020,7 @@ export async function registerRoutes(
         : requestedStarts;
       const requestTimestamp = Date.now();
       const workingPeriodsByWeekday = new Map<number, MinutePeriod[]>();
-      const existingAppointmentsByDate = new Map<string, Appointment[]>();
+      const existingAppointmentsByDate = new Map<string, Awaited<ReturnType<typeof getAppointmentsForConflictChecks>>>();
       const outsideHoursByOccurrence: boolean[] = [];
 
       for (let occurrenceIndex = 0; occurrenceIndex < occurrenceStarts.length; occurrenceIndex += 1) {
@@ -7031,17 +7067,13 @@ export async function registerRoutes(
         }
         let existingAppointments = existingAppointmentsByDate.get(shopDateParts.dateKey);
         if (!existingAppointments) {
-          existingAppointments = await attachAppointmentAvailabilityWindows(await storage.getAppointmentsRange(
-            barberIdNumber,
-            shiftCalendarDateKey(shopDateParts.dateKey, -1),
-            shiftCalendarDateKey(shopDateParts.dateKey, 1),
-          ));
+          existingAppointments = await getAppointmentsForConflictChecks(shopDateParts.dateKey, barberIdNumber);
           existingAppointmentsByDate.set(shopDateParts.dateKey, existingAppointments);
         }
 
         if (!isManualBooking) {
           const affectedAppointments = getOverlappingBookedAppointments(
-            existingAppointments,
+            existingAppointments.filter((appointment) => appointment.locationId === locationId),
             barberIdNumber,
             currentStart,
             currentEnd,
@@ -7576,11 +7608,14 @@ export async function registerRoutes(
           });
         }
         const actor = await getAuditActor(req);
+        const segmentStarts = separatedServiceStartsSchema.optional().safeParse(req.body.segmentStarts);
+        if (!segmentStarts.success) return res.status(400).json({ message: "Horários dos serviços inválidos." });
         const result = await rescheduleMultiServiceAppointmentWithPool(pool, {
           appointmentId,
           locationId,
           expectedRevision,
           startTime: newStartTime,
+          segmentStarts: segmentStarts.data,
           reminderAvailableAt: appointmentRemindersEnabled
             ? getAppointmentReminderAvailableAt(newStartTime, requestLocationTimeZone(res))
             : null,
@@ -7826,11 +7861,7 @@ export async function registerRoutes(
         }
 
         const dateStr = getShopDateParts(newStartTime).dateKey;
-        const existingAppointments = await attachAppointmentAvailabilityWindows(await storage.getAppointmentsRange(
-          newBarberId,
-          shiftCalendarDateKey(dateStr, -1),
-          shiftCalendarDateKey(dateStr, 1),
-        ));
+        const existingAppointments = await getAppointmentsForConflictChecks(dateStr, newBarberId);
         const newEndTime = new Date(newStartTime.getTime() + finalDuration * 60000);
         if (hasAppointmentConflict(
           existingAppointments,
@@ -7852,7 +7883,7 @@ export async function registerRoutes(
           const paymentError = getCompletedAppointmentPaymentMethodError(requestedPaymentMethod);
           if (paymentError) return res.status(400).json({ message: paymentError });
           const timingError = getAppointmentStatusTimingError(
-            { ...currentApp, ...updateData },
+            { ...currentApp, ...updateData, serviceSegments: multiServiceSegments },
             status,
             serviceDurations,
           );
@@ -8063,13 +8094,13 @@ export async function registerRoutes(
       const serviceDurations = new Map(
         (await loadLocationServiceCatalogue(locationId, true)).map((service) => [service.id, service.duration]),
       );
-      const timingError = getAppointmentStatusTimingError(current, "completed", serviceDurations);
-      if (timingError) return res.status(400).json({ message: timingError });
       const [actor, currentInternalCosts, serviceSegments] = await Promise.all([
         getAuditActor(req),
         parsed.internalCosts === undefined ? storage.getAppointmentInternalCosts([appointmentId]) : Promise.resolve([]),
         loadAppointmentServiceSegments([appointmentId]),
       ]);
+      const timingError = getAppointmentStatusTimingError({ ...current, serviceSegments }, "completed", serviceDurations);
+      if (timingError) return res.status(400).json({ message: timingError });
       const preservedInternalCosts = parsed.internalCosts ?? currentInternalCosts.map((cost) => ({
         internalCostId: cost.internalCostDefinitionId,
         unitCostCents: cost.unitCostCentsSnapshot,
@@ -8197,7 +8228,8 @@ export async function registerRoutes(
           (await loadLocationServiceCatalogue(currentApp.locationId, true))
             .map((service) => [service.id, service.duration]),
         );
-        const timingError = getAppointmentStatusTimingError(currentApp, status, serviceDurations);
+        const serviceSegments = status === "completed" ? await loadAppointmentServiceSegments([appointmentId]) : undefined;
+        const timingError = getAppointmentStatusTimingError({ ...currentApp, serviceSegments }, status, serviceDurations);
         if (timingError) {
           return res.status(400).json({ message: timingError });
         }
@@ -8486,6 +8518,8 @@ export async function registerRoutes(
       }
 
       if (multiServiceSegments.length > 0) {
+        const segmentStarts = separatedServiceStartsSchema.optional().safeParse(req.body?.segmentStarts);
+        if (!segmentStarts.success) return res.status(400).json({ message: "Horários dos serviços inválidos." });
         const expectedRevision = Number(req.body?.expectedRevision);
         if (!Number.isInteger(expectedRevision) || expectedRevision < 0) {
           return res.status(400).json({
@@ -8498,6 +8532,7 @@ export async function registerRoutes(
           locationId: appointment.locationId,
           expectedRevision,
           startTime,
+          segmentStarts: segmentStarts.data,
           requireFutureCurrentStart: true,
           reminderAvailableAt: appointmentRemindersEnabled
             ? getAppointmentReminderAvailableAt(startTime, location.timezone || SHOP_TIME_ZONE)
@@ -8559,11 +8594,7 @@ export async function registerRoutes(
         startTime: new Date(new Date(window.startTime).getTime() + availabilityWindowShift),
         endTime: new Date(new Date(window.endTime).getTime() + availabilityWindowShift),
       }));
-      const existingAppointments = await attachAppointmentAvailabilityWindows(await storage.getAppointmentsRange(
-        appointment.barberId,
-        shiftCalendarDateKey(dateStr, -1),
-        shiftCalendarDateKey(dateStr, 1),
-      ));
+      const existingAppointments = await getAppointmentsForConflictChecks(dateStr, appointment.barberId);
       const endTime = new Date(startTime.getTime() + duration * 60000);
       if (
         hasAppointmentConflict(

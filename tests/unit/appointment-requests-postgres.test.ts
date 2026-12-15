@@ -94,6 +94,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "0029_appointment_communication_followups.sql",
       "0035_appointment_request_lifecycle_consistency.sql",
       "0036_beauty_qa_communication_suppression.sql",
+      "0039_beauty_separated_service_scheduling.sql",
     ]) {
       await copyFile(path.resolve("migrations", migration), path.join(migrationsDirectory, migration));
     }
@@ -2159,6 +2160,157 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
           appointment_id: result?.appointmentId, bookings: 1, confirmations: 1, decisions: 1,
         });
       }
+    });
+
+    await t.test("separated plans reserve only service intervals and keep one atomic booking through proposal and reschedule", async () => {
+      const db = pool!;
+      const now = () => new Date("2042-01-01T10:00:00Z");
+      const opts = { ...options, now, appointmentRemindersEnabled: true };
+      await db.query(`INSERT INTO barber_services (barber_id, service_id, location_id)
+        VALUES (1, 3, 1) ON CONFLICT DO NOTHING`);
+      const starts = (day: number, ...hours: number[]) => hours
+        .map((hour) => new Date(`2042-01-${String(day).padStart(2, "0")}T${String(hour).padStart(2, "0")}:00:00Z`));
+      const selected = [{ serviceId: 1, barberId: 1 }, { serviceId: 2, barberId: 2 }, { serviceId: 3, barberId: 1 }];
+      const originalStarts = starts(10, 9, 13, 17);
+      const draft = { ...input(originalStarts[0].toISOString()), executionMode: "separated" as const,
+        services: selected, segmentStarts: originalStarts };
+      await assert.rejects(engine.createAppointmentRequestWithPool(db, 1, draft, opts), /horário/i);
+      await db.query(`INSERT INTO beauty_separated_service_offers (location_id, service_id)
+        VALUES (1, 1), (1, 2), (1, 3)`);
+      const preview = await multiServiceEngine.previewSequentialAppointmentAvailabilityWithPool(db, {
+        locationId: 1, date: "2042-01-10", services: selected, executionMode: "separated",
+        slotIntervalMinutes: 30, now: now(),
+      }, opts);
+      assert.ok(preview.segmentStarts?.[2].includes(originalStarts[2].toISOString()));
+      assert.equal(preview.segmentStarts?.length, 3);
+      await assert.rejects(engine.createAppointmentRequestWithPool(db, 1, {
+        ...draft, idempotencyKey: "cross-day-separated", segmentStarts: [originalStarts[0], originalStarts[1], starts(11, 9)[0]],
+      }, opts), { code: "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID" });
+      const [created, copy] = await Promise.all([
+        engine.createAppointmentRequestWithPool(db, 1, draft, opts),
+        engine.createAppointmentRequestWithPool(db, 1, draft, opts),
+      ]);
+      assert.equal(created.request.id, copy.request.id);
+      assert.deepEqual([created.reused, copy.reused].sort(), [false, true]);
+      assert.equal(created.request.appointmentId, null);
+      const originalId = created.request.id;
+      const newProposalStarts = starts(10, 10, 14, 17);
+      const proposed = await engine.proposeAppointmentRequestTimeWithPool(db, originalId, 1, {
+        startTime: newProposalStarts[0], segmentStarts: newProposalStarts,
+        expiresAt: starts(9, 12)[0], commandKey: "propose-three-separated",
+      }, admin, opts);
+      const presentation = await engine.inspectAppointmentRequestProposalWithPool(db, proposed.responseToken, opts);
+      assert.equal(presentation.status, "active");
+      if (presentation.status !== "active") throw new Error("Expected active proposal");
+      assert.deepEqual(presentation.services.map(({ startTime }) => startTime), newProposalStarts);
+      assert.deepEqual(presentation.services.map(({ priceCents }) => priceCents), [2000, 1000, 3000]);
+
+      const occupy = (startTime: Date, customerName: string) => multiServiceEngine.createMultiServiceAppointmentWithPool(db, {
+        locationId: 1, startTime, customerName, customerPhone: "+351919000003",
+        cancelToken: customerName, services: [{ serviceId: 1, barberId: 1 }],
+      }, { ...opts, minimumSegments: 1 });
+      const { rows: [blocker] } = await db.query<{ id: number }>(`
+        INSERT INTO appointments (location_id, barber_id, start_time, customer_name, customer_phone, duration_minutes, cancel_token, status)
+        VALUES (1, 1, '2042-01-10 17:00:00', 'AUSÊNCIA QA SEPARADOS', '', 60, 'separated-late-absence', 'booked')
+        RETURNING id
+      `);
+      await assert.rejects(engine.respondToAppointmentRequestProposalWithPool(db, {
+        token: proposed.responseToken, decision: "accept",
+      }, opts), /horário/i);
+      const pending = await engine.getAppointmentRequestWithPool(db, originalId, 1, opts);
+      assert.equal(pending?.appointmentId, null);
+      assert.equal(pending?.status, "pending");
+      assert.equal(Number((await db.query("SELECT count(*) FROM appointments WHERE customer_name = $1", [draft.customerName])).rows[0].count), 0);
+      await assert.rejects(db.query(`
+        UPDATE appointment_requests SET status = 'approved', decided_at = now(), appointment_id = $2 WHERE id = $1
+      `, [originalId, blocker.id]), { code: "23514" });
+
+      const agreedStarts = [...starts(10, 9, 13), new Date("2042-01-10T18:30:00Z")];
+      const confirmed = await engine.confirmAgreedAppointmentRequestTimeWithPool(db, originalId, 1, {
+        revision: pending!.revision, startTime: agreedStarts[0], segmentStarts: agreedStarts, barberIds: [1, 2, 1],
+      }, admin, opts);
+      const appointmentId = confirmed.appointment.id;
+      const persisted = await db.query(`
+        SELECT duration_minutes, service_price_cents_snapshot FROM appointments WHERE id = $1
+      `, [appointmentId]);
+      assert.deepEqual(persisted.rows, [{ duration_minutes: 135, service_price_cents_snapshot: 6000 }]);
+      const { rows: [confirmation] } = await db.query<{ id: number }>(`
+        SELECT id FROM appointment_notification_events WHERE appointment_id = $1 AND event_type = 'appointment_confirmation'
+      `, [appointmentId]);
+      const { buildBookingConfirmationEmail, buildAppointmentReminderEmail } = await import("../../server/email");
+      const simulatedMeta: string[] = [];
+      const simulatedEmails: string[] = [];
+      const separatedWorker = {
+        ...dependencies,
+        now,
+        sendWhatsApp: async (message: import("../../server/whatsapp").MetaAppointmentTemplateParams) => {
+          simulatedMeta.push(message.serviceName);
+          return {
+            outcome: "failed" as const, provider: "meta" as const, templateName: "local-separate",
+            providerMessageId: null, providerStatus: "failed", responseStatus: 400, errorCode: "131026",
+          };
+        },
+        sendConfirmationEmail: async (message: Parameters<typeof buildBookingConfirmationEmail>[0]) => {
+          simulatedEmails.push(buildBookingConfirmationEmail(message).html);
+          const reminder = buildAppointmentReminderEmail(message).html;
+          assert.match(reminder, /18:30–19:30/);
+          return { sent: true, providerMessageId: "mock-separated-confirmation", errorCode: null };
+        },
+      };
+      await notifications.processAppointmentNotification(confirmation.id, separatedWorker);
+      await notifications.processAppointmentNotification(confirmation.id, separatedWorker);
+      assert.equal(simulatedMeta.length, 1);
+      assert.match(simulatedMeta[0], /09:00-09:30, 13:00-13:45, 18:30-19:30/);
+      assert.equal(simulatedEmails.length, 1);
+      assert.match(simulatedEmails[0], /18:30–19:30/);
+      assert.doesNotMatch(simulatedEmails[0], /Adicionar ao Google Calendar/);
+      assert.equal(Number((await db.query("SELECT count(*) FROM appointment_occupancy_periods WHERE appointment_id = $1", [appointmentId])).rows[0].count), 3);
+      const inTheGap = await occupy(starts(10, 11)[0], "booking-in-free-interval");
+      assert.ok(inTheGap.appointment.id);
+      await assert.rejects(occupy(agreedStarts[2], "blocked-by-third-segment"), { code: "MULTI_SERVICE_APPOINTMENT_CONFLICT" });
+      await assert.rejects(db.query(`
+        UPDATE appointment_service_segments SET start_time = CASE position
+          WHEN 0 THEN timestamp '2042-01-10 09:00:00' WHEN 1 THEN timestamp '2042-01-10 09:30:00'
+          ELSE timestamp '2042-01-10 10:15:00' END WHERE appointment_id = $1
+      `, [appointmentId]), { code: "23514" });
+
+      const move = starts(11, 9, 14, 18);
+      const reschedule = { appointmentId, locationId: 1, expectedRevision: 0, startTime: move[0], segmentStarts: move };
+      const moved = await multiServiceEngine.rescheduleMultiServiceAppointmentWithPool(db, reschedule, opts);
+      assert.deepEqual(moved.segments.map(({ startTime, barberId }) => [startTime, barberId]), move.map((time, index) => [time, selected[index].barberId]));
+      assert.equal((await multiServiceEngine.rescheduleMultiServiceAppointmentWithPool(db, reschedule, opts)).reused, true);
+      await assert.rejects(multiServiceEngine.rescheduleMultiServiceAppointmentWithPool(db, {
+        ...reschedule, segmentStarts: starts(11, 9, 15, 18),
+      }, opts), { code: "MULTI_SERVICE_RESCHEDULE_REVISION_CONFLICT" });
+      const newStartsSameArrival = starts(11, 9, 13, 18);
+      const movedAgain = await multiServiceEngine.rescheduleMultiServiceAppointmentWithPool(db, {
+        ...reschedule, expectedRevision: 1, segmentStarts: newStartsSameArrival,
+      }, { ...opts, appointmentNotificationsEnabled: true });
+      assert.equal(movedAgain.rescheduleRevision, 2);
+      assert.deepEqual(movedAgain.segments.map(({ startTime }) => startTime), newStartsSameArrival);
+      await db.query("UPDATE appointments SET status = 'cancelled' WHERE id = $1", [appointmentId]);
+      assert.equal(Number((await db.query("SELECT count(*) FROM appointment_occupancy_periods WHERE appointment_id = $1", [appointmentId])).rows[0].count), 0);
+      assert.ok((await occupy(move[2], "released-last-interval")).appointment.id);
+      assert.equal(Number((await db.query(`
+        SELECT count(*) FROM appointment_notification_events WHERE appointment_id = $1 AND event_type = 'appointment_confirmation'
+      `, [appointmentId])).rows[0].count), 1);
+      await db.query("UPDATE appointments SET status = 'cancelled' WHERE id = $1", [blocker.id]);
+      const manualInput = {
+        customerName: "Cliente QA Manual Sem Contacto", customerPhone: "", whatsappOptIn: false,
+        commandKey: "9b801bd6-9d05-4d60-913a-a7397b59d2d3", services: selected.slice(0, 2),
+        segmentStarts: starts(12, 9, 17),
+      };
+      const [manual, retry] = await Promise.all([
+        engine.createManualSeparatedAppointmentWithPool(db, 1, manualInput, admin, opts),
+        engine.createManualSeparatedAppointmentWithPool(db, 1, manualInput, admin, opts),
+      ]);
+      assert.equal(manual.appointment.id, retry.appointment.id);
+      assert.deepEqual([manual.reused, retry.reused].sort(), [false, true]);
+      const manualEvents = await db.query(`
+        SELECT event_type FROM appointment_notification_events WHERE appointment_id = $1 ORDER BY event_type
+      `, [manual.appointment.id]);
+      assert.deepEqual(manualEvents.rows.map(({ event_type }) => event_type),
+        ["appointment_confirmation", "appointment_reminder_day_before"]);
     });
 
     await t.test("manual contact fences fallback before the provider boundary and only for the current event", async () => {

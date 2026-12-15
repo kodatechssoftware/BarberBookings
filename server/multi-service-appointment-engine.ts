@@ -22,6 +22,7 @@ import {
 } from "./calendar-timezone";
 import type { AppointmentRequestExecutionMode } from "@shared/appointment-requests";
 import { serializeSafeAuditMetadata } from "./audit-log-security";
+import { summarizeAppointmentServices } from "@shared/appointment-service-schedule";
 
 export type MultiServiceSelection = {
   serviceId: number;
@@ -39,6 +40,7 @@ export type CreateMultiServiceAppointmentInput = {
   cancelToken: string;
   manualOutsideHours?: boolean;
   services: MultiServiceSelection[];
+  manualCommand?: { key: string; fingerprint: string };
 };
 
 export type ValidateMultiServiceAppointmentAvailabilityInput = Pick<
@@ -61,6 +63,7 @@ export type RescheduleMultiServiceAppointmentInput = {
   locationId: number;
   expectedRevision: number;
   startTime: Date | string;
+  segmentStarts?: Date[];
   requireFutureCurrentStart?: boolean;
   reminderAvailableAt?: Date | null;
   actor?: MultiServiceRescheduleActor;
@@ -72,6 +75,8 @@ export type MultiServiceReschedulePreview = {
   starts: string[];
   durationMinutes: number;
   totalPriceCents: number;
+  separatedEligible?: boolean;
+  segmentStarts?: string[][];
   segments: Array<{
     position: number;
     executionStage: number;
@@ -360,6 +365,9 @@ export async function resolveExecutionTermsWithClient(
   preserveStages: boolean,
   executionMode?: AppointmentRequestExecutionMode,
 ) {
+  if (executionMode === "separated" || terms.some((term) => term.startOffsetMinutes !== undefined)) {
+    return terms.map((term, position) => ({ ...term, executionStage: position }));
+  }
   if (!preserveStages && executionMode === "sequential") {
     return terms.map((term, position) => ({ ...term, executionStage: position }));
   }
@@ -396,6 +404,38 @@ export async function resolveExecutionTermsWithClient(
     }
   }
   return staged;
+}
+
+export async function canScheduleServicesSeparately(
+  client: PoolClient, table: (name: string) => string, locationId: number,
+  terms: readonly MultiServiceSegmentTerms[], lock = false,
+) {
+  if (terms.length < 2) return false;
+  const { rows: [schema] } = await client.query<{ installed: boolean }>(
+    "SELECT to_regclass($1) IS NOT NULL AS installed", [table("beauty_separated_service_offers")],
+  );
+  if (!schema.installed) return false;
+  const serviceIds = Array.from(new Set(terms.map(({ serviceId }) => serviceId))).sort((a, b) => a - b);
+  const { rows } = await client.query(`
+    SELECT service_id FROM ${table("beauty_separated_service_offers")}
+    WHERE location_id = $1 AND service_id = ANY($2::int[])
+    ORDER BY service_id ${lock ? "FOR SHARE" : ""}
+  `, [locationId, serviceIds]);
+  return rows.length === serviceIds.length;
+}
+
+export function withSeparatedServiceStarts(
+  terms: readonly MultiServiceSegmentTerms[], startTime: Date | string, segmentStarts: readonly Date[],
+) {
+  const first = new Date(startTime).getTime();
+  if (terms.length !== segmentStarts.length || segmentStarts[0]?.getTime() !== first) {
+    throw new MultiServiceAppointmentValidationError(
+      "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Escolha o horário de cada serviço, começando pelo primeiro.",
+    );
+  }
+  return terms.map((term, position) => ({
+    ...term, executionStage: position, startOffsetMinutes: (segmentStarts[position].getTime() - first) / 60_000,
+  }));
 }
 
 export async function resolveAppointmentServiceTermsWithClient(
@@ -515,6 +555,7 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
     date: string;
     services: MultiServiceSelection[];
     executionMode?: AppointmentRequestExecutionMode;
+    excludeAppointmentId?: number;
     slotIntervalMinutes: number;
     now?: Date;
   },
@@ -528,9 +569,9 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
     await client.query("BEGIN");
     await assertBeautyV2FeaturesEnabledWithClient(client, input.locationId, {
       ...options,
-      requiredFeatures: input.services.length > 1
+      requiredFeatures: options.requiredFeatures ?? (input.services.length > 1
         ? ["appointmentRequests", "multiServiceAppointments"]
-        : ["appointmentRequests"],
+        : ["appointmentRequests"]),
     }, table);
     const location = await client.query<{ timezone: string }>(`
       SELECT timezone FROM ${table("locations")}
@@ -549,9 +590,19 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
         })
       : currentTerms;
     if (snapshotTerms.length !== currentTerms.length) throw new MultiServiceScopeError();
-    const preserveExecutionStages = Boolean(options.termsSnapshot);
     const executionMode = input.executionMode ?? "sequential";
-    const sequentialTerms = snapshotTerms.map((term, position) => ({ ...term, executionStage: position }));
+    const separated = executionMode === "separated";
+    const separatedEligible = await canScheduleServicesSeparately(client, table, input.locationId, snapshotTerms);
+    if (separated && !separatedEligible) {
+      throw new MultiServiceAppointmentValidationError(
+        "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID",
+        "Um dos serviços não está autorizado para realização em horários separados nesta localização.",
+      );
+    }
+    const preserveExecutionStages = Boolean(options.termsSnapshot) && !separated;
+    const sequentialTerms = snapshotTerms.map((term, position) => ({
+      ...term, executionStage: position, startOffsetMinutes: undefined,
+    }));
     let parallelTerms: Array<MultiServiceSegmentTerms & { executionStage: number }> | null = null;
     let parallelFailure: unknown;
     if (preserveExecutionStages) {
@@ -562,7 +613,7 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
         Number(term.executionStage ?? position) !== position,
       );
       parallelTerms = hasParallelStage ? preservedTerms : null;
-    } else if (currentTerms.length > 1) {
+    } else if (!separated && currentTerms.length > 1) {
       try {
         parallelTerms = await resolveExecutionTermsWithClient(
           client, input.locationId, snapshotTerms, options, table, false, "parallel",
@@ -597,7 +648,8 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
       FROM ${table("appointment_occupancy_periods")}
       WHERE barber_id = ANY($1::int[])
         AND start_time < $3 AND end_time > $2
-    `, [barberIds, bounds.start, bounds.endExclusive]);
+        AND ($4::int IS NULL OR appointment_id <> $4)
+    `, [barberIds, bounds.start, bounds.endExclusive, input.excludeAppointmentId ?? null]);
     const shopAvailability = await client.query<{
       day_of_week: number; start_time: string; end_time: string; is_open: boolean;
     }>(`
@@ -614,7 +666,10 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
       WHERE location_id = $1 AND barber_id = ANY($2::int[])
       ORDER BY barber_id, day_of_week, start_time, end_time
     `, [input.locationId, barberIds]);
-    const starts: string[] = [];
+    const availabilityTerms = separated
+      ? sequentialTerms.map((term) => [{ ...term, executionStage: 0 }])
+      : [terms];
+    const startsByPlan = availabilityTerms.map((): string[] => []);
     const now = input.now ?? new Date();
     for (let minute = 0; minute < 24 * 60; minute += input.slotIntervalMinutes) {
       const startTime = calendarDateTimeToInstant({
@@ -629,22 +684,25 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
       if (represented.year !== year || represented.month !== month || represented.day !== day
         || represented.hour !== Math.floor(minute / 60) || represented.minute !== minute % 60
         || startTime <= now) continue;
-      const plan = planAppointmentServices(startTime, terms, 1);
-      try {
-        const periods = await resolveWorkingPeriods(client, plan, input.locationId, timeZone, table, {
-          shopRows: shopAvailability.rows,
-          barberRows: professionalAvailability.rows,
-        });
-        assertMultiServicePlanFitsWorkingPeriods(plan, timeZone, periods);
-      } catch (error) {
-        if (error instanceof MultiServiceAppointmentValidationError) continue;
-        throw error;
+      for (let index = 0; index < availabilityTerms.length; index += 1) {
+        const candidateTerms = availabilityTerms[index];
+        const plan = planAppointmentServices(startTime, candidateTerms, 1);
+        try {
+          const periods = await resolveWorkingPeriods(client, plan, input.locationId, timeZone, table, {
+            shopRows: shopAvailability.rows,
+            barberRows: professionalAvailability.rows,
+          });
+          assertMultiServicePlanFitsWorkingPeriods(plan, timeZone, periods);
+        } catch (error) {
+          if (error instanceof MultiServiceAppointmentValidationError) continue;
+          throw error;
+        }
+        const conflict = plan.occupancyPeriods.some((period) => occupied.rows.some((row) =>
+          row.barber_id === period.barberId
+          && new Date(row.start_time) < period.endTime
+          && new Date(row.end_time) > period.startTime));
+        if (!conflict) startsByPlan[index].push(startTime.toISOString());
       }
-      const conflict = plan.occupancyPeriods.some((period) => occupied.rows.some((row) =>
-        row.barber_id === period.barberId
-        && new Date(row.start_time) < period.endTime
-        && new Date(row.end_time) > period.startTime));
-      if (!conflict) starts.push(startTime.toISOString());
     }
     await client.query("COMMIT");
     const plan = planAppointmentServices(
@@ -657,7 +715,9 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
     return {
       date: input.date,
       timeZone,
-      starts,
+      starts: separated ? [] : startsByPlan[0],
+      separatedEligible,
+      ...(separated ? { segmentStarts: startsByPlan } : {}),
       executionMode: preserveExecutionStages && parallelTerms ? "parallel" : executionMode,
       parallelEligible: Boolean(parallelPlan && parallelPlan.durationMinutes < sequentialPlan.durationMinutes),
       sequentialDurationMinutes: sequentialPlan.durationMinutes,
@@ -671,6 +731,8 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
         barberId: segment.barberId,
         startOffsetMinutes: Math.round((segment.startTime.getTime() - plan.startTime.getTime()) / 60_000),
         durationMinutes: segment.durationMinutes,
+        bufferBeforeMinutes: segment.bufferBeforeMinutesSnapshot,
+        bufferAfterMinutes: segment.bufferAfterMinutesSnapshot,
         serviceName: segment.serviceNameSnapshot,
         priceCents: segment.servicePriceCentsSnapshot,
       })),
@@ -723,6 +785,20 @@ export async function validateMultiServiceAppointmentAvailabilityInTransaction(
     terms,
     options.minimumSegments ?? MIN_MULTI_SERVICE_SEGMENTS,
   );
+  if (terms.some((term) => term.startOffsetMinutes !== undefined)) {
+    if (!await canScheduleServicesSeparately(client, table, input.locationId, terms, true)) {
+      throw new MultiServiceAppointmentValidationError(
+        "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Os serviços não estão autorizados para horários separados nesta localização.",
+      );
+    }
+    const timeZone = location.rows[0].timezone;
+    const day = new Intl.DateTimeFormat("en-CA", { timeZone });
+    if (day.format(plan.startTime) !== day.format(plan.endTime)) {
+      throw new MultiServiceAppointmentValidationError(
+        "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Todos os serviços devem decorrer no mesmo dia.",
+      );
+    }
+  }
   if (!input.manualOutsideHours) {
     const workingPeriods = await resolveWorkingPeriods(
       client,
@@ -774,7 +850,7 @@ export async function createSequentialAppointmentInTransaction(
 
   const customerName = input.customerName.trim();
   const customerPhone = input.customerPhone.trim();
-  if (!customerName || !customerPhone || !input.cancelToken.trim()) {
+  if (!customerName || (!customerPhone && !input.manualCommand) || !input.cancelToken.trim()) {
     throw new MultiServiceScopeError("Os dados essenciais da marcação são inválidos.");
   }
 
@@ -827,10 +903,15 @@ export async function createSequentialAppointmentInTransaction(
   const appointmentId = appointmentResult.rows[0].id;
   const storedSegments: StoredMultiServiceSegment[] = [];
   if (plan.segments.length > 1) {
-    await client.query(`
-      INSERT INTO ${table("appointment_service_sets")} (appointment_id)
-      VALUES ($1)
-    `, [appointmentId]);
+    if (options.termsSnapshot?.some((term) => term.startOffsetMinutes !== undefined)) {
+      await client.query(`
+        INSERT INTO ${table("appointment_service_sets")} (
+          appointment_id, separated_schedule, manual_command_key, manual_command_fingerprint
+        ) VALUES ($1, true, $2, $3)
+      `, [appointmentId, input.manualCommand?.key ?? null, input.manualCommand?.fingerprint ?? null]);
+    } else {
+      await client.query(`INSERT INTO ${table("appointment_service_sets")} (appointment_id) VALUES ($1)`, [appointmentId]);
+    }
 
     for (const segment of plan.segments) {
       const result = await client.query<{
@@ -1017,6 +1098,10 @@ async function loadMultiServiceRescheduleContextWithClient(
     );
   }
 
+  const serviceSchedule = summarizeAppointmentServices(segments.map((segment) => ({
+    ...segment, name: segment.serviceNameSnapshot,
+  })));
+  const originalStart = new Date(appointment.start_time).getTime();
   const snapshots: MultiServiceSegmentTerms[] = segments.map((segment) => ({
     serviceId: segment.serviceId,
     barberId: segment.barberId,
@@ -1026,6 +1111,8 @@ async function loadMultiServiceRescheduleContextWithClient(
     bufferBeforeMinutes: segment.bufferBeforeMinutesSnapshot,
     bufferAfterMinutes: segment.bufferAfterMinutesSnapshot,
     executionStage: segment.executionStage,
+    ...(serviceSchedule.gaps.length
+      ? { startOffsetMinutes: (segment.startTime.getTime() - originalStart) / 60_000 } : {}),
   }));
   await assertBeautyV2FeaturesEnabledWithClient(client, input.locationId, {
     ...options,
@@ -1082,6 +1169,19 @@ export async function previewMultiServiceRescheduleAvailabilityWithPool(
   try {
     await client.query("BEGIN");
     const context = await loadMultiServiceRescheduleContextWithClient(client, input, options);
+    if (context.snapshots.some((segment) => segment.startOffsetMinutes !== undefined)) {
+      await client.query("COMMIT");
+      return previewSequentialAppointmentAvailabilityWithPool(databasePool, {
+        ...input,
+        executionMode: "separated",
+        excludeAppointmentId: input.appointmentId,
+        services: context.snapshots.map(({ serviceId, barberId }) => ({ serviceId, barberId })),
+      }, {
+        ...options,
+        requiredFeatures: ["multiServiceAppointments"],
+        termsSnapshot: context.snapshots,
+      });
+    }
     const location = await client.query<{ timezone: string }>(`
       SELECT timezone FROM ${context.table("locations")}
       WHERE id = $1 AND is_active = true
@@ -1212,10 +1312,12 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     );
   }
   const currentRevision = Number(current.reschedule_revision);
-  if (currentRevision !== input.expectedRevision) {
-    if (currentRevision === input.expectedRevision + 1
-      && new Date(current.start_time).getTime() === requestedStartTime.getTime()) {
-      const segments = await getMultiServiceAppointmentSegmentsWithClient(client, input.appointmentId, table, "FOR SHARE");
+  const sameStart = new Date(current.start_time).getTime() === requestedStartTime.getTime();
+  if (sameStart && [input.expectedRevision, input.expectedRevision + 1].includes(currentRevision)) {
+    const segments = await getMultiServiceAppointmentSegmentsWithClient(client, input.appointmentId, table, "FOR SHARE");
+    const requestedSegments = input.segmentStarts;
+    if (!requestedSegments || (segments.length === requestedSegments.length
+      && segments.every((segment, index) => segment.startTime.getTime() === requestedSegments[index].getTime()))) {
       return {
         appointmentId: input.appointmentId,
         previousStartTime: new Date(current.start_time),
@@ -1227,6 +1329,8 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
         segments,
       };
     }
+  }
+  if (currentRevision !== input.expectedRevision) {
     throw new MultiServiceRescheduleError(
       "MULTI_SERVICE_RESCHEDULE_REVISION_CONFLICT",
       "A marcação foi alterada entretanto. Atualize a página antes de escolher outro horário.",
@@ -1237,18 +1341,6 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
       "MULTI_SERVICE_RESCHEDULE_UNAVAILABLE",
       "Esta marcação não pode ser reagendada online.",
     );
-  }
-  if (new Date(current.start_time).getTime() === requestedStartTime.getTime()) {
-    return {
-      appointmentId: input.appointmentId,
-      previousStartTime: new Date(current.start_time),
-      startTime: new Date(current.start_time),
-      rescheduleRevision: currentRevision,
-      notificationRevision: Number(current.notification_revision),
-      notificationEventId: null,
-      reused: true,
-      segments: await getMultiServiceAppointmentSegmentsWithClient(client, input.appointmentId, table, "FOR SHARE"),
-    };
   }
   const now = options.now?.() ?? new Date();
   if (input.requireFutureCurrentStart && new Date(current.start_time) <= now) {
@@ -1264,6 +1356,14 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     expectedRevision: input.expectedRevision,
     lock: "update",
   }, options);
+  if (input.segmentStarts && !context.snapshots.some((term) => term.startOffsetMinutes !== undefined)) {
+    throw new MultiServiceRescheduleError(
+      "MULTI_SERVICE_RESCHEDULE_UNAVAILABLE", "O reagendamento mantém o modo de realização da marcação.",
+    );
+  }
+  const snapshots = input.segmentStarts
+    ? withSeparatedServiceStarts(context.snapshots, requestedStartTime, input.segmentStarts)
+    : context.snapshots;
   const plan = await validateMultiServiceAppointmentAvailabilityInTransaction(client, {
     locationId: input.locationId,
     startTime: requestedStartTime,
@@ -1274,7 +1374,7 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     ...options,
     requiredFeatures: ["multiServiceAppointments"],
     minimumSegments: MIN_MULTI_SERVICE_SEGMENTS,
-    termsSnapshot: context.snapshots,
+    termsSnapshot: snapshots,
   });
 
   await client.query("SET CONSTRAINTS ALL DEFERRED");

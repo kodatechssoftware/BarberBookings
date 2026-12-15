@@ -41,14 +41,19 @@ import {
   requestReviewText,
 } from "@shared/business/copy/appointment-request.pt";
 
+import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
+import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
+
 type Selection = { serviceId: number; barberId: number | null };
-type ExecutionMode = "sequential" | "parallel";
+type ExecutionMode = "sequential" | "parallel" | "separated";
 type AvailabilityPreview = {
   date: string;
   timeZone: string;
   starts: string[];
   executionMode: ExecutionMode;
   parallelEligible: boolean;
+  separatedEligible?: boolean;
+  segmentStarts?: string[][];
   sequentialDurationMinutes: number;
   parallelDurationMinutes: number | null;
   durationMinutes: number;
@@ -147,12 +152,14 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [selections, setSelections] = useState<Selection[]>([]);
   const [date, setDate] = useState<Date | undefined>(startOfToday());
   const [startTime, setStartTime] = useState<string | null>(null);
+  const [segmentStarts, setSegmentStarts] = useState<string[]>([]);
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("sequential");
   const [parallelOption, setParallelOption] = useState<{
     contextKey: string;
     sequentialDurationMinutes: number;
     parallelDurationMinutes: number;
   } | null>(null);
+  const [separatedContext, setSeparatedContext] = useState<string | null>(null);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -187,7 +194,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const requestedExecutionMode: ExecutionMode = executionMode === "parallel"
     && parallelOption?.contextKey === executionContextKey
     ? "parallel"
-    : "sequential";
+    : executionMode === "separated" && separatedContext === executionContextKey ? "separated" : "sequential";
+  const separated = requestedExecutionMode === "separated";
   const previewEnabled = Boolean(locationId && dateKey && selections.length > 0 && completeSelections.length === selections.length);
   const { data: preview, isFetching: loadingPreview, isError: previewError } = useQuery<AvailabilityPreview>({
     queryKey: ["/api/appointment-requests/availability", dateKey, selectionKey, requestedExecutionMode, { locationId }],
@@ -206,6 +214,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   useEffect(() => {
     setExecutionMode("sequential");
     setParallelOption(null);
+    setSeparatedContext(null);
   }, [executionContextKey]);
   useEffect(() => {
     if (preview?.parallelEligible && preview.parallelDurationMinutes !== null) {
@@ -215,9 +224,17 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         parallelDurationMinutes: preview.parallelDurationMinutes,
       });
     }
+    if (preview?.separatedEligible) setSeparatedContext(executionContextKey);
   }, [executionContextKey, preview]);
-  useEffect(() => setStartTime(null), [dateKey, selectionKey, locationId, requestedExecutionMode]);
-  const selectedStart = preview?.starts.find((candidate) => candidate === startTime) ?? null;
+  useEffect(() => { setStartTime(null); setSegmentStarts([]); }, [dateKey, selectionKey, locationId, requestedExecutionMode]);
+  const separatedPreview = preview && separated ? {
+    ...preview,
+    segments: preview.segments.map((segment) => ({
+      ...segment, barberName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,
+    })),
+  } : undefined;
+  const separatedStarts = selectedSeparatedServiceStarts(separatedPreview, segmentStarts);
+  const selectedStart = separated ? separatedStarts?.[0] ?? null : preview?.starts.find((candidate) => candidate === startTime) ?? null;
   const previewStages = useMemo(() => {
     const grouped = new Map<number, AvailabilityPreview["segments"]>();
     for (const segment of preview?.segments ?? []) {
@@ -266,6 +283,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         idempotencyKey: idempotencyKey.current,
         executionMode: requestedExecutionMode,
         services: completeSelections,
+        ...(separatedStarts ? { segmentStarts: separatedStarts } : {}),
       }, { headers: locationHeaders(locationId) });
       const result = await response.json();
       setSubmitted({ id: result.request.id });
@@ -434,10 +452,9 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           description={requestCopy.schedule.instruction}
           icon={<CalendarDays className="h-5 w-5" />}
         />
-        {effectiveFeatures.parallelServiceScheduling
-          && completeSelections.length > 1
+        {completeSelections.length > 1
           && completeSelections.length === selections.length
-          && parallelOption?.contextKey === executionContextKey
+          && (parallelOption?.contextKey === executionContextKey || separatedContext === executionContextKey)
           ? <fieldset className="mt-5 rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="execution-mode-selector">
               <legend className="px-1 text-sm font-bold text-foreground">{requestCopy.schedule.execution.title}</legend>
               <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{requestCopy.schedule.execution.description}</p>
@@ -447,15 +464,24 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                     mode: "sequential" as const,
                     label: requestCopy.schedule.execution.sequential,
                     description: requestCopy.schedule.execution.sequentialDescription,
-                    duration: parallelOption.sequentialDurationMinutes,
+                    duration: parallelOption?.sequentialDurationMinutes,
                   },
                   {
                     mode: "parallel" as const,
                     label: requestCopy.schedule.execution.parallel,
                     description: requestCopy.schedule.execution.parallelDescription,
-                    duration: parallelOption.parallelDurationMinutes,
+                    duration: parallelOption?.parallelDurationMinutes,
                   },
-                ]).map((option) => <button
+                  {
+                    mode: "separated" as const,
+                    label: "Em horários separados",
+                    description: "Escolha uma hora para cada serviço no mesmo dia.",
+                    duration: null,
+                  },
+                ]).filter((option) => option.mode === "sequential"
+                  || (option.mode === "parallel" && effectiveFeatures.parallelServiceScheduling && parallelOption?.contextKey === executionContextKey)
+                  || (option.mode === "separated" && separatedContext === executionContextKey))
+                  .map((option) => <button
                   key={option.mode}
                   type="button"
                   role="radio"
@@ -470,7 +496,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 >
                   <span className="flex items-center justify-between gap-3">
                     <strong className="text-foreground">{option.label}</strong>
-                    <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-bold text-secondary-foreground">{option.duration} min</span>
+                    {option.duration != null && <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-bold text-secondary-foreground">{option.duration} min</span>}
                   </span>
                   <span className="mt-1 block text-sm text-muted-foreground">{option.description}</span>
                 </button>)}
@@ -534,7 +560,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 title={requestCopy.schedule.errorTitle}
                 description={requestCopy.schedule.errorDescription}
                 tone="error"
-              /> : preview?.starts.length === 0 ? <PanelMessage
+              /> : separatedPreview ? <SeparatedServiceTimes availability={separatedPreview} values={segmentStarts} onChange={setSegmentStarts} disabled={submitting} />
+                : preview?.starts.length === 0 ? <PanelMessage
                 icon={<Clock className="h-5 w-5" />}
                 title={requestCopy.schedule.emptyTitle}
                 description={requestCopy.schedule.emptyDescription}
@@ -552,11 +579,17 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 >{new Intl.DateTimeFormat("pt-PT", { timeZone: preview.timeZone, hour: "2-digit", minute: "2-digit" }).format(parseISO(instant))}</button>;
               })}</div>}
             </div>
-            {preview && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
+            {preview && !separated && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
               <span>{requestCopy.schedule.totalDuration}: <strong>{preview.durationMinutes} min</strong></span>
               <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>
             </div>}
-            {hasParallelStage && <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="parallel-service-plan">
+            {!separated && preview && selectedStart && <AppointmentServiceSchedule showTotal={false}
+              timeZone={preview.timeZone} services={preview.segments.map((segment) => ({
+                ...segment, name: segment.serviceName,
+                professionalName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,
+                startTime: new Date(Date.parse(selectedStart) + segment.startOffsetMinutes * 60_000),
+              }))} />}
+            {hasParallelStage && !selectedStart && <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="parallel-service-plan">
               <h4 className="font-semibold text-foreground">Como serão realizados</h4>
               <div className="mt-3 space-y-2">{previewStages.map(([stage, segments]) => <div key={stage} className="rounded-xl bg-card px-3 py-2.5 text-sm">
                 <p className="text-xs font-semibold uppercase tracking-wide text-primary">

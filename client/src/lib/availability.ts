@@ -51,6 +51,7 @@ export type AvailabilityAppointment = {
   bufferBeforeMinutesSnapshot?: number | null;
   bufferAfterMinutesSnapshot?: number | null;
   availabilityWindows?: ReadonlyArray<{ startTime: string | Date; endTime: string | Date }>;
+  serviceSegments?: ReadonlyArray<Omit<AvailabilityAppointment, "serviceSegments">>;
 };
 
 function calendarDateKey(date: Date) {
@@ -106,27 +107,28 @@ export function hasAppointmentIntervalConflict({
   availabilityWindows?: ReadonlyArray<{ startTime: string | Date; endTime: string | Date }>;
 }) {
   return appointments.some((appointment) => {
-    if (appointment.barberId !== barberId) return false;
     if (appointment.status !== undefined && appointment.status !== "booked") return false;
+    const subjects = appointment.serviceSegments?.length ? appointment.serviceSegments : [appointment];
+    return subjects.some((subject) => {
+      if (subject.barberId !== barberId) return false;
 
-    const appointmentStart = new Date(appointment.startTime);
-    if (Number.isNaN(appointmentStart.getTime())) return false;
-    const storedDuration = appointment.durationMinutes ?? appointment.duration ?? 30;
-    const appointmentDuration = Number.isFinite(storedDuration) && storedDuration > 0
-      ? storedDuration
-      : 30;
-    return appointmentOccupancyOverlaps({
-      startTime,
-      durationMinutes,
-      bufferBeforeMinutes,
-      bufferAfterMinutes,
-      availabilityWindows,
-    }, {
-      startTime: appointmentStart,
-      durationMinutes: appointmentDuration,
-      bufferBeforeMinutes: appointment.bufferBeforeMinutesSnapshot ?? appointment.bufferBeforeMinutes,
-      bufferAfterMinutes: appointment.bufferAfterMinutesSnapshot ?? appointment.bufferAfterMinutes,
-      availabilityWindows: appointment.availabilityWindows,
+      const appointmentStart = new Date(subject.startTime);
+      if (Number.isNaN(appointmentStart.getTime())) return false;
+      const storedDuration = subject.durationMinutes ?? subject.duration ?? 30;
+      const appointmentDuration = Number.isFinite(storedDuration) && storedDuration > 0 ? storedDuration : 30;
+      return appointmentOccupancyOverlaps({
+        startTime,
+        durationMinutes,
+        bufferBeforeMinutes,
+        bufferAfterMinutes,
+        availabilityWindows,
+      }, {
+        startTime: appointmentStart,
+        durationMinutes: appointmentDuration,
+        bufferBeforeMinutes: subject.bufferBeforeMinutesSnapshot ?? subject.bufferBeforeMinutes,
+        bufferAfterMinutes: subject.bufferAfterMinutesSnapshot ?? subject.bufferAfterMinutes,
+        availabilityWindows: subject.availabilityWindows,
+      });
     });
   });
 }

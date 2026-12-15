@@ -8,6 +8,7 @@ import { notificationTable as table, notificationManualContactSql, notificationS
 import { isAppointmentReminderDeliveryWindow } from "./appointment-reminders";
 import { classifyMetaAppointmentError } from "./meta-appointment-errors";
 import { measureSmsSegments, type SmsOutcome, type SmsProvider, type SmsReceipt, type SmsSubmission } from "./sms-provider";
+import { formatSeparatedAppointmentIntervals, getSeparatedAppointmentSchedule } from "./separated-appointment-communication";
 
 type PilotLimits = {
   monthlySegments: number;
@@ -98,7 +99,12 @@ const smsCopy: Record<AppointmentCommunicationEventType, string> = {
   appointment_reminder_day_before: "Lembrete de marcação",
 };
 
-function message(event: LockedEvent) {
+async function message(client: PoolClient, event: LockedEvent) {
+  const schedule = await getSeparatedAppointmentSchedule(client, event.appointment_id);
+  if (schedule.length) {
+    const date = new Intl.DateTimeFormat("pt-PT", { timeZone: event.timezone, dateStyle: "short" }).format(event.start_time);
+    return `${event.location_name}: ${smsCopy[event.event_type]} para ${date}. Horários: ${formatSeparatedAppointmentIntervals(schedule, event.timezone)}.`;
+  }
   const date = new Intl.DateTimeFormat("pt-PT", { timeZone: event.timezone, dateStyle: "short", timeStyle: "short" })
     .format(event.start_time);
   return `${event.location_name}: ${smsCopy[event.event_type]} para ${date}.`;
@@ -297,7 +303,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const allowedTypes = policy.eventTypes ?? appointmentCommunicationEventTypes;
       const recipient = normalizePhoneNumber(event.customer_phone);
       const key = recipient ? smsContactKey(policy, recipient) : null;
-      const segments = allowedTypes.includes(event.event_type) ? measureSmsSegments(message(event)).segments : 0;
+      const segments = allowedTypes.includes(event.event_type) ? measureSmsSegments(await message(client, event)).segments : 0;
       let reason = !segments ? "EVENT_TYPE_DISABLED" : !key ? "PHONE_INELIGIBLE" :
         !await hasPreference(client, event.location_id, key) ? "SMS_OPT_IN_MISSING" : null;
       const { rows: [{ month }] } = await client.query<{ month: string }>(
@@ -336,7 +342,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const at = now();
       const recipient = normalizePhoneNumber(event?.customer_phone);
       const key = recipient ? smsContactKey(policy, recipient) : null;
-      const body = event && message(event);
+      const body = event && await message(client, event);
       if (!event || !body || !key || key !== attempt.contact_key || !canSubmit(event, at)
         || measureSmsSegments(body).segments !== attempt.segments || at.getTime() - attempt.reserved_at.getTime() > 30_000) {
         await client.query(`

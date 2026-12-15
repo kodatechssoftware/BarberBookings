@@ -25,6 +25,7 @@ import {
 import { isAppointmentReminderDeliveryWindow } from "./appointment-reminders";
 import type { AppointmentSmsFallback } from "./appointment-sms-fallback";
 import { storage, type IStorage } from "./storage";
+import { formatSeparatedAppointmentIntervals } from "./separated-appointment-communication";
 import {
   areWhatsappNotificationsEnabled,
   buildMetaRecurringTemplateParams,
@@ -57,6 +58,7 @@ export function getAppointmentNotificationFallbacks(
 export type AppointmentNotificationDependencies = {
   storage: Pick<IStorage,
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
+    | "getSeparatedAppointmentSchedule"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
     | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
     | "isAppointmentNotificationSuppressed"
@@ -188,7 +190,7 @@ async function submitReservedEmail(
 async function emailFallback(
   appointment: Appointment,
   event: AppointmentNotificationEvent,
-  details: { barberName: string; serviceName: string; locationName: string; locationAddress: string; locationTimeZone: string },
+  details: Awaited<ReturnType<typeof getNotificationDetails>>,
   deps: AppointmentNotificationDependencies,
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
@@ -213,6 +215,7 @@ async function emailFallback(
     startTime: new Date(event.appointmentStartTime),
     locationName: details.locationName,
     locationTimeZone: details.locationTimeZone,
+    serviceSchedule: details.serviceSchedule,
     idempotencyKey: `${event.eventKey}:email`,
   };
   return submitReservedEmail(reserved, deps, eligibilityError, () => {
@@ -346,10 +349,11 @@ export async function processMetaLateFailureEmailFallback(
 }
 
 async function getNotificationDetails(appointment: Appointment, deps: AppointmentNotificationDependencies) {
-  const [barber, service, location] = await Promise.all([
+  const [barber, service, location, serviceSchedule] = await Promise.all([
     deps.storage.getBarber(appointment.barberId),
     appointment.serviceId ? deps.storage.getService(appointment.serviceId) : Promise.resolve(undefined),
     deps.getLocation(appointment.locationId, true),
+    deps.storage.getSeparatedAppointmentSchedule?.(appointment.id) ?? [],
   ]);
   const fallbacks = getAppointmentNotificationFallbacks();
   return {
@@ -358,6 +362,7 @@ async function getNotificationDetails(appointment: Appointment, deps: Appointmen
     locationName: location?.name || fallbacks.locationName,
     locationAddress: location?.address || fallbacks.locationAddress,
     locationTimeZone: location?.timezone || fallbacks.locationTimeZone,
+    serviceSchedule,
   };
 }
 
@@ -459,9 +464,12 @@ async function processClaimedCore(
   const attempt = await deps.storage.claimAppointmentNotificationWhatsappAttempt(event.id);
   if (!attempt) return "in_progress";
   await updateEvent(deps, event.id, { provider: "meta", templateName: templateName(type) });
+  const intervals = formatSeparatedAppointmentIntervals(details.serviceSchedule, details.locationTimeZone);
+  const professionals = Array.from(new Set(details.serviceSchedule.map((service) => service.professionalName).filter(Boolean)));
   return sendAppointmentWhatsApp(attempt, { recipient: appointment.customerPhone, eventType: type,
       customerName: appointment.customerName, locationName: details.locationName,
-      serviceName: details.serviceName, barberName: details.barberName,
+      serviceName: intervals ? `${details.serviceName} (horários: ${intervals})` : details.serviceName,
+      barberName: professionals.length > 1 ? "Equipa do estabelecimento" : details.barberName,
       startTime: new Date(event.appointmentStartTime), timeZone: details.locationTimeZone,
       address: details.locationAddress, managementToken: appointment.cancelToken }, deps);
 }

@@ -37,6 +37,7 @@ interface SendConfirmationParams {
   locationAddress?: string;
   locationTimeZone?: string;
   idempotencyKey?: string;
+  serviceSchedule?: AppointmentServiceScheduleEntry<Date>[];
 }
 
 interface SendCancellationParams {
@@ -51,6 +52,7 @@ interface SendCancellationParams {
   locationName?: string;
   locationTimeZone?: string;
   idempotencyKey?: string;
+  serviceSchedule?: AppointmentServiceScheduleEntry<Date>[];
 }
 
 interface SendRescheduleParams {
@@ -65,6 +67,7 @@ interface SendRescheduleParams {
   locationAddress?: string;
   locationTimeZone?: string;
   idempotencyKey?: string;
+  serviceSchedule?: AppointmentServiceScheduleEntry<Date>[];
 }
 
 export interface SendUpdatedParams extends SendRescheduleParams {}
@@ -204,22 +207,28 @@ export async function sendStaffRequestNotificationEmail(
   }
 }
 
-export function buildAppointmentRequestProposalEmail(params: AppointmentRequestProposalEmailParams) {
-  const requested = formatAppointmentForEmail(params.requestedStartTime, params.locationTimeZone);
-  const proposed = formatAppointmentForEmail(params.proposedStartTime, params.locationTimeZone);
-  const expires = formatAppointmentForEmail(params.expiresAt, params.locationTimeZone);
-  const summary = summarizeAppointmentServices(params.services);
-  const services = params.services.map((service) => {
+function renderServiceScheduleForEmail(services: AppointmentServiceScheduleEntry<Date>[], timeZone: string) {
+  const summary = summarizeAppointmentServices(services);
+  const items = services.map((service) => {
     const start = service.startTime;
     const end = start && new Date(start.getTime() + service.durationMinutes * 60_000);
     const hours = start && end
-      ? `${formatServiceScheduleClock(start, params.locationTimeZone)}–${formatServiceScheduleClock(end, params.locationTimeZone)}`
+      ? `${formatServiceScheduleClock(start, timeZone)}–${formatServiceScheduleClock(end, timeZone)}`
       : "";
     return `<li style="margin: 6px 0;">${escapeHtml([
       service.name, service.professionalName, hours, `${service.durationMinutes} min`,
       service.priceCents === undefined ? "" : formatServiceSchedulePrice(service.priceCents),
     ].filter(Boolean).join(" · "))}</li>`;
   }).join("");
+  return `<ul style="margin: 0; padding-left: 20px;">${items}</ul>
+    ${summary.modeLabel ? `<p>${summary.modeLabel} · ${summary.totalServiceMinutes} min de serviços</p>` : ""}
+    ${summary.totalPriceCents === null ? "" : `<p><strong>Total dos serviços:</strong> ${escapeHtml(formatServiceSchedulePrice(summary.totalPriceCents))}</p>`}`;
+}
+
+export function buildAppointmentRequestProposalEmail(params: AppointmentRequestProposalEmailParams) {
+  const requested = formatAppointmentForEmail(params.requestedStartTime, params.locationTimeZone);
+  const proposed = formatAppointmentForEmail(params.proposedStartTime, params.locationTimeZone);
+  const expires = formatAppointmentForEmail(params.expiresAt, params.locationTimeZone);
   return {
     subject: `Proposta de novo horário - ${params.locationName}`,
     html: `
@@ -231,9 +240,7 @@ export function buildAppointmentRequestProposalEmail(params: AppointmentRequestP
           <p style="margin: 6px 0;"><strong>Horário pedido:</strong> ${escapeHtml(requested.date)}, às ${escapeHtml(requested.time)}</p>
           <p style="margin: 6px 0;"><strong>Novo horário:</strong> ${escapeHtml(proposed.date)}, às ${escapeHtml(proposed.time)}</p>
           <p style="margin: 14px 0 4px;"><strong>Serviços:</strong></p>
-          <ul style="margin: 0; padding-left: 20px;">${services}</ul>
-          ${summary.modeLabel ? `<p>${summary.modeLabel} · ${summary.totalServiceMinutes} min de serviços</p>` : ""}
-          ${summary.totalPriceCents === null ? "" : `<p><strong>Total dos serviços:</strong> ${escapeHtml(formatServiceSchedulePrice(summary.totalPriceCents))}</p>`}
+          ${renderServiceScheduleForEmail(params.services, params.locationTimeZone)}
         </div>
         <p style="text-align: center; margin-top: 24px;">
           <a href="${escapeHtml(params.responseUrl)}" style="background-color: #8f4965; color: white; padding: 12px 20px; text-decoration: none; border-radius: 7px; font-weight: bold; display: inline-block;">Consultar e responder</a>
@@ -450,6 +457,7 @@ export function buildAppointmentReminderEmail({
   barberName,
   serviceName,
   startTime,
+  serviceSchedule,
   cancelToken,
   locationName = shopName,
   locationAddress = shopAddress,
@@ -468,9 +476,10 @@ export function buildAppointmentReminderEmail({
         <p>Lembramos que tem uma marcação amanhã.</p>
         <div style="background-color: #f9f9f9; padding: 16px; border-radius: 10px; margin: 20px 0;">
           <p style="margin: 6px 0;"><strong>Serviço:</strong> ${escapeHtml(serviceName)}</p>
-          <p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>
+          ${serviceSchedule?.length ? "" : `<p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>`}
           <p style="margin: 6px 0;"><strong>Data:</strong> ${escapeHtml(date)}</p>
-          <p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(time)}</p>
+          ${serviceSchedule?.length ? renderServiceScheduleForEmail(serviceSchedule, locationTimeZone)
+            : `<p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(time)}</p>`}
           <p style="margin: 6px 0;"><strong>Morada:</strong> ${escapeHtml(locationAddress)}</p>
         </div>
         <p>Caso não consiga comparecer, pode reagendar ou cancelar a sua marcação.</p>
@@ -539,6 +548,7 @@ export function buildBookingConfirmationEmail({
   barberName,
   serviceName,
   startTime,
+  serviceSchedule,
   cancelToken,
   durationMinutes = 30,
   locationName = shopName,
@@ -549,7 +559,7 @@ export function buildBookingConfirmationEmail({
 ) {
   const { date: dateStr, time: timeStr } = formatAppointmentForEmail(startTime, locationTimeZone);
   const { cancelUrl, rescheduleUrl } = buildAppointmentManagementLinks(cancelToken);
-  const googleCalendarUrl = buildGoogleCalendarUrl({
+  const googleCalendarUrl = serviceSchedule?.length ? null : buildGoogleCalendarUrl({
     locationName, locationAddress, serviceName, barberName, startTime, durationMinutes,
   });
 
@@ -561,17 +571,18 @@ export function buildBookingConfirmationEmail({
         <p>Olá <strong>${escapeHtml(customerName)}</strong>,</p>
         <p>A sua marcação foi confirmada com sucesso.</p>
         <div style="background-color: #f9f9f9; padding: 16px; border-radius: 10px; margin: 20px 0;">
-          <p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>
+          ${serviceSchedule?.length ? "" : `<p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>`}
           <p style="margin: 6px 0;"><strong>Serviço:</strong> ${escapeHtml(serviceName)}</p>
           <p style="margin: 6px 0;"><strong>Data:</strong> ${escapeHtml(dateStr)}</p>
-          <p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(timeStr)}</p>
+          ${serviceSchedule?.length ? renderServiceScheduleForEmail(serviceSchedule, locationTimeZone)
+            : `<p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(timeStr)}</p>`}
           <p style="margin: 6px 0;"><strong>Morada:</strong> ${escapeHtml(locationAddress)}</p>
         </div>
         <p style="font-size: 0.92em; color: #555;">
           Caso não consiga comparecer, pode reagendar ou cancelar a sua marcação através dos links abaixo.
         </p>
         <p style="text-align: center; margin-top: 20px;">
-          <a href="${googleCalendarUrl}" style="background-color: #111; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Adicionar ao Google Calendar</a>
+          ${googleCalendarUrl ? `<a href="${googleCalendarUrl}" style="background-color: #111; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Adicionar ao Google Calendar</a>` : ""}
           <a href="${rescheduleUrl}" style="background-color: #d4af37; color: #111; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Reagendar</a>
           <a href="${cancelUrl}" style="background-color: #ef4444; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Cancelar</a>
         </p>
@@ -617,6 +628,7 @@ export function buildBookingRescheduledEmail({
   barberName,
   serviceName,
   startTime,
+  serviceSchedule,
   cancelToken,
   durationMinutes = 30,
   locationName = shopName,
@@ -627,7 +639,7 @@ export function buildBookingRescheduledEmail({
 ) {
   const { date: dateStr, time: timeStr } = formatAppointmentForEmail(startTime, locationTimeZone);
   const { cancelUrl, rescheduleUrl } = buildAppointmentManagementLinks(cancelToken);
-  const googleCalendarUrl = buildGoogleCalendarUrl({
+  const googleCalendarUrl = serviceSchedule?.length ? null : buildGoogleCalendarUrl({
     locationName, locationAddress, serviceName, barberName, startTime, durationMinutes,
   });
 
@@ -639,15 +651,16 @@ export function buildBookingRescheduledEmail({
         <p>Olá <strong>${escapeHtml(customerName)}</strong>,</p>
         <p>A sua marcação foi reagendada com sucesso.</p>
         <div style="background-color: #f9f9f9; padding: 16px; border-radius: 10px; margin: 20px 0;">
-          <p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>
+          ${serviceSchedule?.length ? "" : `<p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>`}
           <p style="margin: 6px 0;"><strong>Serviço:</strong> ${escapeHtml(serviceName)}</p>
           <p style="margin: 6px 0;"><strong>Nova data:</strong> ${escapeHtml(dateStr)}</p>
-          <p style="margin: 6px 0;"><strong>Nova hora:</strong> ${escapeHtml(timeStr)}</p>
+          ${serviceSchedule?.length ? renderServiceScheduleForEmail(serviceSchedule, locationTimeZone)
+            : `<p style="margin: 6px 0;"><strong>Nova hora:</strong> ${escapeHtml(timeStr)}</p>`}
           <p style="margin: 6px 0;"><strong>Morada:</strong> ${escapeHtml(locationAddress)}</p>
         </div>
         <p style="font-size: 0.92em; color: #555;">Caso não consiga comparecer, pode voltar a reagendar ou cancelar a sua marcação.</p>
         <p style="text-align: center; margin-top: 20px;">
-          <a href="${googleCalendarUrl}" style="background-color: #111; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Adicionar ao Google Calendar</a>
+          ${googleCalendarUrl ? `<a href="${googleCalendarUrl}" style="background-color: #111; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Adicionar ao Google Calendar</a>` : ""}
           <a href="${rescheduleUrl}" style="background-color: #d4af37; color: #111; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Reagendar</a>
           <a href="${cancelUrl}" style="background-color: #ef4444; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Cancelar</a>
         </p>
@@ -690,6 +703,7 @@ export function buildBookingUpdatedEmail({
   barberName,
   serviceName,
   startTime,
+  serviceSchedule,
   cancelToken,
   durationMinutes = 30,
   locationName = shopName,
@@ -700,7 +714,7 @@ export function buildBookingUpdatedEmail({
 ) {
   const { date: dateStr, time: timeStr } = formatAppointmentForEmail(startTime, locationTimeZone);
   const { cancelUrl, rescheduleUrl } = buildAppointmentManagementLinks(cancelToken);
-  const googleCalendarUrl = buildGoogleCalendarUrl({
+  const googleCalendarUrl = serviceSchedule?.length ? null : buildGoogleCalendarUrl({
     locationName, locationAddress, serviceName, barberName, startTime, durationMinutes,
   });
   return {
@@ -712,15 +726,16 @@ export function buildBookingUpdatedEmail({
         <p>A sua marcação foi atualizada.</p>
         <div style="background-color: #f9f9f9; padding: 16px; border-radius: 10px; margin: 20px 0;">
           <p style="margin: 6px 0;"><strong>Serviço:</strong> ${escapeHtml(serviceName)}</p>
-          <p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>
+          ${serviceSchedule?.length ? "" : `<p style="margin: 6px 0;"><strong>${escapeHtml(copy.professionalLabel)}:</strong> ${escapeHtml(barberName)}</p>`}
           <p style="margin: 6px 0;"><strong>Data:</strong> ${escapeHtml(dateStr)}</p>
-          <p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(timeStr)}</p>
+          ${serviceSchedule?.length ? renderServiceScheduleForEmail(serviceSchedule, locationTimeZone)
+            : `<p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(timeStr)}</p>`}
           <p style="margin: 6px 0;"><strong>Localização:</strong> ${escapeHtml(locationName)}</p>
           <p style="margin: 6px 0;"><strong>Morada:</strong> ${escapeHtml(locationAddress)}</p>
         </div>
         <p style="font-size: 0.92em; color: #555;">Caso não consiga comparecer, pode reagendar ou cancelar a sua marcação.</p>
         <p style="text-align: center; margin-top: 20px;">
-          <a href="${googleCalendarUrl}" style="background-color: #111; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Adicionar ao Google Calendar</a>
+          ${googleCalendarUrl ? `<a href="${googleCalendarUrl}" style="background-color: #111; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Adicionar ao Google Calendar</a>` : ""}
           <a href="${rescheduleUrl}" style="background-color: #d4af37; color: #111; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Reagendar</a>
           <a href="${cancelUrl}" style="background-color: #ef4444; color: white; padding: 10px 18px; text-decoration: none; border-radius: 6px; font-weight: bold; display: inline-block; margin: 4px;">Cancelar</a>
         </p>
@@ -757,6 +772,7 @@ export async function sendBookingUpdated(params: SendUpdatedParams): Promise<Ema
 export function buildBookingCancellationEmail({
   customerName,
   startTime,
+  serviceSchedule,
   lateCancellation = false,
   includeLateCancellationNotice = true,
   cancellationPolicyHours = 4,
@@ -774,7 +790,8 @@ export function buildBookingCancellationEmail({
         <p>A sua marcação foi cancelada com sucesso.</p>
         <div style="background-color: #f9f9f9; padding: 16px; border-radius: 10px; margin: 20px 0;">
           <p style="margin: 6px 0;"><strong>Data:</strong> ${escapeHtml(dateStr)}</p>
-          <p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(timeStr)}</p>
+          ${serviceSchedule?.length ? renderServiceScheduleForEmail(serviceSchedule, locationTimeZone)
+            : `<p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(timeStr)}</p>`}
         </div>
         ${
           includeLateCancellationNotice && lateCancellation

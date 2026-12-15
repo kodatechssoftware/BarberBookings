@@ -1,4 +1,5 @@
-import { db } from "./db";
+import { db, pool } from "./db";
+import { getSeparatedAppointmentSchedule } from "./separated-appointment-communication";
 import { receiptPrecedence, type AppointmentReceiptStatus } from "./appointment-notification-receipts";
 import { classifyMetaAppointmentError, persistedDefinitiveMetaErrors } from "./meta-appointment-errors";
 import {
@@ -859,6 +860,7 @@ export interface IStorage {
   // Transactional notification outbox
   getAppointmentNotificationEvent(id: number): Promise<AppointmentNotificationEvent | undefined>;
   getAppointmentNotificationEvents(appointmentId: number): Promise<AppointmentNotificationEvent[]>;
+  getSeparatedAppointmentSchedule?(appointmentId: number): ReturnType<typeof getSeparatedAppointmentSchedule>;
   getAppointmentNotificationEventByProviderId(providerMessageId: string): Promise<AppointmentNotificationEvent | undefined>;
   claimAppointmentNotificationEvent(id: number, availableBefore?: Date, includeReminders?: boolean): Promise<AppointmentNotificationEvent | undefined>;
   claimNextAppointmentNotificationEvent(
@@ -896,6 +898,9 @@ export interface IStorage {
 }
 
 export class DatabaseStorage implements IStorage {
+  getSeparatedAppointmentSchedule(appointmentId: number) {
+    return getSeparatedAppointmentSchedule(pool, appointmentId);
+  }
   private async resolveAppointmentExtraSnapshots(
     tx: Pick<typeof db, "select">,
     locationId: number | undefined,

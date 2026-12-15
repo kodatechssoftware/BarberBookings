@@ -8,7 +8,10 @@ export const appointmentRequestSelectionSchema = z.object({
   barberId: z.number().int().positive(),
 });
 
-export const appointmentRequestExecutionModeSchema = z.enum(["sequential", "parallel"]);
+export const appointmentRequestExecutionModeSchema = z.enum(["sequential", "parallel", "separated"]);
+export const separatedServiceStartsSchema = z.array(
+  z.string().datetime({ offset: true }).transform((value) => new Date(value)),
+).min(2).max(12);
 
 export const createAppointmentRequestSchema = z.object({
   startTime: z.coerce.date(),
@@ -20,6 +23,7 @@ export const createAppointmentRequestSchema = z.object({
   whatsappOptIn: z.boolean().optional().default(false),
   idempotencyKey: z.string().trim().min(8).max(100),
   executionMode: appointmentRequestExecutionModeSchema.optional().default("sequential"),
+  segmentStarts: separatedServiceStartsSchema.optional(),
   services: z.array(appointmentRequestSelectionSchema).min(1).max(12),
 });
 
@@ -27,10 +31,24 @@ export const appointmentRequestRefusalSchema = z.object({
   reason: z.string().trim().max(500).optional().nullable(),
 });
 
+export const manualSeparatedAppointmentSchema = createAppointmentRequestSchema.pick({
+  customerName: true, customerEmail: true, services: true, whatsappOptIn: true,
+}).extend({
+  customerPhone: z.string().trim().max(32).default("")
+    .refine((value) => !value || Boolean(normalizePhoneNumber(value)), supportedPhoneValidationMessage)
+    .transform((value) => value ? normalizePhoneNumber(value) : ""),
+  segmentStarts: separatedServiceStartsSchema,
+  commandKey: z.string().uuid(),
+}).refine((input) => !input.whatsappOptIn || Boolean(input.customerPhone), {
+  path: ["customerPhone"], message: "Indique um telemóvel quando a cliente autorizar o WhatsApp.",
+});
+
 export const appointmentRequestProposalSchema = z.object({
   startTime: z.coerce.date(),
   expiresAt: z.coerce.date(),
   commandKey: z.string().trim().min(8).max(100),
+  segmentStarts: separatedServiceStartsSchema.optional(),
+  barberIds: z.array(z.number().int().positive()).min(2).max(12).optional(),
 });
 
 export const appointmentRequestProposalResponseSchema = z.object({
@@ -51,12 +69,14 @@ export const appointmentRequestAvailabilitySchema = z.object({
 export const appointmentRequestProposalAvailabilitySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   barberIds: z.array(z.number().int().positive()).min(1).max(12).optional(),
+  separated: z.boolean().optional(),
 });
 
 export const appointmentRequestAgreedTimeSchema = z.object({
   revision: z.number().int().positive(),
   startTime: z.string().datetime({ offset: true }).transform((value) => new Date(value)),
   barberIds: z.array(z.number().int().positive()).min(1).max(12),
+  segmentStarts: separatedServiceStartsSchema.optional(),
 });
 
 export const appointmentRequestListQuerySchema = z.object({
@@ -68,6 +88,7 @@ export type AppointmentRequestExecutionMode = z.infer<typeof appointmentRequestE
 export type AppointmentRequestRefusalInput = z.infer<typeof appointmentRequestRefusalSchema>;
 export type AppointmentRequestProposalInput = z.infer<typeof appointmentRequestProposalSchema>;
 export type AppointmentRequestAgreedTimeInput = z.infer<typeof appointmentRequestAgreedTimeSchema>;
+export type ManualSeparatedAppointmentInput = z.infer<typeof manualSeparatedAppointmentSchema>;
 export type AppointmentRequestProposalResponseInput = z.infer<typeof appointmentRequestProposalResponseSchema>;
 
 export type PublicProposalAppointment<Timestamp = string> = {

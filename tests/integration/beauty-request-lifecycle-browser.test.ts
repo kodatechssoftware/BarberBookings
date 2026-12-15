@@ -1089,6 +1089,175 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     if (evidence) await adminPage.screenshot({ path: path.join(evidence, "marcacao-na-agenda.png") });
 
     assert.doesNotMatch(serverOutput, /Unhandled|uncaught|HTTP 500/i);
+
+    // Use a fresh loopback runtime for this browser scenario so earlier public
+    // requests do not consume its production rate-limit allowance.
+    const separatedPort = await availablePort();
+    const separatedBaseUrl = `http://127.0.0.1:${separatedPort}`;
+    const separatedProcess = spawn(process.execPath, ["--import", "tsx", "server/index.ts"], {
+      cwd: process.cwd(), stdio: ["ignore", "pipe", "pipe"],
+      env: { ...environment, PORT: String(separatedPort), PUBLIC_URL: separatedBaseUrl },
+    });
+    let separatedOutput = "";
+    separatedProcess.stdout.on("data", (chunk) => { separatedOutput += chunk; });
+    separatedProcess.stderr.on("data", (chunk) => { separatedOutput += chunk; });
+    try {
+      await waitForServer(separatedBaseUrl, () => separatedOutput);
+      await databasePool.query(`
+        INSERT INTO beauty_separated_service_offers (location_id, service_id) VALUES ($1, $2), ($1, $3)
+      `, [locationId, firstServiceId, secondServiceId]);
+      const separatedPublic = await browser.newContext({
+        baseURL: separatedBaseUrl, timezoneId: "Europe/Lisbon", viewport: { width: 390, height: 844 },
+      });
+      const separatedAdmin = await browser.newContext({ baseURL: separatedBaseUrl, timezoneId: "Europe/Lisbon" });
+      assert.equal((await separatedAdmin.request.post("/api/admin/login", {
+        data: { username: "admin", password: environment.ADMIN_INITIAL_PASSWORD },
+      })).status(), 200);
+      const customer = "Cliente QA Serviços Separados";
+      const targetDate = utcStart(3, 12).slice(0, 10);
+      const booking = await separatedPublic.newPage();
+      booking.setDefaultTimeout(12_000);
+      await booking.goto("/booking");
+      for (const [service, professional] of [
+        ["Manicure Lifecycle QA", "Ana Lifecycle QA"], ["Pele Lifecycle QA", "Beatriz Lifecycle QA"],
+      ]) {
+        await booking.getByRole("button", { name: new RegExp(service) }).click();
+        await booking.getByRole("combobox", { name: `Profissional para ${service}` }).click();
+        await booking.getByRole("option", { name: professional, exact: true }).click();
+      }
+      const calendarDay = booking.locator("button.booking-calendar-day:not(.booking-calendar-day-outside)")
+        .filter({ hasText: new RegExp(`^${Number(targetDate.slice(-2))}$`) });
+      if (targetDate.slice(0, 7) !== new Date().toISOString().slice(0, 7)) {
+        await booking.getByRole("button", { name: /next month|mês seguinte/i }).click();
+      }
+      await calendarDay.click();
+      await booking.getByRole("radio", { name: /Em horários separados/ }).click();
+      const pick = async (container: typeof booking | ReturnType<typeof booking.getByRole>, first: string, last: string) => {
+        const picker = container.getByTestId("separated-service-times");
+        await picker.getByRole("combobox", { name: /Manicure Lifecycle QA/ }).selectOption({ label: first });
+        await picker.getByRole("combobox", { name: /Pele Lifecycle QA/ }).selectOption({ label: last });
+        await picker.getByText("Serviços em horários separados", { exact: true }).waitFor();
+        return picker;
+      };
+      const bookingPicker = await pick(booking, "09:00", "17:00");
+      assert.match(await bookingPicker.innerText(), /10:00–17:00/);
+      assert.match(await bookingPicker.innerText(), /120 min de serviços/);
+      if (evidence) await bookingPicker.screenshot({ path: path.join(evidence, "booking-separado-mobile.png") });
+      await booking.getByLabel("Nome *").fill(customer);
+      await booking.getByLabel("Telemóvel *").fill("919000033");
+      const createResponse = booking.waitForResponse((response) =>
+        response.url().endsWith("/api/appointment-requests") && response.request().method() === "POST");
+      await booking.getByRole("button", { name: "Enviar pedido de marcação" }).click();
+      const drafted = await createResponse;
+      assert.equal(drafted.status(), 201, await drafted.text());
+      const { request: draft } = await drafted.json();
+      assert.equal(draft.separatedSchedule, true);
+
+      const manager = await separatedAdmin.newPage();
+      manager.setDefaultTimeout(12_000);
+      await manager.setViewportSize({ width: 1440, height: 1000 });
+      await manager.goto("/admin");
+      await manager.getByRole("tab", { name: "Pedidos" }).click();
+      await manager.getByText(customer, { exact: true }).locator("xpath=../../..").getByRole("button", { name: "Ver e decidir" }).click();
+      await manager.getByRole("button", { name: "Enviar proposta" }).click();
+      const proposalDialog = manager.getByRole("dialog", { name: "Enviar proposta" });
+      await pick(proposalDialog, "10:00", "16:00");
+      if (evidence) await proposalDialog.screenshot({ path: path.join(evidence, "admin-proposta-separada.png") });
+      await proposalDialog.getByRole("button", { name: "Registar proposta" }).click();
+      await manager.getByRole("heading", { name: "Proposta ativa" }).waitFor();
+      const link = await separatedAdmin.request.post(`/api/admin/appointment-requests/${draft.id}/proposal-link`);
+      assert.equal(link.status(), 200, await link.text());
+      await booking.goto((await link.json()).url);
+      const activePlan = booking.getByTestId("appointment-service-schedule");
+      await activePlan.getByText("Serviços em horários separados", { exact: true }).waitFor();
+      assert.match(await activePlan.innerText(), /10:00–11:00/);
+      assert.match(await activePlan.innerText(), /16:00–17:00/);
+      assert.match(await activePlan.innerText(), /68,00/);
+      if (evidence) await booking.screenshot({ path: path.join(evidence, "proposta-separada-mobile.png") });
+      await booking.getByRole("button", { name: /Aceitar novo hor/i }).click();
+      await booking.getByRole("heading", { name: "Marcação confirmada" }).waitFor();
+      const { rows: [separatedAppointment] } = await databasePool.query(`
+        SELECT a.id, a.cancel_token FROM appointment_requests r JOIN appointments a ON a.id = r.appointment_id WHERE r.id = $1
+      `, [draft.id]);
+      assert.ok(separatedAppointment?.id);
+      const gap = await separatedPublic.request.post("/api/appointment-requests/availability", { data: {
+        date: targetDate, services: [{ serviceId: firstServiceId, barberId: firstProfessionalId }],
+      } });
+      assert.equal(gap.status(), 200, await gap.text());
+      const availableHours = (await gap.json()).starts;
+      const clock = new Intl.DateTimeFormat("pt-PT", { timeZone: "Europe/Lisbon", hour: "2-digit", minute: "2-digit" });
+      assert.ok(availableHours.some((value: string) => clock.format(new Date(value)) === "12:00"));
+      assert.ok(!availableHours.some((value: string) => clock.format(new Date(value)) === "10:00"));
+      const gapStart = availableHours.find((value: string) => clock.format(new Date(value)) === "12:00");
+      const gapBooking = await separatedAdmin.request.post("/api/appointments", { data: {
+        startTime: gapStart, barberId: firstProfessionalId, serviceId: firstServiceId,
+        customerName: "Cliente QA Intervalo Livre", customerPhone: "919000035",
+        isManualBooking: true, isRecurring: false, allowOutsideHours: false,
+      } });
+      assert.equal(gapBooking.status(), 201, await gapBooking.text());
+
+      await booking.goto(`/reschedule/${separatedAppointment.cancel_token}`);
+      await pick(booking, "11:00", "18:00");
+      await booking.getByRole("button", { name: "Confirmar nova data" }).click();
+      await booking.getByRole("heading", { name: /reagendada/i }).waitFor();
+      if (evidence) await booking.screenshot({ path: path.join(evidence, "reagendamento-separado-mobile.png") });
+      await manager.reload();
+      await manager.getByRole("tab", { name: "Agenda" }).click();
+      const agenda = manager.getByTestId("weekly-agenda");
+      const targetDayButton = agenda.getByTestId(`weekly-agenda-day-${targetDate}`);
+      await agenda.waitFor();
+      if (!await targetDayButton.count()) await agenda.getByRole("button", { name: "Semana seguinte" }).click();
+      await targetDayButton.click();
+      const entries = agenda.getByRole("button", { name: new RegExp(`Abrir detalhes da marcação de ${customer}`) });
+      await entries.first().waitFor();
+      assert.equal(await entries.count(), 2);
+      assert.equal(await targetDayButton.getByTestId(`weekly-agenda-day-count-${targetDate}`).innerText(), "2",
+        "the separate booking and the booking in its gap count as two appointments");
+      await entries.first().scrollIntoViewIfNeeded();
+      if (evidence) await manager.screenshot({ path: path.join(evidence, "agenda-servicos-separados.png") });
+      await agenda.getByRole("button", { name: "Marcação em horários separados" }).click();
+      const manual = manager.getByRole("dialog", { name: "Marcação em horários separados" });
+      await manual.getByLabel("Serviço 1", { exact: true }).selectOption(String(firstServiceId));
+      await manual.getByLabel("Profissional do serviço 1").selectOption(String(firstProfessionalId));
+      await manual.getByLabel("Serviço 2", { exact: true }).selectOption(String(secondServiceId));
+      await manual.getByLabel("Profissional do serviço 2").selectOption(String(secondProfessionalId));
+      await pick(manual, "13:00", "15:00");
+      await manual.getByLabel("Nome da cliente").fill("Cliente QA Marcação Manual Separada");
+      await manual.getByLabel("Telemóvel").fill("919000034");
+      if (evidence) {
+        await manual.getByTestId("separated-service-times").scrollIntoViewIfNeeded();
+        await manual.screenshot({ path: path.join(evidence, "marcacao-manual-separada.png") });
+      }
+      const invalid = await manual.locator("form").evaluate((form) =>
+        Array.from(form.querySelectorAll("input:invalid")).map((input) => (input as HTMLInputElement).validationMessage));
+      assert.deepEqual(invalid, [], "the manual form must allow normal browser submission");
+      await manual.getByRole("button", { name: "Criar marcação" }).click({ timeout: 12_000 });
+      await manager.getByText("Marcação criada", { exact: true }).waitFor({ timeout: 12_000 });
+      const manualRows = await databasePool.query(`
+        SELECT appointment.id FROM appointments appointment
+        JOIN appointment_service_sets plan ON plan.appointment_id = appointment.id AND plan.separated_schedule
+        WHERE appointment.customer_name = 'Cliente QA Marcação Manual Separada'
+      `);
+      assert.equal(manualRows.rowCount, 1);
+      await manual.waitFor({ state: "hidden" });
+      console.log("Separated appointment created in Admin; booking inside the free interval also persisted.");
+      const cancellation = await separatedPublic.request.post(`/api/appointments/cancel/${separatedAppointment.cancel_token}`, { timeout: 12_000 });
+      assert.equal(cancellation.status(), 200, await cancellation.text());
+      assert.equal(Number((await databasePool.query(`
+        SELECT count(*) FROM appointment_occupancy_periods WHERE appointment_id = $1
+      `, [separatedAppointment.id])).rows[0].count), 0);
+      assert.doesNotMatch(separatedOutput, /Unhandled|uncaught|HTTP 500/i);
+      console.log("Both separated occupancy intervals were released by cancelling the logical booking.");
+      await separatedPublic.close();
+      await separatedAdmin.close();
+    } finally {
+      if (process.platform === "win32" && separatedProcess.pid && separatedProcess.exitCode === null) {
+        await runCommand("taskkill", ["/PID", String(separatedProcess.pid), "/T", "/F"], process.env).catch(() => undefined);
+      } else {
+        separatedProcess.kill("SIGKILL");
+      }
+    }
+
     await publicContext.close();
     await adminContext.close();
     await professionalContext.close();

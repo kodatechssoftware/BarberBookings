@@ -127,6 +127,7 @@ export type MultiServiceRescheduleAvailability = {
   date: string;
   timeZone: string;
   starts: string[];
+  segmentStarts?: string[][];
   durationMinutes: number;
   totalPriceCents: number;
   segments: Array<{
@@ -412,15 +413,17 @@ export function useRescheduleAppointment() {
       token,
       startTime,
       expectedRevision,
+      segmentStarts,
     }: {
       token: string;
       startTime: Date;
       expectedRevision?: number;
+      segmentStarts?: string[];
     }) => {
       const res = await apiFetch(`/api/appointments/reschedule/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ startTime, expectedRevision }),
+        body: JSON.stringify({ startTime, expectedRevision, segmentStarts }),
       });
       if (!res.ok) {
         const err = await res.json();

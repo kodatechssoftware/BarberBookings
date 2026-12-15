@@ -39,6 +39,9 @@ function formatPublicDateTime(value: Date | string, timeZone: string, dateStyle:
   return `${formattedDate} às ${time}h`;
 }
 
+import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
+import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
+
 function formatPrice(amountCents: number) {
   return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(amountCents / 100);
 }
@@ -51,6 +54,7 @@ export default function Reschedule() {
   const [selectedDate, setSelectedDate] = useState<Date | undefined>();
   const [visibleCalendarMonth, setVisibleCalendarMonth] = useState<Date>(startOfToday());
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [segmentStarts, setSegmentStarts] = useState<string[]>([]);
   const [success, setSuccess] = useState(false);
   const [rescheduledStart, setRescheduledStart] = useState<Date | null>(null);
 
@@ -127,6 +131,13 @@ export default function Reschedule() {
       && isPublicDateAllowed(selectedDate),
     ),
   });
+  const separatedAvailability = multiServiceAvailability?.segmentStarts ? {
+    ...multiServiceAvailability,
+    segments: multiServiceAvailability.segments.map((segment) => ({
+      ...segment, barberName: appointment?.serviceSegments?.find(({ position }) => position === segment.position)?.barberName,
+    })),
+  } : undefined;
+  const selectedSegments = selectedSeparatedServiceStarts(separatedAvailability, segmentStarts);
 
   const timeSlots = useMemo<Array<{
     key: string;
@@ -171,7 +182,7 @@ export default function Reschedule() {
   }, [appointment, availabilityRows, bookingSlotIntervalMinutes, existingAppointments, isMultiServiceAppointment, multiServiceAvailability, runtimeConfig, selectedDate, shopAvailabilityRows]);
 
   const handleSubmit = async () => {
-    if (!token || !selectedDate || !selectedTime) return;
+    if (!token || !selectedDate || (!selectedTime && !selectedSegments)) return;
     if (!isPublicDateAllowed(selectedDate)) {
       toast({
         title: copy.reschedule.unavailableDateTitle,
@@ -184,15 +195,16 @@ export default function Reschedule() {
     }
 
     const selectedSlot = timeSlots.find((slot) => slot.key === selectedTime);
-    const startTime = selectedSlot?.startTime
+    const startTime = selectedSegments ? new Date(selectedSegments[0]) : selectedSlot?.startTime
       ? new Date(selectedSlot.startTime)
-      : calendarTimeInTimeZone(selectedDate, selectedSlot?.label || selectedTime, appointment?.locationTimeZone || "Europe/Lisbon");
+      : calendarTimeInTimeZone(selectedDate, selectedSlot?.label || selectedTime!, appointment?.locationTimeZone || "Europe/Lisbon");
 
     try {
       await rescheduleAppointment.mutateAsync({
         token,
         startTime,
         expectedRevision: isMultiServiceAppointment ? appointment?.rescheduleRevision : undefined,
+        segmentStarts: selectedSegments ?? undefined,
       });
       setRescheduledStart(startTime);
       setSuccess(true);
@@ -261,6 +273,12 @@ export default function Reschedule() {
               {formatPublicDateTime(rescheduledStart, appointment.locationTimeZone, "long")}
             </p>
           )}
+          {success && selectedSegments && separatedAvailability &&
+            <AppointmentServiceSchedule timeZone={separatedAvailability.timeZone}
+              services={separatedAvailability.segments.map((segment, index) => ({
+                ...segment, name: segment.serviceName, professionalName: segment.barberName,
+                executionStage: index, startTime: selectedSegments[index],
+              }))} />}
           <Link href="/"><Button variant="gold">{copy.common.returnHome}</Button></Link>
         </div>
       </div>
@@ -337,6 +355,7 @@ export default function Reschedule() {
                 setSelectedDate(date);
                 if (date) setVisibleCalendarMonth(date);
                 setSelectedTime(null);
+                setSegmentStarts([]);
               }}
               toMonth={maxPublicBookingDate}
               disabled={(date) => !isPublicDateAllowed(date)}
@@ -369,7 +388,9 @@ export default function Reschedule() {
               <p role="alert" className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-4 text-center text-sm text-destructive">
                 Não foi possível confirmar a disponibilidade conjunta. Atualize a página e tente novamente.
               </p>
-            ) : timeSlots.length === 0 ? (
+            ) : separatedAvailability ? <SeparatedServiceTimes availability={separatedAvailability}
+              values={segmentStarts} onChange={setSegmentStarts} disabled={rescheduleAppointment.isPending} />
+              : timeSlots.length === 0 ? (
               <p className="text-gray-500 text-sm text-center py-10">
                 {isMultiServiceAppointment
                   ? "Não existe um horário em que todos os profissionais estejam disponíveis neste dia."
@@ -401,7 +422,7 @@ export default function Reschedule() {
         </div>
 
         <div className="mt-8 flex flex-col sm:flex-row gap-3 justify-center">
-          <Button variant="gold" disabled={!selectedTime || !selectedDate || !isPublicDateAllowed(selectedDate) || rescheduleAppointment.isPending} onClick={handleSubmit}>
+          <Button variant="gold" disabled={!(selectedSegments || selectedTime) || !selectedDate || !isPublicDateAllowed(selectedDate) || rescheduleAppointment.isPending} onClick={handleSubmit}>
             {rescheduleAppointment.isPending ? copy.reschedule.submitting : copy.reschedule.confirm}
           </Button>
           <Link

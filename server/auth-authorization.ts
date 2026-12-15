@@ -280,6 +280,7 @@ export function toConsultationAppointmentRequest<T extends Record<string, unknow
     revision: request.revision,
     customerName: request.customerName,
     requestedStartTime: request.requestedStartTime,
+    separatedSchedule: request.separatedSchedule,
     appointmentId: request.appointmentId,
     refusalReason: request.refusalReason,
     createdAt: request.createdAt,

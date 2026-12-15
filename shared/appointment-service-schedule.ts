@@ -49,3 +49,12 @@ export function formatServiceScheduleClock(value: string | Date, timeZone?: stri
 export function formatServiceSchedulePrice(cents: number) {
   return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(cents / 100);
 }
+
+export function getServiceScheduleSpanMinutes(
+  startTime: Date | string, durationMinutes: number,
+  services: readonly { startTime: Date | string; durationMinutes: number }[] = [],
+) {
+  const start = new Date(startTime).getTime();
+  return Math.max(durationMinutes, ...services.map((service) =>
+    (new Date(service.startTime).getTime() - start) / 60_000 + service.durationMinutes));
+}
