@@ -61,6 +61,7 @@ type LockedEvent = {
   available_at: Date;
   timezone: string;
   location_name: string;
+  service_name: string | null;
   customer_phone: string | null;
   whatsapp_status: string;
   provider_status: string | null;
@@ -97,7 +98,7 @@ function isPilotEvent(policy: SmsPilotPolicy, event: LockedEvent) {
 }
 
 function message(event: LockedEvent) {
-  return formatAppointmentSms(event.location_name, event.event_type, event.start_time, event.timezone);
+  return formatAppointmentSms(event.location_name, event.event_type, event.start_time, event.timezone, event.service_name);
 }
 
 function canSubmit(event: LockedEvent, now: Date) {
@@ -145,7 +146,8 @@ async function readEvent(client: PoolClient, id: number) {
     SELECT e.id, e.appointment_id, a.location_id, e.event_type, e.event_revision,
       e.created_at AT TIME ZONE 'UTC' AS event_created, e.available_at AT TIME ZONE 'UTC' AS available_at,
       a.start_time AT TIME ZONE 'UTC' AS start_time, a.customer_phone,
-      l.timezone, l.name AS location_name, e.whatsapp_status, e.provider_status, e.error_code,
+      l.timezone, l.name AS location_name,
+      coalesce(nullif(a.service_name_snapshot, ''), service.name) AS service_name, e.whatsapp_status, e.provider_status, e.error_code,
       e.email_status, e.email_attempted_at,
       (e.event_revision = a.notification_revision AND e.appointment_start_time = a.start_time
         AND CASE WHEN e.event_type = 'appointment_cancelled' THEN a.status IN ('cancelled', 'late_cancelled')
@@ -158,6 +160,7 @@ async function readEvent(client: PoolClient, id: number) {
     FROM ${table("appointment_notification_events")} e
     JOIN ${table("appointments")} a ON a.id = e.appointment_id
     JOIN ${table("locations")} l ON l.id = a.location_id
+    LEFT JOIN ${table("services")} service ON service.id = a.service_id
     WHERE e.id = $1
   `, [id]);
   return result.rows[0];
@@ -345,12 +348,12 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       if (!event || !isPilotEvent(policy, event)) return { decision: "email" };
       const at = now();
       if (!canSubmit(event, at)) return { decision: "hold" };
-      const allowedTypes = policy.eventTypes ?? appointmentCommunicationEventTypes;
+      const eligibleType = (policy.eventTypes ?? appointmentCommunicationEventTypes).includes(event.event_type);
       const recipient = normalizePhoneNumber(event.customer_phone);
       const key = recipient ? smsContactKey(policy, recipient) : null;
-      const body = allowedTypes.includes(event.event_type) ? message(event) : "";
-      const segments = measureSmsSegments(body).segments;
-      let reason = !segments ? "EVENT_TYPE_DISABLED" : !key ? "PHONE_INELIGIBLE" :
+      const body = eligibleType ? message(event) : undefined;
+      const segments = body ? measureSmsSegments(body).segments : 0;
+      let reason = !eligibleType ? "EVENT_TYPE_DISABLED" : segments !== 1 ? "SMS_CONTENT_DOES_NOT_FIT" : !key ? "PHONE_INELIGIBLE" :
         !await hasPreference(client, event.location_id, key) ? "SMS_OPT_IN_MISSING" : null;
       const { rows: [{ month }] } = await client.query<{ month: string }>(
         `SELECT to_char(timezone($1, $2::timestamptz), 'YYYY-MM-01') AS month`, [policy.businessTimeZone ?? "Europe/Lisbon", at],
@@ -375,7 +378,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
         SET email_status = 'pending', updated_at = $2::timestamptz AT TIME ZONE 'UTC'
         WHERE id = $1 AND email_status = 'not_needed' AND email_attempted_at IS NULL
       `, [id, at]);
-      return reason ? { decision: "email" } : { attemptId, eventId: id, body };
+      return reason || !body ? { decision: "email" } : { attemptId, eventId: id, body };
     });
   }
 
@@ -391,9 +394,8 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const at = now();
       const recipient = normalizePhoneNumber(event?.customer_phone);
       const key = recipient ? smsContactKey(policy, recipient) : null;
-      const body = event && message(event);
-      if (!event || !body || !key || key !== attempt.contact_key || !canSubmit(event, at)
-        || body !== reservation.body || at.getTime() - attempt.reserved_at.getTime() > 30_000) {
+      if (!event || !recipient || !key || key !== attempt.contact_key || !canSubmit(event, at)
+        || at.getTime() - attempt.reserved_at.getTime() > 30_000) {
         await client.query(`
           UPDATE ${table("appointment_sms_attempts")} SET status = 'suppressed', reason = 'ELIGIBILITY_CHANGED', updated_at = $2
           WHERE id = $1
@@ -403,7 +405,16 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const { rows: [{ month }] } = await client.query<{ month: string }>(
         `SELECT to_char(timezone($1, $2::timestamptz), 'YYYY-MM-01') AS month`, [policy.businessTimeZone ?? "Europe/Lisbon", at],
       );
-      let skipReason = month !== attempt.budget_month ? "BUDGET_MONTH_CHANGED" : null;
+      const body = message(event);
+      let skipReason = !body || attempt.segments !== 1 || measureSmsSegments(body).segments !== 1
+        ? "SMS_CONTENT_DOES_NOT_FIT" : month !== attempt.budget_month ? "BUDGET_MONTH_CHANGED" : null;
+      if (!skipReason && body !== reservation.body) {
+        await client.query(`
+          UPDATE ${table("appointment_sms_attempts")} SET status = 'suppressed', reason = 'ELIGIBILITY_CHANGED', updated_at = $2
+          WHERE id = $1
+        `, [attempt.id, at]);
+        return undefined;
+      }
       if (!skipReason && !await hasPreference(client, event.location_id, key, true)) skipReason = "SMS_OPT_IN_REVOKED";
       if (!skipReason && (attempt.provider !== providerKey || await submissionsPaused(client))) skipReason = "SMS_SUBMISSIONS_PAUSED";
       if (!skipReason) {

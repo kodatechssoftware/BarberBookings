@@ -4,8 +4,8 @@ import { measureSmsText, type SmsOutcome, type SmsProvider } from "./sms-provide
 const endpoint = "https://portal.bulkgate.com/api/2.0/advanced/transactional";
 export const bulkGatePilotDatabaseMarker = "barberbookings:isolated-bulkgate-sms-pilot:v1";
 const pilotPlans = {
-  baptista: { sender: "Baptista", alphabet: "GSM-7", segments: 1 },
-  beauty: { sender: "BeautySalon", alphabet: "Unicode", segments: 2 },
+  baptista: { sender: "Baptista", gsmOnly: true },
+  beauty: { sender: "BeautySalon", gsmOnly: false },
 } as const;
 
 type PilotOptions = {
@@ -36,7 +36,7 @@ export function createBulkGatePilotProvider(
       const unknown: SmsOutcome = { status: "unknown", reason: "SMS_RESPONSE_UNKNOWN" };
       const measured = measureSmsText(text);
       if (recipient !== destination || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(attemptId)
-        || measured.alphabet !== plan.alphabet || measured.segments !== plan.segments || measured.segments !== segments) {
+        || (plan.gsmOnly && measured.alphabet !== "GSM-7") || measured.segments !== 1 || segments !== 1) {
         return { status: "failed", reason: "SMS_PILOT_SUBMISSION_BLOCKED" };
       }
 
@@ -48,7 +48,7 @@ export function createBulkGatePilotProvider(
       if (!scope?.local) return { status: "failed", reason: "SMS_PILOT_DATABASE_BLOCKED" };
 
       // This committed claim is never released, including after a timeout.
-      // The fixed plan and a unique profile row cap the entire pilot at 3 segments.
+      // The fixed plan and a unique profile row cap the entire pilot at 2 segments.
       const claim = await database.query(
         "INSERT INTO public.sms_bulkgate_pilot_slots (profile, attempt_id, segments) VALUES ($1,$2,$3)"
           + " ON CONFLICT DO NOTHING RETURNING profile",
@@ -68,30 +68,51 @@ export function createBulkGatePilotProvider(
             country: "pt",
             number: [recipient.slice(1)],
             tag: attemptId,
+            text,
             channel: { sms: { text, sender_id: "gText", sender_id_value: plan.sender, unicode: measured.alphabet === "Unicode" } },
           }),
         });
         if (!response.ok) return unknown;
-        const payload = await response.json() as { data?: { response?: unknown } };
-        if (!Array.isArray(payload?.data?.response) || payload.data.response.length !== 1) return unknown;
-        const row = payload.data.response[0];
-        if (!row || row.channel !== "sms" || row.number !== recipient.slice(1)) return unknown;
-        if (row.status === "invalid_number" || row.status === "invalid_sender" || row.status === "blacklisted") {
-          return { status: "failed", reason: "SMS_PROVIDER_REJECTED" };
-        }
-        if (row.status !== "accepted" && row.status !== "sent") return unknown;
-        if (!validProviderId(row.message_id)) return unknown;
-        if (!Array.isArray(row.part_id) || row.part_id.length !== segments
-          || !row.part_id.every(validProviderId) || new Set(row.part_id).size !== segments
-          || row.part_id.at(-1) !== row.message_id) {
-          return { status: "unknown", messageId: row.message_id, reason: "SMS_PARTS_UNVERIFIED" };
-        }
-        return { status: row.status, messageId: row.message_id };
+        return interpretBulkGateSmsResponse(await response.json(), recipient);
       } catch {
         return unknown;
       }
     },
   };
+}
+
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined;
+}
+
+// The API has documented single-recipient and batch response shapes, and its
+// documentation uses both message_id and the older sms_id. A response is
+// authoritative only when it explicitly identifies this submission.
+export function interpretBulkGateSmsResponse(payload: unknown, recipient: string): SmsOutcome {
+  const unknown: SmsOutcome = { status: "unknown", reason: "SMS_RESPONSE_UNKNOWN" };
+  const envelope = record(payload);
+  const data = record(envelope?.data);
+  if (!data || envelope?.error) return unknown;
+  const row = data.response === undefined ? data : Array.isArray(data.response) && data.response.length === 1
+    ? record(data.response[0]) : undefined;
+  if (!row || (row.channel !== undefined && row.channel !== "sms")) return unknown;
+
+  const responseNumber = typeof row.number === "string" ? row.number
+    : typeof row.number === "number" && Number.isSafeInteger(row.number) ? String(row.number) : "";
+  if (responseNumber !== recipient && responseNumber !== recipient.slice(1)) return unknown;
+  if (row.status === "invalid_number" || row.status === "invalid_sender" || row.status === "blacklisted") {
+    return { status: "failed", reason: "SMS_PROVIDER_REJECTED" };
+  }
+  if (data.error || row.error || (row.status !== "accepted" && row.status !== "sent")) return unknown;
+  if (row.message_id !== undefined && row.sms_id !== undefined && row.message_id !== row.sms_id) return unknown;
+  const messageId = row.message_id ?? row.sms_id;
+  if (!validProviderId(messageId)) return unknown;
+  if (!Array.isArray(row.part_id) || row.part_id.length !== 1 || row.part_id[0] !== messageId) {
+    return { status: "unknown", messageId, reason: "SMS_PARTS_UNVERIFIED" };
+  }
+  return { status: row.status, messageId };
 }
 
 function validProviderId(value: unknown): value is string {
