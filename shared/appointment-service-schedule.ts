@@ -11,12 +11,15 @@ export function summarizeAppointmentServices(
   services: readonly AppointmentServiceScheduleEntry<string | Date>[],
 ) {
   const stages = new Map<number, { start: number; end: number }>();
-  const parallel = new Set(services.map((service) => service.executionStage)).size < services.length;
+  const stageDurations = new Map<number, number>();
   let totalServiceMinutes = 0;
   let totalPriceCents = 0;
   for (const service of services) {
     totalServiceMinutes += service.durationMinutes;
     totalPriceCents += service.priceCents ?? 0;
+    stageDurations.set(service.executionStage, Math.max(
+      stageDurations.get(service.executionStage) ?? 0, service.durationMinutes,
+    ));
     if (!service.startTime) continue;
     const start = new Date(service.startTime).getTime();
     const end = start + service.durationMinutes * 60_000;
@@ -27,6 +30,8 @@ export function summarizeAppointmentServices(
     });
   }
   const orderedStages = Array.from(stages.values()).sort((first, second) => first.start - second.start);
+  const start = orderedStages[0]?.start;
+  const end = Math.max(...orderedStages.map((stage) => stage.end));
   const gaps = orderedStages.flatMap((stage, index) => {
     const previous = orderedStages[index - 1];
     return previous && previous.end < stage.start
@@ -35,8 +40,12 @@ export function summarizeAppointmentServices(
   });
   return {
     modeLabel: services.length < 2 ? null : gaps.length ? "Serviços em horários separados"
-      : parallel ? "Em simultâneo" : "Serviços consecutivos",
+      : stageDurations.size < services.length ? "Em simultâneo" : "Serviços consecutivos",
+    appointmentDurationMinutes: Array.from(stageDurations.values()).reduce((total, duration) => total + duration, 0),
     totalServiceMinutes,
+    period: start !== undefined && services.every((service) => service.startTime)
+      ? { start: new Date(start), end: new Date(end), durationMinutes: (end - start) / 60_000 }
+      : null,
     totalPriceCents: services.every((service) => service.priceCents !== undefined) ? totalPriceCents : null,
     gaps,
   };

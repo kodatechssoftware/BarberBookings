@@ -253,12 +253,18 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await page.getByRole("combobox").nth(1).click();
     await page.getByRole("option", { name: "Beatriz" }).click();
     await expect(page.getByText("Duração prevista: 75 min")).toBeVisible();
+    await page.getByRole("button", { name: /10:00/ }).click();
+    const schedule = page.getByTestId("appointment-service-schedule");
+    await expect(schedule).toContainText("Serviços consecutivos");
+    await expect(schedule).not.toContainText("Intervalos livres");
     const parallelChoice = page.getByRole("radio", { name: /Em simultâneo/ });
     await expect(parallelChoice).toBeVisible();
     await parallelChoice.click();
     await expect(page.getByText("Duração prevista: 45 min")).toBeVisible();
     await expect(page.getByTestId("parallel-service-plan").getByText("Ao mesmo tempo", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /10:00/ }).click();
+    await expect(schedule).toContainText("Em simultâneo");
+    await expect(schedule).not.toContainText("75 min");
     await page.getByLabel("Nome *").fill("Cliente QA");
     if (viewport.width > 1000) {
       await page.getByLabel(/Aceito receber atualizações deste pedido por WhatsApp/i).check();
@@ -724,7 +730,8 @@ test("authorized Admin can review and approve a request from the location-scoped
   await proposalDialog.getByRole("button", { name: "Escolher 10:00" }).click();
   const proposalSummary = proposalDialog.getByTestId("proposal-summary");
   await expect(proposalSummary).toContainText("3 de junho de 2030 às 10:00");
-  await expect(proposalSummary).toContainText("45 min");
+  await expect(proposalSummary).toContainText("Duração da marcação: 45 min");
+  await expect(proposalSummary).not.toContainText("75 min");
   await expect(proposalSummary).toContainText("34,00 €");
   await expect(proposalSummary).toContainText("Manicure");
   await expect(proposalSummary).toContainText("Mariana Silva · em simultâneo");
@@ -1146,6 +1153,8 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(page.getByTestId("appointment-104-whatsapp-failure")).toContainText("WhatsApp sem confirmação");
   await page.getByRole("button", { name: /Cliente Serviços Simultâneos/ }).click();
   const smsDetails = page.getByRole("dialog", { name: "Detalhes da marcação" });
+  await expect(smsDetails.getByTestId("appointment-service-schedule")).toContainText("Duração da marcação: 60 min");
+  await expect(smsDetails.getByTestId("appointment-service-schedule")).not.toContainText("120 min");
   const deliveredSms = smsDetails.getByTestId("appointment-communication-failure-8803");
   await expect(deliveredSms).toContainText("SMS entregue");
   await expect(deliveredSms).toContainText("Entrega confirmada por SMS");
@@ -1187,7 +1196,7 @@ test("Admin appointment list keeps one row and filters multi-service appointment
 
   await multiRow.click();
   let details = page.getByRole("dialog", { name: "Detalhes da marcação" });
-  await expect(details).toContainText("14:30–18:00 · 210 min");
+  await expect(details.getByTestId("appointment-service-schedule")).toContainText("Duração da marcação: 210 min");
   const manicure = details.getByRole("listitem").filter({ hasText: "Manicure gel" });
   await expect(manicure).toContainText("Mariana Silva · 60 min");
   await expect(manicure).toContainText("14:30–15:30");

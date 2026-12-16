@@ -2,7 +2,7 @@ import { NotificationOperations } from "@/components/admin/NotificationOperation
 import { AppointmentReceiptLink } from "@/components/admin/AppointmentReceiptLink";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
-import { formatServiceScheduleClock, getServiceScheduleSpanMinutes, summarizeAppointmentServices } from "@shared/appointment-service-schedule";
+import { formatServiceScheduleClock, getServiceScheduleSpanMinutes } from "@shared/appointment-service-schedule";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -813,7 +813,7 @@ function EditAppointmentDialog({
                   </div>;
                 })}
               <div className="flex flex-wrap justify-between gap-2 border-t border-white/10 pt-2 text-sm">
-                <span className="text-gray-300">Duração real: <strong className="text-white">{appointment.durationMinutes} min</strong></span>
+                <span className="text-gray-300">Duração da marcação: <strong className="text-white">{appointment.durationMinutes} min</strong></span>
                 <span className="text-gray-300">Total: <strong className="text-primary">{formatAppointmentPrice(appointment.servicePriceCentsSnapshot ?? 0)}</strong></span>
               </div>
             </div>
@@ -1560,9 +1560,6 @@ export function AppointmentDetailsDialog({
   const serviceSegments = [...(appointment.serviceSegments ?? [])]
     .sort((left, right) => left.position - right.position);
   const isMultiServiceAppointment = serviceSegments.length >= 2;
-  const serviceSchedule = summarizeAppointmentServices(serviceSegments.map((segment) => ({
-    ...segment, name: segment.serviceNameSnapshot,
-  })));
   const multiServiceProfessionals = Array.from(new Set(serviceSegments.map((segment) => getBarberName(segment.barberId))));
   const finalPrice = appointment.servicePriceCentsSnapshot
     ?? services?.find((service) => service.id === appointment.serviceId)?.price
@@ -1726,9 +1723,8 @@ export function AppointmentDetailsDialog({
         <DialogHeader>
           <DialogTitle>Detalhes da marcação</DialogTitle>
           <DialogDescription className="text-gray-400">
-            {format(start, "dd/MM/yyyy", { locale: pt })} · {serviceSchedule.gaps.length
-              ? `${appointment.durationMinutes} min de serviços em horários separados`
-              : `${format(start, "HH:mm")}–${format(end, "HH:mm")} · ${appointment.durationMinutes} min`}
+            {format(start, "dd/MM/yyyy", { locale: pt })}
+            {!isMultiServiceAppointment && ` · ${format(start, "HH:mm")}–${format(end, "HH:mm")} · ${appointment.durationMinutes} min`}
           </DialogDescription>
         </DialogHeader>
 

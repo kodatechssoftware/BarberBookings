@@ -589,7 +589,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               <span>{requestCopy.schedule.totalDuration}: <strong>{preview.durationMinutes} min</strong></span>
               <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>
             </div>}
-            {!separated && preview && selectedStart && <AppointmentServiceSchedule showTotal={false}
+            {!separated && preview && selectedStart && <AppointmentServiceSchedule showTotal={false} showDuration={false}
               timeZone={preview.timeZone} services={preview.segments.map((segment) => ({
                 ...segment, name: segment.serviceName,
                 professionalName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,

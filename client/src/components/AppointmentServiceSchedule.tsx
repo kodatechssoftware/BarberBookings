@@ -5,17 +5,25 @@ import {
   type AppointmentServiceScheduleEntry,
 } from "@shared/appointment-service-schedule";
 
-export function AppointmentServiceSchedule({ services, timeZone, showTotal = true, label = "Horários dos serviços" }: {
+export function AppointmentServiceSchedule({ services, timeZone, showTotal = true, showDuration = true, label = "Horários dos serviços" }: {
   services: AppointmentServiceScheduleEntry<string | Date>[];
   timeZone?: string;
   showTotal?: boolean;
+  showDuration?: boolean;
   label?: string;
 }) {
   const summary = summarizeAppointmentServices(services);
+  const separated = summary.gaps.length > 0;
+  const formatRange = (start: Date, end: Date) =>
+    `${formatServiceScheduleClock(start, timeZone)}–${formatServiceScheduleClock(end, timeZone)}`;
   return <div className="space-y-2 text-sm" data-testid="appointment-service-schedule">
-    {summary.modeLabel && <p className="text-xs font-medium text-muted-foreground">
-      <span>{summary.modeLabel}</span> · {summary.totalServiceMinutes} min de serviços
-    </p>}
+    {summary.modeLabel && <div className="space-y-1 text-xs text-muted-foreground">
+      <p className="font-medium">{summary.modeLabel}</p>
+      {showDuration && (separated ? <>
+        <p>Tempo de serviço: <strong>{summary.totalServiceMinutes} min</strong></p>
+        {summary.period && <p>Período total: <strong>{formatRange(summary.period.start, summary.period.end)} ({summary.period.durationMinutes} min)</strong></p>}
+      </> : <p>Duração da marcação: <strong>{summary.appointmentDurationMinutes} min</strong></p>)}
+    </div>}
     <ul className="space-y-2" aria-label={label}>
       {services.map((service, index) => {
         const start = service.startTime ? new Date(service.startTime) : null;
@@ -38,9 +46,9 @@ export function AppointmentServiceSchedule({ services, timeZone, showTotal = tru
         </li>;
       })}
     </ul>
-    {summary.gaps.length > 0 && <p className="text-xs text-muted-foreground">
-      Intervalos sem serviço {summary.gaps.map(({ start, end }) =>
-        `${formatServiceScheduleClock(start, timeZone)}–${formatServiceScheduleClock(end, timeZone)}`).join(", ")}.
+    {separated && <p className="text-xs text-muted-foreground">
+      Intervalos livres: {summary.gaps.map(({ start, end }) =>
+        `${formatRange(start, end)} (${(end.getTime() - start.getTime()) / 60_000} min)`).join(", ")}.
     </p>}
     {showTotal && summary.totalPriceCents !== null && <div className="flex justify-between gap-3 border-t border-border pt-2 font-bold">
       <span>Total dos serviços</span><span className="text-primary">{formatServiceSchedulePrice(summary.totalPriceCents)}</span>

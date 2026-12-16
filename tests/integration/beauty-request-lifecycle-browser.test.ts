@@ -441,6 +441,8 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     await publicPage.goto(proposalUrl);
     const activeSchedule = publicPage.getByTestId("appointment-service-schedule");
     await activeSchedule.getByText("Ana Lifecycle QA", { exact: true }).waitFor();
+    assert.match(await activeSchedule.innerText(), /Duração da marcação: 60 min/);
+    assert.doesNotMatch(await activeSchedule.innerText(), /120 min/);
     assert.match(await activeSchedule.innerText(), /Beatriz Lifecycle QA/);
     assert.match(await activeSchedule.innerText(), /68,00/);
     assert.equal(await activeSchedule.locator("time").first().getAttribute("datetime"), proposedStartTime);
@@ -450,6 +452,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     }
     await publicPage.getByRole("button", { name: /Aceitar novo hor/i }).click();
     await publicPage.getByRole("heading", { name: /confirmada/i }).waitFor();
+    assert.match(await publicPage.getByTestId("appointment-service-schedule").innerText(), /Duração da marcação: 60 min/);
     assert.equal(await publicPage.getByRole("button", { name: /Aceitar novo hor/i }).count(), 0);
     const proposalDetail = await adminContext.request.get(`/api/admin/appointment-requests/${proposalRequestId}`);
     const proposalBody = await proposalDetail.json() as {
@@ -1355,8 +1358,9 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
         return picker;
       };
       const bookingPicker = await pick(booking, "09:00", "17:00");
-      assert.match(await bookingPicker.innerText(), /10:00–17:00/);
-      assert.match(await bookingPicker.innerText(), /120 min de serviços/);
+      assert.match(await bookingPicker.innerText(), /Tempo de serviço: 120 min/);
+      assert.match(await bookingPicker.innerText(), /Período total: 09:00–18:00 \(540 min\)/);
+      assert.match(await bookingPicker.innerText(), /Intervalos livres: 10:00–17:00 \(420 min\)/);
       if (evidence) await bookingPicker.screenshot({ path: path.join(evidence, "booking-separado-mobile.png") });
       await booking.getByLabel("Nome *").fill(customer);
       await booking.getByLabel("Telemóvel *").fill("919000033");
@@ -1392,6 +1396,8 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       await booking.goto((await link.json()).url);
       const activePlan = booking.getByTestId("appointment-service-schedule");
       await activePlan.getByText("Serviços em horários separados", { exact: true }).waitFor();
+      assert.match(await activePlan.innerText(), /Período total: 10:00–17:00 \(420 min\)/);
+      assert.match(await activePlan.innerText(), /Intervalos livres: 11:00–16:00 \(300 min\)/);
       assert.match(await activePlan.innerText(), /10:00–11:00/);
       assert.match(await activePlan.innerText(), /16:00–17:00/);
       assert.match(await activePlan.innerText(), /68,00/);
@@ -1432,13 +1438,17 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       const movedSchedule = await booking.getByTestId("appointment-service-schedule").innerText();
       assert.match(movedSchedule, /11:00–12:00/);
       assert.match(movedSchedule, /18:00–19:00/);
+      assert.match(movedSchedule, /Tempo de serviço: 120 min/);
+      assert.match(movedSchedule, /Período total: 11:00–19:00 \(480 min\)/);
+      assert.match(movedSchedule, /Intervalos livres: 12:00–18:00 \(360 min\)/);
       assert.match(movedSchedule, /68,00/);
       assert.equal(await booking.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       if (receiptEvidence) await booking.screenshot({ path: path.join(receiptEvidence, "comprovativo-reagendado-320px.png"), fullPage: true });
       assert.equal(booking.url(), separatedBaseUrl + appointmentReceiptPath);
       await assertReceiptPrintIsPrivate(booking);
       await exportAndCheckReceiptPdfs(booking, "reagendada-servicos-separados", separatedReceipt.token,
-        ["Comprovativo de marcação", "Serviços em horários separados", "11:00", "18:00", "68,00"]);
+        ["Comprovativo de marcação", "Tempo de serviço: 120 min", "Período total: 11:00–19:00 (480 min)",
+          "Intervalos livres: 12:00–18:00 (360 min)", "68,00"]);
       await manager.reload();
       await manager.getByRole("tab", { name: "Agenda" }).click();
       const agenda = manager.getByTestId("weekly-agenda");
@@ -1453,6 +1463,13 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
         "the separate booking and the booking in its gap count as two appointments");
       await entries.first().scrollIntoViewIfNeeded();
       if (evidence) await manager.screenshot({ path: path.join(evidence, "agenda-servicos-separados.png") });
+      await entries.first().click();
+      const details = manager.getByRole("dialog", { name: "Detalhes da marcação" });
+      const detailsSchedule = details.getByTestId("appointment-service-schedule");
+      assert.match(await detailsSchedule.innerText(), /Tempo de serviço: 120 min/);
+      assert.match(await detailsSchedule.innerText(), /Período total: 11:00–19:00 \(480 min\)/);
+      assert.match(await detailsSchedule.innerText(), /Intervalos livres: 12:00–18:00 \(360 min\)/);
+      await details.getByRole("button", { name: "Close" }).click();
       await agenda.getByRole("button", { name: "Marcação em horários separados" }).click();
       const manual = manager.getByRole("dialog", { name: "Marcação em horários separados" });
       await manual.getByLabel("Serviço 1", { exact: true }).selectOption(String(firstServiceId));
