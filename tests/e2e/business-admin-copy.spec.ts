@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { openAdminArea } from "./admin-navigation";
 import ExcelJS from "exceljs";
 import { resolveBusinessRuntimeConfig } from "../../server/business-runtime-config";
 
@@ -166,13 +167,13 @@ test("Beauty Admin and Agenda use neutral copy on mobile", async ({ page }) => {
   await expect(page.getByText(/Profissional: Bruno Santos/)).toBeVisible();
   await expect(page.getByText(/Serviços do barbeiro atualizados|Barbeiro: Bruno Santos/)).toHaveCount(0);
 
-  await page.getByRole("tab", { name: "Relatórios", exact: true }).click();
+  await openAdminArea(page, "Relatórios");
   await expect(page.getByLabel("Selecione o profissional")).toBeVisible();
   await expect(page.getByText("Despesas do Estabelecimento", { exact: true })).toBeVisible();
   await expect(page.getByText(/pagamentos estimados aos profissionais/i)).toBeVisible();
   await expect(page.getByText("Produtos, materiais e consumíveis", { exact: true })).toBeVisible();
 
-  await page.getByRole("tab", { name: "Equipa", exact: true }).click();
+  await openAdminArea(page, "Equipa");
   await expect(page.getByRole("heading", { name: "Equipa de Profissionais" })).toBeVisible();
   await expect(page.getByText("Profissionais ativos aparecem no site, na agenda e nas reservas.", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Adicionar Profissional" }).click();
@@ -198,8 +199,8 @@ test("Beauty Admin and Agenda use neutral copy on mobile", async ({ page }) => {
   await expect(professionalScheduleDialog).toContainText("Horário semanal fixo, apenas neste estabelecimento.");
   await professionalScheduleDialog.getByRole("button", { name: "Close" }).click();
 
-  await page.getByRole("tab", { name: "Serviços", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Serviços Disponíveis" })).toBeVisible();
+  await openAdminArea(page, "Serviços");
+  await expect(page.getByRole("heading", { name: "Catálogo de serviços" })).toBeVisible();
   await page.getByRole("button", { name: "Associar serviço existente" }).click();
   const serviceAssociationDialog = page.getByRole("dialog", { name: /^Associar serviço a / });
   await expect(serviceAssociationDialog).toContainText("Configure o preço e a duração aplicáveis apenas neste estabelecimento.");
@@ -211,7 +212,7 @@ test("Beauty Admin and Agenda use neutral copy on mobile", async ({ page }) => {
   await expect(categoriesDialog.getByLabel("Nome da nova categoria")).toBeVisible();
   await categoriesDialog.getByRole("button", { name: "Close" }).click();
 
-  await page.getByRole("tab", { name: "Horário", exact: true }).click();
+  await openAdminArea(page, "Horário");
   await expect(page.getByText("Horário base do estabelecimento", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Estabelecimento aberto à Segunda")).toBeVisible();
 

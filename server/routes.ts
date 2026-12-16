@@ -167,6 +167,7 @@ import {
 } from "./appointment-communication-followups";
 import {
   MultiServiceAppointmentValidationError,
+  serviceCompatibilityKey,
 } from "@shared/multi-service-appointments";
 import {
   canRescheduleMultiServiceAppointmentWithPool,
@@ -3360,31 +3361,54 @@ export async function registerRoutes(
   }).refine((pair) => pair.firstServiceId !== pair.secondServiceId, {
     message: "Selecione dois serviços diferentes.",
   });
+
   const parallelCompatibilityUpdateSchema = z.object({
-    // The appointment limit is 12 services, but the catalogue may contain
-    // many more pairs that need to be configured for different bookings.
+    // The appointment limit is 12 services, but the catalogue may contain many more pairs.
     pairs: z.array(parallelCompatibilityPairSchema).max(5000),
     partialOverlapEnabled: z.boolean().optional(),
+    revision: z.string().regex(/^[a-f0-9]{64}$/).optional(),
   });
+
+  type ParallelCompatibilityPair = {
+    firstServiceId: number;
+    secondServiceId: number;
+    allowSameStart: boolean;
+    allowPartialOverlap: boolean;
+  };
+
+  function parallelCompatibilityRevision(pairs: ParallelCompatibilityPair[], partialOverlapEnabled: boolean | null) {
+    const ordered = [...pairs].sort((a, b) => a.firstServiceId - b.firstServiceId || a.secondServiceId - b.secondServiceId);
+    return createHash("sha256").update(JSON.stringify([
+      partialOverlapEnabled,
+      ordered.map(({ firstServiceId, secondServiceId, allowSameStart, allowPartialOverlap }) =>
+        [firstServiceId, secondServiceId, allowSameStart, allowPartialOverlap]),
+    ])).digest("hex");
+  }
 
   app.get("/api/admin/parallel-service-compatibilities", requireCatalogLocationManage, async (_req, res) => {
     if (!beautyV2MasterEnabled || resolvedBusinessConfig.vertical !== "beauty") {
       return res.status(404).json({ message: "Funcionalidade indisponível." });
     }
     const locationId = Number(res.locals.locationId);
-    const result = await pool.query(`
-      SELECT first_service_id AS "firstServiceId", second_service_id AS "secondServiceId",
-        coalesce((to_jsonb(pair)->>'allow_same_start')::boolean, true) AS "allowSameStart",
-        coalesce((to_jsonb(pair)->>'allow_partial_overlap')::boolean, false) AS "allowPartialOverlap"
-      FROM ${qualifiedAppTable("parallel_service_compatibilities")} pair
-      WHERE location_id = $1
-      ORDER BY first_service_id, second_service_id
-    `, [locationId]);
-    const setting = await pool.query<{ enabled: boolean | null }>(`
-      SELECT (to_jsonb(location)->>'partial_service_overlap_enabled')::boolean AS enabled
+    const { rows } = await pool.query<{
+      partialOverlapEnabled: boolean | null;
+      pairs: ParallelCompatibilityPair[];
+    }>(`
+      SELECT (to_jsonb(location)->>'partial_service_overlap_enabled')::boolean AS "partialOverlapEnabled",
+        COALESCE((
+          SELECT jsonb_agg(jsonb_build_object(
+            'firstServiceId', first_service_id,
+            'secondServiceId', second_service_id,
+            'allowSameStart', coalesce((to_jsonb(pair)->>'allow_same_start')::boolean, true),
+            'allowPartialOverlap', coalesce((to_jsonb(pair)->>'allow_partial_overlap')::boolean, false)
+          ) ORDER BY first_service_id, second_service_id)
+          FROM ${qualifiedAppTable("parallel_service_compatibilities")} pair
+          WHERE pair.location_id = location.id
+        ), '[]'::jsonb) AS pairs
       FROM ${qualifiedAppTable("locations")} location WHERE id = $1
     `, [locationId]);
-    return res.json({ pairs: result.rows, partialOverlapEnabled: setting.rows[0]?.enabled ?? null });
+    const settings = rows[0] ?? { pairs: [], partialOverlapEnabled: null };
+    return res.json({ ...settings, revision: parallelCompatibilityRevision(settings.pairs, settings.partialOverlapEnabled) });
   });
 
   app.put("/api/admin/parallel-service-compatibilities", requireCatalogLocationManage, async (req, res) => {
@@ -3393,84 +3417,109 @@ export async function registerRoutes(
     }
     const locationId = Number(res.locals.locationId);
     const input = parallelCompatibilityUpdateSchema.parse(req.body);
-    const normalized = Array.from(new Map(input.pairs.map((pair) => {
+    const normalized = new Map(input.pairs.map((pair) => {
       const firstServiceId = Math.min(pair.firstServiceId, pair.secondServiceId);
       const secondServiceId = Math.max(pair.firstServiceId, pair.secondServiceId);
-      return [`${firstServiceId}:${secondServiceId}`, { firstServiceId, secondServiceId,
-        allowSameStart: pair.allowSameStart, allowPartialOverlap: pair.allowPartialOverlap }];
-    })).values());
-    const serviceIds = Array.from(new Set(normalized.flatMap((pair) => [pair.firstServiceId, pair.secondServiceId])));
+      return [serviceCompatibilityKey(firstServiceId, secondServiceId), { ...pair, firstServiceId, secondServiceId }] as const;
+    }));
     const client = await pool.connect();
     try {
       await client.query("BEGIN");
-      if (serviceIds.length > 0) {
-        const available = await client.query(`
-          SELECT service_id FROM ${qualifiedAppTable("service_locations")}
-          WHERE location_id = $1 AND is_active = true AND service_id = ANY($2::int[])
-          FOR SHARE
-        `, [locationId, serviceIds]);
-        if (available.rowCount !== serviceIds.length) {
-          await client.query("ROLLBACK");
-          return res.status(409).json({
-            message: "Um dos serviços deixou de estar disponível neste estabelecimento.",
-          });
-        }
-      }
       const setting = await client.query<{ enabled: boolean | null }>(`
         SELECT (to_jsonb(location)->>'partial_service_overlap_enabled')::boolean AS enabled
         FROM ${qualifiedAppTable("locations")} location WHERE id = $1 FOR UPDATE
       `, [locationId]);
-      const supportsPartial = typeof setting.rows[0]?.enabled === "boolean";
-      if (!supportsPartial && (input.partialOverlapEnabled !== undefined || normalized.some((pair) => pair.allowPartialOverlap || pair.allowSameStart === false))) {
+      const enabled = setting.rows[0]?.enabled ?? null;
+      const supportsPartial = enabled !== null;
+      if (!supportsPartial && (input.partialOverlapEnabled !== undefined || Array.from(normalized.values()).some((pair) => pair.allowPartialOverlap || pair.allowSameStart === false))) {
         await client.query("ROLLBACK");
         return res.status(409).json({ message: "A configuração de sobreposição parcial ainda não está disponível." });
       }
-      const existing = await client.query<{ first_service_id: number; second_service_id: number; same_start: boolean; partial: boolean }>(`
-        SELECT first_service_id, second_service_id,
-          coalesce((to_jsonb(pair)->>'allow_same_start')::boolean, true) AS same_start,
-          coalesce((to_jsonb(pair)->>'allow_partial_overlap')::boolean, false) AS partial
+      const existing = await client.query<ParallelCompatibilityPair>(`
+        SELECT first_service_id AS "firstServiceId", second_service_id AS "secondServiceId",
+          coalesce((to_jsonb(pair)->>'allow_same_start')::boolean, true) AS "allowSameStart",
+          coalesce((to_jsonb(pair)->>'allow_partial_overlap')::boolean, false) AS "allowPartialOverlap"
         FROM ${qualifiedAppTable("parallel_service_compatibilities")} pair WHERE location_id = $1
       `, [locationId]);
-      const previous = new Map(existing.rows.map((pair) => [`${pair.first_service_id}:${pair.second_service_id}`, pair]));
-      for (const pair of normalized) {
-        const saved = previous.get(`${pair.firstServiceId}:${pair.secondServiceId}`);
-        pair.allowSameStart ??= saved?.same_start ?? true;
-        pair.allowPartialOverlap ??= saved?.partial ?? false;
+      if (input.revision && input.revision !== parallelCompatibilityRevision(existing.rows, enabled)) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ message: "A configuração foi alterada entretanto. Atualize os dados antes de voltar a guardar." });
+      }
+
+      const previous = new Map(existing.rows.map((pair) => [serviceCompatibilityKey(pair.firstServiceId, pair.secondServiceId), pair]));
+      const candidatePairs = [...existing.rows, ...Array.from(normalized.values())];
+      const serviceIds = Array.from(new Set(candidatePairs.flatMap((pair) => [pair.firstServiceId, pair.secondServiceId])));
+      const available = await client.query<{ service_id: number }>(`
+        SELECT service_id FROM ${qualifiedAppTable("service_locations")}
+        WHERE location_id = $1 AND is_active = true AND service_id = ANY($2::int[])
+        ORDER BY service_id FOR SHARE
+      `, [locationId, serviceIds]);
+      const activeIds = new Set(available.rows.map(({ service_id }) => service_id));
+      const isActivePair = (pair: ParallelCompatibilityPair) => activeIds.has(pair.firstServiceId) && activeIds.has(pair.secondServiceId);
+      const next = new Map<string, ParallelCompatibilityPair>();
+      for (const [key, inputPair] of Array.from(normalized)) {
+        const saved = previous.get(key);
+        const pair = {
+          ...inputPair,
+          allowSameStart: inputPair.allowSameStart ?? saved?.allowSameStart ?? true,
+          allowPartialOverlap: inputPair.allowPartialOverlap ?? saved?.allowPartialOverlap ?? false,
+        };
+        if (!isActivePair(pair) && (!saved || saved.allowSameStart !== pair.allowSameStart || saved.allowPartialOverlap !== pair.allowPartialOverlap)) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ message: "Só é possível alterar autorizações entre serviços ativos neste estabelecimento." });
+        }
         if (!pair.allowSameStart && !pair.allowPartialOverlap) {
           await client.query("ROLLBACK");
           return res.status(400).json({ message: "Selecione pelo menos um modo para cada par autorizado." });
         }
+        next.set(key, pair);
       }
-      await client.query(`DELETE FROM ${qualifiedAppTable("parallel_service_compatibilities")} WHERE location_id = $1`, [locationId]);
+      for (const [key, saved] of Array.from(previous)) {
+        if (next.has(key)) continue;
+        if (!isActivePair(saved)) {
+          // A legacy client can omit a disabled pair. Keep it until both offers can be edited again.
+          next.set(key, saved);
+        } else {
+          await client.query(`
+            DELETE FROM ${qualifiedAppTable("parallel_service_compatibilities")}
+            WHERE location_id = $1 AND first_service_id = $2 AND second_service_id = $3
+          `, [locationId, saved.firstServiceId, saved.secondServiceId]);
+        }
+      }
       if (supportsPartial && input.partialOverlapEnabled !== undefined) {
         await client.query(`UPDATE ${qualifiedAppTable("locations")} SET partial_service_overlap_enabled = $2 WHERE id = $1`,
           [locationId, input.partialOverlapEnabled]);
       }
-      for (const pair of normalized) {
+      for (const [key, pair] of Array.from(next)) {
+        const saved = previous.get(key);
+        if (saved && pair.allowSameStart === saved.allowSameStart && pair.allowPartialOverlap === saved.allowPartialOverlap) continue;
         if (supportsPartial) {
           await client.query(`
             INSERT INTO ${qualifiedAppTable("parallel_service_compatibilities")}
               (location_id, first_service_id, second_service_id, allow_same_start, allow_partial_overlap)
             VALUES ($1, $2, $3, $4, $5)
+            ON CONFLICT (location_id, first_service_id, second_service_id) DO UPDATE
+            SET allow_same_start = EXCLUDED.allow_same_start, allow_partial_overlap = EXCLUDED.allow_partial_overlap
           `, [locationId, pair.firstServiceId, pair.secondServiceId, pair.allowSameStart, pair.allowPartialOverlap]);
-          continue;
+        } else {
+          await client.query(`
+            INSERT INTO ${qualifiedAppTable("parallel_service_compatibilities")}
+              (location_id, first_service_id, second_service_id)
+            VALUES ($1, $2, $3)
+          `, [locationId, pair.firstServiceId, pair.secondServiceId]);
         }
-        await client.query(`
-          INSERT INTO ${qualifiedAppTable("parallel_service_compatibilities")}
-            (location_id, first_service_id, second_service_id)
-          VALUES ($1, $2, $3)
-        `, [locationId, pair.firstServiceId, pair.secondServiceId]);
       }
       await client.query("COMMIT");
+      const pairs = Array.from(next.values());
+      const partialOverlapEnabled = input.partialOverlapEnabled ?? enabled;
       await recordAuditLog(req, {
         action: "parallel_service_compatibilities_updated",
         entityType: "service_compatibility",
         locationId,
         summary: "Compatibilidades de serviços simultâneos atualizadas.",
-        metadata: { pairCount: normalized.length, partialPairCount: normalized.filter((pair) => pair.allowPartialOverlap).length,
-          partialOverlapEnabled: input.partialOverlapEnabled ?? setting.rows[0]?.enabled },
+        metadata: { pairCount: pairs.length, partialPairCount: pairs.filter((pair) => pair.allowPartialOverlap).length, partialOverlapEnabled },
       });
-      return res.json({ pairs: normalized });
+      return res.json({ pairs, partialOverlapEnabled, revision: parallelCompatibilityRevision(pairs, partialOverlapEnabled) });
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);
       throw error;

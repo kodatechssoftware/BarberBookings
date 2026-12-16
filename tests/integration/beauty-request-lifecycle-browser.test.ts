@@ -101,7 +101,7 @@ async function exportAndCheckReceiptPdfs(page: Page, name: string, token: string
   }
 }
 
-test("public browser, real API, PostgreSQL, admin decision and client response remain consistent", { timeout: 300_000 }, async () => {
+test("public browser, real API, PostgreSQL, admin decision and client response remain consistent", { timeout: 300_000 }, async (t) => {
   const databaseDirectory = await mkdtemp(path.join(tmpdir(), "beauty-request-browser-pg-"));
   const postgresPort = await availablePort();
   const applicationPort = await availablePort();
@@ -302,6 +302,121 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     });
     assert.equal(consultationLogin.status(), 200, await consultationLogin.text());
 
+
+    await t.test("compatibility updates preserve disabled offers, reject stale writes and respect the booking catalogue", async () => {
+      const endpoint = "/api/admin/parallel-service-compatibilities";
+      const request = adminContext.request;
+      const initial = await request.get(endpoint);
+      assert.equal(initial.status(), 200, await initial.text());
+      const initialSettings = await initial.json();
+      const savedPair = initialSettings.pairs[0];
+      assert.deepEqual(savedPair, { firstServiceId, secondServiceId, allowSameStart: true, allowPartialOverlap: false });
+      assert.match(initialSettings.revision, /^[a-f0-9]{64}$/);
+
+      async function changeVisibility(id: number, isVisible: boolean) {
+        const response = await request.patch(`/api/services/${id}`, { data: { isVisible } });
+        assert.equal(response.status(), 200, await response.text());
+      }
+
+      const third = await databasePool!.query<{ id: number }>(`
+        INSERT INTO services (name, description, price, duration, is_visible)
+        VALUES ('Massagem Compatibility QA', 'Teste local', 3000, 30, true) RETURNING id
+      `);
+      const thirdServiceId = third.rows[0].id;
+      await databasePool!.query("INSERT INTO service_locations (service_id, location_id, is_active) VALUES ($1, $2, true)", [thirdServiceId, locationId]);
+      const activePair = { firstServiceId: thirdServiceId, secondServiceId: firstServiceId,
+        allowSameStart: false, allowPartialOverlap: true };
+      const publicAvailability = () => publicContext.request.post("/api/appointment-requests/availability", {
+        data: { date: utcStart(10, 10).slice(0, 10), services: [{ serviceId: secondServiceId, barberId: secondProfessionalId }] },
+      });
+
+      try {
+        await changeVisibility(secondServiceId, false);
+        const publicCatalogue = await publicContext.request.get("/api/services");
+        assert.equal(publicCatalogue.status(), 200, await publicCatalogue.text());
+        assert.equal((await publicCatalogue.json()).some((service: { id: number }) => service.id === secondServiceId), false);
+        const disabledAvailability = await publicAvailability();
+        assert.ok(disabledAvailability.status() === 400 || disabledAvailability.status() === 409
+          || (disabledAvailability.ok() && (await disabledAvailability.json()).starts.length === 0),
+        "a disabled offer never has public booking availability");
+        const rejected = await publicContext.request.post("/api/appointment-requests", { data: {
+          startTime: utcStart(10, 10), customerName: "QA serviço desativado", customerPhone: "+12025550123",
+          idempotencyKey: "disabled-compatibility-booking", services: [{ serviceId: secondServiceId, barberId: secondProfessionalId }],
+        } });
+        assert.ok([400, 409].includes(rejected.status()), await rejected.text());
+        assert.equal((await databasePool!.query("SELECT id FROM appointment_requests WHERE idempotency_key = $1",
+          ["disabled-compatibility-booking"])).rowCount, 0);
+
+        assert.equal((await consultationContext.request.put(endpoint, { data: { pairs: [] } })).status(), 403);
+        const consultationPage = await consultationContext.newPage();
+        await consultationPage.setViewportSize({ width: 390, height: 844 });
+        await consultationPage.goto("/admin");
+        await consultationPage.getByRole("button", { name: "Menu", exact: true }).click();
+        const consultationNav = consultationPage.getByRole("tablist", { name: "Áreas da administração" });
+        assert.equal(await consultationNav.getByRole("tab", { name: "Utilizadores", exact: true }).count(), 0);
+        await consultationNav.getByRole("tab", { name: "Serviços", exact: true }).click();
+        await consultationPage.getByRole("heading", { name: "Catálogo de serviços", exact: true }).waitFor();
+        assert.equal(await consultationPage.getByRole("tab", { name: "Compatibilidades", exact: true }).count(), 0);
+        assert.equal(await consultationPage.getByRole("button", { name: "Adicionar Serviço", exact: true }).count(), 0);
+        await consultationPage.close();
+        const update = await request.put(endpoint, { data: {
+          revision: initialSettings.revision, partialOverlapEnabled: false, pairs: [activePair],
+        } });
+        assert.equal(update.status(), 200, await update.text());
+        const updated = await update.json();
+        assert.ok(updated.pairs.some((pair: typeof savedPair) =>
+          pair.firstServiceId === firstServiceId && pair.secondServiceId === secondServiceId
+          && pair.allowSameStart && !pair.allowPartialOverlap), "omitting a disabled pair preserves its previous permissions");
+
+        const settingsPage = await adminContext.newPage();
+        await settingsPage.goto("/admin");
+        await settingsPage.getByRole("tablist", { name: "Áreas da administração" }).getByRole("tab", { name: "Serviços", exact: true }).click();
+        await settingsPage.getByRole("tab", { name: "Compatibilidades", exact: true }).click();
+        await settingsPage.getByText("Autorizações com serviços desativados (1)", { exact: true }).click();
+        await settingsPage.getByText("Manicure Lifecycle QA · Pele Lifecycle QA (desativado)", { exact: true }).waitFor();
+        await settingsPage.close();
+
+        for (const invalidPair of [
+          { ...savedPair, allowPartialOverlap: true },
+          { ...activePair, secondServiceId },
+        ]) {
+          const denied = await request.put(endpoint, { data: { revision: updated.revision, pairs: [activePair, invalidPair] } });
+          assert.equal(denied.status(), 409, await denied.text());
+        }
+
+        const competing = await Promise.all([
+          request.put(endpoint, { data: { revision: updated.revision, pairs: [activePair], partialOverlapEnabled: true } }),
+          request.put(endpoint, { data: { revision: updated.revision, pairs: [{ ...activePair, allowSameStart: true }] } }),
+        ]);
+        assert.deepEqual(competing.map((response) => response.status()).sort(), [200, 409]);
+
+        await changeVisibility(secondServiceId, true);
+        const restoredAvailability = await publicAvailability();
+        assert.equal(restoredAvailability.status(), 200, await restoredAvailability.text());
+        assert.ok((await restoredAvailability.json()).starts.length > 0);
+        const restored = await request.get(endpoint);
+        const restoredSettings = await restored.json();
+        assert.deepEqual(restoredSettings.pairs.find((pair: typeof savedPair) =>
+          pair.firstServiceId === firstServiceId && pair.secondServiceId === secondServiceId), savedPair);
+
+        const off = await request.put(endpoint, { data: {
+          pairs: restoredSettings.pairs, partialOverlapEnabled: false, revision: restoredSettings.revision,
+        } });
+        assert.equal(off.status(), 200, await off.text());
+        const last = await off.json();
+        assert.equal(last.partialOverlapEnabled, false);
+        assert.deepEqual(last.pairs, restoredSettings.pairs);
+      } finally {
+        await changeVisibility(secondServiceId, true);
+        const cleanup = await request.put(endpoint, { data: {
+          pairs: initialSettings.pairs, partialOverlapEnabled: initialSettings.partialOverlapEnabled,
+        } });
+        assert.equal(cleanup.status(), 200, await cleanup.text());
+        await databasePool!.query("DELETE FROM service_locations WHERE service_id = $1 AND location_id = $2", [thirdServiceId, locationId]);
+        await databasePool!.query("DELETE FROM services WHERE id = $1", [thirdServiceId]);
+      }
+    });
+    if (process.env.BEAUTY_COMPATIBILITY_ONLY === "true") return;
     const inspectReceipt = (token: string) => publicContext.request.post("/api/appointment-receipts/inspect", { data: { token } });
     const receiptEvidence = process.env.BEAUTY_RECEIPT_SCREENSHOTS;
     if (receiptEvidence) await mkdir(receiptEvidence, { recursive: true });

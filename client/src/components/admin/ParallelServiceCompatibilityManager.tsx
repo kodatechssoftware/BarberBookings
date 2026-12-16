@@ -15,13 +15,13 @@ import { serviceCompatibilityKey } from "@shared/multi-service-appointments";
 
 type ServiceOption = { id: number; name: string; isVisible?: boolean | null; isActive?: boolean | null };
 type Pair = { firstServiceId: number; secondServiceId: number; allowSameStart?: boolean; allowPartialOverlap?: boolean };
-type CompatibilitySettings = { pairs: Pair[]; partialOverlapEnabled?: boolean | null };
+type CompatibilitySettings = { pairs: Pair[]; partialOverlapEnabled?: boolean | null; revision?: string };
 type PairMode = "none" | "same" | "staggered" | "both";
 
 const modeLabels: Record<PairMode, string> = {
-  none: "Não permitir simultaneidade",
-  same: "Início à mesma hora",
-  staggered: "Inícios diferentes",
+  none: "Sem simultaneidade",
+  same: "Começam à mesma hora",
+  staggered: "Começam a horas diferentes",
   both: "Ambas as opções",
 };
 
@@ -63,6 +63,7 @@ function ServiceConfiguration({
   const [changes, setChanges] = useState<Map<string, Pair | null>>(() => new Map());
   const [partialChange, setPartialChange] = useState<boolean>();
   const [saving, setSaving] = useState(false);
+  const [baseRevision, setBaseRevision] = useState<string>();
 
   const endpoint = "/api/admin/parallel-service-compatibilities";
   const queryKey = [endpoint, { locationId }];
@@ -79,6 +80,9 @@ function ServiceConfiguration({
   const activeServices = useMemo(() => services
     .filter((service) => service.isVisible !== false && service.isActive !== false)
     .sort((a, b) => a.name.localeCompare(b.name, "pt-PT")), [services]);
+  const activeIds = new Set(activeServices.map((service) => service.id));
+  const namesById = new Map(services.map((service) => [service.id, service.name]));
+  const nameFor = (id: number) => namesById.get(id) ?? `Serviço #${id}`;
   const selected = activeServices.find((service) => service.id === selectedId) ?? activeServices[0];
   const savedPairs = useMemo(() => new Map(data?.pairs.map((pair) =>
     [serviceCompatibilityKey(pair.firstServiceId, pair.secondServiceId), pair])), [data]);
@@ -91,7 +95,8 @@ function ServiceConfiguration({
     return next;
   }, [savedPairs, changes]);
   const supportsPartial = typeof data?.partialOverlapEnabled === "boolean";
-  const partialEnabled = partialChange ?? data?.partialOverlapEnabled === true;
+  const partialEnabled = partialChange ?? (data?.partialOverlapEnabled === true);
+  const inactivePairs = Array.from(savedPairs.values()).filter((pair) => !activeIds.has(pair.firstServiceId) || !activeIds.has(pair.secondServiceId));
   const dirty = changes.size > 0 || partialChange !== undefined;
   const related = selected ? activeServices.filter((service) => service.id !== selected.id).map((service) => ({
     ...service, mode: pairMode(pairs.get(serviceCompatibilityKey(selected.id, service.id))),
@@ -104,6 +109,7 @@ function ServiceConfiguration({
 
   function changePair(otherId: number, mode: PairMode) {
     if (!selected) return;
+    if (!dirty) setBaseRevision(data?.revision);
     const key = serviceCompatibilityKey(selected.id, otherId);
     setChanges((current) => {
       const next = new Map(current);
@@ -127,14 +133,17 @@ function ServiceConfiguration({
           firstServiceId: pair.firstServiceId, secondServiceId: pair.secondServiceId,
         }),
         ...(partialChange !== undefined ? { partialOverlapEnabled: partialChange } : {}),
+        ...(baseRevision ? { revision: baseRevision } : {}),
       }, { headers: locationHeaders(locationId) });
-      const result = await response.json() as { pairs: Pair[] };
+      const result = await response.json() as CompatibilitySettings;
       queryClient.setQueryData<CompatibilitySettings>(queryKey, {
         pairs: result.pairs,
-        partialOverlapEnabled: partialChange ?? data.partialOverlapEnabled,
+        partialOverlapEnabled: result.partialOverlapEnabled ?? partialChange ?? data.partialOverlapEnabled,
+        revision: result.revision,
       });
       setChanges(new Map());
       setPartialChange(undefined);
+      setBaseRevision(undefined);
       void queryClient.invalidateQueries({ queryKey });
       void queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
       toast({ title: "Configuração guardada" });
@@ -171,6 +180,20 @@ function ServiceConfiguration({
           <h2 className="text-lg font-semibold">Compatibilidades entre serviços</h2>
           <p className="mt-1 text-sm text-muted-foreground">Escolha um serviço e indique como pode coincidir com os outros. A autorização é a mesma nos dois sentidos.</p>
         </div>
+        {supportsPartial && !loadStatus && <>
+          <p className="text-sm text-muted-foreground">
+            Sobreposição com inícios diferentes: <strong className="text-foreground">{data?.partialOverlapEnabled ? "ligada" : "desligada"}</strong>.
+            {!data?.partialOverlapEnabled && " As autorizações ficam guardadas."}
+          </p>
+          <details className="rounded-lg border border-border p-3 text-sm text-muted-foreground">
+            <summary className="cursor-pointer font-medium text-foreground">Ver exemplos de simultaneidade</summary>
+            <ul className="mt-2 space-y-1">
+              <li><strong>À mesma hora.</strong> Cabelo 10h00–11h00 e manicure 10h00–10h30.</li>
+              <li><strong>A horas diferentes.</strong> Cabelo 10h00–11h00 e manicure 10h30–11h00.</li>
+              <li>Para combinar três serviços ou mais, autorize cada par.</li>
+            </ul>
+          </details>
+        </>}
         {loadStatus ?? (activeServices.length < 2 ? <p className="text-sm text-muted-foreground">
           São necessários pelo menos dois serviços ativos neste estabelecimento.
         </p> : <>
@@ -254,13 +277,20 @@ function ServiceConfiguration({
               <Button variant="outline" size="icon" aria-label="Página seguinte" disabled={currentPage + 1 === slots} onClick={() => setPage(currentPage + 1)}><ChevronRight className="h-4 w-4" /></Button>
             </div>
           </div>}
-          {supportsPartial && <p className="text-sm text-muted-foreground">
-            O estabelecimento confirma a disponibilidade dos espaços e equipamentos partilhados. A aplicação verifica os horários dos profissionais. Para combinar três serviços ou mais, autorize cada par.
-          </p>}
-          {supportsPartial && !partialEnabled && <p className="text-sm text-muted-foreground">
-            Os inícios diferentes estão desligados neste estabelecimento. As autorizações ficam guardadas.
-          </p>}
         </>)}
+        {!loadStatus && inactivePairs.length > 0 && <details className="rounded-lg border border-border p-3 text-sm">
+          <summary className="cursor-pointer font-medium">Autorizações com serviços desativados ({inactivePairs.length})</summary>
+          <p className="my-2 text-muted-foreground">Estas autorizações ficam guardadas e podem voltar a ser editadas quando ambos os serviços estiverem ativos.</p>
+          <ul className="max-h-56 divide-y divide-border overflow-y-auto">
+            {inactivePairs.map((pair) => <li key={serviceCompatibilityKey(pair.firstServiceId, pair.secondServiceId)} className="flex flex-wrap justify-between gap-x-3 gap-y-1 py-2">
+              <span className="min-w-0 break-words">{nameFor(pair.firstServiceId)}{activeIds.has(pair.firstServiceId) ? "" : " (desativado)"} · {nameFor(pair.secondServiceId)}{activeIds.has(pair.secondServiceId) ? "" : " (desativado)"}</span>
+              <span className="text-muted-foreground">{modeLabels[pairMode(pair)]}</span>
+            </li>)}
+          </ul>
+        </details>}
+        {!loadStatus && <p className="text-sm text-muted-foreground">
+          O estabelecimento confirma a disponibilidade dos espaços e equipamentos partilhados. A aplicação verifica os horários dos profissionais.
+        </p>}
       </section>
     </TabsContent>
 
@@ -272,8 +302,10 @@ function ServiceConfiguration({
         </div>
         {loadStatus ?? (supportsPartial ? <div className="space-y-2 rounded-lg border border-border p-3">
           <label className="flex min-h-10 items-center gap-2 text-sm font-medium">
-            <Checkbox checked={partialEnabled} disabled={saving} onCheckedChange={(checked) =>
-              setPartialChange(checked === data?.partialOverlapEnabled ? undefined : checked === true)} />
+            <Checkbox checked={partialEnabled} disabled={saving} onCheckedChange={(checked) => {
+              if (!dirty) setBaseRevision(data?.revision);
+              setPartialChange(checked === data?.partialOverlapEnabled ? undefined : checked === true);
+            }} />
             Permitir sobreposição com inícios diferentes
           </label>
           <p className="text-sm text-muted-foreground">
@@ -300,7 +332,15 @@ function ServiceConfiguration({
     {(tab !== "catalogue" || dirty) && data && <div className={dirty
       ? "sticky bottom-2 z-10 flex flex-wrap items-center justify-end gap-x-3 gap-y-2 rounded-lg border border-border bg-card p-2 shadow-sm"
       : "flex flex-wrap items-center justify-end gap-x-3 gap-y-2"}>
-      {dirty && <span role="status" className="text-sm text-muted-foreground">Alterações por guardar</span>}
+      {dirty && <>
+        <span role="status" className="text-sm text-muted-foreground">Alterações por guardar</span>
+        <Button type="button" variant="ghost" size="sm" disabled={saving} onClick={() => {
+          setChanges(new Map());
+          setPartialChange(undefined);
+          setBaseRevision(undefined);
+          void refetch();
+        }}>Descartar alterações</Button>
+      </>}
       <Button variant="gold" disabled={!dirty || saving || isError} onClick={() => void save()}>
         {saving && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}Guardar alterações
       </Button>

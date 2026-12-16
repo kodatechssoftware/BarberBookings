@@ -1,4 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
+import { openAdminArea } from "./admin-navigation";
 
 async function loginAdmin(page: Page) {
   const response = await page.request.post("/api/admin/login", {
@@ -105,7 +106,7 @@ test("Beauty manages recurring series and scoped occurrence edits on mobile and 
 
   await loginAdmin(page);
   await page.goto("/admin");
-  await page.getByRole("tab", { name: "Relatórios", exact: true }).click();
+  await openAdminArea(page, "Relatórios");
   await expect(page.getByTestId("recurring-expenses-manager")).toBeVisible();
   await expect(page.getByTestId("recurring-expense-series-9")).toContainText("Renda do espaço");
   await expect(page.getByTestId("recurring-expense-series-9").getByText("Ativa", { exact: true })).toBeVisible();
@@ -165,7 +166,7 @@ test("Beauty recurrence selector creates a canonical series instead of a labelle
   });
   await loginAdmin(page);
   await page.goto("/admin");
-  await page.getByRole("tab", { name: "Relatórios", exact: true }).click();
+  await openAdminArea(page, "Relatórios");
   await page.getByPlaceholder("Ex.: renda de julho, materiais, eletricidade").fill("Subscrição mensal");
   await page.getByPlaceholder("Ex.: 125,50").fill("29,90");
   await page.getByRole("combobox").filter({ hasText: "Única" }).click();

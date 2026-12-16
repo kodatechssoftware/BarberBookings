@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator } from "@playwright/test";
+import { openAdminArea } from "./admin-navigation";
 
 const adminPassword = "Playwright-Test-Admin-2026!";
 
@@ -65,10 +66,10 @@ async function placeholderContrastRatio(control: Locator) {
   });
 }
 
-async function expectFormSurfaceLegible(surface: Locator) {
+async function expectFormSurfaceLegible(surface: Locator, labelSelector = "label:visible") {
   await expect(surface).toBeVisible();
 
-  const labels = surface.locator("label:visible");
+  const labels = surface.locator(labelSelector);
   expect(await labels.count()).toBeGreaterThan(0);
   for (let index = 0; index < Math.min(await labels.count(), 10); index += 1) {
     expect((await contrastRatio(labels.nth(index), surface)).ratio).toBeGreaterThanOrEqual(4.5);
@@ -235,10 +236,12 @@ test.describe("Beauty Admin contrast", () => {
       await page.getByRole("tab", { name: /Marca/ }).click();
       await page.getByRole("button", { name: /Pr.*ximas/ }).click();
       await page.getByRole("button", { name: new RegExp(`Abrir detalhes da marca.*o de ${appointmentName}`) }).click();
-      await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Detalhes da marca/i }));
+      const appointmentDetails = page.getByRole("dialog", { name: /Detalhes da marca/i });
+      await appointmentDetails.getByText("Notas internas", { exact: true }).click();
+      await expectFormSurfaceLegible(appointmentDetails, "summary:visible");
       await page.keyboard.press("Escape");
 
-      await page.getByRole("tab", { name: "Serviços", exact: true }).click();
+      await openAdminArea(page, "Serviços");
       await page.getByRole("button", { name: /Adicionar Servi/, exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Novo Servi/ }));
       await page.keyboard.press("Escape");
@@ -257,30 +260,30 @@ test.describe("Beauty Admin contrast", () => {
       expect((await contrastRatio(categoryInput, categoryInput)).ratio).toBeGreaterThanOrEqual(7);
       await page.keyboard.press("Escape");
 
-      await page.getByRole("tab", { name: "Complementos / Extras", exact: true }).click();
+      await openAdminArea(page, "Complementos / Extras");
       await page.getByRole("button", { name: "Novo Complemento / Extra", exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: "Novo Complemento / Extra" }));
       await page.keyboard.press("Escape");
 
-      await page.getByRole("tab", { name: "Consumos por Serviço", exact: true }).click();
+      await openAdminArea(page, "Consumos por Serviço");
       await page.getByRole("button", { name: "Novo custo", exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: "Novo custo/consumo" }));
       await page.keyboard.press("Escape");
 
-      await page.getByRole("tab", { name: "Equipa", exact: true }).click();
+      await openAdminArea(page, "Equipa");
       await page.getByRole("button", { name: "Adicionar Profissional", exact: true }).click();
       await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Adicionar Profissional/ }));
       await page.keyboard.press("Escape");
 
-      await page.getByRole("tab", { name: "Horário", exact: true }).click();
+      await openAdminArea(page, "Horário");
       const schedule = page.getByRole("tabpanel");
       const scheduleLabels = schedule.locator("label:visible");
       expect(await scheduleLabels.count()).toBeGreaterThan(0);
       expect((await contrastRatio(scheduleLabels.first(), page.locator(".admin-shell"))).ratio).toBeGreaterThanOrEqual(4.5);
 
-      const locationsTab = page.getByRole("tab", { name: /Localiza/ });
+      const locationsTab = page.getByRole("tab", { name: "Localizações", exact: true, includeHidden: true });
       if (await locationsTab.count()) {
-        await locationsTab.click();
+        await openAdminArea(page, "Localizações");
         await page.getByRole("button", { name: /Nova localiza/ }).click();
         await expectFormSurfaceLegible(page.getByRole("dialog", { name: /Nova localiza/ }));
         await page.keyboard.press("Escape");

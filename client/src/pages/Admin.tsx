@@ -10,7 +10,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { format, parseISO, startOfToday, subDays } from "date-fns";
 import { pt } from "date-fns/locale";
-import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Boxes, Inbox, Settings2 } from "lucide-react";
+import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Users, FileDown, Copy, Menu, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Boxes, Inbox, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
 import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
@@ -58,6 +58,7 @@ import { InternalCostsManager } from "@/components/admin/InternalCostsManager";
 import { UserAccessManager } from "@/components/admin/UserAccessManager";
 import { AppointmentRequestsManager } from "@/components/admin/AppointmentRequestsManager";
 import { AdminRequestNotificationBell } from "@/components/admin/AdminRequestNotificationBell";
+import { BeautyServiceCatalogue } from "@/components/admin/BeautyServiceCatalogue";
 import { ParallelServiceCompatibilityManager } from "@/components/admin/ParallelServiceCompatibilityManager";
 import { TeamProfileManager } from "@/components/admin/TeamProfileManager";
 import { GoogleReviewsSettings } from "@/components/admin/GoogleReviewsSettings";
@@ -75,6 +76,8 @@ import { API_UNAUTHORIZED_EVENT, apiFetch } from "@/lib/api";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
 import { locationHeaders, setActiveLocationId, useActiveLocationId } from "@/lib/location-context";
 import { moneyInputToCents } from "@/lib/money-input";
+import { useIsMobile } from "@/hooks/use-mobile";
+import type { ServiceCatalogueItem } from "@shared/schema";
 import type { ShopLocation } from "@shared/locations";
 import {
   calendarTimeInTimeZone,
@@ -445,11 +448,11 @@ function formatAuditTimestamp(value: string) {
 
 const adminTabTriggerClass = "h-10 shrink-0 gap-2 whitespace-nowrap px-3 text-white data-[state=active]:text-primary";
 
-function AdminTabGroup({ title, grouped, children }: { title: string; grouped: boolean; children: ReactNode }) {
+function AdminTabGroup({ title, grouped, className, secondary, children }: { title: string; grouped: boolean; className?: string; secondary?: boolean; children: ReactNode }) {
   if (!grouped) return <>{children}</>;
   if (!Children.toArray(children).length) return null;
-  return <div role="group" aria-label={title} className="min-w-0 border-b border-white/10 pb-1.5 last:border-0 last:pb-0 lg:h-full lg:border-b-0 lg:border-r lg:pr-2">
-    <p aria-hidden="true" className="px-2 text-xs font-medium text-gray-400">{title}</p>
+  return <div role="group" aria-label={title} data-admin-secondary-navigation={secondary ? "" : undefined} className={cn("min-w-0 border-b border-white/10 pb-1.5 last:border-0 last:pb-0 lg:h-full lg:border-b-0 lg:border-r lg:pr-2", className)}>
+    <p aria-hidden="true" className="admin-tab-group-label px-2 text-xs font-medium text-gray-400">{title}</p>
     <div className="mt-0.5 flex flex-wrap gap-y-1 [&_[role=tab]]:gap-1.5 [&_[role=tab]]:px-2">{children}</div>
   </div>;
 }
@@ -1561,6 +1564,7 @@ function validateAvailabilityForm(
 export default function Admin() {
   const businessConfig = useBusinessConfig();
   const organizeBeautyNavigation = businessConfig.vertical === "beauty";
+  const useCompactAdminNavigation = useIsMobile() && organizeBeautyNavigation;
   const resolvedShopBranding = useBusinessBranding();
   const businessCopy = useBusinessCopy();
   const adminCopy = businessCopy.admin;
@@ -1588,6 +1592,8 @@ export default function Admin() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const sessionExpiryHandledRef = useRef(false);
   const [activeTab, setActiveTab] = useState("dashboard");
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const adminMenuButton = useRef<HTMLButtonElement>(null);
   const [notificationRequestId, setNotificationRequestId] = useState<number | null>(null);
   const notificationDeepLinkHandledRef = useRef(false);
   const [isAddingBarber, setIsAddingBarber] = useState(false);
@@ -4064,25 +4070,257 @@ export default function Admin() {
     );
   }
 
+  function renderServiceActions(service: ServiceCatalogueItem) {
+    const isServiceActiveHere = service.isActive ?? service.isVisible !== false;
+    return (
+      <div className={cn("flex flex-wrap gap-2", organizeBeautyNavigation && "md:justify-end")}>
+        {(canManageCatalogGlobal || canManageCatalogLocation) && <Dialog open={editingServiceId === service.id} onOpenChange={(open) => {
+          if (!open && savingServiceIdRef.current === service.id) return;
+          setEditingServiceId(open ? service.id : null);
+          if (open) {
+            setServiceCategoryDrafts((current) => ({
+              ...current,
+              [service.id]: service.categoryId ?? null,
+            }));
+          }
+        }}>
+          <DialogTrigger asChild>
+            <Button variant="outline" size="sm" className={cn("h-8 text-xs", !organizeBeautyNavigation && "flex-1")}>{adminCopy.common.edit}</Button>
+          </DialogTrigger>
+          <DialogContent mobileViewportAware={organizeBeautyNavigation} className="bg-card border-white/10 text-white">
+            <DialogHeader><DialogTitle>{adminCopy.services.edit}</DialogTitle></DialogHeader>
+            <div className="space-y-4 pt-4" data-edit-service-form>
+              {canManageCatalogGlobal && multiLocationConfig?.enabled && (
+                <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-100">
+                  <p className="font-semibold">{adminCopy.services.globalDataHeading}</p>
+                  <p className="mt-1 text-xs leading-relaxed text-amber-100/80">
+                    {adminCopy.services.globalSharedHelp}
+                  </p>
+                </div>
+              )}
+              {canManageCatalogGlobal && <div><Label>{adminCopy.services.nameLabel}</Label><Input defaultValue={service.name} id={`edit-service-name-${service.id}`} className="bg-background border-white/10" /></div>}
+              {canManageCatalogGlobal && <div><Label>{adminCopy.services.descriptionLabel}</Label><Textarea defaultValue={service.description || ""} id={`edit-service-desc-${service.id}`} className="bg-background border-white/10" /></div>}
+              {canManageCatalogGlobal && <div>
+                <Label>{adminCopy.services.agendaLabel}</Label>
+                <Input
+                  defaultValue={service.agendaLabel || ""}
+                  id={`edit-service-agenda-label-${service.id}`}
+                  className="bg-background border-white/10"
+                  maxLength={40}
+                />
+              </div>}
+              {canManageCatalogGlobal && serviceCategories.length > 0 && (
+                <div>
+                  <Label>{adminCopy.services.categoryLabel}</Label>
+                  <Select
+                    value={(serviceCategoryDrafts[service.id] ?? null) === null ? "none" : String(serviceCategoryDrafts[service.id])}
+                    onValueChange={(value) => setServiceCategoryDrafts((current) => ({
+                      ...current,
+                      [service.id]: value === "none" ? null : Number(value),
+                    }))}
+                  >
+                    <SelectTrigger className="border-white/10 bg-background text-white" aria-label={adminCopy.services.categoryLabel}>
+                      <SelectValue placeholder={adminCopy.services.noCategory} />
+                    </SelectTrigger>
+                    <SelectContent className={serviceCategorySelectContentClassName}>
+                      <SelectItem className={serviceCategorySelectItemClassName} value="none">{adminCopy.services.noCategory}</SelectItem>
+                      {serviceCategories
+                        .filter((category) => category.isActive || category.id === service.categoryId)
+                        .map((category) => (
+                          <SelectItem className={serviceCategorySelectItemClassName} key={category.id} value={String(category.id)}>
+                            {category.name}{category.isActive ? "" : ` (${adminCopy.services.inactiveCategorySuffix})`}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+              {canManageCatalogLocation && multiLocationConfig?.enabled && (
+                <div className="border-t border-white/10 pt-4">
+                  <p className="font-semibold text-white">{adminCopy.services.localSectionHeading}</p>
+                  <p className="mt-1 text-xs text-gray-400">
+                    {formatBusinessCopy(adminCopy.services.localTermsDescription, {
+                      location: activeLocation?.name || adminCopy.services.localSectionHeading.toLocaleLowerCase("pt-PT"),
+                    })}
+                  </p>
+                </div>
+              )}
+              {canManageCatalogLocation && <div>
+                <Label htmlFor={`edit-service-price-${service.id}`}>{multiLocationConfig?.enabled ? adminCopy.services.localPriceLabel : adminCopy.services.priceLabel}</Label>
+                <Input type="number" step="0.01" defaultValue={service.price / 100} id={`edit-service-price-${service.id}`} className="bg-background border-white/10" />
+                {multiLocationConfig?.enabled && <p className="mt-1 text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.basePriceLabel, {
+                  price: ((service.basePrice ?? service.price) / 100).toFixed(2),
+                })}</p>}
+              </div>}
+              {canManageCatalogLocation && businessConfig.features.preparationBuffers && (
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div>
+                    <Label htmlFor={`edit-service-buffer-before-${service.id}`}>{adminCopy.services.bufferBeforeLabel}</Label>
+                    <Input type="number" min={0} max={720} defaultValue={service.bufferBeforeMinutes ?? 0} id={`edit-service-buffer-before-${service.id}`} className="bg-background border-white/10" />
+                  </div>
+                  <div>
+                    <Label htmlFor={`edit-service-buffer-after-${service.id}`}>{adminCopy.services.bufferAfterLabel}</Label>
+                    <Input type="number" min={0} max={720} defaultValue={service.bufferAfterMinutes ?? 0} id={`edit-service-buffer-after-${service.id}`} className="bg-background border-white/10" />
+                  </div>
+                  <p className="text-xs text-gray-400 sm:col-span-2">{adminCopy.services.buffersHelp}</p>
+                </div>
+              )}
+              {canManageCatalogLocation && <div>
+                <Label htmlFor={`edit-service-dur-${service.id}`}>{multiLocationConfig?.enabled ? adminCopy.services.localDurationLabel : adminCopy.services.durationLabel}</Label>
+                <Input type="number" defaultValue={service.duration} id={`edit-service-dur-${service.id}`} className="bg-background border-white/10" />
+                {multiLocationConfig?.enabled && <p className="mt-1 text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.baseDurationLabel, {
+                  duration: service.baseDuration ?? service.duration,
+                })}</p>}
+              </div>}
+              <Button variant="gold" className="w-full" disabled={savingServiceId === service.id} onClick={async (event) => {
+                if (savingServiceIdRef.current !== null) return;
+                savingServiceIdRef.current = service.id;
+                setSavingServiceId(service.id);
+                try {
+                  const formRoot = event.currentTarget.closest("[data-edit-service-form]");
+                  const name = formRoot?.querySelector<HTMLInputElement>(`#edit-service-name-${service.id}`)?.value || "";
+                  const description = formRoot?.querySelector<HTMLTextAreaElement>(`#edit-service-desc-${service.id}`)?.value || "";
+                  const agendaLabel = getAgendaLabelPayload(formRoot?.querySelector<HTMLInputElement>(`#edit-service-agenda-label-${service.id}`)?.value);
+                  const price = Math.round(Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-price-${service.id}`)?.value || 0) * 100);
+                  const duration = Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-dur-${service.id}`)?.value || 0);
+                  const bufferBeforeMinutes = Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-buffer-before-${service.id}`)?.value || 0);
+                  const bufferAfterMinutes = Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-buffer-after-${service.id}`)?.value || 0);
+                  const categoryId = Object.prototype.hasOwnProperty.call(serviceCategoryDrafts, service.id)
+                    ? serviceCategoryDrafts[service.id]
+                    : service.categoryId ?? null;
+                  const payload = {
+                    ...(canManageCatalogGlobal ? { name, description, agendaLabel, categoryId } : {}),
+                    ...(canManageCatalogLocation
+                      ? multiLocationConfig?.enabled
+                        ? {
+                            priceOverride: price,
+                            durationOverride: duration,
+                            ...(businessConfig.features.preparationBuffers ? { bufferBeforeMinutes, bufferAfterMinutes } : {}),
+                          }
+                        : {
+                            price,
+                            duration,
+                            ...(businessConfig.features.preparationBuffers ? { bufferBeforeMinutes, bufferAfterMinutes } : {}),
+                          }
+                      : {}),
+                  };
+                  const response = await apiRequest("PATCH", `/api/services/${service.id}`, payload);
+                  if (canManageCatalogGlobal) await assertServiceAgendaLabelPersisted(response, agendaLabel);
+                  queryClient.invalidateQueries({ queryKey: ["/api/services"] });
+                  queryClient.invalidateQueries({ queryKey: ["/api/service-categories"] });
+                  refreshBookableLocationsCache();
+                  queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
+                  setEditingServiceId(null);
+                  toast({ title: adminCopy.common.successTitle, description: adminCopy.services.updateSuccess });
+                } catch (err: any) {
+                  toast({ title: adminCopy.common.errorTitle, description: err.message || adminCopy.services.updateError, variant: "destructive" });
+                } finally {
+                  savingServiceIdRef.current = null;
+                  setSavingServiceId(null);
+                }
+              }}>
+                {savingServiceId === service.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                {savingServiceId === service.id ? adminCopy.services.saving : adminCopy.services.save}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>}
+        {(multiLocationConfig?.enabled ? canManageCatalogLocation : canManageCatalogGlobal && canManageCatalogLocation) && <ConfirmAction
+          title={multiLocationConfig?.enabled
+            ? formatBusinessCopy(adminCopy.services.removeFromLocationTitle, { service: service.name })
+            : formatBusinessCopy(adminCopy.services.removeTitle, { service: service.name })}
+          description={multiLocationConfig?.enabled
+            ? formatBusinessCopy(adminCopy.services.removeFromLocationDescription, {
+                location: activeLocation?.name || adminCopy.services.localSectionHeading.toLocaleLowerCase("pt-PT"),
+              })
+            : adminCopy.services.removeDescription}
+          confirmLabel={multiLocationConfig?.enabled ? adminCopy.services.removeFromLocationConfirm : adminCopy.services.removeConfirm}
+          confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+          onConfirm={async () => {
+            try {
+              await apiRequest("DELETE", `/api/services/${service.id}`);
+              queryClient.invalidateQueries({ queryKey: ["/api/services"] });
+              queryClient.invalidateQueries({ queryKey: ["/api/service-categories"] });
+              refreshBookableLocationsCache();
+              queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
+              toast({ title: adminCopy.common.successTitle, description: multiLocationConfig?.enabled ? adminCopy.services.removedFromLocation : adminCopy.services.removeSuccess });
+            } catch {
+              toast({ title: adminCopy.common.errorTitle, description: adminCopy.services.removeError, variant: "destructive" });
+            }
+          }}
+        >
+          <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-400">
+            {multiLocationConfig?.enabled ? adminCopy.services.removeFromLocationShort : adminCopy.services.removeConfirm}
+          </Button>
+        </ConfirmAction>}
+        {canManageCatalogLocation && <Button
+          variant="outline"
+          size="sm"
+          className="h-8 text-[10px] text-gray-400 border-white/5"
+          onClick={async () => {
+            try {
+              await apiRequest("PATCH", `/api/services/${service.id}`, multiLocationConfig?.enabled
+                ? { isActive: !isServiceActiveHere }
+                : { isVisible: !isServiceActiveHere });
+              queryClient.invalidateQueries({ queryKey: ["/api/services"] });
+              refreshBookableLocationsCache();
+              queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
+              toast({
+                title: adminCopy.common.successTitle,
+                description: isServiceActiveHere
+                  ? (multiLocationConfig?.enabled ? adminCopy.services.hiddenAtLocation : adminCopy.services.hidden)
+                  : (multiLocationConfig?.enabled ? adminCopy.services.activeAtLocation : adminCopy.services.visible),
+              });
+            } catch (err: any) {
+              toast({
+                title: adminCopy.common.errorTitle,
+                description: err.message || adminCopy.services.visibilityError,
+                variant: "destructive",
+              });
+            }
+          }}
+        >
+          {organizeBeautyNavigation ? (isServiceActiveHere ? "Ocultar" : "Mostrar") : isServiceActiveHere
+            ? (multiLocationConfig?.enabled ? adminCopy.services.activeAtLocationStatus : adminCopy.common.visible)
+            : (multiLocationConfig?.enabled ? adminCopy.services.inactiveAtLocationStatus : adminCopy.common.hidden)}
+        </Button>}
+      </div>
+    );
+  }
+
+  const adminAreaLabels: Record<string, string> = {
+    dashboard: "Agenda", appointments: "Marcações", "appointment-requests": "Pedidos",
+    barbers: adminCopy.team.tabLabel, services: adminCopy.services.tabLabel,
+    extras: adminCopy.extras.tabLabel, "internal-costs": adminCopy.internalCosts.tabLabel,
+    blacklist: "Bloqueados", reports: adminCopy.reports.tabLabel, settings: adminCopy.schedules.tabLabel,
+    locations: multiLocationConfig?.enabled ? "Localizações" : "Estabelecimento",
+    users: "Utilizadores", features: "Funcionalidades",
+  };
+  const activeTabIsDaily = ["dashboard", "appointments", "appointment-requests"].includes(activeTab);
+  const hasSecondaryAdminAreas = canOpenTeamManagement || canOpenCatalogManagement || canManageExtras || canManageExpenses
+    || canBlockCustomers || canUseOwnOrTeamReports || canManageShopHours
+    || (canManageLocations && (multiLocationConfig?.enabled || canManageSingleBeautyLocation))
+    || (usesCanonicalAuth && canManageUsers) || (canManageBeautyV2Features && !!notificationLocationId);
+
   return (
     <div className="admin-shell min-h-screen overflow-x-hidden bg-background text-foreground font-body p-4 md:p-8">
       <div className="container mx-auto max-w-full overflow-x-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 mb-8 text-white">
+        <div className={cn("flex flex-col lg:flex-row lg:items-center justify-between gap-6 mb-8 text-white", organizeBeautyNavigation && "max-md:mb-3 max-md:gap-3")}>
           <div className="flex-1">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-2">
+            <div className={cn("flex flex-col sm:flex-row sm:items-center gap-4 mb-2", organizeBeautyNavigation && "max-md:mb-0 max-md:flex-row max-md:flex-wrap max-md:items-center max-md:gap-2")}>
               <img
                 src={resolvedShopBranding.logoUrl}
                 alt=""
                 aria-hidden="true"
-                className="h-12 w-12 shrink-0 rounded-full object-contain"
+                className={cn("h-12 w-12 shrink-0 rounded-full object-contain", organizeBeautyNavigation && "max-md:h-8 max-md:w-8")}
               />
-              <h1 className="text-2xl md:text-3xl font-display font-bold">Painel Administrativo</h1>
+              <h1 className={cn("text-2xl md:text-3xl font-display font-bold", organizeBeautyNavigation && "max-md:flex-1 max-md:text-lg")}>Painel <span className={organizeBeautyNavigation ? "max-md:sr-only" : undefined}>Administrativo</span></h1>
               {user.consultationMode && (
                 <span className="rounded-full border border-primary/30 bg-primary/10 px-3 py-1 text-xs font-semibold text-primary" data-testid="consultation-mode-badge">
                   Modo de consulta
                 </span>
               )}
-              <div className="flex items-center gap-2">
+              <div className={cn("flex items-center gap-2", organizeBeautyNavigation && "max-md:gap-1")}>
                 {canManageAppointmentRequests && notificationLocationId && (
                   <AdminRequestNotificationBell
                     locationId={notificationLocationId}
@@ -4093,10 +4331,10 @@ export default function Admin() {
                   />
                 )}
                 <Link href="/"><Button variant="outline" size="sm" className="text-primary border-primary/20 hover:bg-primary/10 h-8">Ver Site</Button></Link>
-                <Button variant="ghost" size="sm" onClick={handleLogout} className="text-gray-500 hover:text-white w-fit px-0 sm:px-3"><LogOut className="w-4 h-4 mr-2" /> Sair</Button>
+                <Button variant="ghost" size="sm" onClick={handleLogout} className="text-gray-500 hover:text-white w-fit px-0 sm:px-3"><LogOut className={cn("w-4 h-4 mr-2", organizeBeautyNavigation && "max-md:mr-0")} /> <span className={organizeBeautyNavigation ? "max-md:sr-only" : undefined}>Sair</span></Button>
               </div>
             </div>
-            <p className="text-gray-400 text-sm">{user.consultationMode
+            <p className={cn("text-gray-400 text-sm", organizeBeautyNavigation && "max-md:hidden")}>{user.consultationMode
               ? "Consulte a agenda, as marcações, a equipa e os serviços."
               : "Faça a gestão das marcações, da equipa e dos serviços."}</p>
           </div>
@@ -4652,16 +4890,45 @@ export default function Admin() {
           hasLocationDataError={hasManualBookingLocationDataError}
         />
 
-        <Tabs value={activeTab} onValueChange={setActiveTab} className={organizeBeautyNavigation ? "space-y-4" : "space-y-6"}>
-          <div className={cn("w-full max-w-full overflow-hidden rounded-xl", !organizeBeautyNavigation && "sticky top-2 z-30 md:static")}>
-          <TabsList aria-label="Áreas da administração" className={cn("w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1",
+        <Tabs value={activeTab} activationMode={useCompactAdminNavigation ? "manual" : "automatic"} onValueChange={(value) => {
+          if (adminMenuOpen && useCompactAdminNavigation
+            && document.activeElement?.closest("[data-admin-secondary-navigation]")) {
+            requestAnimationFrame(() => adminMenuButton.current?.focus());
+          }
+          setActiveTab(value);
+          setAdminMenuOpen(false);
+        }} className={organizeBeautyNavigation ? "space-y-4 max-md:space-y-3" : "space-y-6"}>
+          <div className={cn("w-full max-w-full overflow-hidden rounded-xl", !organizeBeautyNavigation && "sticky top-2 z-30 md:static")}
+            onKeyDown={(event) => {
+              if (event.key === "Escape" && adminMenuOpen && useCompactAdminNavigation) {
+                event.preventDefault();
+                event.stopPropagation();
+                setAdminMenuOpen(false);
+                requestAnimationFrame(() => adminMenuButton.current?.focus());
+              }
+            }}
+          >
+          {organizeBeautyNavigation && hasSecondaryAdminAreas && <div className="mb-1.5 flex min-h-9 items-center justify-between gap-2 md:hidden">
+            {!activeTabIsDaily && <span className="min-w-0 text-sm font-semibold text-primary" aria-current="page">{adminAreaLabels[activeTab]}</span>}
+            <Button ref={adminMenuButton} type="button" variant="outline" size="sm" className="ml-auto shrink-0 gap-1.5"
+              aria-expanded={adminMenuOpen} aria-controls="admin-area-navigation" onClick={() => setAdminMenuOpen(!adminMenuOpen)}
+            ><Menu className="h-4 w-4" aria-hidden="true" /> Menu</Button>
+          </div>}
+          <TabsList id="admin-area-navigation" aria-label="Áreas da administração"
+            onClick={(event) => {
+              if (adminMenuOpen && useCompactAdminNavigation && event.target instanceof Element
+                && event.target.closest('[role="tab"][aria-selected="true"]')) {
+                setAdminMenuOpen(false);
+                requestAnimationFrame(() => adminMenuButton.current?.focus());
+              }
+            }} className={cn("w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1",
             organizeBeautyNavigation ? "grid h-auto items-start gap-1.5 p-2 text-left lg:grid-cols-[auto_minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-x-3"
               : "admin-tabs-horizontal-scroll scrollbar-none shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:shadow-none")}>
-            <AdminTabGroup title="Operação diária" grouped={organizeBeautyNavigation}>
-            {canViewTeamAgenda && <TabsTrigger value="dashboard" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>}
-            {canViewTeamAgenda && <TabsTrigger value="appointments" className={adminTabTriggerClass}><Clock className="w-4 h-4" /> Marcações</TabsTrigger>}
+            <AdminTabGroup title="Operação diária" grouped={organizeBeautyNavigation} className={adminMenuOpen ? undefined : "max-md:border-0 max-md:pb-0 max-md:[&>.admin-tab-group-label]:hidden max-md:[&_[role=tab]]:text-xs"}>
+            {canViewTeamAgenda && <TabsTrigger value="dashboard" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> {adminAreaLabels.dashboard}</TabsTrigger>}
+            {canViewTeamAgenda && <TabsTrigger value="appointments" className={adminTabTriggerClass}><Clock className="w-4 h-4" /> {adminAreaLabels.appointments}</TabsTrigger>}
             {canViewAppointmentRequests && <TabsTrigger value="appointment-requests" className={adminTabTriggerClass}>
-              <Inbox className="w-4 h-4" /> Pedidos
+              <Inbox className="w-4 h-4" /> {adminAreaLabels["appointment-requests"]}
               {(requestNotificationFeed?.pendingDecisionCount ?? 0) > 0 && (
                 <span
                   className="ml-1 rounded-full bg-primary/15 px-1.5 py-0.5 text-[10px] font-bold text-primary"
@@ -4673,33 +4940,33 @@ export default function Admin() {
               )}
             </TabsTrigger>}
             </AdminTabGroup>
-            <AdminTabGroup title="Gestão" grouped={organizeBeautyNavigation}>
-            {canOpenTeamManagement && <TabsTrigger value="barbers" className={adminTabTriggerClass}><Users className="w-4 h-4" /> {adminCopy.team.tabLabel}</TabsTrigger>}
-            {canOpenCatalogManagement && <TabsTrigger value="services" className={adminTabTriggerClass}><ServiceIcon className="w-4 h-4" /> {adminCopy.services.tabLabel}</TabsTrigger>}
-            {canManageExtras && <TabsTrigger value="extras" className={adminTabTriggerClass}><Sparkles className="w-4 h-4" /> {adminCopy.extras.tabLabel}</TabsTrigger>}
-            {canManageExpenses && <TabsTrigger value="internal-costs" className={adminTabTriggerClass}><Boxes className="w-4 h-4" /> {adminCopy.internalCosts.tabLabel}</TabsTrigger>}
-            {organizeBeautyNavigation && canBlockCustomers && <TabsTrigger value="blacklist" className={adminTabTriggerClass}><User className="w-4 h-4 text-red-400" /> Bloqueados</TabsTrigger>}
+            <AdminTabGroup title="Gestão" grouped={organizeBeautyNavigation} className={adminMenuOpen ? undefined : "hidden md:block"} secondary>
+            {canOpenTeamManagement && <TabsTrigger value="barbers" className={adminTabTriggerClass}><Users className="w-4 h-4" /> {adminAreaLabels.barbers}</TabsTrigger>}
+            {canOpenCatalogManagement && <TabsTrigger value="services" className={adminTabTriggerClass}><ServiceIcon className="w-4 h-4" /> {adminAreaLabels.services}</TabsTrigger>}
+            {canManageExtras && <TabsTrigger value="extras" className={adminTabTriggerClass}><Sparkles className="w-4 h-4" /> {adminAreaLabels.extras}</TabsTrigger>}
+            {canManageExpenses && <TabsTrigger value="internal-costs" className={adminTabTriggerClass}><Boxes className="w-4 h-4" /> {adminAreaLabels["internal-costs"]}</TabsTrigger>}
+            {organizeBeautyNavigation && canBlockCustomers && <TabsTrigger value="blacklist" className={adminTabTriggerClass}><User className="w-4 h-4 text-red-400" /> {adminAreaLabels.blacklist}</TabsTrigger>}
             {organizeBeautyNavigation && canUseOwnOrTeamReports && (
-              <TabsTrigger value="reports" className={adminTabTriggerClass}><FileDown className="w-4 h-4" /> {adminCopy.reports.tabLabel}</TabsTrigger>
+              <TabsTrigger value="reports" className={adminTabTriggerClass}><FileDown className="w-4 h-4" /> {adminAreaLabels.reports}</TabsTrigger>
             )}
             </AdminTabGroup>
-            <AdminTabGroup title="Configurações" grouped={organizeBeautyNavigation}>
-            {canManageShopHours && <TabsTrigger value="settings" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> {adminCopy.schedules.tabLabel}</TabsTrigger>}
+            <AdminTabGroup title="Configurações" grouped={organizeBeautyNavigation} className={adminMenuOpen ? undefined : "hidden md:block"} secondary>
+            {canManageShopHours && <TabsTrigger value="settings" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> {adminAreaLabels.settings}</TabsTrigger>}
             {canManageLocations && (multiLocationConfig?.enabled || canManageSingleBeautyLocation) && (
               <TabsTrigger value="locations" className={adminTabTriggerClass}>
-                <MapPin className="w-4 h-4" /> {multiLocationConfig?.enabled ? "Localizações" : "Estabelecimento"}
+                <MapPin className="w-4 h-4" /> {adminAreaLabels.locations}
               </TabsTrigger>
             )}
             {usesCanonicalAuth && canManageUsers && (
-              <TabsTrigger value="users" className={adminTabTriggerClass}><Users className="w-4 h-4" /> Utilizadores</TabsTrigger>
+              <TabsTrigger value="users" className={adminTabTriggerClass}><Users className="w-4 h-4" /> {adminAreaLabels.users}</TabsTrigger>
             )}
             {canManageBeautyV2Features && notificationLocationId && (
-              <TabsTrigger value="features" className={adminTabTriggerClass}><Settings2 className="w-4 h-4" /> Funcionalidades</TabsTrigger>
+              <TabsTrigger value="features" className={adminTabTriggerClass}><Settings2 className="w-4 h-4" /> {adminAreaLabels.features}</TabsTrigger>
             )}
             </AdminTabGroup>
-            {!organizeBeautyNavigation && canBlockCustomers && <TabsTrigger value="blacklist" className={adminTabTriggerClass}><User className="w-4 h-4 text-red-400" /> Bloqueados</TabsTrigger>}
+            {!organizeBeautyNavigation && canBlockCustomers && <TabsTrigger value="blacklist" className={adminTabTriggerClass}><User className="w-4 h-4 text-red-400" /> {adminAreaLabels.blacklist}</TabsTrigger>}
             {!organizeBeautyNavigation && canUseOwnOrTeamReports && (
-              <TabsTrigger value="reports" className={adminTabTriggerClass}><FileDown className="w-4 h-4" /> {adminCopy.reports.tabLabel}</TabsTrigger>
+              <TabsTrigger value="reports" className={adminTabTriggerClass}><FileDown className="w-4 h-4" /> {adminAreaLabels.reports}</TabsTrigger>
             )}
           </TabsList>
           </div>
@@ -4959,8 +5226,80 @@ export default function Admin() {
               </div>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {activeBarbers.map(barber => (
-                <Card
+              {activeBarbers.map(barber => {
+                const canManageProfessionalVisibility = multiLocationConfig?.enabled ? canAssignTeamLocation : canManageTeamGlobal;
+                const removeProfessionalAction = <>
+                  {canManageProfessionalVisibility && <ConfirmAction
+                    title={formatBusinessCopy(adminCopy.team.removeTitle, { name: barber.name })}
+                    description={adminCopy.team.removeDescription}
+                    confirmLabel={adminCopy.team.removeConfirm}
+                    confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    onConfirm={async () => {
+                      try {
+                        await openBarberRemovalFlow(barber);
+                      } catch (err: any) {
+                        toast({ title: adminCopy.common.errorTitle, description: err.message || adminCopy.team.removeError, variant: "destructive" });
+                      }
+                    }}
+                  >
+                    <Button
+                      variant={organizeBeautyNavigation ? "ghost" : "destructive"}
+                      size={organizeBeautyNavigation ? "sm" : "icon"}
+                      className={organizeBeautyNavigation ? "h-8 text-destructive" : "absolute top-2 right-2 h-8 w-8"}
+                      aria-label={formatBusinessCopy(adminCopy.team.removeAria, { name: barber.name })}
+                    >
+                      {organizeBeautyNavigation ? "Remover" : <XCircle className="w-4 h-4" />}
+                    </Button>
+                  </ConfirmAction>}
+                </>;
+                const secondaryProfessionalActions = <>
+                  {!usesCanonicalAuth && canManageUsers && <ConfirmAction
+                    title={formatBusinessCopy(inviteCopy.adminConfirmTitle, { name: barber.name })}
+                    description={inviteCopy.adminConfirmDescription}
+                    confirmLabel={inviteCopy.adminConfirmAction}
+                    confirmClassName="bg-primary text-primary-foreground hover:bg-primary/90"
+                    onConfirm={async () => { await handleCreateBarberInvite(barber); }}
+                  >
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className={cn("h-8", organizeBeautyNavigation ? "text-xs" : "flex-1 text-[10px] border-red-500/20 text-red-400 hover:bg-red-500/10")}
+                      disabled={invitingBarberId === barber.id}
+                      aria-label={formatBusinessCopy(inviteCopy.adminTriggerAria, { name: barber.name })}
+                    >
+                      {invitingBarberId === barber.id
+                        ? <Loader2 className="mr-1 h-3 w-3 animate-spin" />
+                        : <Copy className="mr-1 h-3 w-3" aria-hidden="true" />}
+                      {invitingBarberId === barber.id ? "A criar..." : inviteCopy.adminTrigger}
+                    </Button>
+                  </ConfirmAction>}
+                  {canManageProfessionalVisibility && <Button
+                    variant="outline"
+                    size="sm"
+                    className="h-8 text-[10px] text-gray-400 border-white/5"
+                    onClick={async () => {
+                      try {
+                        const response = await apiRequest("PATCH", `/api/barbers/${barber.id}`, { isVisible: !barber.isVisible });
+                        const updatedBarber = await response.json();
+                        await refreshBarbersCache(updatedBarber);
+                        queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
+                        toast({
+                          title: adminCopy.common.successTitle,
+                          description: barber.isVisible ? adminCopy.team.hidden : adminCopy.team.visible,
+                        });
+                      } catch (err: any) {
+                        toast({
+                          title: adminCopy.common.errorTitle,
+                          description: err.message || adminCopy.team.visibilityError,
+                          variant: "destructive",
+                        });
+                      }
+                    }}
+                  >
+                    {barber.isVisible ? adminCopy.common.visible : adminCopy.common.hidden}
+                  </Button>}
+                </>;
+                return <Card
                   key={barber.id}
                   data-testid="team-barber-card"
                   data-barber-id={barber.id}
@@ -4969,31 +5308,10 @@ export default function Admin() {
                   <div className={organizeBeautyNavigation ? "contents" : "aspect-square bg-muted relative"}>
                     <img src={getProfessionalAvatar(barber, resolvedShopBranding)} alt=""
                       className={organizeBeautyNavigation ? "absolute left-4 top-4 h-14 w-14 rounded-lg bg-muted object-cover" : "w-full h-full object-cover"} />
-                    {(multiLocationConfig?.enabled ? canAssignTeamLocation : canManageTeamGlobal) && <ConfirmAction
-                      title={formatBusinessCopy(adminCopy.team.removeTitle, { name: barber.name })}
-                      description={adminCopy.team.removeDescription}
-                      confirmLabel={adminCopy.team.removeConfirm}
-                      confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                      onConfirm={async () => {
-                        try {
-                          await openBarberRemovalFlow(barber);
-                        } catch (err: any) {
-                          toast({ title: adminCopy.common.errorTitle, description: err.message || adminCopy.team.removeError, variant: "destructive" });
-                        }
-                      }}
-                    >
-                      <Button
-                        variant="destructive"
-                        size="icon"
-                        className="absolute top-2 right-2 h-8 w-8"
-                        aria-label={formatBusinessCopy(adminCopy.team.removeAria, { name: barber.name })}
-                      >
-                        <XCircle className="w-4 h-4" />
-                      </Button>
-                    </ConfirmAction>}
+                    {!organizeBeautyNavigation && removeProfessionalAction}
                   </div>
                   <CardContent className="p-4">
-                    <div className={cn(organizeBeautyNavigation && "mb-3 min-h-14 pl-[4.25rem] pr-8")}>
+                    <div className={cn(organizeBeautyNavigation && "mb-3 min-h-14 pl-[4.25rem]")}>
                       <div className="mb-1 flex items-center gap-2">
                         <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: normalizeBarberColor(barber.color) }} />
                         <h3 className="break-words font-bold text-lg">{barber.name}</h3>
@@ -5196,55 +5514,20 @@ export default function Admin() {
                           </div>
                         </DialogContent>
                       </Dialog>}
-                      {!usesCanonicalAuth && canManageUsers && <ConfirmAction
-                        title={formatBusinessCopy(inviteCopy.adminConfirmTitle, { name: barber.name })}
-                        description={inviteCopy.adminConfirmDescription}
-                        confirmLabel={inviteCopy.adminConfirmAction}
-                        confirmClassName="bg-primary text-primary-foreground hover:bg-primary/90"
-                        onConfirm={async () => { await handleCreateBarberInvite(barber); }}
-                      >
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="flex-1 h-8 text-[10px] border-red-500/20 text-red-400 hover:bg-red-500/10"
-                          disabled={invitingBarberId === barber.id}
-                          aria-label={formatBusinessCopy(inviteCopy.adminTriggerAria, { name: barber.name })}
-                        >
-                          {invitingBarberId === barber.id
-                            ? <Loader2 className="mr-1 h-3 w-3 animate-spin" />
-                            : <Copy className="mr-1 h-3 w-3" aria-hidden="true" />}
-                          {invitingBarberId === barber.id ? "A criar..." : inviteCopy.adminTrigger}
-                        </Button>
-                      </ConfirmAction>}
-                      {(multiLocationConfig?.enabled ? canAssignTeamLocation : canManageTeamGlobal) && <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-[10px] text-gray-400 border-white/5"
-                        onClick={async () => {
-                          try {
-                            const response = await apiRequest("PATCH", `/api/barbers/${barber.id}`, { isVisible: !barber.isVisible });
-                            const updatedBarber = await response.json();
-                            await refreshBarbersCache(updatedBarber);
-                            queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
-                            toast({
-                              title: adminCopy.common.successTitle,
-                              description: barber.isVisible ? adminCopy.team.hidden : adminCopy.team.visible,
-                            });
-                          } catch (err: any) {
-                            toast({
-                              title: adminCopy.common.errorTitle,
-                              description: err.message || adminCopy.team.visibilityError,
-                              variant: "destructive",
-                            });
-                          }
-                        }}
-                      >
-                        {barber.isVisible ? adminCopy.common.visible : adminCopy.common.hidden}
-                      </Button>}
+                      {!organizeBeautyNavigation && secondaryProfessionalActions}
                     </div>
+                    {organizeBeautyNavigation && (canManageProfessionalVisibility || (!usesCanonicalAuth && canManageUsers)) && (
+                      <details className="mt-2 border-t border-border pt-2">
+                        <summary className="cursor-pointer rounded py-1 text-xs font-medium text-muted-foreground">Mais ações</summary>
+                        <div className="mt-1 flex flex-wrap items-center gap-2">
+                          {secondaryProfessionalActions}
+                          {removeProfessionalAction}
+                        </div>
+                      </details>
+                    )}
                   </CardContent>
-                </Card>
-              ))}
+                </Card>;
+              })}
             </div>
             {activeBarbers.length === 0 && (isLoadingBarbers || isFetchingBarbers) ? (
               <div className="mt-6 flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-card p-6 text-center text-sm text-gray-400">
@@ -5446,9 +5729,9 @@ export default function Admin() {
               services={services ?? []}
               onOpenShopHours={canManageShopHours ? () => setActiveTab("settings") : undefined}
             >
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
-              <h2 className="text-xl font-bold text-white">{adminCopy.services.heading}</h2>
-              <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <div className={cn("flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6", organizeBeautyNavigation && "max-sm:mb-3 max-sm:gap-2")}>
+              <h2 className="text-xl font-bold text-white">{organizeBeautyNavigation ? "Catálogo de serviços" : adminCopy.services.heading}</h2>
+              <div className={cn("flex w-full flex-col gap-2 sm:w-auto sm:flex-row", organizeBeautyNavigation && "max-sm:flex-row max-sm:flex-wrap max-sm:gap-1.5 max-sm:[&>button]:w-auto max-sm:[&>button]:px-1.5 max-sm:[&>button]:text-xs")}>
                 {canManageCatalogGlobal && (
                   <ServiceCategoriesManager
                     categories={serviceCategories}
@@ -5586,6 +5869,17 @@ export default function Admin() {
                 </Dialog>}
               </div>
             </div>
+            {organizeBeautyNavigation ? (
+              services && services.length > 0 && <BeautyServiceCatalogue
+                key={activeLocation?.id ?? activeLocationId}
+                services={services}
+                categories={serviceCategories}
+                hasBookableProfessional={(id) => activeBarbers.some((barber) => canBarberPerformService(barber, id))}
+                professionalsLoaded={Array.isArray(barbers) && !isBarbersError}
+                formatPrice={formatCents}
+                renderActions={renderServiceActions}
+              />
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {services?.map(service => {
                 const assignedCategory = serviceCategories.find((category) => category.id === service.categoryId);
@@ -5633,223 +5927,13 @@ export default function Admin() {
                         <span>{adminCopy.services.professionalAssociationHelp}</span>
                       </div>
                     )}
-                    <div className="flex flex-wrap gap-2">
-                      {(canManageCatalogGlobal || canManageCatalogLocation) && <Dialog open={editingServiceId === service.id} onOpenChange={(open) => {
-                        if (!open && savingServiceIdRef.current === service.id) return;
-                        setEditingServiceId(open ? service.id : null);
-                        if (open) {
-                          setServiceCategoryDrafts((current) => ({
-                            ...current,
-                            [service.id]: service.categoryId ?? null,
-                          }));
-                        }
-                      }}>
-                        <DialogTrigger asChild>
-                          <Button variant="outline" size="sm" className="flex-1 h-8 text-xs">{adminCopy.common.edit}</Button>
-                        </DialogTrigger>
-                        <DialogContent mobileViewportAware={organizeBeautyNavigation} className="bg-card border-white/10 text-white">
-                          <DialogHeader><DialogTitle>{adminCopy.services.edit}</DialogTitle></DialogHeader>
-                          <div className="space-y-4 pt-4" data-edit-service-form>
-                            {canManageCatalogGlobal && multiLocationConfig?.enabled && (
-                              <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 p-3 text-sm text-amber-100">
-                                <p className="font-semibold">{adminCopy.services.globalDataHeading}</p>
-                                <p className="mt-1 text-xs leading-relaxed text-amber-100/80">
-                                  {adminCopy.services.globalSharedHelp}
-                                </p>
-                              </div>
-                            )}
-                            {canManageCatalogGlobal && <div><Label>{adminCopy.services.nameLabel}</Label><Input defaultValue={service.name} id={`edit-service-name-${service.id}`} className="bg-background border-white/10" /></div>}
-                            {canManageCatalogGlobal && <div><Label>{adminCopy.services.descriptionLabel}</Label><Textarea defaultValue={service.description || ""} id={`edit-service-desc-${service.id}`} className="bg-background border-white/10" /></div>}
-                            {canManageCatalogGlobal && <div>
-                              <Label>{adminCopy.services.agendaLabel}</Label>
-                              <Input
-                                defaultValue={service.agendaLabel || ""}
-                                id={`edit-service-agenda-label-${service.id}`}
-                                className="bg-background border-white/10"
-                                maxLength={40}
-                              />
-                            </div>}
-                            {canManageCatalogGlobal && serviceCategories.length > 0 && (
-                              <div>
-                                <Label>{adminCopy.services.categoryLabel}</Label>
-                                <Select
-                                  value={(serviceCategoryDrafts[service.id] ?? null) === null ? "none" : String(serviceCategoryDrafts[service.id])}
-                                  onValueChange={(value) => setServiceCategoryDrafts((current) => ({
-                                    ...current,
-                                    [service.id]: value === "none" ? null : Number(value),
-                                  }))}
-                                >
-                                  <SelectTrigger className="border-white/10 bg-background text-white" aria-label={adminCopy.services.categoryLabel}>
-                                    <SelectValue placeholder={adminCopy.services.noCategory} />
-                                  </SelectTrigger>
-                                  <SelectContent className={serviceCategorySelectContentClassName}>
-                                    <SelectItem className={serviceCategorySelectItemClassName} value="none">{adminCopy.services.noCategory}</SelectItem>
-                                    {serviceCategories
-                                      .filter((category) => category.isActive || category.id === service.categoryId)
-                                      .map((category) => (
-                                        <SelectItem className={serviceCategorySelectItemClassName} key={category.id} value={String(category.id)}>
-                                          {category.name}{category.isActive ? "" : ` (${adminCopy.services.inactiveCategorySuffix})`}
-                                        </SelectItem>
-                                      ))}
-                                  </SelectContent>
-                                </Select>
-                              </div>
-                            )}
-                            {canManageCatalogLocation && multiLocationConfig?.enabled && (
-                              <div className="border-t border-white/10 pt-4">
-                                <p className="font-semibold text-white">{adminCopy.services.localSectionHeading}</p>
-                                <p className="mt-1 text-xs text-gray-400">
-                                  {formatBusinessCopy(adminCopy.services.localTermsDescription, {
-                                    location: activeLocation?.name || adminCopy.services.localSectionHeading.toLocaleLowerCase("pt-PT"),
-                                  })}
-                                </p>
-                              </div>
-                            )}
-                            {canManageCatalogLocation && <div>
-                              <Label htmlFor={`edit-service-price-${service.id}`}>{multiLocationConfig?.enabled ? adminCopy.services.localPriceLabel : adminCopy.services.priceLabel}</Label>
-                              <Input type="number" step="0.01" defaultValue={service.price / 100} id={`edit-service-price-${service.id}`} className="bg-background border-white/10" />
-                              {multiLocationConfig?.enabled && <p className="mt-1 text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.basePriceLabel, {
-                                price: ((service.basePrice ?? service.price) / 100).toFixed(2),
-                              })}</p>}
-                            </div>}
-                            {canManageCatalogLocation && businessConfig.features.preparationBuffers && (
-                              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                                <div>
-                                  <Label htmlFor={`edit-service-buffer-before-${service.id}`}>{adminCopy.services.bufferBeforeLabel}</Label>
-                                  <Input type="number" min={0} max={720} defaultValue={service.bufferBeforeMinutes ?? 0} id={`edit-service-buffer-before-${service.id}`} className="bg-background border-white/10" />
-                                </div>
-                                <div>
-                                  <Label htmlFor={`edit-service-buffer-after-${service.id}`}>{adminCopy.services.bufferAfterLabel}</Label>
-                                  <Input type="number" min={0} max={720} defaultValue={service.bufferAfterMinutes ?? 0} id={`edit-service-buffer-after-${service.id}`} className="bg-background border-white/10" />
-                                </div>
-                                <p className="text-xs text-gray-400 sm:col-span-2">{adminCopy.services.buffersHelp}</p>
-                              </div>
-                            )}
-                            {canManageCatalogLocation && <div>
-                              <Label htmlFor={`edit-service-dur-${service.id}`}>{multiLocationConfig?.enabled ? adminCopy.services.localDurationLabel : adminCopy.services.durationLabel}</Label>
-                              <Input type="number" defaultValue={service.duration} id={`edit-service-dur-${service.id}`} className="bg-background border-white/10" />
-                              {multiLocationConfig?.enabled && <p className="mt-1 text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.baseDurationLabel, {
-                                duration: service.baseDuration ?? service.duration,
-                              })}</p>}
-                            </div>}
-                            <Button variant="gold" className="w-full" disabled={savingServiceId === service.id} onClick={async (event) => {
-                              if (savingServiceIdRef.current !== null) return;
-                              savingServiceIdRef.current = service.id;
-                              setSavingServiceId(service.id);
-                              try {
-                                const formRoot = event.currentTarget.closest("[data-edit-service-form]");
-                                const name = formRoot?.querySelector<HTMLInputElement>(`#edit-service-name-${service.id}`)?.value || "";
-                                const description = formRoot?.querySelector<HTMLTextAreaElement>(`#edit-service-desc-${service.id}`)?.value || "";
-                                const agendaLabel = getAgendaLabelPayload(formRoot?.querySelector<HTMLInputElement>(`#edit-service-agenda-label-${service.id}`)?.value);
-                                const price = Math.round(Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-price-${service.id}`)?.value || 0) * 100);
-                                const duration = Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-dur-${service.id}`)?.value || 0);
-                                const bufferBeforeMinutes = Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-buffer-before-${service.id}`)?.value || 0);
-                                const bufferAfterMinutes = Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-buffer-after-${service.id}`)?.value || 0);
-                                const categoryId = Object.prototype.hasOwnProperty.call(serviceCategoryDrafts, service.id)
-                                  ? serviceCategoryDrafts[service.id]
-                                  : service.categoryId ?? null;
-                                const payload = {
-                                  ...(canManageCatalogGlobal ? { name, description, agendaLabel, categoryId } : {}),
-                                  ...(canManageCatalogLocation
-                                    ? multiLocationConfig?.enabled
-                                      ? {
-                                          priceOverride: price,
-                                          durationOverride: duration,
-                                          ...(businessConfig.features.preparationBuffers ? { bufferBeforeMinutes, bufferAfterMinutes } : {}),
-                                        }
-                                      : {
-                                          price,
-                                          duration,
-                                          ...(businessConfig.features.preparationBuffers ? { bufferBeforeMinutes, bufferAfterMinutes } : {}),
-                                        }
-                                    : {}),
-                                };
-                                const response = await apiRequest("PATCH", `/api/services/${service.id}`, payload);
-                                if (canManageCatalogGlobal) await assertServiceAgendaLabelPersisted(response, agendaLabel);
-                                queryClient.invalidateQueries({ queryKey: ["/api/services"] });
-                                queryClient.invalidateQueries({ queryKey: ["/api/service-categories"] });
-                                refreshBookableLocationsCache();
-                                queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
-                                setEditingServiceId(null);
-                                toast({ title: adminCopy.common.successTitle, description: adminCopy.services.updateSuccess });
-                              } catch (err: any) {
-                                toast({ title: adminCopy.common.errorTitle, description: err.message || adminCopy.services.updateError, variant: "destructive" });
-                              } finally {
-                                savingServiceIdRef.current = null;
-                                setSavingServiceId(null);
-                              }
-                            }}>
-                              {savingServiceId === service.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
-                              {savingServiceId === service.id ? adminCopy.services.saving : adminCopy.services.save}
-                            </Button>
-                          </div>
-                        </DialogContent>
-                      </Dialog>}
-                      {(multiLocationConfig?.enabled ? canManageCatalogLocation : canManageCatalogGlobal && canManageCatalogLocation) && <ConfirmAction
-                        title={multiLocationConfig?.enabled
-                          ? formatBusinessCopy(adminCopy.services.removeFromLocationTitle, { service: service.name })
-                          : formatBusinessCopy(adminCopy.services.removeTitle, { service: service.name })}
-                        description={multiLocationConfig?.enabled
-                          ? formatBusinessCopy(adminCopy.services.removeFromLocationDescription, {
-                              location: activeLocation?.name || adminCopy.services.localSectionHeading.toLocaleLowerCase("pt-PT"),
-                            })
-                          : adminCopy.services.removeDescription}
-                        confirmLabel={multiLocationConfig?.enabled ? adminCopy.services.removeFromLocationConfirm : adminCopy.services.removeConfirm}
-                        confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                        onConfirm={async () => {
-                          try {
-                            await apiRequest("DELETE", `/api/services/${service.id}`);
-                            queryClient.invalidateQueries({ queryKey: ["/api/services"] });
-                            queryClient.invalidateQueries({ queryKey: ["/api/service-categories"] });
-                            refreshBookableLocationsCache();
-                            queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
-                            toast({ title: adminCopy.common.successTitle, description: multiLocationConfig?.enabled ? adminCopy.services.removedFromLocation : adminCopy.services.removeSuccess });
-                          } catch {
-                            toast({ title: adminCopy.common.errorTitle, description: adminCopy.services.removeError, variant: "destructive" });
-                          }
-                        }}
-                      >
-                        <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-400">
-                          {multiLocationConfig?.enabled ? adminCopy.services.removeFromLocationShort : adminCopy.services.removeConfirm}
-                        </Button>
-                      </ConfirmAction>}
-                      {canManageCatalogLocation && <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 text-[10px] text-gray-400 border-white/5"
-                        onClick={async () => {
-                          try {
-                            await apiRequest("PATCH", `/api/services/${service.id}`, multiLocationConfig?.enabled
-                              ? { isActive: !isServiceActiveHere }
-                              : { isVisible: !isServiceActiveHere });
-                            queryClient.invalidateQueries({ queryKey: ["/api/services"] });
-                            refreshBookableLocationsCache();
-                            queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
-                            toast({
-                              title: adminCopy.common.successTitle,
-                              description: isServiceActiveHere
-                                ? (multiLocationConfig?.enabled ? adminCopy.services.hiddenAtLocation : adminCopy.services.hidden)
-                                : (multiLocationConfig?.enabled ? adminCopy.services.activeAtLocation : adminCopy.services.visible),
-                            });
-                          } catch (err: any) {
-                            toast({
-                              title: adminCopy.common.errorTitle,
-                              description: err.message || adminCopy.services.visibilityError,
-                              variant: "destructive",
-                            });
-                          }
-                        }}
-                      >
-                        {isServiceActiveHere
-                          ? (multiLocationConfig?.enabled ? adminCopy.services.activeAtLocationStatus : adminCopy.common.visible)
-                          : (multiLocationConfig?.enabled ? adminCopy.services.inactiveAtLocationStatus : adminCopy.common.hidden)}
-                      </Button>}
-                    </div>
+                    {renderServiceActions(service)}
                   </CardContent>
                 </Card>
                 );
               })}
             </div>
+            )}
             {(!services || services.length === 0) && (isLoadingServices || isFetchingServices) ? (
               <div className="mt-6 flex items-center justify-center gap-2 rounded-lg border border-white/10 bg-card p-6 text-center text-sm text-gray-400">
                 <Loader2 className="h-4 w-4 animate-spin text-primary" />

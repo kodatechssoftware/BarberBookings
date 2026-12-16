@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from "@playwright/test";
+import { openAdminArea } from "./admin-navigation";
 import type { PublicProposalAppointment } from "../../shared/appointment-requests";
 import {
   beautyV2ConsultationCapabilityCodes,
@@ -1888,7 +1889,7 @@ test("settings managers confirm location-scoped Beauty v2 feature changes on des
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 960 }]) {
     await page.setViewportSize(viewport);
     await page.goto("/admin");
-    await page.getByRole("tab", { name: "Funcionalidades" }).click();
+    await openAdminArea(page, "Funcionalidades");
     const panel = page.getByTestId("beauty-v2-feature-settings");
     await expect(panel).toBeVisible();
     await expect(panel.getByRole("switch")).toHaveCount(7);
@@ -2183,7 +2184,7 @@ type CompatibilityFixturePair = {
 const compatibilityEndpoint = "**/api/admin/parallel-service-compatibilities";
 
 async function openServiceConfiguration(page: Page) {
-  await page.getByRole("tablist", { name: "Áreas da administração" }).getByRole("tab", { name: "Serviços", exact: true }).click();
+  await openAdminArea(page, "Serviços");
 }
 
 async function pickCompatibilityService(page: Page, name: string, search = name) {
@@ -2198,6 +2199,7 @@ async function prepareServiceConfiguration(page: Page, catalogue = services) {
   });
   expect(login.ok()).toBe(true);
   await page.route(/\/api\/services(?:\?.*)?$/, (route) => route.fulfill({ json: catalogue }));
+  await page.route(/\/api\/barbers(?:\?.*)?$/, (route) => route.fulfill({ json: professionals }));
   await page.route("**/api/beauty-v2/features", (route) => route.fulfill({ json: {
     enabled: true, appointmentRequests: true, appointmentRequestsAvailable: true,
     multiServiceAppointments: true, parallelServiceScheduling: true, googleReviews: true,
@@ -2297,29 +2299,91 @@ test("Beauty services keep the catalogue first and save all compatibility modes 
   await expect(tabs.getByRole("tab", { name: "Regras de agendamento" })).toHaveAttribute("aria-selected", "true");
   await page.screenshot({ path: testInfo.outputPath("regras-desktop.png"), animations: "disabled" });
   await tabs.getByRole("tab", { name: "Compatibilidades" }).click();
-  await expect(page.getByText("Os inícios diferentes estão desligados neste estabelecimento.", { exact: false })).toBeVisible();
+  await expect(page.getByText(/As autorizações ficam guardadas/)).toBeVisible();
   await pickCompatibilityService(page, "Pedicure spa");
   await expect(pair("Manicure")).toHaveValue("staggered");
 });
 
 test("Beauty Admin configuration fits mobile with a large catalogue and keeps other areas accessible", async ({ page }, testInfo) => {
-  const largeCatalogue = [...services, ...Array.from({ length: 88 }, (_, index) => ({
+  const hidden = { ...services[1], isVisible: false, isActive: false };
+  const largeCatalogue = [services[0], hidden, ...services.slice(2), ...Array.from({ length: 88 }, (_, index) => ({
     ...services[0], id: 101 + index, name: "Tratamento " + String(index + 1).padStart(2, "0"),
-  })), { ...services[0], id: 189, name: "Água Termal e Massagem de Relaxamento Profundo" }];
+  })), { ...services[0], id: 189, name: "Água Termal e Massagem de Relaxamento Profundo", categoryId: 4 }];
   await prepareServiceConfiguration(page, largeCatalogue);
   await page.route(/\/api\/admin\/(?:appointment-requests|expense-series)(?:\?.*)?$/, (route) => route.fulfill({ json: [] }));
-  await page.route(compatibilityEndpoint, (route) => route.fulfill({ json: {
+  await page.route("**/api/service-categories", (route) => route.fulfill({ json: [
+    { id: 4, name: "Bem-estar", sortOrder: 0, isActive: true, serviceCount: 1 },
+  ] }));
+  const visibilityUpdates: boolean[] = [];
+  await page.route("**/api/services/12", async (route) => {
+    expect(route.request().method()).toBe("PATCH");
+    const { isVisible } = route.request().postDataJSON() as { isVisible: boolean };
+    hidden.isVisible = isVisible;
+    hidden.isActive = isVisible;
+    visibilityUpdates.push(isVisible);
+    await route.fulfill({ json: hidden });
+  });
+  const compatibilitySettings = {
     partialOverlapEnabled: true,
     pairs: [
       { firstServiceId: 11, secondServiceId: 13, allowSameStart: true, allowPartialOverlap: true },
       { firstServiceId: 11, secondServiceId: 189, allowSameStart: false, allowPartialOverlap: true },
+      { firstServiceId: 11, secondServiceId: 12, allowSameStart: true, allowPartialOverlap: false },
     ],
-  } }));
+  };
+  await page.route(compatibilityEndpoint, (route) => route.fulfill({ json: compatibilitySettings }));
+  const navigation = page.getByRole("tablist", { name: "Áreas da administração" });
+  const menu = page.getByRole("button", { name: "Menu", exact: true });
+  const selectedTab = (name: string) => navigation.getByRole("tab", { name, exact: true });
+
   await page.setViewportSize({ width: 320, height: 780 });
   await page.goto("/admin");
+  for (const width of [320, 375, 390]) {
+    await page.setViewportSize({ width, height: 780 });
+    await expect(menu).toBeVisible();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(selectedTab("Agenda")).toHaveAttribute("aria-selected", "true");
+    await expect(selectedTab("Marcações")).toBeVisible();
+    await expect(selectedTab("Pedidos")).toBeVisible();
+    await expect(selectedTab("Serviços")).toBeHidden();
+    const agenda = await page.getByRole("tabpanel", { name: "Agenda", exact: true }).boundingBox();
+    expect(agenda?.y, `Agenda starts early at ${width}px`).toBeLessThan(235);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 1);
+    await menu.click();
+    await expect(selectedTab("Serviços")).toBeVisible();
+    await expect(navigation.getByRole("group", { name: "Configurações" })).toBeVisible();
+    await selectedTab("Serviços").focus();
+    await page.keyboard.press("ArrowRight");
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(selectedTab("Serviços")).toHaveAttribute("aria-selected", "false");
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeFocused();
+    await expect(selectedTab("Serviços")).toBeHidden();
+  }
+  await page.setViewportSize({ width: 390, height: 780 });
+  await page.screenshot({ path: testInfo.outputPath("navegacao-mobile.png"), animations: "disabled" });
+  await menu.click();
+  await page.screenshot({ path: testInfo.outputPath("menu-mobile.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 320, height: 780 });
   await openServiceConfiguration(page);
+  await expect(menu).toHaveAttribute("aria-expanded", "false");
+  await expect(page.getByText("Serviços", { exact: true }).filter({ visible: true }).first()).toBeVisible();
   const tabs = page.getByRole("tablist", { name: "Gestão de serviços" });
+  const catalogue = page.getByRole("region", { name: "Catálogo de serviços" });
+  await expect(catalogue.getByRole("rowheader")).toHaveCount(15);
+  await expect(catalogue.getByText("97 serviços", { exact: true })).toBeVisible();
+  await expect(catalogue.getByText("25,00 €").first()).toBeVisible();
+  await catalogue.getByRole("combobox", { name: "Estado" }).selectOption("available");
+  await expect(catalogue.getByRole("rowheader")).toHaveCount(7);
+  await expect(catalogue.getByText("Pode ser marcado").first()).toBeVisible();
+  await catalogue.getByRole("combobox", { name: "Estado" }).selectOption("all");
+  await catalogue.getByRole("button", { name: "Página seguinte do catálogo" }).click();
+  await expect(catalogue.getByText("Página 2 de 7")).toBeVisible();
+  await catalogue.getByRole("combobox", { name: "Categoria" }).selectOption("4");
   const lastService = page.getByTestId("admin-service-card-189");
+  await expect(lastService).toBeVisible();
+  await expect(catalogue.getByRole("rowheader")).toHaveCount(1);
+  await catalogue.getByRole("searchbox", { name: "Pesquisar serviços" }).fill("agua termal");
   await expect(lastService).toBeVisible();
   await lastService.getByRole("button", { name: "Editar", exact: true }).click();
   const editDialog = page.getByRole("dialog");
@@ -2328,19 +2392,53 @@ test("Beauty Admin configuration fits mobile with a large catalogue and keeps ot
   await expect(editDialog.getByRole("button", { name: /Guardar/ })).toBeInViewport();
   await page.keyboard.press("Escape");
   await expect(editDialog).toHaveCount(0);
+  await lastService.getByRole("button", { name: "Remover", exact: true }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Voltar" }).click();
+  await expect(page.getByRole("alertdialog")).toHaveCount(0);
+
+  await catalogue.getByRole("combobox", { name: "Categoria" }).selectOption("all");
+  await catalogue.getByRole("searchbox").fill("");
+  await catalogue.getByRole("combobox", { name: "Estado" }).selectOption("hidden");
+  const inactive = page.getByTestId("admin-service-card-12");
+  await expect(catalogue.getByRole("rowheader")).toHaveCount(1);
+  await expect(inactive.getByText("Oculto", { exact: true })).toBeVisible();
+  await expect(inactive.getByText("Indisponível", { exact: true })).toBeVisible();
+
+  await tabs.getByRole("tab", { name: "Compatibilidades" }).click();
+  const frozen = page.getByText("Autorizações com serviços desativados (1)", { exact: true });
+  await frozen.click();
+  await expect(page.getByText("Manicure · Nail art (desativado)", { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Compatibilidade com Nail art" })).toHaveCount(0);
+
+  await tabs.getByRole("tab", { name: "Serviços" }).click();
+  await catalogue.getByRole("combobox", { name: "Estado" }).selectOption("hidden");
+  await inactive.getByRole("button", { name: "Mostrar", exact: true }).click();
+  await expect.poll(() => visibilityUpdates.length).toBe(1);
+  await expect(inactive).toHaveCount(0);
+  await catalogue.getByRole("combobox", { name: "Estado" }).selectOption("all");
+  await expect(inactive.getByText("Visível", { exact: true })).toBeVisible();
+  await expect(page.getByText("Serviço visível no site.", { exact: true })).toBeHidden({ timeout: 10_000 });
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.screenshot({ path: testInfo.outputPath("catalogo-mobile-320.png"), animations: "disabled" });
   await tabs.getByRole("tab", { name: "Compatibilidades" }).click();
   await pickCompatibilityService(page, "Manicure");
   const panel = page.getByTestId("parallel-service-compatibilities");
-  await expect(panel.getByRole("listitem")).toHaveCount(12);
+  await expect(frozen).toHaveCount(0);
+  await panel.getByRole("searchbox").fill("Nail art");
+  await expect(panel.getByRole("combobox", { name: "Compatibilidade com Nail art" })).toHaveValue("same");
+  await panel.getByRole("searchbox").fill("");
+  await expect(panel.locator("ul").last().getByRole("listitem")).toHaveCount(12);
   await expect(panel.getByText("Página 1 de 8")).toBeVisible();
   await panel.getByRole("button", { name: "Página seguinte" }).click();
   await expect(panel.getByText("Página 2 de 8")).toBeVisible();
   await panel.getByRole("searchbox", { name: "Pesquisar outros serviços" }).fill("agua termal");
-  await expect(panel.getByRole("listitem")).toHaveCount(1);
+  await expect(panel.locator("ul").last().getByRole("listitem")).toHaveCount(1);
   await expect(panel.getByRole("combobox", { name: "Compatibilidade com Água Termal e Massagem de Relaxamento Profundo" })).toHaveValue("staggered");
   await panel.getByRole("searchbox").fill("");
   await panel.getByRole("checkbox", { name: "Só compatibilidades configuradas" }).check();
-  await expect(panel.getByRole("listitem")).toHaveCount(2);
+  await expect(panel.locator("ul").last().getByRole("listitem")).toHaveCount(3);
+  await panel.getByText("Ver exemplos de simultaneidade", { exact: true }).click();
+  await expect(panel.getByText(/Cabelo 10h00–11h00 e manicure 10h30–11h00/)).toBeVisible();
   await page.evaluate(() => window.scrollTo(0, 0));
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
   const tabWidths = await tabs.getByRole("tab").evaluateAll((buttons) => buttons.map((button) => [button.clientWidth, button.scrollWidth]));
@@ -2350,31 +2448,37 @@ test("Beauty Admin configuration fits mobile with a large catalogue and keeps ot
   await page.setViewportSize({ width: 390, height: 844 });
   await tabs.getByRole("tab", { name: "Regras de agendamento" }).click();
   await expect(page.getByRole("button", { name: "Abrir Horário" })).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("regras-mobile.png"), fullPage: true, animations: "disabled" });
   await page.getByRole("button", { name: "Abrir Horário" }).click();
-  const navigation = page.getByRole("tablist", { name: "Áreas da administração" });
-  await expect(navigation.getByRole("tab", { name: "Horário", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator('[aria-current="page"]')).toHaveText("Horário");
 
-  await navigation.getByRole("tab", { name: "Equipa", exact: true }).click();
+  await openAdminArea(page, "Equipa");
   const teamCard = page.getByTestId("team-barber-card").first();
   await expect(teamCard.getByRole("button", { name: "Editar", exact: true })).toBeVisible();
   expect((await teamCard.locator("img").boundingBox())!.height).toBeLessThanOrEqual(60);
-  await page.getByRole("tabpanel", { name: "Equipa", exact: true }).screenshot({ path: testInfo.outputPath("equipa-mobile.png"), animations: "disabled" });
+  await expect(teamCard.getByRole("button", { name: /remover/i })).toBeHidden();
+  await teamCard.getByText("Mais ações", { exact: true }).click();
+  await teamCard.getByRole("button", { name: /remover/i }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Voltar" }).click();
 
-  await navigation.getByRole("tab", { name: "Estabelecimento", exact: true }).click();
+  await openAdminArea(page, "Estabelecimento");
   const locationTabs = page.getByRole("tablist", { name: "Configuração do estabelecimento" });
   await expect(locationTabs.getByRole("tab", { name: "Dados do estabelecimento" })).toHaveAttribute("aria-selected", "true");
   await expect(page.getByRole("button", { name: /Editar/ }).first()).toBeVisible();
   await expect(page.getByRole("textbox", { name: /Ligação para ver as avaliações/ })).toHaveCount(0);
-  await page.getByRole("tabpanel", { name: "Estabelecimento", exact: true }).screenshot({ path: testInfo.outputPath("estabelecimento-mobile.png"), animations: "disabled" });
   await locationTabs.getByRole("tab", { name: "Avaliações Google" }).click();
   await expect(page.getByRole("textbox", { name: /Ligação para ver as avaliações/ })).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
 
   for (const name of ["Agenda", "Marcações", "Pedidos", "Complementos / Extras", "Consumos por Serviço", "Bloqueados", "Relatórios", "Funcionalidades"]) {
-    const tab = navigation.getByRole("tab", { name, exact: true });
-    await tab.click();
-    await expect(tab).toHaveAttribute("aria-selected", "true");
+    await openAdminArea(page, name);
+    expect(await page.getByRole("tabpanel", { name, exact: true }).count(), name).toBeGreaterThan(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(391);
   }
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await expect(menu).toBeHidden();
+  await expect(selectedTab("Serviços")).toBeVisible();
+  await expect(navigation.getByRole("group", { name: "Configurações" })).toBeVisible();
+  await openServiceConfiguration(page);
+  await expect(catalogue.getByRole("columnheader", { name: "Marcação online" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("catalogo-desktop.png"), animations: "disabled" });
 });
