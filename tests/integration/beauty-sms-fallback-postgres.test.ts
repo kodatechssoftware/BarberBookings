@@ -524,18 +524,37 @@ test("Beauty SMS pilot uses PostgreSQL, fake providers and the existing outbox",
         assert.equal((await state(event.id)).reason, revision === 4 ? "APPOINTMENT_LIMIT" : null);
       }
       const segmentLimited = sms(deliver, { businessKey: "segment-test", limits: { monthlySegments: 1 } });
-      const longer = await fixture();
-      await database.query("UPDATE locations SET name=$2 WHERE id=$1", [main.id, "ã".repeat(75)]);
-      await segmentLimited.setPreference(longer.locationId, longer.phone, true);
-      await processMetaLateFailureEmailFallback(longer.eventId, deps(segmentLimited));
-      assert.equal((await state(longer.eventId)).reason, "MONTHLY_BUDGET_LIMIT");
+      const monthly = [await fixture(), await fixture()];
+      for (const row of monthly) {
+        await segmentLimited.setPreference(row.locationId, row.phone, true);
+        await processMetaLateFailureEmailFallback(row.eventId, deps(segmentLimited));
+      }
+      assert.equal((await state(monthly[0].eventId)).segments, 1);
+      assert.equal((await state(monthly[1].eventId)).reason, "MONTHLY_BUDGET_LIMIT");
 
       const spiking = sms(deliver, { businessKey: "spike-test", limits: { spikeMinimumFailures: 1, spikeFailurePercent: 50 } });
       const failed = await fixture({ attempted: true });
       await spiking.setPreference(failed.locationId, failed.phone, true);
       await processMetaLateFailureEmailFallback(failed.eventId, deps(spiking));
       assert.equal((await state(failed.eventId)).reason, "WHATSAPP_FAILURE_SPIKE");
-      assert.equal(smsCalls.length, 4);
+      assert.equal(smsCalls.length, 5);
+    });
+    await t.test("an oversized SMS reaches the email fallback exactly once", async () => {
+      resetCounters();
+      const { rows: [site] } = await database.query("SELECT name FROM locations WHERE id=$1", [main.id]);
+      const pilot = sms(deliver, { businessKey: "single-segment-email-fallback" });
+      try {
+        await database.query("UPDATE locations SET name=$2 WHERE id=$1", [main.id, "\u00e3".repeat(75)]);
+        const row = await fixture();
+        await pilot.setPreference(row.locationId, row.phone, true);
+        await Promise.all([processMetaLateFailureEmailFallback(row.eventId, deps(pilot)),
+          processMetaLateFailureEmailFallback(row.eventId, deps(pilot))]);
+        assert.equal((await state(row.eventId)).reason, "SMS_CONTENT_DOES_NOT_FIT");
+        assert.equal(smsCalls.length, 0);
+        assert.deepEqual(emailCalls, ["client@example.test"]);
+      } finally {
+        await database.query("UPDATE locations SET name=$2 WHERE id=$1", [main.id, site.name]);
+      }
     });
   } finally {
     await appPool?.end();

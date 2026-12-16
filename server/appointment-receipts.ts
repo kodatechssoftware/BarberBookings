@@ -1,6 +1,6 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
-import { appointmentReceiptHref } from "@shared/appointment-receipts";
+import { appointmentReceiptHref, appointmentReceiptPath, appointmentReceiptTokenPattern } from "@shared/appointment-receipts";
 import { getPublicBaseUrl } from "./public-url";
 
 export type ReceiptSubject = { kind: "request" | "appointment"; id: number; locationId: number };
@@ -120,7 +120,7 @@ export async function getReceiptEmailUrl(
   database: ReceiptDatabase, kind: ReceiptSubject["kind"], id: number, recipient: string,
 ) {
   try {
-    return await loadReceiptEmailUrl(database, kind, id, recipient);
+    return await loadReceiptUrl(database, kind, id, "customer_email", recipient);
   } catch {
     // This optional link must not stop an otherwise eligible notification.
     console.warn("Beauty receipt link unavailable for email.");
@@ -128,8 +128,18 @@ export async function getReceiptEmailUrl(
   }
 }
 
-async function loadReceiptEmailUrl(
-  database: ReceiptDatabase, kind: ReceiptSubject["kind"], id: number, recipient: string,
+export async function getAppointmentReceiptSmsUrl(database: ReceiptDatabase, id: number, recipient: string) {
+  const url = await loadReceiptUrl(database, "appointment", id, "customer_phone", recipient);
+  if (!url || !URL.canParse(url)) return undefined;
+  const parsed = new URL(url);
+  return parsed.protocol === "https:" && parsed.pathname === appointmentReceiptPath && !parsed.search
+    && !parsed.username && !parsed.password && parsed.hash.startsWith("#ref=")
+    && appointmentReceiptTokenPattern.test(parsed.hash.slice(5)) ? url : undefined;
+}
+
+async function loadReceiptUrl(
+  database: ReceiptDatabase, kind: ReceiptSubject["kind"], id: number,
+  contact: "customer_phone" | "customer_email", recipient: string,
 ) {
   const subjectTable = kind === "request" ? "appointment_requests" : "appointments";
   const enabled = await database.query(`
@@ -138,7 +148,7 @@ async function loadReceiptEmailUrl(
     WHERE subject.id = $1 AND to_jsonb(location)->>'appointment_receipts_enabled' = 'true'
   `, [id]);
   if (!enabled.rowCount) return undefined;
-  // Match the recipient and active capability in the same snapshot. A concurrent
+  // Match the current contact and active capability in the same snapshot. A concurrent
   // contact change revokes any link already read before the change.
   const join = kind === "request"
     ? "receipt.request_id = subject.id"
@@ -149,7 +159,7 @@ async function loadReceiptEmailUrl(
     ${kind === "appointment" ? `LEFT JOIN ${receiptTable("appointment_requests")} request
       ON request.appointment_id = subject.id AND request.location_id = subject.location_id` : ""}
     JOIN ${receiptTable("beauty_appointment_receipts")} receipt ON ${join} AND receipt.location_id = subject.location_id
-    WHERE subject.id = $1 AND subject.customer_email = $2 ${pendingRequest}
+    WHERE subject.id = $1 AND subject.${contact} = $2 ${pendingRequest}
       AND receipt.revoked_at IS NULL AND receipt.expires_at > now()
   `, [id, recipient]);
   const row = result.rows[0];
