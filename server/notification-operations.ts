@@ -125,7 +125,7 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
           ('whatsapp','unknown',CASE WHEN event.whatsapp_status='unknown' THEN event.whatsapp_attempted_at END),
           ('email','attempted',event.email_attempted_at),
           ('email','accepted',event.email_sent_at),
-          ('email',event.email_status,CASE WHEN event.email_status IN ('unknown','failed') THEN event.updated_at END)
+          ('email',event.email_status,CASE WHEN event.email_status IN ('unknown','failed','skipped') THEN event.updated_at END)
         ) step(channel,status,at) WHERE step.at IS NOT NULL
         ${relations.sms ? `UNION ALL
           SELECT 'sms',receipt.status,receipt.received_at,NULL
@@ -134,7 +134,11 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
           UNION ALL
           SELECT 'sms','attempted',attempt.started_at,NULL
           FROM ${table("appointment_sms_attempts")} attempt
-          WHERE attempt.event_id=event.id AND attempt.started_at IS NOT NULL` : ""}
+          WHERE attempt.event_id=event.id AND attempt.started_at IS NOT NULL
+          UNION ALL
+          SELECT 'sms','skipped',attempt.updated_at,NULL
+          FROM ${table("appointment_sms_attempts")} attempt
+          WHERE attempt.event_id=event.id AND attempt.status='skipped'` : ""}
         UNION ALL
         SELECT 'manual',CASE WHEN audit.action='appointment.whatsapp_manual_contacted' THEN 'contacted' ELSE 'opened' END,
           audit.created_at AT TIME ZONE 'UTC',audit.actor_name

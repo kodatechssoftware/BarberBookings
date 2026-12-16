@@ -1,6 +1,7 @@
 import { withSmsStatuses } from "./notification-sms-status";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import { notificationOperationsRoute, notificationPreferenceInput, notificationPreferenceRoute } from "@shared/notification-operations";
+import { requireNotificationOperator } from "./notification-diagnostics";
 import { changeNotificationPreference, getNotificationPreferencePolicy, notificationPreference, readNotificationTimeline } from "./notification-operations";
 import type { Express } from "express";
 import type { Server } from "http";
@@ -1998,7 +1999,7 @@ export async function registerRoutes(
 
   if (isDevelopmentDeployment) {
 
-    app.post("/api/admin/dev/whatsapp/meta/test", requireAdmin, async (req, res) => {
+    app.post("/api/admin/dev/whatsapp/meta/test", requireAdmin, requireCommunicationOperator, async (req, res) => {
       const parsed = metaWhatsappTestInputSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ message: "Indique um destinatario WhatsApp valido." });
@@ -2017,7 +2018,7 @@ export async function registerRoutes(
       }
     });
 
-    app.get("/api/admin/dev/whatsapp/meta/test/:id", requireAdmin, async (req, res) => {
+    app.get("/api/admin/dev/whatsapp/meta/test/:id", requireAdmin, requireCommunicationOperator, async (req, res) => {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({ message: "Identificador de teste invalido." });
@@ -2040,7 +2041,7 @@ export async function registerRoutes(
       });
     });
 
-    app.get("/api/admin/dev/notifications/reschedule/:id", requireAdmin, async (req, res) => {
+    app.get("/api/admin/dev/notifications/reschedule/:id", requireAdmin, requireCommunicationOperator, async (req, res) => {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({ message: "Identificador de notificacao invalido." });
@@ -2071,7 +2072,7 @@ export async function registerRoutes(
       });
     });
 
-    app.get("/api/admin/dev/notifications/appointment/:appointmentId", requireAdmin, async (req, res) => {
+    app.get("/api/admin/dev/notifications/appointment/:appointmentId", requireAdmin, requireCommunicationOperator, async (req, res) => {
       const appointmentId = Number(req.params.appointmentId);
       if (!Number.isInteger(appointmentId) || appointmentId <= 0) return res.status(400).json({ message: "Identificador invalido." });
       const events = await storage.getAppointmentNotificationEvents(appointmentId);
@@ -2086,7 +2087,7 @@ export async function registerRoutes(
       })));
     });
 
-    app.get("/api/admin/dev/webhooks/meta/receipts/:wamid", requireAdmin, async (req, res) => {
+    app.get("/api/admin/dev/webhooks/meta/receipts/:wamid", requireAdmin, requireCommunicationOperator, async (req, res) => {
       const wamid = req.params.wamid.trim();
       if (!wamid || wamid.length > 500) return res.status(400).json({ message: "wamid invalido." });
       const receipts = await storage.getMetaWebhookReceipts(wamid);

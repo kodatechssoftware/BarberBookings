@@ -33,7 +33,7 @@ function communicationKindTitle(kind: AppointmentCommunicationKind) {
 
 const whatsappLabels: Record<AppointmentWhatsAppStatus, string> = {
   pending: "Pendente",
-  accepted: "Aceite pela Meta",
+  accepted: "Aceite para envio",
   sent: "Enviado",
   delivered: "Entregue",
   read: "Lido",
@@ -67,7 +67,7 @@ type CommunicationDisplay = AppointmentCommunicationDetails["current"][number];
 const activityLabels: Record<NonNullable<CommunicationDisplay["activity"]>["kind"], string> = {
   registered: "Registo criado",
   whatsapp_attempted: "Tentativa WhatsApp",
-  whatsapp_accepted: "Aceite pela Meta",
+  whatsapp_accepted: "Aceite para envio",
   whatsapp_sent: "WhatsApp enviado",
   whatsapp_delivered: "WhatsApp entregue",
   whatsapp_read: "WhatsApp lido",

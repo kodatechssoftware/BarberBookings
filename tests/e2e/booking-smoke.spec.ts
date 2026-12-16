@@ -1,3 +1,4 @@
+import { notificationOperatorTestHeaders } from "../helpers/notification-operator";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import ExcelJS from "exceljs";
 import { calendarTimeInTimeZone, getAvailableTimeSlots } from "../../client/src/lib/availability";
@@ -4241,14 +4242,14 @@ test.describe("booking rules", () => {
       appointment = (await appointmentsResponse.json()).find((candidate: any) => candidate.customerName === customerName);
       expect(appointment).toBeTruthy();
 
-      const initialEvents = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`)).json();
+      const initialEvents = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`, { headers: notificationOperatorTestHeaders })).json();
       expect(initialEvents.map((event: any) => event.eventType)).toEqual(["appointment_confirmation"]);
 
       const serviceUpdate = await request.patch(`/api/appointments/${appointment.id}`, {
         data: { serviceId: alternateService.id },
       });
       expect(serviceUpdate.ok(), await serviceUpdate.text()).toBe(true);
-      let events = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`)).json();
+      let events = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`, { headers: notificationOperatorTestHeaders })).json();
       expect(events.map((event: any) => event.eventType)).toEqual([
         "appointment_confirmation", "appointment_updated",
       ]);
@@ -4257,14 +4258,14 @@ test.describe("booking rules", () => {
         data: { serviceId: alternateService.id },
       });
       expect(noOpUpdate.ok(), await noOpUpdate.text()).toBe(true);
-      events = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`)).json();
+      events = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`, { headers: notificationOperatorTestHeaders })).json();
       expect(events).toHaveLength(2);
 
       const rescheduleUpdate = await request.patch(`/api/appointments/${appointment.id}`, {
         data: { startTime: rescheduledStart, serviceId: service.id },
       });
       expect(rescheduleUpdate.ok(), await rescheduleUpdate.text()).toBe(true);
-      events = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`)).json();
+      events = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`, { headers: notificationOperatorTestHeaders })).json();
       expect(events.map((event: any) => event.eventType)).toEqual([
         "appointment_confirmation", "appointment_updated", "appointment_rescheduled",
       ]);
@@ -4277,7 +4278,7 @@ test.describe("booking rules", () => {
         data: { status: "cancelled", expectedStatus: "booked" },
       });
       expect(repeatedCancellation.status()).toBe(409);
-      events = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`)).json();
+      events = await (await request.get(`/api/admin/dev/notifications/appointment/${appointment.id}`, { headers: notificationOperatorTestHeaders })).json();
       expect(events.map((event: any) => event.eventType)).toEqual([
         "appointment_confirmation", "appointment_updated", "appointment_rescheduled", "appointment_cancelled",
       ]);
