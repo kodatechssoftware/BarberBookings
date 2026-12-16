@@ -1,18 +1,76 @@
 \set ON_ERROR_STOP on
 -- Run with an authorised KodaTechs PostgreSQL read role, never as an app account.
 -- Supply psql variables schema, business_key and budget_month (first day, YYYY-MM-DD).
+-- Optional limits come from the current policy of that business.
+\if :{?monthly_segments_limit}
+\else
+  \set monthly_segments_limit ''
+\endif
+\if :{?monthly_eur_micros_limit}
+\else
+  \set monthly_eur_micros_limit ''
+\endif
+\if :{?hourly_limit}
+\else
+  \set hourly_limit ''
+\endif
+\if :{?contact_24h_limit}
+\else
+  \set contact_24h_limit ''
+\endif
+\if :{?appointment_limit}
+\else
+  \set appointment_limit ''
+\endif
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
 
-SELECT business_key, location_id, budget_month,
-       count(*) FILTER (WHERE started_at IS NOT NULL) AS submissions_started,
-       count(*) FILTER (WHERE status = 'delivered') AS delivered,
-       count(*) FILTER (WHERE status = 'unknown') AS unknown_outcomes,
-       coalesce(sum(segments) FILTER (WHERE status NOT IN ('skipped', 'suppressed')), 0) AS reserved_segments,
-       coalesce(sum(estimated_cost_cents) FILTER (WHERE status NOT IN ('skipped', 'suppressed')), 0) AS reserved_estimated_cents
-FROM :"schema".appointment_sms_attempts
-WHERE business_key = :'business_key' AND budget_month = :'budget_month'::date
-GROUP BY business_key, location_id, budget_month
-ORDER BY location_id;
+SELECT business_key, provider, paused, updated_at
+FROM :"schema".appointment_sms_submission_control
+WHERE business_key = :'business_key';
+
+WITH monthly AS (
+  SELECT location_id, started_at, status, segments, charged_cost_eur_micros AS charge,
+         coalesce(estimated_cost_eur_micros, estimated_cost_cents::bigint * 10000) AS estimate,
+         status NOT IN ('skipped', 'suppressed') AS reserved
+  FROM :"schema".appointment_sms_attempts
+  WHERE business_key = :'business_key' AND budget_month = :'budget_month'::date
+), usage AS (
+  SELECT location_id,
+         count(*) AS decisions, count(*) FILTER (WHERE started_at IS NOT NULL) AS submissions_started,
+         count(*) FILTER (WHERE status = 'delivered') AS delivered,
+         count(*) FILTER (WHERE status = 'unknown') AS unknown_outcomes,
+         coalesce(sum(segments) FILTER (WHERE reserved), 0) AS budget_segments,
+         coalesce(sum(segments) FILTER (WHERE started_at IS NOT NULL), 0) AS submitted_segments,
+         coalesce(sum(estimate) FILTER (WHERE reserved), 0) AS estimated_eur_micros,
+         count(charge) AS charges_reconciled,
+         coalesce(sum(charge), 0) AS charged_eur_micros,
+         coalesce(sum(estimate) FILTER (WHERE reserved AND charge IS NULL), 0) AS outstanding_eur_micros,
+         coalesce(sum(coalesce(charge, estimate)) FILTER (WHERE reserved), 0) AS budget_used_eur_micros
+  FROM monthly
+  GROUP BY GROUPING SETS ((), (location_id))
+)
+SELECT *, CASE WHEN location_id IS NULL THEN round(100.0 * budget_segments /
+            nullif(nullif(:'monthly_segments_limit', '')::bigint, 0), 2) END AS monthly_segments_pct,
+          CASE WHEN location_id IS NULL THEN round(100.0 * budget_used_eur_micros /
+            nullif(nullif(:'monthly_eur_micros_limit', '')::bigint, 0), 2) END AS monthly_budget_pct
+FROM usage ORDER BY location_id NULLS FIRST;
+
+WITH reserved AS (
+  SELECT reserved_at, contact_key, appointment_id
+  FROM :"schema".appointment_sms_attempts
+  WHERE business_key = :'business_key' AND status NOT IN ('skipped', 'suppressed')
+)
+SELECT (SELECT count(*) FROM reserved WHERE reserved_at > now() - interval '1 hour') AS reservations_last_hour,
+       nullif(:'hourly_limit', '')::bigint AS hourly_limit,
+       (SELECT coalesce(max(used), 0) FROM (
+          SELECT count(*) AS used FROM reserved WHERE reserved_at > now() - interval '1 day' AND contact_key IS NOT NULL
+          GROUP BY contact_key
+        ) contacts) AS peak_reservations_per_contact_last_24h,
+       nullif(:'contact_24h_limit', '')::bigint AS contact_24h_limit,
+       (SELECT coalesce(max(used), 0) FROM (
+          SELECT count(*) AS used FROM reserved GROUP BY appointment_id
+        ) appointments) AS peak_reservations_per_appointment,
+       nullif(:'appointment_limit', '')::bigint AS appointment_limit;
 
 SELECT business_key, budget_month, threshold_pct, created_at
 FROM :"schema".appointment_sms_budget_alerts

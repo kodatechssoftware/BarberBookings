@@ -28,13 +28,16 @@ const policySchema = z.strictObject({
     monthlySegments: positiveInt.optional(),
     monthlyCents: positiveInt.optional(),
     segmentCostCents: positiveInt.max(10_000).optional(),
+    monthlyBudgetEurMicros: z.number().int().positive().max(10_000_000_000).optional(),
+    segmentCostEurMicros: z.number().int().positive().max(100_000_000).optional(),
     hourlyMessages: positiveInt.optional(),
     dailyPerContact: positiveInt.optional(),
     perAppointment: positiveInt.optional(),
     spikeWindowMinutes: positiveInt.max(1_440).optional(),
     spikeMinimumFailures: positiveInt.optional(),
     spikeFailurePercent: positiveInt.max(100).optional(),
-  }).optional(),
+  }).refine(limits => !(limits.monthlyCents !== undefined && limits.monthlyBudgetEurMicros !== undefined)
+    && !(limits.segmentCostCents !== undefined && limits.segmentCostEurMicros !== undefined)).optional(),
 });
 
 export type BeautyNotificationSimulation = {

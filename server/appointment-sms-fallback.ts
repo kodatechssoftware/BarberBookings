@@ -8,12 +8,13 @@ import { notificationTable as table, notificationManualContactSql, notificationS
 import { isAppointmentReminderDeliveryWindow } from "./appointment-reminders";
 import { classifyMetaAppointmentError } from "./meta-appointment-errors";
 import { measureSmsSegments, type SmsOutcome, type SmsProvider, type SmsReceipt, type SmsSubmission } from "./sms-provider";
-import { formatSeparatedAppointmentIntervals, getSeparatedAppointmentSchedule } from "./separated-appointment-communication";
+import { formatAppointmentSms } from "./appointment-sms-message";
+import { formatSeparatedAppointmentIntervals, getAppointmentServiceSchedule } from "./separated-appointment-communication";
 
 type PilotLimits = {
   monthlySegments: number;
-  monthlyCents: number;
-  segmentCostCents: number;
+  monthlyBudgetEurMicros: number;
+  segmentCostEurMicros: number;
   hourlyMessages: number;
   dailyPerContact: number;
   perAppointment: number;
@@ -22,10 +23,12 @@ type PilotLimits = {
   spikeFailurePercent: number;
 };
 
+const eurMicrosPerCent = 10_000;
+const budgetedCostSql = "coalesce(charged_cost_eur_micros, estimated_cost_eur_micros, estimated_cost_cents::bigint * 10000)";
 const defaultLimits: PilotLimits = {
   monthlySegments: 100,
-  monthlyCents: 800,
-  segmentCostCents: 8,
+  monthlyBudgetEurMicros: 8_000_000,
+  segmentCostEurMicros: 80_000,
   hourlyMessages: 10,
   dailyPerContact: 2,
   perAppointment: 3,
@@ -37,13 +40,15 @@ const defaultLimits: PilotLimits = {
 export type SmsPilotPolicy = {
   enabled?: boolean;
   businessKey: string;
+  // Identifies the provider account used by this engine. It is not a credential.
+  providerKey?: string;
   businessTimeZone?: string;
   locationIds: readonly number[];
   eligibleFrom: Date;
   eventTypes?: readonly AppointmentCommunicationEventType[];
   contactKeySecret: string;
   submissionTimeoutMs?: number;
-  limits?: Partial<PilotLimits>;
+  limits?: Partial<PilotLimits & { monthlyCents: number; segmentCostCents: number }>;
 };
 
 type LockedEvent = {
@@ -74,6 +79,7 @@ type Attempt = {
   event_id: number;
   status: AppointmentSmsStatus;
   contact_key: string | null;
+  provider: string;
   provider_message_id: string | null;
   started_at: Date | null;
   reserved_at: Date;
@@ -91,23 +97,13 @@ function isPilotEvent(policy: SmsPilotPolicy, event: LockedEvent) {
   return policy.locationIds.includes(event.location_id) && event.event_created >= policy.eligibleFrom;
 }
 
-const smsCopy: Record<AppointmentCommunicationEventType, string> = {
-  appointment_confirmation: "Marcação confirmada",
-  appointment_rescheduled: "Marcação reagendada",
-  appointment_updated: "Marcação atualizada",
-  appointment_cancelled: "Marcação cancelada",
-  appointment_reminder_day_before: "Lembrete de marcação",
-};
-
 async function message(client: PoolClient, event: LockedEvent) {
-  const schedule = await getSeparatedAppointmentSchedule(client, event.appointment_id);
-  if (schedule.length) {
-    const date = new Intl.DateTimeFormat("pt-PT", { timeZone: event.timezone, dateStyle: "short" }).format(event.start_time);
-    return `${event.location_name}: ${smsCopy[event.event_type]} para ${date}. Horários: ${formatSeparatedAppointmentIntervals(schedule, event.timezone)}.`;
-  }
-  const date = new Intl.DateTimeFormat("pt-PT", { timeZone: event.timezone, dateStyle: "short", timeStyle: "short" })
-    .format(event.start_time);
-  return `${event.location_name}: ${smsCopy[event.event_type]} para ${date}.`;
+  const schedule = await getAppointmentServiceSchedule(client, event.appointment_id, "all");
+  const intervals = schedule.map(service => {
+    const interval = formatSeparatedAppointmentIntervals([service], event.timezone).replace(/:/g, "h");
+    return `${service.name} ${interval}`;
+  }).join(", ");
+  return formatAppointmentSms(event.location_name, event.event_type, event.start_time, event.timezone, intervals);
 }
 
 function canSubmit(event: LockedEvent, now: Date) {
@@ -188,6 +184,7 @@ function validate(policy: SmsPilotPolicy, limits: PilotLimits) {
     || !Number.isFinite(policy.eligibleFrom.getTime()) || !policy.locationIds.length
     || policy.locationIds.some(id => !Number.isSafeInteger(id) || id < 1)
     || Object.values(limits).some(value => !Number.isSafeInteger(value) || value <= 0)
+    || limits.monthlyBudgetEurMicros > 2_147_483_647 * eurMicrosPerCent
     || limits.spikeFailurePercent > 100
     || (policy.submissionTimeoutMs !== undefined && (!Number.isSafeInteger(policy.submissionTimeoutMs)
       || policy.submissionTimeoutMs < 1 || policy.submissionTimeoutMs > 30_000))) throw new Error("Invalid SMS pilot policy");
@@ -197,9 +194,44 @@ function validate(policy: SmsPilotPolicy, limits: PilotLimits) {
 export type AppointmentSmsFallback = ReturnType<typeof createAppointmentSmsFallback>;
 
 export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, policy: SmsPilotPolicy, now = () => new Date()) {
-  const limits = { ...defaultLimits, ...policy.limits };
+  const { monthlyCents, segmentCostCents, ...configuredLimits } = policy.limits ?? {};
+  const providerKey = policy.providerKey ?? "simulated";
+  if ((monthlyCents !== undefined && configuredLimits.monthlyBudgetEurMicros !== undefined)
+    || (segmentCostCents !== undefined && configuredLimits.segmentCostEurMicros !== undefined)
+    || [monthlyCents, segmentCostCents].some(value => value !== undefined && !Number.isSafeInteger(value))
+    || !/^[a-z0-9._-]{1,80}$/.test(providerKey)) throw new Error("Invalid SMS cost or provider configuration");
+  if (providerKey !== "simulated"
+    && (configuredLimits.monthlyBudgetEurMicros === undefined || configuredLimits.segmentCostEurMicros === undefined)) {
+    throw new Error("SMS provider requires an explicit budget and segment tariff");
+  }
+  const limits = {
+    ...defaultLimits,
+    ...(monthlyCents === undefined ? {} : { monthlyBudgetEurMicros: monthlyCents * eurMicrosPerCent }),
+    ...(segmentCostCents === undefined ? {} : { segmentCostEurMicros: segmentCostCents * eurMicrosPerCent }),
+    ...configuredLimits,
+  };
   const timeoutMs = policy.submissionTimeoutMs ?? 5_000;
   if (policy.enabled) validate(policy, limits);
+
+  async function submissionsPaused(client: PoolClient) {
+    if (providerKey === "simulated") {
+      await client.query(`
+        INSERT INTO ${table("appointment_sms_submission_control")} (business_key, provider, paused)
+        VALUES ($1, 'simulated', false) ON CONFLICT (business_key) DO NOTHING
+      `, [policy.businessKey]);
+    }
+    // The operator's UPDATE and this check serialize in PostgreSQL. At submit
+    // the lock is held until the provider call starts, without awaiting its result.
+    const { rows: [control] } = await client.query<{ paused: boolean; provider: string }>(`
+      SELECT paused, provider FROM ${table("appointment_sms_submission_control")}
+      WHERE business_key = $1 FOR SHARE
+    `, [policy.businessKey]);
+    return !control || control.paused || control.provider !== providerKey;
+  }
+
+  function lockBudget(client: PoolClient) {
+    return client.query("SELECT pg_advisory_xact_lock(hashtext('beauty_sms_budget'), hashtext($1))", [policy.businessKey]);
+  }
 
   async function setPreference(locationId: number, phone: string, optedIn: boolean, onlyIfMissing = false) {
     if (!policy.enabled || !policy.locationIds.includes(locationId)) throw new Error("SMS pilot location is disabled");
@@ -217,8 +249,8 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
     return transaction(pool, async client => {
       const { rows: [attempt] } = await client.query<Attempt>(`
         SELECT id, event_id FROM ${table("appointment_sms_attempts")} WHERE id = $1 AND business_key = $2
-          AND location_id = ANY($3::int[])
-      `, [receipt.attemptId, policy.businessKey, policy.locationIds]);
+          AND location_id = ANY($3::int[]) AND provider = $4
+      `, [receipt.attemptId, policy.businessKey, policy.locationIds, providerKey]);
       if (!attempt || !await lockEvent(client, attempt.event_id)) return false;
       const { rows: [saved] } = await client.query<Attempt>(`SELECT * FROM ${table("appointment_sms_attempts")} WHERE id = $1`, [attempt.id]);
       if (!saved || saved.status === "skipped" || saved.status === "suppressed"
@@ -248,13 +280,30 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
     });
   }
 
+  async function recordCharge(attemptId: string, messageId: string, chargedCostEurMicros: number) {
+    if (!policy.enabled || !messageId || !Number.isSafeInteger(chargedCostEurMicros) || chargedCostEurMicros < 0) return false;
+    return transaction(pool, async client => {
+      await lockBudget(client);
+      // Input is the authoritative total for this message, including zero.
+      // Replays with the same amount are harmless; disagreements remain visible to the caller.
+      const { rowCount } = await client.query(`
+        UPDATE ${table("appointment_sms_attempts")}
+        SET charged_cost_eur_micros = $5, charge_reconciled_at = coalesce(charge_reconciled_at, $6)
+        WHERE id = $1 AND business_key = $2 AND location_id = ANY($3::int[]) AND provider = $4
+          AND provider_message_id = $7 AND started_at IS NOT NULL
+          AND (charged_cost_eur_micros IS NULL OR charged_cost_eur_micros = $5)
+      `, [attemptId, policy.businessKey, policy.locationIds, providerKey, chargedCostEurMicros, now(), messageId]);
+      return rowCount === 1;
+    });
+  }
+
   async function budgetReason(client: PoolClient, event: LockedEvent, key: string, segments: number, at: Date, month: string) {
     const { rows: [usage] } = await client.query<{
-      segments: number; cents: number; hourly: number; contact: number; appointment: number; wa_total: number; wa_failures: number;
+      segments: number; micros: string; hourly: number; contact: number; appointment: number; wa_total: number; wa_failures: number;
     }>(`
       WITH usage AS (
         SELECT coalesce(sum(segments) FILTER (WHERE budget_month = $2::date), 0)::int AS segments,
-          coalesce(sum(estimated_cost_cents) FILTER (WHERE budget_month = $2::date), 0)::int AS cents,
+          coalesce(sum(${budgetedCostSql}) FILTER (WHERE budget_month = $2::date), 0)::text AS micros,
           count(*) FILTER (WHERE reserved_at > $3::timestamptz - interval '1 hour')::int AS hourly,
           count(*) FILTER (WHERE contact_key = $4 AND reserved_at > $3::timestamptz - interval '1 day')::int AS contact,
           count(*) FILTER (WHERE appointment_id = $5)::int AS appointment
@@ -273,13 +322,15 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
     if (usage.contact >= limits.dailyPerContact) return "CONTACT_LIMIT";
     if (usage.hourly >= limits.hourlyMessages) return "HOURLY_LIMIT";
     const newSegments = usage.segments + segments;
-    const newCents = usage.cents + segments * limits.segmentCostCents;
-    const exceedsLimit = newSegments > limits.monthlySegments || newCents > limits.monthlyCents;
+    const usedMicros = BigInt(usage.micros);
+    const newMicros = usedMicros + BigInt(segments) * BigInt(limits.segmentCostEurMicros);
+    const budget = BigInt(limits.monthlyBudgetEurMicros);
+    const exceedsLimit = newSegments > limits.monthlySegments || newMicros > budget;
     // At 100% a message may fit exactly. Persist a cut-off alert also when
     // the next complete message does not fit the remaining budget.
     const thresholds = [70, 90, 100].filter(value =>
       (exceedsLimit ? usage.segments : newSegments) * 100 >= value * limits.monthlySegments
-      || (exceedsLimit ? usage.cents : newCents) * 100 >= value * limits.monthlyCents || (exceedsLimit && value === 100));
+      || (exceedsLimit ? usedMicros : newMicros) * BigInt(100) >= BigInt(value) * budget || (exceedsLimit && value === 100));
     for (const threshold of thresholds) {
       await client.query(`
         INSERT INTO ${table("appointment_sms_budget_alerts")} (business_key, budget_month, threshold_pct, created_at)
@@ -292,12 +343,12 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
   async function reserve(id: number): Promise<Reservation> {
     return transaction(pool, async client => {
       if (!await lockEvent(client, id)) return { decision: "hold" };
-      const event = await readEvent(client, id);
-      if (!event || !isPilotEvent(policy, event)) return { decision: "email" };
       const { rows: [existing] } = await client.query<Attempt>(`
         SELECT status FROM ${table("appointment_sms_attempts")} WHERE event_id = $1
       `, [id]);
       if (existing) return { decision: smsAllowsEmail(existing.status) ? "email" : "hold" };
+      const event = await readEvent(client, id);
+      if (!event || !isPilotEvent(policy, event)) return { decision: "email" };
       const at = now();
       if (!canSubmit(event, at)) return { decision: "hold" };
       const allowedTypes = policy.eventTypes ?? appointmentCommunicationEventTypes;
@@ -309,18 +360,21 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const { rows: [{ month }] } = await client.query<{ month: string }>(
         `SELECT to_char(timezone($1, $2::timestamptz), 'YYYY-MM-01') AS month`, [policy.businessTimeZone ?? "Europe/Lisbon", at],
       );
+      if (!reason && await submissionsPaused(client)) reason = "SMS_SUBMISSIONS_PAUSED";
       if (!reason && key) {
-        await client.query("SELECT pg_advisory_xact_lock(hashtext('beauty_sms_budget'), hashtext($1))", [policy.businessKey]);
+        await lockBudget(client);
         reason = await budgetReason(client, event, key, segments, at, month);
       }
       const attemptId = randomUUID();
+      const estimatedCost = reason ? 0 : segments * limits.segmentCostEurMicros;
       await client.query(`
         INSERT INTO ${table("appointment_sms_attempts")}
           (id, event_id, event_revision, appointment_id, location_id, business_key, contact_key,
-           status, reason, segments, estimated_cost_cents, budget_month, reserved_at, updated_at)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13, $13)
+           status, reason, segments, estimated_cost_cents, budget_month, reserved_at, updated_at, provider, estimated_cost_eur_micros)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::date, $13, $13, $14, $15)
       `, [attemptId, id, event.event_revision, event.appointment_id, event.location_id, policy.businessKey, key,
-        reason ? "skipped" : "pending", reason, reason ? 0 : segments, reason ? 0 : segments * limits.segmentCostCents, month, at]);
+        reason ? "skipped" : "pending", reason, reason ? 0 : segments, Math.ceil(estimatedCost / eurMicrosPerCent),
+        month, at, providerKey, estimatedCost]);
       if (!reason) await client.query(`
         UPDATE ${table("appointment_notification_events")}
         SET email_status = 'pending', updated_at = $2::timestamptz AT TIME ZONE 'UTC'
@@ -354,11 +408,24 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const { rows: [{ month }] } = await client.query<{ month: string }>(
         `SELECT to_char(timezone($1, $2::timestamptz), 'YYYY-MM-01') AS month`, [policy.businessTimeZone ?? "Europe/Lisbon", at],
       );
-      if (month !== attempt.budget_month || !await hasPreference(client, event.location_id, key, true)) {
+      let skipReason = month !== attempt.budget_month ? "BUDGET_MONTH_CHANGED" : null;
+      if (!skipReason && !await hasPreference(client, event.location_id, key, true)) skipReason = "SMS_OPT_IN_REVOKED";
+      if (!skipReason && (attempt.provider !== providerKey || await submissionsPaused(client))) skipReason = "SMS_SUBMISSIONS_PAUSED";
+      if (!skipReason) {
+        // A charge may have raised the total since this attempt was reserved.
+        await lockBudget(client);
+        const { rows: [usage] } = await client.query<{ within_budget: boolean }>(`
+          SELECT coalesce(sum(${budgetedCostSql}), 0) <= $3::bigint AS within_budget
+          FROM ${table("appointment_sms_attempts")}
+          WHERE business_key = $1 AND budget_month = $2::date AND status NOT IN ('skipped', 'suppressed')
+        `, [policy.businessKey, month, limits.monthlyBudgetEurMicros]);
+        if (!usage.within_budget) skipReason = "MONTHLY_BUDGET_LIMIT";
+      }
+      if (skipReason) {
         await client.query(`
           UPDATE ${table("appointment_sms_attempts")} SET status = 'skipped', reason = $3, updated_at = $2
           WHERE id = $1
-        `, [attempt.id, at, month !== attempt.budget_month ? "BUDGET_MONTH_CHANGED" : "SMS_OPT_IN_REVOKED"]);
+        `, [attempt.id, at, skipReason]);
         return { result: undefined };
       }
       await client.query(`
@@ -398,6 +465,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
     },
     setPreference,
     recordReceipt,
+    recordCharge,
     async reconcileInterrupted() {
       if (!policy.enabled) return;
       // The worker never takes ownership of somebody else's reservation. A
