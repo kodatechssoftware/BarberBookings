@@ -13,34 +13,41 @@ import pg from "pg";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { createAppointmentSmsFallback, type SmsPilotPolicy } from "../../server/appointment-sms-fallback";
 import { formatAppointmentSms } from "../../server/appointment-sms-message";
+import { bulkGatePilotDatabaseMarker, createBulkGatePilotProvider } from "../../server/sms-bulkgate-pilot";
 import { readNotificationTimeline } from "../../server/notification-operations";
 import { runSchemaMigrations } from "../../server/migrations";
-import { createSimulatedSmsProvider, measureSmsSegments, type SmsOutcome, type SmsSubmission } from "../../server/sms-provider";
+import { createSimulatedSmsProvider, measureSmsText, type SmsOutcome, type SmsSubmission } from "../../server/sms-provider";
 import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 
-test("SMS copy preserves the date, arrival time and full service schedule", () => {
+test("SMS copy keeps paragraphs, dates and complete schedules with accurate encoding", () => {
   const start = new Date("2026-07-18T09:00:00Z");
   const examples = {
-    appointment_confirmation: "Marcação confirmada para",
-    appointment_reminder_day_before: "Lembrete: tem marcação em",
-    appointment_rescheduled: "Marcação reagendada para",
-    appointment_updated: "Marcação atualizada para",
-    appointment_cancelled: "Cancelámos a marcação de",
+    appointment_confirmation: "Reserva confirmada.",
+    appointment_reminder_day_before: "Lembrete da sua reserva.",
+    appointment_rescheduled: "Reserva reagendada.",
+    appointment_updated: "Reserva atualizada.",
+    appointment_cancelled: "Reserva cancelada.",
   } as const;
   for (const [type, wording] of Object.entries(examples)) {
     for (const name of ["Baptista Barber Shop", "BeautySalon"]) {
       const text = formatAppointmentSms(name, type as keyof typeof examples, start, "Europe/Lisbon");
-      assert.equal(text, `${name}: ${wording} 18/07/2026 às 10h00.`);
-      assert.deepEqual(measureSmsSegments(text), { alphabet: "Unicode", segments: 1 });
+      const dateAndTime = type === "appointment_rescheduled"
+        ? "Nova data: 18/07/2026\nNova hora: 10h00" : "Data: 18/07/2026\nHora: 10h00";
+      assert.equal(text, [name, wording, dateAndTime].join("\n\n"));
+      assert.deepEqual(measureSmsText(text), { alphabet: "GSM-7", units: text.length, segments: 1 });
     }
   }
-  const separated = formatAppointmentSms("BeautySalon", "appointment_confirmation", start, "Europe/Lisbon",
-    "Cabelo 10h00-11h00, Manicure 16h00-16h30");
-  assert.equal(separated, "BeautySalon: Marcação confirmada para 18/07/2026. Cabelo 10h00-11h00, Manicure 16h00-16h30.");
-  assert.deepEqual(measureSmsSegments(separated), { alphabet: "Unicode", segments: 2 });
-  assert.deepEqual(measureSmsSegments("€".repeat(80)), { alphabet: "GSM-7", segments: 1 });
-  assert.deepEqual(measureSmsSegments("€".repeat(81)), { alphabet: "GSM-7", segments: 2 });
-  assert.deepEqual(measureSmsSegments("ã".repeat(71)), { alphabet: "Unicode", segments: 2 });
+  const lines = ["Coloração: 10h00-11h00 (Inês)", "Manicure: 16h00-16h30 (João)"];
+  const separated = formatAppointmentSms("BeautySalon", "appointment_confirmation", start, "Europe/Lisbon", lines);
+  assert.equal(separated, "BeautySalon\n\nReserva confirmada.\n\nData: 18/07/2026\nColoração: 10h00-11h00 (Inês)\nManicure: 16h00-16h30 (João)");
+  assert.deepEqual(measureSmsText(separated), { alphabet: "Unicode", units: separated.length, segments: 2 });
+  const longName = "Estúdio Açucena de São João";
+  const overlap = formatAppointmentSms(longName, "appointment_updated", start, "Europe/Lisbon",
+    ["Cabelo: 10h00-11h00 (Inês)", "Manicure: 10h30-11h00 (Ana)"]);
+  assert.ok(overlap.startsWith(longName) && overlap.includes("Manicure: 10h30-11h00 (Ana)"));
+  assert.deepEqual(measureSmsText("A\n€".repeat(40)), { alphabet: "GSM-7", units: 160, segments: 1 });
+  assert.deepEqual(measureSmsText("€".repeat(81)), { alphabet: "GSM-7", units: 162, segments: 2 });
+  assert.deepEqual(measureSmsText("ã".repeat(71)), { alphabet: "Unicode", units: 71, segments: 2 });
 });
 
 test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout: 120_000 }, async t => {
@@ -204,6 +211,145 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       assert.equal(calls.at(-1)?.segments, 2);
       assert.equal((await attempt(multi.eventId)).estimated_cost_eur_micros, "34000");
       await pool.query("UPDATE locations SET name='QA Salão' WHERE id=$1", [site.id]);
+    });
+
+
+
+    await t.test("BulkGate quota is isolated and survives a restart and an ambiguous response", async () => {
+      const probe = "+351911000000"; // Synthetic destination. Every request is intercepted by the test.
+      const options = { enabled: true as const, destination: probe, applicationId: "123", applicationToken: "fixture-token-never-usable" };
+      async function openQuota() {
+        const name = "sms_bulkgate_pilot_" + randomUUID().replaceAll("-", "").slice(0, 16);
+        await pool.query("CREATE DATABASE " + name);
+        await pool.query("COMMENT ON DATABASE " + name + " IS '" + bulkGatePilotDatabaseMarker + "'");
+        const quota = new pg.Pool({ connectionString: connectionString.replace(/\/postgres$/, "/" + name) });
+        await quota.query(await readFile("script/sms-bulkgate-pilot-quota.sql", "utf8"));
+        return quota;
+      }
+      const quota = await openQuota();
+      const spare = await openQuota();
+      try {
+        const baptistaText = formatAppointmentSms("Baptista Barber Shop", "appointment_confirmation", now, "Europe/Lisbon");
+        const beautyText = formatAppointmentSms("BeautySalon", "appointment_confirmation", now, "Europe/Lisbon",
+          ["Coloração: 10h00-11h00 (Inês)", "Manicure: 16h00-16h30 (João)"]);
+        const payloads: { text: string; id: string; segments: number; sender: string }[] = [];
+        const request: typeof fetch = async (url, init) => {
+          assert.equal(url, "https://portal.bulkgate.com/api/2.0/advanced/transactional");
+          assert.equal(init?.method, "POST");
+          assert.equal(init?.redirect, "error");
+          const body = JSON.parse(String(init?.body));
+          assert.deepEqual(body.number, [probe.slice(1)]);
+          assert.equal(body.application_token, options.applicationToken);
+          assert.deepEqual(Object.keys(body.channel), ["sms"]);
+          const sms = body.channel.sms;
+          const headers = new Headers(init?.headers);
+          assert.equal(headers.get("Idempotency-Key"), body.tag);
+          const measurement = measureSmsText(sms.text);
+          assert.equal(sms.unicode, measurement.alphabet === "Unicode");
+          payloads.push({ id: body.tag, text: sms.text, segments: measurement.segments, sender: sms.sender_id_value });
+          const partId = measurement.segments === 2 ? ["qa-message_1", "qa-message"] : ["qa-message"];
+          return Response.json({ data: { response: [{ channel: "sms", status: "accepted", number: probe.slice(1),
+            message_id: "qa-message", part_id: partId }] } });
+        };
+        const direct = (profile: "beauty" | "baptista", attemptId = randomUUID()) => ({
+          attemptId, recipient: probe, text: profile === "baptista" ? baptistaText : beautyText, segments: profile === "baptista" ? 1 : 2,
+        });
+        const baptista = createBulkGatePilotProvider(quota, { ...options, profile: "baptista" }, request);
+        assert.equal((await baptista.submit({ ...direct("baptista"), recipient: "+351922000000" })).status, "failed");
+        assert.equal((await baptista.submit({ ...direct("baptista"), segments: 2 })).status, "failed");
+        const unmarked = createBulkGatePilotProvider(pool, { ...options, profile: "baptista" }, request);
+        assert.equal((await unmarked.submit(direct("baptista"))).status, "failed");
+        assert.equal(payloads.length, 0);
+        const first = direct("baptista");
+        const claims = await Promise.all([baptista.submit(first), baptista.submit(first)]);
+        assert.deepEqual(claims.map(result => result.status).sort(), ["accepted", "unknown"]);
+        assert.deepEqual(payloads[0], { text: baptistaText, id: first.attemptId, segments: 1, sender: "Baptista" });
+        const restarted = createBulkGatePilotProvider(quota, { ...options, profile: "baptista" }, request);
+        assert.equal((await restarted.submit(direct("baptista"))).status, "unknown");
+        const beauty = createBulkGatePilotProvider(quota, { ...options, profile: "beauty" }, request);
+        assert.equal((await beauty.submit(direct("beauty"))).status, "accepted");
+        assert.deepEqual(payloads.map(p => [p.sender, p.segments]), [["Baptista", 1], ["BeautySalon", 2]]);
+        assert.equal(payloads[1].text, beautyText);
+        assert.equal((await quota.query("SELECT sum(segments)::int AS total FROM public.sms_bulkgate_pilot_slots")).rows[0].total, 3);
+
+        let failures = 0;
+        const timeout = createBulkGatePilotProvider(spare, { ...options, profile: "baptista" }, async () => {
+          failures += 1;
+          throw new DOMException("fixture response lost", "TimeoutError");
+        });
+        assert.equal((await timeout.submit(direct("baptista"))).status, "unknown");
+        assert.equal((await timeout.submit(direct("baptista"))).status, "unknown");
+        assert.equal(failures, 1);
+        const mismatched = createBulkGatePilotProvider(spare, { ...options, profile: "beauty" }, async () =>
+          Response.json({ data: { response: [{ channel: "sms", status: "accepted", number: probe.slice(1),
+            message_id: "qa-mismatch", part_id: ["qa-mismatch"] }] } }));
+        assert.deepEqual(await mismatched.submit(direct("beauty")), {
+          status: "unknown", messageId: "qa-mismatch", reason: "SMS_PARTS_UNVERIFIED",
+        });
+
+        const savedEnv = process.env.APP_ENV;
+        try {
+          process.env.APP_ENV = "production";
+          assert.throws(() => createBulkGatePilotProvider(spare, { ...options, profile: "beauty" }, request), /explicit local pilot/);
+        } finally {
+          process.env.APP_ENV = savedEnv;
+        }
+
+        const profile = env.BUSINESS_VERTICAL === "beauty" ? "beauty" : "baptista";
+        const engineQuota = await openQuota();
+        try {
+          const provider = createBulkGatePilotProvider(engineQuota, { ...options, profile }, request);
+          const providerKey = "bulkgate-pilot";
+          const businessKey = "local-bulkgate-pilot";
+          const engine = createAppointmentSmsFallback(pool, provider, {
+            ...policy, providerKey, businessKey, limits: { monthlyBudgetEurMicros: 51_000, segmentCostEurMicros: 17_000 },
+          }, () => now);
+          const qa = await fixture(engine);
+          const originalName = (await pool.query("SELECT name FROM locations WHERE id=$1", [site.id])).rows[0].name;
+          await pool.query("UPDATE locations SET name=$2 WHERE id=$1",
+            [site.id, profile === "beauty" ? "BeautySalon, Estúdio de Estética São João" : "Baptista Barber Shop"]);
+          try {
+            await pool.query("UPDATE appointments SET customer_phone=$2 WHERE id=$1", [qa.appointmentId, probe]);
+            await engine.setPreference(site.id, probe, true);
+            await setPause(businessKey, false, providerKey);
+            const results = await Promise.all([engine.canContinueToEmail(qa.eventId), engine.canContinueToEmail(qa.eventId)]);
+            assert.deepEqual(results, [false, false]);
+            const saved = await attempt(qa.eventId);
+            assert.equal(saved.status, "accepted");
+            const sent = payloads.at(-1)!;
+            assert.equal(sent.id, saved.id);
+            assert.equal(saved.segments, sent.segments);
+            assert.equal(Number(saved.estimated_cost_eur_micros), sent.segments * 17_000);
+            const timeline = await readNotificationTimeline(pool, { id: qa.appointmentId, locationId: site.id });
+            assert.ok(timeline[0].activity.some(record => record.channel === "sms" && record.status === "accepted"));
+            assert.doesNotMatch(JSON.stringify(timeline), /qa-message|bulkgate|credit|cost|segment/i);
+            assert.equal(payloads.length, 3);
+          } finally {
+            await pool.query("UPDATE locations SET name=$2 WHERE id=$1", [site.id, originalName]);
+          }
+        } finally {
+          await engineQuota.end();
+        }
+      } finally {
+        await Promise.all([quota.end(), spare.end()]);
+      }
+    });
+
+    await t.test("a text change after reservation cannot reuse the original segment reservation", async () => {
+      const baselineCalls = calls.length;
+      const engine = pilot({ businessKey: "qa-copy-race" }, afterReservation(async () => {
+        await pool.query("UPDATE locations SET name='QA Other' WHERE id=$1", [site.id]);
+      }));
+      const row = await fixture(engine);
+      const originalName = (await pool.query("SELECT name FROM locations WHERE id=$1", [site.id])).rows[0].name;
+      try {
+        await pool.query("UPDATE locations SET name='QA First' WHERE id=$1", [site.id]);
+        assert.equal(await engine.canContinueToEmail(row.eventId), false);
+        assert.equal((await attempt(row.eventId)).status, "suppressed");
+        assert.equal(calls.length, baselineCalls);
+      } finally {
+        await pool.query("UPDATE locations SET name=$2 WHERE id=$1", [site.id, originalName]);
+      }
     });
 
     await t.test("pausing skips only new sends; late receipts and billing still work", async () => {

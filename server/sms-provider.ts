@@ -31,13 +31,13 @@ const gsmBasic = new Set(Array.from(
 ));
 const gsmExtended = new Set(Array.from("\f^{}\\[~]|€"));
 
-export function measureSmsSegments(text: string) {
+export function measureSmsText(text: string) {
   const characters = Array.from(text);
   const gsm = characters.every(character => gsmBasic.has(character) || gsmExtended.has(character));
   const units = characters.map(character => gsm ? (gsmExtended.has(character) ? 2 : 1) : character.length);
   const total = units.reduce((sum, size) => sum + size, 0);
-  if (total === 0) return { alphabet: gsm ? "GSM-7" : "Unicode", segments: 0 };
-  if (total <= (gsm ? 160 : 70)) return { alphabet: gsm ? "GSM-7" : "Unicode", segments: 1 };
+  const alphabet = gsm ? "GSM-7" : "Unicode";
+  if (total <= (gsm ? 160 : 70)) return { alphabet, units: total, segments: total ? 1 : 0 };
   const limit = gsm ? 153 : 67;
   let segments = 1;
   let used = 0;
@@ -48,5 +48,10 @@ export function measureSmsSegments(text: string) {
     }
     used += size;
   }
-  return { alphabet: gsm ? "GSM-7" : "Unicode", segments };
+  return { alphabet, units: total, segments };
+}
+
+export function measureSmsSegments(text: string) {
+  const { alphabet, segments } = measureSmsText(text);
+  return { alphabet, segments };
 }
