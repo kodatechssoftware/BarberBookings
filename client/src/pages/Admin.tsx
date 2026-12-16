@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef } from "react";
+import { Children, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
   type AppointmentPaymentMethod,
@@ -445,6 +445,15 @@ function formatAuditTimestamp(value: string) {
 
 const adminTabTriggerClass = "h-10 shrink-0 gap-2 whitespace-nowrap px-3 text-white data-[state=active]:text-primary";
 
+function AdminTabGroup({ title, grouped, children }: { title: string; grouped: boolean; children: ReactNode }) {
+  if (!grouped) return <>{children}</>;
+  if (!Children.toArray(children).length) return null;
+  return <div role="group" aria-label={title} className="min-w-0 border-b border-white/10 pb-1.5 last:border-0 last:pb-0 lg:h-full lg:border-b-0 lg:border-r lg:pr-2">
+    <p aria-hidden="true" className="px-2 text-xs font-medium text-gray-400">{title}</p>
+    <div className="mt-0.5 flex flex-wrap gap-y-1 [&_[role=tab]]:gap-1.5 [&_[role=tab]]:px-2">{children}</div>
+  </div>;
+}
+
 function AuditLogPanel({
   logs,
   isLoading,
@@ -541,6 +550,7 @@ function TodayOverviewPanel({
   showFinancialSummary?: boolean;
 }) {
   const copy = useBusinessCopy().admin.dashboard;
+  const compact = useBusinessConfig().vertical === "beauty";
   const next = summary.nextAppointment;
   const nextStart = next ? parseISO(next.startTime) : null;
   const metrics = [
@@ -554,22 +564,23 @@ function TodayOverviewPanel({
 
   return (
     <Card className="border-white/10 bg-card text-white">
-      <CardHeader className="pb-3">
+      <CardHeader className={cn("pb-3", compact && "px-4 pt-3 pb-2")}>
         <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <p className="text-xs uppercase tracking-widest text-primary">{copy.today}</p>
-            <CardTitle className="text-xl font-bold">{copy.todaySummary}</CardTitle>
+            <CardTitle className={cn("text-xl font-bold", compact && "text-lg")}>{copy.todaySummary}</CardTitle>
           </div>
           <p className="text-sm text-gray-400">{format(startOfToday(), "dd 'de' MMMM", { locale: pt })}</p>
         </div>
       </CardHeader>
       <CardContent className={cn(
         "grid gap-3",
+        compact && "grid-cols-2 gap-2 px-4 pb-3",
         showFinancialSummary
           ? "md:grid-cols-[1.4fr_repeat(4,minmax(0,1fr))]"
           : "md:grid-cols-[1.4fr_repeat(3,minmax(0,1fr))]",
       )}>
-        <div className="rounded-xl border border-white/10 bg-background/60 p-3">
+        <div className={cn("rounded-xl border border-white/10 bg-background/60 p-3", compact && "col-span-2 p-2.5 md:col-span-1")}>
           <p className="text-xs uppercase tracking-widest text-gray-500">{copy.nextAppointment}</p>
           {next && nextStart ? (
             <div className="mt-2 min-w-0">
@@ -582,7 +593,7 @@ function TodayOverviewPanel({
           )}
         </div>
         {metrics.map((item) => (
-          <div key={item.label} className="rounded-xl border border-white/10 bg-background/60 p-3">
+          <div key={item.label} className={cn("rounded-xl border border-white/10 bg-background/60 p-3", compact && "p-2.5")}>
             <p className="text-xs uppercase tracking-widest text-gray-500">{item.label}</p>
             <p className={cn("mt-2 text-xl font-bold", item.tone)}>{item.value}</p>
           </div>
@@ -1549,6 +1560,7 @@ function validateAvailabilityForm(
 
 export default function Admin() {
   const businessConfig = useBusinessConfig();
+  const organizeBeautyNavigation = businessConfig.vertical === "beauty";
   const resolvedShopBranding = useBusinessBranding();
   const businessCopy = useBusinessCopy();
   const adminCopy = businessCopy.admin;
@@ -4640,9 +4652,12 @@ export default function Admin() {
           hasLocationDataError={hasManualBookingLocationDataError}
         />
 
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
-          <div className="sticky top-2 z-30 w-full max-w-full overflow-hidden rounded-xl md:static">
-          <TabsList className="admin-tabs-horizontal-scroll scrollbar-none w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:shadow-none">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className={organizeBeautyNavigation ? "space-y-4" : "space-y-6"}>
+          <div className={cn("w-full max-w-full overflow-hidden rounded-xl", !organizeBeautyNavigation && "sticky top-2 z-30 md:static")}>
+          <TabsList aria-label="Áreas da administração" className={cn("w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1",
+            organizeBeautyNavigation ? "grid h-auto items-start gap-1.5 p-2 text-left lg:grid-cols-[auto_minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-x-3"
+              : "admin-tabs-horizontal-scroll scrollbar-none shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:shadow-none")}>
+            <AdminTabGroup title="Operação diária" grouped={organizeBeautyNavigation}>
             {canViewTeamAgenda && <TabsTrigger value="dashboard" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>}
             {canViewTeamAgenda && <TabsTrigger value="appointments" className={adminTabTriggerClass}><Clock className="w-4 h-4" /> Marcações</TabsTrigger>}
             {canViewAppointmentRequests && <TabsTrigger value="appointment-requests" className={adminTabTriggerClass}>
@@ -4657,10 +4672,18 @@ export default function Admin() {
                 </span>
               )}
             </TabsTrigger>}
+            </AdminTabGroup>
+            <AdminTabGroup title="Gestão" grouped={organizeBeautyNavigation}>
             {canOpenTeamManagement && <TabsTrigger value="barbers" className={adminTabTriggerClass}><Users className="w-4 h-4" /> {adminCopy.team.tabLabel}</TabsTrigger>}
             {canOpenCatalogManagement && <TabsTrigger value="services" className={adminTabTriggerClass}><ServiceIcon className="w-4 h-4" /> {adminCopy.services.tabLabel}</TabsTrigger>}
             {canManageExtras && <TabsTrigger value="extras" className={adminTabTriggerClass}><Sparkles className="w-4 h-4" /> {adminCopy.extras.tabLabel}</TabsTrigger>}
             {canManageExpenses && <TabsTrigger value="internal-costs" className={adminTabTriggerClass}><Boxes className="w-4 h-4" /> {adminCopy.internalCosts.tabLabel}</TabsTrigger>}
+            {organizeBeautyNavigation && canBlockCustomers && <TabsTrigger value="blacklist" className={adminTabTriggerClass}><User className="w-4 h-4 text-red-400" /> Bloqueados</TabsTrigger>}
+            {organizeBeautyNavigation && canUseOwnOrTeamReports && (
+              <TabsTrigger value="reports" className={adminTabTriggerClass}><FileDown className="w-4 h-4" /> {adminCopy.reports.tabLabel}</TabsTrigger>
+            )}
+            </AdminTabGroup>
+            <AdminTabGroup title="Configurações" grouped={organizeBeautyNavigation}>
             {canManageShopHours && <TabsTrigger value="settings" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> {adminCopy.schedules.tabLabel}</TabsTrigger>}
             {canManageLocations && (multiLocationConfig?.enabled || canManageSingleBeautyLocation) && (
               <TabsTrigger value="locations" className={adminTabTriggerClass}>
@@ -4673,8 +4696,9 @@ export default function Admin() {
             {canManageBeautyV2Features && notificationLocationId && (
               <TabsTrigger value="features" className={adminTabTriggerClass}><Settings2 className="w-4 h-4" /> Funcionalidades</TabsTrigger>
             )}
-            {canBlockCustomers && <TabsTrigger value="blacklist" className={adminTabTriggerClass}><User className="w-4 h-4 text-red-400" /> Bloqueados</TabsTrigger>}
-            {canUseOwnOrTeamReports && (
+            </AdminTabGroup>
+            {!organizeBeautyNavigation && canBlockCustomers && <TabsTrigger value="blacklist" className={adminTabTriggerClass}><User className="w-4 h-4 text-red-400" /> Bloqueados</TabsTrigger>}
+            {!organizeBeautyNavigation && canUseOwnOrTeamReports && (
               <TabsTrigger value="reports" className={adminTabTriggerClass}><FileDown className="w-4 h-4" /> {adminCopy.reports.tabLabel}</TabsTrigger>
             )}
           </TabsList>

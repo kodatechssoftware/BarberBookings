@@ -693,6 +693,13 @@ test("authorized Admin can review and approve a request from the location-scoped
     return route.fulfill({ json: !requestedStatus || requestedStatus === currentRequest.status ? [currentRequest] : [] });
   });
   await page.goto("/admin");
+  const navigation = page.getByRole("tablist", { name: "Áreas da administração" });
+  await expect(navigation.getByRole("group", { name: "Operação diária" }).getByRole("tab", { name: "Agenda" })).toBeVisible();
+  await expect(navigation.getByRole("group", { name: "Gestão" })).toBeVisible();
+  await expect(navigation.getByRole("group", { name: "Configurações" }).getByRole("tab", { name: "Horário" })).toBeVisible();
+  await navigation.getByRole("tab", { name: "Agenda" }).focus();
+  await page.keyboard.press("ArrowRight");
+  await expect(navigation.getByRole("tab", { name: "Marcações" })).toBeFocused();
   await page.getByRole("tab", { name: "Pedidos" }).click();
   await expect(page.getByTestId("appointment-requests-manager")).toBeVisible();
 
@@ -703,14 +710,24 @@ test("authorized Admin can review and approve a request from the location-scoped
   await page.getByRole("button", { name: "Todos" }).click();
   await expect(page.getByText("Cliente QA")).toBeVisible();
   await page.getByRole("button", { name: "Pendente" }).click();
-  await page.getByRole("button", { name: "Ver e decidir" }).click();
+  await expect(page.getByRole("button", { name: "Pendente" })).toHaveAttribute("aria-pressed", "true");
+  const requests = page.getByRole("table", { name: "Pedidos de marcação" });
+  const customerRow = requests.getByRole("row").filter({ hasText: "Cliente QA" });
+  await expect(customerRow).toContainText("Manicure");
+  await expect(customerRow).toContainText("10:00");
+  await page.screenshot({ path: testInfo.outputPath("beauty-admin-requests-desktop.png"), fullPage: true });
+  await customerRow.getByRole("button", { name: "Ver e decidir" }).click();
   const requestDialog = page.getByRole("dialog", { name: "Pedido de marcação" });
   await expect(page.getByText("Pedido recebido — aguarda aprovação do estabelecimento.")).toBeVisible();
   await expect(requestDialog).toContainText("Manicure");
   await expect(requestDialog).toContainText("Mariana Silva");
   await expect(requestDialog).toContainText("Nail art");
   await expect(requestDialog).toContainText("Beatriz Costa");
-  await expect(page.getByRole("list", { name: "Histórico do pedido" })).toContainText("Pedido recebido");
+  const history = requestDialog.getByRole("list", { name: "Histórico do pedido" });
+  await expect(history).toBeHidden();
+  await requestDialog.getByText("Histórico e auditoria", { exact: true }).click();
+  await expect(history).toBeVisible();
+  await expect(history).toContainText("Pedido recebido");
   await expect(page.getByRole("list", { name: "Histórico do pedido" })).toContainText("Enviado pelo cliente");
   await expect(requestDialog.getByText("Em simultâneo", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Enviar proposta" }).click();
@@ -742,7 +759,7 @@ test("authorized Admin can review and approve a request from the location-scoped
   await expect(proposalSummary).toContainText("Nail art");
   await expect(proposalSummary).toContainText("Beatriz Costa · em simultâneo");
   await page.screenshot({ path: testInfo.outputPath("proposal-availability-desktop.png"), fullPage: true });
-  await page.setViewportSize({ width: 390, height: 844 });
+  await page.setViewportSize({ width: 320, height: 844 });
   expect(await proposalDialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.screenshot({ path: testInfo.outputPath("proposal-availability-mobile.png"), fullPage: true });
   await proposalDialog.getByRole("button", { name: "Registar proposta" }).click();
@@ -774,10 +791,12 @@ test("authorized Admin can review and approve a request from the location-scoped
   expect(approvalCount).toBe(1);
 
   await page.setViewportSize({ width: 390, height: 844 });
+  expect(await requests.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.getByRole("button", { name: "Ver detalhe" }).click();
   await expect(requestDialog).toBeVisible();
   await expect(requestDialog).toContainText("Mariana Silva");
-  await expect(requestDialog.getByRole("list", { name: "Histórico do pedido" })).toBeVisible();
+  await requestDialog.getByText("Histórico e auditoria", { exact: true }).click();
+  await expect(history).toBeVisible();
   expect(await requestDialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
 });
 
@@ -1157,6 +1176,10 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(page.getByTestId("appointment-104-whatsapp-failure")).toContainText("WhatsApp sem confirmação");
   await page.getByRole("button", { name: /Cliente Serviços Simultâneos/ }).click();
   const smsDetails = page.getByRole("dialog", { name: "Detalhes da marcação" });
+  const bookingActions = smsDetails.getByRole("group", { name: "Ações da marcação" });
+  await expect(bookingActions.getByTestId("appointment-action-edit")).toBeInViewport();
+  await expect(bookingActions.getByTestId("appointment-action-cancel")).toBeInViewport();
+  await expect(smsDetails.getByRole("textbox", { name: "Notas internas" })).toBeHidden();
   await expect(smsDetails.getByTestId("appointment-service-schedule")).toContainText("Duração da marcação: 60 min");
   await expect(smsDetails.getByTestId("appointment-service-schedule")).not.toContainText("120 min");
   const deliveredSms = smsDetails.getByTestId("appointment-communication-failure-8803");
@@ -1169,6 +1192,8 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(acceptedSms).not.toContainText("Entrega confirmada");
   await page.setViewportSize({ width: 320, height: 780 });
   expect(await smsDetails.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await smsDetails.getByText("Notas internas", { exact: true }).click();
+  await expect(smsDetails.getByRole("textbox", { name: "Notas internas" })).toBeVisible();
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1280, height: 720 });
   expect(await contrastRatio(listFailureBadge)).toBeGreaterThanOrEqual(4.5);

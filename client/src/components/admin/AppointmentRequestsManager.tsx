@@ -7,6 +7,7 @@ import {
   CalendarClock,
   Check,
   CheckCircle2,
+  ChevronDown,
   Copy,
   Clock,
   Link2,
@@ -18,7 +19,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
-import { Card, CardContent } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { AppointmentReceiptLink } from "@/components/admin/AppointmentReceiptLink";
 import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
@@ -271,10 +272,6 @@ const historyEventCopy: Record<string, {
     tone: "border-amber-400/25 bg-amber-400/10 text-amber-200",
   },
 };
-
-function dateTime(value: string) {
-  return format(parseISO(value), "d MMM yyyy, HH:mm", { locale: pt });
-}
 
 function dateTimeInTimeZone(value: string, timeZone: string) {
   return new Intl.DateTimeFormat("pt-PT", {
@@ -560,84 +557,105 @@ export function AppointmentRequestsManager({
     }),
   });
 
-  return <div className="space-y-5" data-testid="appointment-requests-manager">
+  return <div className="space-y-3" data-testid="appointment-requests-manager">
     <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <div>
-        <h2 className="text-xl font-bold text-white">Pedidos de marcação</h2>
-        <p className="text-sm text-gray-400">{readOnly
-          ? "Consulte os pedidos e o respetivo estado, sem alterar os dados."
-          : "Analise cada pedido antes de criar a marcação definitiva."}</p>
-      </div>
-      <div className="flex flex-wrap items-center gap-2">
-        {canManageNotificationSettings && <RequestNotificationSettingsDialog locationId={locationId} />}
+      <h2 className="text-xl font-bold text-white">Pedidos de marcação</h2>
+      {canManageNotificationSettings && <RequestNotificationSettingsDialog locationId={locationId} />}
+    </div>
+    <div role="group" aria-label="Filtrar pedidos por estado" className="flex flex-wrap items-center gap-2">
         {(["pending", "proposed", "approved", "refused", "all"] as const).map((value) => <Button
           key={value}
           size="sm"
-          variant={status === value ? "gold" : "outline"}
+          variant={status === value ? "default" : "outline"}
+          className={status === value ? "text-white" : undefined}
+          aria-pressed={status === value}
           onClick={() => setStatus(value)}
         >{value === "all" ? "Todos" : statusLabels[value]}</Button>)}
-      </div>
     </div>
     {isLoading ? <div className="flex min-h-44 items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-primary" /></div>
       : isError ? <p className="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-red-200">Não foi possível carregar os pedidos.</p>
-      : requests.length === 0 ? <p className="rounded-xl border border-dashed border-white/10 p-8 text-center text-gray-400">Não existem pedidos neste estado.</p>
-      : <div className="grid gap-3 lg:grid-cols-2">{requests.map((request) => <Card key={request.id} className="border-white/10 bg-card text-white">
-        <CardContent className="space-y-3 p-4">
-          <div className="flex items-start justify-between gap-3">
-            <div><p className="font-semibold">{request.customerName}</p><p className="text-xs text-gray-400">Recebido {dateTime(request.createdAt)}</p></div>
-            <span className={cn("rounded-full border px-2 py-1 text-[10px] font-bold uppercase", request.status === "approved" ? "border-emerald-400/30 text-emerald-300" : request.status === "refused" ? "border-red-400/30 text-red-300" : "border-primary/30 text-primary")}>{statusLabels[request.status]}</span>
-          </div>
-          <div className="flex items-center gap-2 text-sm"><CalendarClock className="h-4 w-4 text-primary" />{dateTime(request.requestedStartTime)}</div>
-          <p className="line-clamp-2 text-sm text-gray-300">{request.segments.map((segment) => segment.serviceNameSnapshot).join(" + ")}</p>
-          <Button variant="outline" className="w-full" onClick={() => setSelectedId(request.id)}>
-            {!readOnly && (request.status === "pending" || request.status === "proposed") ? "Ver e decidir" : "Ver detalhe"}
-          </Button>
-        </CardContent>
-      </Card>)}</div>}
+      : requests.length === 0 ? <p className="rounded-xl border border-dashed border-white/10 p-5 text-center text-gray-400">Não existem pedidos neste estado.</p>
+      : <div className="overflow-hidden rounded-xl border border-white/10 bg-card">
+        <Table role="table" aria-label="Pedidos de marcação" className="block md:table">
+          <TableHeader role="rowgroup" className="max-md:sr-only">
+            <TableRow role="row" className="border-white/10 bg-background/40">
+              <TableHead role="columnheader" scope="col" className="h-10 px-3">Cliente</TableHead>
+              <TableHead role="columnheader" scope="col" className="h-10 px-3">Serviços</TableHead>
+              <TableHead role="columnheader" scope="col" className="h-10 px-3">Horário pedido</TableHead>
+              <TableHead role="columnheader" scope="col" className="h-10 px-3">Estado</TableHead>
+              <TableHead role="columnheader" scope="col" className="h-10 px-3 text-right">Ações</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody role="rowgroup" className="block md:table-row-group">
+            {requests.map((request) => <TableRow key={request.id} role="row"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 border-white/10 p-3 md:table-row md:p-0">
+              <TableCell role="cell" className="col-start-1 row-start-1 break-words p-0 font-semibold md:px-3 md:py-2">
+                {request.customerName}
+              </TableCell>
+              <TableCell role="cell" className="col-start-1 row-start-2 break-words p-0 text-gray-300 md:px-3 md:py-2">
+                <span className="line-clamp-2">{request.segments.map((segment) => segment.serviceNameSnapshot).join(" + ")}</span>
+              </TableCell>
+              <TableCell role="cell" className="col-start-1 row-start-3 p-0 text-xs text-gray-300 md:px-3 md:py-2 md:text-sm">
+                <time dateTime={request.requestedStartTime}>{dateTimeInTimeZone(request.requestedStartTime, timeZone)}</time>
+              </TableCell>
+              <TableCell role="cell" className="col-start-2 row-start-1 p-0 text-right md:px-3 md:py-2 md:text-left">
+                <span className={cn("inline-block max-w-28 rounded-full border px-2 py-0.5 text-center text-xs font-medium md:max-w-none",
+                  request.status === "approved" ? "border-emerald-400/30 text-emerald-300" : request.status === "refused" ? "border-red-400/30 text-red-300" : "border-primary/30 text-primary")}>
+                  {statusLabels[request.status]}
+                </span>
+              </TableCell>
+              <TableCell role="cell" className="col-start-2 row-span-2 row-start-2 self-end p-0 text-right md:px-3 md:py-2">
+                <Button size="sm" variant="outline" className="min-h-10 whitespace-nowrap" onClick={() => setSelectedId(request.id)}>
+                  {!readOnly && (request.status === "pending" || request.status === "proposed") ? "Ver e decidir" : "Ver detalhe"}
+                </Button>
+              </TableCell>
+            </TableRow>)}
+          </TableBody>
+        </Table>
+      </div>}
 
     <Dialog open={selectedId !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setSelectedId(null); }}>
-      <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto border-white/10 bg-card text-white">
-        <DialogHeader>
+      <DialogContent mobileViewportAware className="w-[calc(100%-1rem)] max-w-2xl grid-cols-[minmax(0,1fr)] overflow-y-auto border-white/10 bg-card p-4 text-white sm:p-6">
+        <DialogHeader className="pr-6 text-left">
           <DialogTitle>Pedido de marcação</DialogTitle>
           <DialogDescription className="text-gray-400">
             {detail ? statusDescriptions[detail.status] : "A carregar o pedido de marcação…"}
           </DialogDescription>
         </DialogHeader>
-        {loadingDetail || !detail ? <Loader2 className="mx-auto my-12 h-7 w-7 animate-spin text-primary" /> : <div className="space-y-5">
-          <div className="grid gap-3 rounded-xl border border-white/10 p-4 text-sm sm:grid-cols-2">
-            <div><p className="text-gray-400">Cliente</p><p className="font-semibold">{detail.customerName}</p>{detail.customerPhone && <p>{detail.customerPhone}</p>}{detail.customerEmail && <p>{detail.customerEmail}</p>}</div>
-            <div><p className="text-gray-400">Horário pedido</p><p className="font-semibold">{dateTime(detail.requestedStartTime)}</p><p className="mt-2 text-gray-400">Estado</p><p>{statusLabels[detail.status]}</p></div>
+        {loadingDetail || !detail ? <Loader2 className="mx-auto my-12 h-7 w-7 animate-spin text-primary" /> : <div className="space-y-4">
+          <div className="grid gap-3 rounded-xl border border-white/10 bg-background/40 p-3 text-sm sm:grid-cols-2">
+            <div className="min-w-0 break-words">
+              <p className="text-xs text-gray-400">Cliente</p>
+              <p className="font-semibold">{detail.customerName}</p>
+              {detail.customerPhone && <p>{detail.customerPhone}</p>}
+              {detail.customerEmail && <p>{detail.customerEmail}</p>}
+              <p className="mt-1 text-xs text-gray-400">Recebido {dateTimeInTimeZone(detail.createdAt, timeZone)}</p>
+            </div>
+            <div><p className="text-xs text-gray-400">Horário pedido</p><p className="font-semibold">{dateTimeInTimeZone(detail.requestedStartTime, timeZone)}</p><p className="mt-1 text-xs text-gray-400">Estado</p><p>{statusLabels[detail.status]}</p></div>
           </div>
           {!readOnly && detail.status !== "approved" && (
             <AppointmentReceiptLink key={detail.id} kind="appointment-requests" id={detail.id} locationId={locationId} />
           )}
-          <div className="space-y-2"><h3 className="font-semibold">Serviços pedidos</h3>
+          <section aria-labelledby="requested-services-heading" className="space-y-2"><h3 id="requested-services-heading" className="font-semibold">Serviços e horários pedidos</h3>
             <AppointmentServiceSchedule timeZone={timeZone} services={detail.segments.map((segment) => ({
               ...segment, name: segment.serviceNameSnapshot, professionalName: segment.barberName,
               priceCents: segment.servicePriceCentsSnapshot,
             }))} />
-          </div>
+          </section>
           {detail.confirmedAppointment && <section className="space-y-3 rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-4" data-testid="confirmed-appointment-summary">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" aria-hidden="true" />
               <div>
                 <h3 className="font-semibold text-emerald-200">Marcação efetivamente confirmada</h3>
-                <p className="mt-1 text-sm text-white">{dateTime(detail.confirmedAppointment.startTime)}</p>
+                <p className="mt-1 text-sm text-white">{dateTimeInTimeZone(detail.confirmedAppointment.startTime, timeZone)}</p>
               </div>
             </div>
             {detail.requestedStartTime !== detail.confirmedAppointment.startTime && <div className="grid gap-2 text-xs sm:grid-cols-2">
-              <div className="rounded-lg bg-background/35 p-3"><span className="text-gray-400">Horário pedido</span><strong className="mt-1 block text-white">{dateTime(detail.requestedStartTime)}</strong></div>
-              <div className="rounded-lg bg-background/35 p-3"><span className="text-gray-400">Horário confirmado</span><strong className="mt-1 block text-emerald-200">{dateTime(detail.confirmedAppointment.startTime)}</strong></div>
+              <div className="rounded-lg bg-background/35 p-3"><span className="text-gray-400">Horário pedido</span><strong className="mt-1 block text-white">{dateTimeInTimeZone(detail.requestedStartTime, timeZone)}</strong></div>
+              <div className="rounded-lg bg-background/35 p-3"><span className="text-gray-400">Horário confirmado</span><strong className="mt-1 block text-emerald-200">{dateTimeInTimeZone(detail.confirmedAppointment.startTime, timeZone)}</strong></div>
             </div>}
             <AppointmentServiceSchedule timeZone={timeZone}
               services={detail.confirmedAppointment.segments.map((segment) => ({ ...segment, name: segment.serviceName }))} />
-          </section>}
-          {(detail.clientCommunications?.length ?? 0) > 0 && <section className="space-y-2 rounded-xl border border-white/10 p-4 text-sm">
-            <h3 className="font-semibold">Comunicações à cliente</h3>
-            {detail.clientCommunications!.map((communication) => <div key={communication.id} className="flex items-center justify-between gap-3 rounded-lg bg-background/35 px-3 py-2">
-              <span>{communication.communicationType === "request_received" ? "Pedido recebido" : communication.communicationType === "request_refused" ? "Pedido recusado" : "Proposta expirada"}</span>
-              <span className="text-xs text-gray-300">Email: {communication.emailStatus}</span>
-            </div>)}
           </section>}
           {detail.activeProposal && (() => {
             const email = proposalEmailCopy[detail.activeProposal.communication.emailStatus];
@@ -647,14 +665,14 @@ export function AppointmentRequestsManager({
                 <div className="mt-2 grid gap-3 sm:grid-cols-2">
                   <div className="rounded-lg bg-background/40 p-3">
                     <p className="text-xs text-gray-400">Horário originalmente pedido</p>
-                    <p className="mt-1 font-medium">{dateTime(detail.requestedStartTime)}</p>
+                    <p className="mt-1 font-medium">{dateTimeInTimeZone(detail.requestedStartTime, timeZone)}</p>
                   </div>
                   <div className="rounded-lg border border-primary/20 bg-background/40 p-3">
                     <p className="text-xs text-gray-400">Novo horário proposto</p>
-                    <p className="mt-1 font-semibold text-primary">{dateTime(detail.activeProposal.proposedStartTime)}</p>
+                    <p className="mt-1 font-semibold text-primary">{dateTimeInTimeZone(detail.activeProposal.proposedStartTime, timeZone)}</p>
                   </div>
                 </div>
-                <p className="mt-2 text-xs text-gray-400">Disponível até {dateTime(detail.activeProposal.expiresAt)}.</p>
+                <p className="mt-2 text-xs text-gray-400">Disponível até {dateTimeInTimeZone(detail.activeProposal.expiresAt, timeZone)}.</p>
               </div>
               {!!detail.activeProposal.services?.length &&
                 <AppointmentServiceSchedule services={detail.activeProposal.services} timeZone={timeZone} />}
@@ -665,7 +683,7 @@ export function AppointmentRequestsManager({
                     <strong className="block">{email.label}</strong>
                     <p className="mt-1 text-xs opacity-90">{email.description}</p>
                     {detail.activeProposal.communication.emailSentAt && <p className="mt-1 text-xs opacity-75">
-                      Processado {dateTime(detail.activeProposal.communication.emailSentAt)}
+                      Processado {dateTimeInTimeZone(detail.activeProposal.communication.emailSentAt, timeZone)}
                     </p>}
                   </div>
                 </div>
@@ -692,9 +710,18 @@ export function AppointmentRequestsManager({
               </p>
             </section>;
           })()}
-          {(detail.history?.length ?? 0) > 0 && <div className="space-y-3">
-            <h3 className="font-semibold">Histórico</h3>
-            <ol className="space-y-3" aria-label="Histórico do pedido">
+          {(detail.clientCommunications?.length ?? 0) > 0 && <section className="space-y-2 rounded-xl border border-white/10 p-4 text-sm">
+            <h3 className="font-semibold">Comunicações à cliente</h3>
+            {detail.clientCommunications!.map((communication) => <div key={communication.id} className="flex items-center justify-between gap-3 rounded-lg bg-background/35 px-3 py-2">
+              <span>{communication.communicationType === "request_received" ? "Pedido recebido" : communication.communicationType === "request_refused" ? "Pedido recusado" : "Proposta expirada"}</span>
+              <span className="text-xs text-gray-300">Email: {communication.emailStatus}</span>
+            </div>)}
+          </section>}
+          {(detail.history?.length ?? 0) > 0 && <details className="group rounded-xl border border-white/10 bg-background/25">
+            <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-xl px-3 text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+              Histórico e auditoria <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
+            </summary>
+            <ol className="space-y-2 border-t border-white/10 p-3" aria-label="Histórico do pedido">
               {detail.history!.map((event) => {
                 const eventType = event.metadata?.approvalMode === "agreed_time"
                   ? event.event_type === "proposal_replaced" ? "proposal_closed_by_agreement" : "agreed_time_confirmed"
@@ -719,8 +746,9 @@ export function AppointmentRequestsManager({
                 </li>;
               })}
             </ol>
-          </div>}
-          {!readOnly && (detail.status === "pending" || detail.status === "proposed") && <div className="grid gap-2 sm:grid-cols-2">
+          </details>}
+          {!readOnly && (detail.status === "pending" || detail.status === "proposed") && <div role="group" aria-label="Decisão do pedido"
+            className="sticky bottom-0 z-10 -mx-4 -mb-4 grid grid-cols-2 gap-2 border-t border-white/10 bg-card p-3 sm:-mx-6 sm:-mb-6 sm:p-4 [&_button]:h-auto [&_button]:min-h-10 [&_button]:whitespace-normal [&_svg]:shrink-0">
             {detail.status === "pending" && <Button disabled={mutation.isPending} onClick={() => mutation.mutate("approve")}><Check className="mr-2 h-4 w-4" />Aprovar horário pedido</Button>}
             <Button variant="outline" disabled={mutation.isPending} onClick={() => openScheduleDialog("confirm-agreed")}><CalendarClock className="mr-2 h-4 w-4" />Confirmar horário acordado</Button>
             <Button variant="outline" disabled={mutation.isPending} onClick={() => openScheduleDialog("propose")}><MessageSquare className="mr-2 h-4 w-4" />Enviar proposta</Button>
@@ -731,8 +759,8 @@ export function AppointmentRequestsManager({
     </Dialog>
 
     <Dialog open={!readOnly && action !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setAction(null); }}>
-      <DialogContent className="max-h-[90vh] max-w-xl overflow-y-auto border-white/10 bg-card text-white">
-        <DialogHeader>
+      <DialogContent mobileViewportAware className="w-[calc(100vw-1rem)] max-w-xl grid-cols-[minmax(0,1fr)] overflow-y-auto border-white/10 bg-card p-4 text-white sm:p-6">
+        <DialogHeader className="pr-6 text-left">
           <DialogTitle>{action === "refuse" ? "Recusar pedido" : isAgreement ? "Confirmar horário acordado" : "Enviar proposta"}</DialogTitle>
           <DialogDescription className="text-gray-400">
             {action === "refuse"
@@ -858,7 +886,7 @@ export function AppointmentRequestsManager({
             </section>}
             {isAgreement && decisionError && <p role="alert" className="rounded-lg border border-red-400/25 bg-red-400/10 p-3 text-sm text-red-100">{decisionError}</p>}
           </div>}
-        <DialogFooter className="sticky bottom-0 -mx-6 -mb-6 mt-1 gap-2 border-t border-white/10 bg-card p-4 sm:mx-0 sm:mb-0 sm:gap-0 sm:border-0 sm:p-0">
+        <DialogFooter className="sticky bottom-0 -mx-4 -mb-4 mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-2 border-t border-white/10 bg-card p-3 sm:mx-0 sm:mb-0 sm:flex sm:gap-0 sm:border-0 sm:p-0 [&_button]:whitespace-normal">
           <Button variant="outline" disabled={mutation.isPending} onClick={() => setAction(null)}>Cancelar</Button>
           <Button
             disabled={mutation.isPending || (isScheduling && (!selectedProposalStart || proposalAvailability.isFetching || proposalAvailability.isError))}

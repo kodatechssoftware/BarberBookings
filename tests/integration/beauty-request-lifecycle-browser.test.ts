@@ -1139,7 +1139,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     await adminPage.goto("/admin");
     await adminPage.getByRole("tab", { name: "Pedidos" }).click();
     await adminPage.getByRole("button", { name: "Proposta registada", exact: true }).click();
-    await adminPage.getByText(agreedCustomer, { exact: true }).locator("xpath=../../..")
+    await adminPage.getByRole("row").filter({ hasText: agreedCustomer })
       .getByRole("button", { name: "Ver e decidir" }).click();
     const requestDialog = adminPage.getByRole("dialog", { name: "Pedido de marcação" });
     await requestDialog.getByRole("heading", { name: "Proposta ativa" }).waitFor();
@@ -1194,7 +1194,8 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     assert.equal(professionalReplay.status(), 200, await professionalReplay.text());
     assert.equal((await professionalReplay.json()).reused, true);
     await requestDialog.getByTestId("confirmed-appointment-summary").getByText(/Beatriz Lifecycle QA/).waitFor();
-    await requestDialog.getByText("Horário acordado confirmado", { exact: true }).first().waitFor();
+    await requestDialog.getByText("Histórico e auditoria", { exact: true }).click();
+    await requestDialog.getByRole("list", { name: "Histórico do pedido" }).getByText("Horário acordado confirmado", { exact: true }).first().waitFor();
     await requestDialog.getByText("Proposta encerrada pela confirmação do horário acordado", { exact: true }).waitFor();
     assert.equal((await respond(activeAgreedLink, "accept")).status(), 404);
     assert.equal((await respond(agreedProposalUrl, "accept")).status(), 404);
@@ -1384,7 +1385,7 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       await manager.setViewportSize({ width: 1440, height: 1000 });
       await manager.goto("/admin");
       await manager.getByRole("tab", { name: "Pedidos" }).click();
-      await manager.getByText(customer, { exact: true }).locator("xpath=../../..").getByRole("button", { name: "Ver e decidir" }).click();
+      await manager.getByRole("row").filter({ hasText: customer }).getByRole("button", { name: "Ver e decidir" }).click();
       await manager.getByRole("button", { name: "Enviar proposta" }).click();
       const proposalDialog = manager.getByRole("dialog", { name: "Enviar proposta" });
       await pick(proposalDialog, "10:00", "16:00");
