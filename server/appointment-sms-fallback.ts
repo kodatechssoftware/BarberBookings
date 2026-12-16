@@ -8,7 +8,7 @@ import { notificationTable as table, notificationManualContactSql, notificationS
 import { isAppointmentReminderDeliveryWindow } from "./appointment-reminders";
 import { classifyMetaAppointmentError } from "./meta-appointment-errors";
 import { measureSmsSegments, type SmsOutcome, type SmsProvider, type SmsReceipt, type SmsSubmission } from "./sms-provider";
-import { formatAppointmentSms } from "./appointment-sms-message";
+import { appointmentSmsDate, formatAppointmentSms } from "./appointment-sms-message";
 import { formatSeparatedAppointmentIntervals, getAppointmentServiceSchedule } from "./separated-appointment-communication";
 
 type PilotLimits = {
@@ -87,7 +87,7 @@ type Attempt = {
   segments: number;
 };
 
-type Reservation = { decision: "email" | "hold" } | { attemptId: string; eventId: number };
+type Reservation = { decision: "email" | "hold" } | { attemptId: string; eventId: number; body: string };
 
 export function smsContactKey(policy: Pick<SmsPilotPolicy, "businessKey" | "contactKeySecret">, recipient: string) {
   return createHmac("sha256", policy.contactKeySecret).update(policy.businessKey).update("\0").update(recipient).digest("hex");
@@ -99,10 +99,14 @@ function isPilotEvent(policy: SmsPilotPolicy, event: LockedEvent) {
 
 async function message(client: PoolClient, event: LockedEvent) {
   const schedule = await getAppointmentServiceSchedule(client, event.appointment_id, "all");
+  const date = appointmentSmsDate(event.start_time, event.timezone);
   const intervals = schedule.map(service => {
-    const interval = formatSeparatedAppointmentIntervals([service], event.timezone).replace(/:/g, "h");
-    return `${service.name} ${interval}`;
-  }).join(", ");
+    const serviceDate = appointmentSmsDate(service.startTime, event.timezone);
+    const hours = formatSeparatedAppointmentIntervals([service], event.timezone).replace(/:/g, "h");
+    const interval = serviceDate === date ? hours : serviceDate + " " + hours;
+    const professional = service.professionalName ? " (" + service.professionalName + ")" : "";
+    return service.name + ": " + interval + professional;
+  });
   return formatAppointmentSms(event.location_name, event.event_type, event.start_time, event.timezone, intervals);
 }
 
@@ -354,7 +358,8 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const allowedTypes = policy.eventTypes ?? appointmentCommunicationEventTypes;
       const recipient = normalizePhoneNumber(event.customer_phone);
       const key = recipient ? smsContactKey(policy, recipient) : null;
-      const segments = allowedTypes.includes(event.event_type) ? measureSmsSegments(await message(client, event)).segments : 0;
+      const body = allowedTypes.includes(event.event_type) ? await message(client, event) : "";
+      const segments = measureSmsSegments(body).segments;
       let reason = !segments ? "EVENT_TYPE_DISABLED" : !key ? "PHONE_INELIGIBLE" :
         !await hasPreference(client, event.location_id, key) ? "SMS_OPT_IN_MISSING" : null;
       const { rows: [{ month }] } = await client.query<{ month: string }>(
@@ -380,11 +385,11 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
         SET email_status = 'pending', updated_at = $2::timestamptz AT TIME ZONE 'UTC'
         WHERE id = $1 AND email_status = 'not_needed' AND email_attempted_at IS NULL
       `, [id, at]);
-      return reason ? { decision: "email" } : { attemptId, eventId: id };
+      return reason ? { decision: "email" } : { attemptId, eventId: id, body };
     });
   }
 
-  async function submit(reservation: { attemptId: string; eventId: number }) {
+  async function submit(reservation: Extract<Reservation, { attemptId: string }>) {
     const submission = await transaction(pool, async client => {
       if (!await lockEvent(client, reservation.eventId)) return undefined;
       const event = await readEvent(client, reservation.eventId);
@@ -398,7 +403,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const key = recipient ? smsContactKey(policy, recipient) : null;
       const body = event && await message(client, event);
       if (!event || !body || !key || key !== attempt.contact_key || !canSubmit(event, at)
-        || measureSmsSegments(body).segments !== attempt.segments || at.getTime() - attempt.reserved_at.getTime() > 30_000) {
+        || body !== reservation.body || at.getTime() - attempt.reserved_at.getTime() > 30_000) {
         await client.query(`
           UPDATE ${table("appointment_sms_attempts")} SET status = 'suppressed', reason = 'ELIGIBILITY_CHANGED', updated_at = $2
           WHERE id = $1
@@ -431,7 +436,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       await client.query(`
         UPDATE ${table("appointment_sms_attempts")} SET started_at = $2, updated_at = $2 WHERE id = $1
       `, [attempt.id, at]);
-      const payload: SmsSubmission = { attemptId: attempt.id, recipient, text: body, segments: attempt.segments };
+      const payload: SmsSubmission = { attemptId: attempt.id, recipient, text: reservation.body, segments: attempt.segments };
       // The durable reservation already prevents a retry if this transaction or the
       // provider response is lost. No external reply is awaited under the lock.
       const unknown: SmsOutcome = { status: "unknown", reason: "SMS_RESPONSE_UNKNOWN" };
