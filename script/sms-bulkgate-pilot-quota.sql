@@ -16,7 +16,7 @@ CREATE TABLE public.sms_bulkgate_pilot_slots (
   attempt_id uuid NOT NULL UNIQUE,
   segments integer NOT NULL,
   claimed_at timestamptz NOT NULL DEFAULT now(),
-  CHECK ((profile = 'baptista' AND segments = 1) OR (profile = 'beauty' AND segments = 2))
+  CHECK (profile IN ('baptista', 'beauty') AND segments = 1)
 );
 
 REVOKE ALL ON TABLE public.sms_bulkgate_pilot_slots FROM PUBLIC;
