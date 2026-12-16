@@ -2433,7 +2433,10 @@ export class DatabaseStorage implements IStorage {
         }).where(eq(appointmentNotificationEvents.id, id));
         return undefined;
       }
-      if (includeSms) {
+      const smsAvailable = includeSms || (await tx.execute(sql`
+        SELECT to_regclass(${notificationTable("appointment_sms_attempts")}) IS NOT NULL AS sms_available
+      `)).rows[0]?.sms_available === true;
+      if (smsAvailable) {
         const { rows: [sms] } = await tx.execute(sql`
           SELECT status FROM ${sql.raw(notificationTable("appointment_sms_attempts"))} WHERE event_id=${id}
         `);
