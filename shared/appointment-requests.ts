@@ -8,7 +8,7 @@ export const appointmentRequestSelectionSchema = z.object({
   barberId: z.number().int().positive(),
 });
 
-export const appointmentRequestExecutionModeSchema = z.enum(["sequential", "parallel", "separated"]);
+export const appointmentRequestExecutionModeSchema = z.enum(["sequential", "parallel", "separated", "partial"]);
 export const separatedServiceStartsSchema = z.array(
   z.string().datetime({ offset: true }).transform((value) => new Date(value)),
 ).min(2).max(12);
@@ -39,6 +39,7 @@ export const manualSeparatedAppointmentSchema = createAppointmentRequestSchema.p
     .transform((value) => value ? normalizePhoneNumber(value) : ""),
   segmentStarts: separatedServiceStartsSchema,
   commandKey: z.string().uuid(),
+  executionMode: z.enum(["separated", "partial"]).optional(),
 }).refine((input) => !input.whatsappOptIn || Boolean(input.customerPhone), {
   path: ["customerPhone"], message: "Indique um telemóvel quando a cliente autorizar o WhatsApp.",
 });

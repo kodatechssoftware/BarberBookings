@@ -48,11 +48,14 @@ import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSched
 
 type Selection = { serviceId: number; barberId: number | null };
 type ExecutionMode = "sequential" | "parallel" | "separated";
+type AvailabilityMode = ExecutionMode | "partial";
 type AvailabilityPreview = {
   date: string;
   timeZone: string;
   starts: string[];
-  executionMode: ExecutionMode;
+  executionMode: AvailabilityMode;
+  partialEligible?: boolean;
+  partialOverlap?: boolean;
   parallelEligible: boolean;
   separatedEligible?: boolean;
   segmentStarts?: string[][];
@@ -162,6 +165,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     parallelDurationMinutes: number;
   } | null>(null);
   const [separatedContext, setSeparatedContext] = useState<string | null>(null);
+  const [partialContext, setPartialContext] = useState<string | null>(null);
+  const [staggeredStarts, setStaggeredStarts] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
@@ -193,11 +198,13 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const executionContextKey = `${locationId ?? "none"}:${selections
     .map((item) => `${item.serviceId}:${item.barberId ?? "pending"}`)
     .join(",")}`;
-  const requestedExecutionMode: ExecutionMode = executionMode === "parallel"
-    && parallelOption?.contextKey === executionContextKey
-    ? "parallel"
+  const partialAvailable = partialContext === executionContextKey;
+  const sameStartAvailable = parallelOption?.contextKey === executionContextKey;
+  const requestedExecutionMode: AvailabilityMode = executionMode === "parallel"
+    && (sameStartAvailable || partialAvailable)
+    ? (partialAvailable && (staggeredStarts || !sameStartAvailable) ? "partial" : "parallel")
     : executionMode === "separated" && separatedContext === executionContextKey ? "separated" : "sequential";
-  const separated = requestedExecutionMode === "separated";
+  const individualStarts = requestedExecutionMode === "separated" || requestedExecutionMode === "partial";
   const previewEnabled = Boolean(locationId && dateKey && selections.length > 0 && completeSelections.length === selections.length);
   const { data: preview, isFetching: loadingPreview, isError: previewError } = useQuery<AvailabilityPreview>({
     queryKey: ["/api/appointment-requests/availability", dateKey, selectionKey, requestedExecutionMode, { locationId }],
@@ -217,6 +224,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     setExecutionMode("sequential");
     setParallelOption(null);
     setSeparatedContext(null);
+    setPartialContext(null);
+    setStaggeredStarts(false);
   }, [executionContextKey]);
   useEffect(() => {
     if (preview?.parallelEligible && preview.parallelDurationMinutes !== null) {
@@ -227,16 +236,20 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
       });
     }
     if (preview?.separatedEligible) setSeparatedContext(executionContextKey);
-  }, [executionContextKey, preview]);
+    if (preview && requestedExecutionMode !== "separated") {
+      setPartialContext(preview.partialEligible ? executionContextKey : null);
+      if (!preview.partialEligible) setStaggeredStarts(false);
+    }
+  }, [executionContextKey, preview, requestedExecutionMode]);
   useEffect(() => { setStartTime(null); setSegmentStarts([]); }, [dateKey, selectionKey, locationId, requestedExecutionMode]);
-  const separatedPreview = preview && separated ? {
+  const separatedPreview = preview && individualStarts ? {
     ...preview,
     segments: preview.segments.map((segment) => ({
       ...segment, barberName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,
     })),
   } : undefined;
   const separatedStarts = selectedSeparatedServiceStarts(separatedPreview, segmentStarts);
-  const selectedStart = separated ? separatedStarts?.[0] ?? null : preview?.starts.find((candidate) => candidate === startTime) ?? null;
+  const selectedStart = individualStarts ? separatedStarts?.[0] ?? null : preview?.starts.find((candidate) => candidate === startTime) ?? null;
   const previewStages = useMemo(() => {
     const grouped = new Map<number, AvailabilityPreview["segments"]>();
     for (const segment of preview?.segments ?? []) {
@@ -499,7 +512,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           <div className="space-y-3">
             {completeSelections.length > 1
               && completeSelections.length === selections.length
-              && (parallelOption?.contextKey === executionContextKey || separatedContext === executionContextKey)
+              && (sameStartAvailable || partialAvailable || separatedContext === executionContextKey)
               ? <fieldset className="min-w-0 space-y-2 rounded-xl border border-border p-3" data-testid="execution-mode-selector">
                   <legend className="px-1 text-sm font-bold text-foreground">{requestCopy.schedule.execution.title}</legend>
                   <div className="grid gap-2">
@@ -514,7 +527,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                         mode: "parallel" as const,
                         label: requestCopy.schedule.execution.parallel,
                         description: requestCopy.schedule.execution.parallelDescription,
-                        duration: parallelOption?.parallelDurationMinutes,
+                        duration: sameStartAvailable && !staggeredStarts ? parallelOption?.parallelDurationMinutes : null,
                       },
                       {
                         mode: "separated" as const,
@@ -523,7 +536,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                         duration: null,
                       },
                     ]).filter((option) => option.mode === "sequential"
-                      || (option.mode === "parallel" && effectiveFeatures.parallelServiceScheduling && parallelOption?.contextKey === executionContextKey)
+                      || (option.mode === "parallel" && effectiveFeatures.parallelServiceScheduling && (sameStartAvailable || partialAvailable))
                       || (option.mode === "separated" && separatedContext === executionContextKey))
                       .map((option) => <label
                       key={option.mode}
@@ -547,6 +560,11 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                   </div>
                 </fieldset>
               : null}
+            {executionMode === "parallel" && partialAvailable && sameStartAvailable && <label className="flex items-center gap-2 text-sm font-medium">
+              <input type="checkbox" checked={staggeredStarts} disabled={submitting}
+                onChange={(event) => setStaggeredStarts(event.target.checked)} />
+              Escolher inícios diferentes para os dois serviços
+            </label>}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 font-bold text-foreground"><Clock className="h-5 w-5 text-primary" />{requestCopy.schedule.availableTimes}</h3>
               <div className="flex gap-3 text-xs font-medium text-muted-foreground" aria-label="Legenda dos horários">
@@ -581,11 +599,11 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 >{new Intl.DateTimeFormat("pt-PT", { timeZone: preview.timeZone, hour: "2-digit", minute: "2-digit" }).format(parseISO(instant))}</button>;
               })}</div>}
             </div>
-            {preview && !separated && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
+            {preview && !individualStarts && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
               <span>{requestCopy.schedule.totalDuration}: <strong>{formatAppointmentDuration(preview.durationMinutes)}</strong></span>
               <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>
             </div>}
-            {!separated && preview && selectedStart && <AppointmentServiceSchedule showTotal={false} showDuration={false}
+            {!individualStarts && preview && selectedStart && <AppointmentServiceSchedule showTotal={false} showDuration={false}
               timeZone={preview.timeZone} services={preview.segments.map((segment) => ({
                 ...segment, name: segment.serviceName,
                 professionalName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,

@@ -14,6 +14,7 @@ export type MultiServiceSegmentTerms = {
   bufferAfterMinutes?: number | null;
   executionStage?: number | null;
   startOffsetMinutes?: number;
+  partialOverlap?: true;
 };
 
 export type PlannedMultiServiceSegment = {
@@ -237,7 +238,14 @@ export function planAppointmentServices(
   }
 
   const stageStarts = new Map<number, number>();
-  const separated = terms.some((term) => term.startOffsetMinutes !== undefined);
+  const partial = terms.some((term) => term.partialOverlap);
+  const separated = !partial && terms.some((term) => term.startOffsetMinutes !== undefined);
+  if (partial && (terms.length !== 2 || !terms.every((term, index) => term.partialOverlap && stages[index] === 0)
+    || terms[0].startOffsetMinutes !== 0 || !integerInRange(terms[1].startOffsetMinutes, 1, terms[0].durationMinutes - 1))) {
+    throw new MultiServiceAppointmentValidationError(
+      "MULTI_SERVICE_PARALLEL_COMPATIBILITY_INVALID", "Escolha horários diferentes com sobreposição entre os dois serviços.",
+    );
+  }
   if (separated && (terms.length < 2 || stages.some((stage, index) => stage !== index))) {
     throw new MultiServiceAppointmentValidationError(
       "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Escolha um horário distinto para cada serviço.",
@@ -262,7 +270,7 @@ export function planAppointmentServices(
     stageStarts.set(stage, cursor);
     const stageDuration = Math.max(...terms
       .filter((_segment, position) => stages[position] === stage)
-      .map((segment) => segment.durationMinutes));
+      .map((segment) => segment.durationMinutes + (partial ? segment.startOffsetMinutes! : 0)));
     cursor += stageDuration * 60_000;
     occupiedServiceMinutes += stageDuration;
   }
@@ -290,7 +298,7 @@ export function planAppointmentServices(
     }
 
     const executionStage = stages[position];
-    const segmentStart = new Date(stageStarts.get(executionStage)!);
+    const segmentStart = new Date(stageStarts.get(executionStage)! + (partial ? segment.startOffsetMinutes! * 60_000 : 0));
     const segmentEnd = new Date(segmentStart.getTime() + segment.durationMinutes * 60_000);
     totalPriceCents += segment.priceCents;
     if (totalPriceCents > MAX_MULTI_SERVICE_PRICE_CENTS) {
@@ -317,7 +325,10 @@ export function planAppointmentServices(
   });
 
   const first = segments[0];
-  const last = segments.reduce((latest, segment) => segment.endTime > latest.endTime ? segment : latest);
+  // Match the database's position tie-break for partial plans, including
+  // when the second service finishes exactly with the first.
+  const last = segments.reduce((latest, segment) => segment.endTime > latest.endTime
+    || (partial && +segment.endTime === +latest.endTime) ? segment : latest);
   const durationMinutes = occupiedServiceMinutes;
   if (durationMinutes > MAX_MULTI_SERVICE_DURATION_MINUTES) {
     throw new MultiServiceAppointmentValidationError(

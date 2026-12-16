@@ -17,9 +17,18 @@ export type SeparatedServiceAvailability = {
   timeZone: string;
   segments: TimedService[];
   segmentStarts?: string[][];
+  partialOverlap?: boolean;
 };
 
 function availableStarts(availability: SeparatedServiceAvailability, values: readonly string[], index: number) {
+  if (availability.partialOverlap) {
+    const candidates = availability.segmentStarts?.[index] ?? [];
+    const secondFits = (first: string, second: string) => Date.parse(second) > Date.parse(first)
+      && Date.parse(second) < Date.parse(first) + availability.segments[0].durationMinutes * 60_000;
+    return index === 0
+      ? candidates.filter((first) => availability.segmentStarts?.[1]?.some((second) => secondFits(first, second)))
+      : values[0] ? candidates.filter((second) => secondFits(values[0], second)) : [];
+  }
   const service = availability.segments[index];
   if (values.slice(0, index).filter(Boolean).length !== index) return [];
   return (availability.segmentStarts?.[index] ?? []).filter((start) => values.slice(0, index).every((selected, position) => {
@@ -36,6 +45,7 @@ export function selectedSeparatedServiceStarts(
 ): string[] | null {
   if (!availability?.segmentStarts || availability.segments.length !== values.length
     || !values.every((value, index) => availableStarts(availability, values, index).includes(value))) return null;
+  if (availability.partialOverlap) return values;
   const hasGap = values.some((value, index) => index > 0
     && Date.parse(value) > Date.parse(values[index - 1]) + availability.segments[index - 1].durationMinutes * 60_000);
   return hasGap ? values : null;
@@ -51,7 +61,9 @@ export function SeparatedServiceTimes({ availability, values, onChange, disabled
   const selected = selectedSeparatedServiceStarts(availability, values);
   return <fieldset className="min-w-0 space-y-3" disabled={disabled} data-testid="separated-service-times">
     <legend className="text-sm font-semibold">Horário de cada serviço</legend>
-    <p className="text-xs text-muted-foreground">Escolha os horários pela ordem dos serviços, com pelo menos um intervalo entre eles.</p>
+    <p className="text-xs text-muted-foreground">{availability.partialOverlap
+      ? "Escolha dois inícios diferentes. O segundo serviço começa antes de terminar o primeiro."
+      : "Escolha os horários pela ordem dos serviços, com pelo menos um intervalo entre eles."}</p>
     {availability.segments.map((service, index) => {
       const starts = availableStarts(availability, values, index);
       const field = `${key}-${index}`;
@@ -70,9 +82,9 @@ export function SeparatedServiceTimes({ availability, values, onChange, disabled
     })}
     {selected ? <AppointmentServiceSchedule timeZone={availability.timeZone} services={availability.segments.map((service, index) => ({
       ...service, name: service.serviceName, professionalName: service.barberName,
-      executionStage: index, startTime: selected[index],
+      executionStage: availability.partialOverlap ? 0 : index, startTime: selected[index],
     }))} /> : values.length === availability.segments.length && <p role="status" className="text-xs text-muted-foreground">
-      Reveja os horários e deixe um intervalo entre serviços.
+      {availability.partialOverlap ? "Escolha horários que se sobreponham." : "Reveja os horários e deixe um intervalo entre serviços."}
     </p>}
   </fieldset>;
 }

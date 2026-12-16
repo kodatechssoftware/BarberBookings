@@ -337,6 +337,80 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
   expect(submitted[1]).toMatchObject({ whatsappOptIn: true });
 });
 
+test("Beauty keeps staggered starts inside the parallel booking mode", async ({ page }, testInfo) => {
+  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await mockBeautyV2(page);
+  let enablePartial = false;
+  let enableSameStart = true;
+  const submitted: unknown[] = [];
+  const first = "2030-06-01T09:00:00.000Z";
+  const second = "2030-06-01T09:15:00.000Z";
+  await page.route("**/api/appointment-requests/availability", async (route) => {
+    const { executionMode } = route.request().postDataJSON();
+    const segments = [
+      { position: 0, serviceId: 11, barberId: 21, serviceName: "Manicure", priceCents: 2500, durationMinutes: 45 },
+      { position: 1, serviceId: 12, barberId: 22, serviceName: "Nail art", priceCents: 900, durationMinutes: 30 },
+    ].map((segment) => ({
+      ...segment, executionStage: executionMode === "sequential" ? segment.position : 0,
+      startOffsetMinutes: executionMode === "sequential" && segment.position === 1 ? 45 : 0,
+    }));
+    await route.fulfill({ json: {
+      date: "2030-06-01", timeZone: "Europe/Lisbon", starts: executionMode === "partial" ? [] : [first],
+      parallelEligible: enableSameStart, partialEligible: enablePartial, separatedEligible: true,
+      ...(executionMode === "partial" ? { partialOverlap: true, segmentStarts: [[first], [first, second, "2030-06-01T09:45:00.000Z"]] } : {}),
+      executionMode, sequentialDurationMinutes: 75, parallelDurationMinutes: 45,
+      durationMinutes: executionMode === "sequential" ? 75 : 45, totalPriceCents: 3400, segments,
+    } });
+  });
+  await page.route("**/api/appointment-requests", async (route) => {
+    submitted.push(route.request().postDataJSON());
+    await route.fulfill({ status: 201, json: { request: { id: 45, status: "pending" }, reused: false } });
+  });
+  for (const { width, partial, sameStart } of [
+    { width: 390, partial: false, sameStart: true },
+    { width: 390, partial: true, sameStart: true },
+    { width: 1366, partial: true, sameStart: true },
+    { width: 390, partial: true, sameStart: false },
+  ]) {
+    enablePartial = partial;
+    enableSameStart = sameStart;
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto("/booking");
+    await page.getByRole("button", { name: /Manicure/ }).click();
+    await page.getByRole("button", { name: /Nail art/ }).click();
+    await page.getByRole("combobox").nth(0).click();
+    await page.getByRole("option", { name: "Ana" }).click();
+    await page.getByRole("combobox").nth(1).click();
+    await page.getByRole("option", { name: "Beatriz" }).click();
+    const modes = page.getByRole("radio");
+    await expect(modes).toHaveCount(3);
+    await page.getByRole("radio", { name: /Em simultâneo/ }).click();
+    const differentStarts = page.getByRole("checkbox", { name: /Escolher inícios diferentes/ });
+    if (!partial || !sameStart) await expect(differentStarts).toHaveCount(0);
+    if (!partial) continue;
+    if (sameStart) await differentStarts.check();
+    const times = page.getByTestId("separated-service-times");
+    await times.getByLabel("Manicure · Ana").selectOption(first);
+    const secondSelect = times.getByLabel("Nail art · Beatriz");
+    await expect(secondSelect.locator("option")).toHaveCount(2);
+    await secondSelect.selectOption(second);
+    const schedule = times.getByTestId("appointment-service-schedule");
+    await expect(schedule).toContainText("Duração da marcação: 45 min");
+    await expect(schedule).toContainText("10:00–10:45");
+    await expect(schedule).toContainText("10:15–10:45");
+    await expect(schedule).toContainText("34,00");
+    if (sameStart) await times.screenshot({ path: testInfo.outputPath(`beauty-partial-booking-${width}.png`) });
+    await page.getByLabel("Nome *").fill("Cliente QA");
+    await page.getByLabel("Telemóvel *").fill("912345678");
+    await page.getByRole("button", { name: "Enviar pedido de marcação" }).click();
+    await expect(page.getByRole("heading", { name: "Pedido enviado com sucesso!" })).toBeVisible();
+  }
+  expect(submitted).toHaveLength(3);
+  for (const request of submitted) {
+    expect(request).toMatchObject({ executionMode: "partial", startTime: first, segmentStarts: [first, second] });
+  }
+});
+
 test("public multi-service rescheduling moves the complete parallel plan on desktop and mobile", async ({ page }, testInfo) => {
   await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
   await mockBeautyV2(page);

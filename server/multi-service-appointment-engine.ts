@@ -76,6 +76,7 @@ export type MultiServiceReschedulePreview = {
   durationMinutes: number;
   totalPriceCents: number;
   separatedEligible?: boolean;
+  partialOverlap?: boolean;
   segmentStarts?: string[][];
   segments: Array<{
     position: number;
@@ -344,8 +345,9 @@ export async function loadParallelServiceCompatibilityWithClient(
   if (uniqueIds.length < 2) return new Set<string>();
   const result = await client.query<{ first_service_id: number; second_service_id: number }>(`
     SELECT first_service_id, second_service_id
-    FROM ${table("parallel_service_compatibilities")}
+    FROM ${table("parallel_service_compatibilities")} pair
     WHERE location_id = $1
+      AND coalesce((to_jsonb(pair)->>'allow_same_start')::boolean, true)
       AND first_service_id = ANY($2::int[])
       AND second_service_id = ANY($2::int[])
     FOR SHARE
@@ -354,6 +356,25 @@ export async function loadParallelServiceCompatibilityWithClient(
     Number(row.first_service_id),
     Number(row.second_service_id),
   )));
+}
+
+async function canSchedulePartialOverlap(
+  client: PoolClient, locationId: number, terms: readonly MultiServiceSegmentTerms[],
+  options: MultiServiceEngineOptions, table: (name: string) => string,
+) {
+  if (terms.length !== 2 || terms[0].serviceId === terms[1].serviceId || terms[0].barberId === terms[1].barberId
+    || !await isBeautyV2FeatureEnabledWithClient(client, locationId, "parallelServiceScheduling", options, table)) return false;
+  const [first, second] = terms.map(({ serviceId }) => serviceId).sort((a, b) => a - b);
+  const allowed = await client.query(`
+    SELECT 1 FROM ${table("parallel_service_compatibilities")} pair
+    JOIN ${table("locations")} location ON location.id = pair.location_id
+    WHERE location.id = $1 AND location.is_active
+      AND to_jsonb(location)->>'partial_service_overlap_enabled' = 'true'
+      AND pair.first_service_id = $2 AND pair.second_service_id = $3
+      AND to_jsonb(pair)->>'allow_partial_overlap' = 'true'
+    FOR SHARE OF pair
+  `, [locationId, first, second]);
+  return Boolean(allowed.rowCount);
 }
 
 export async function resolveExecutionTermsWithClient(
@@ -365,6 +386,14 @@ export async function resolveExecutionTermsWithClient(
   preserveStages: boolean,
   executionMode?: AppointmentRequestExecutionMode,
 ) {
+  if (executionMode === "partial" || terms.some((term) => term.partialOverlap)) {
+    if (!await canSchedulePartialOverlap(client, locationId, terms, options, table)) {
+      throw new MultiServiceAppointmentValidationError(
+        "MULTI_SERVICE_PARALLEL_COMPATIBILITY_INVALID", "Este par de serviços e profissionais não está autorizado a começar a horas diferentes.",
+      );
+    }
+    return terms.map((term) => ({ ...term, executionStage: 0 }));
+  }
   if (executionMode === "separated" || terms.some((term) => term.startOffsetMinutes !== undefined)) {
     return terms.map((term, position) => ({ ...term, executionStage: position }));
   }
@@ -425,7 +454,7 @@ export async function canScheduleServicesSeparately(
 }
 
 export function withSeparatedServiceStarts(
-  terms: readonly MultiServiceSegmentTerms[], startTime: Date | string, segmentStarts: readonly Date[],
+  terms: readonly MultiServiceSegmentTerms[], startTime: Date | string, segmentStarts: readonly Date[], partial = false,
 ) {
   const first = new Date(startTime).getTime();
   if (terms.length !== segmentStarts.length || segmentStarts[0]?.getTime() !== first) {
@@ -434,7 +463,8 @@ export function withSeparatedServiceStarts(
     );
   }
   return terms.map((term, position) => ({
-    ...term, executionStage: position, startOffsetMinutes: (segmentStarts[position].getTime() - first) / 60_000,
+    ...term, executionStage: partial ? 0 : position, startOffsetMinutes: (segmentStarts[position].getTime() - first) / 60_000,
+    ...(partial ? { partialOverlap: true as const } : {}),
   }));
 }
 
@@ -592,6 +622,10 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
     if (snapshotTerms.length !== currentTerms.length) throw new MultiServiceScopeError();
     const executionMode = input.executionMode ?? "sequential";
     const separated = executionMode === "separated";
+    const partial = executionMode === "partial";
+    const individualStarts = separated || partial;
+    const partialEligible = !separated && await canSchedulePartialOverlap(client, input.locationId, snapshotTerms, options, table);
+    if (partial && !partialEligible) throw new MultiServiceFeatureDisabledError();
     const separatedEligible = await canScheduleServicesSeparately(client, table, input.locationId, snapshotTerms);
     if (separated && !separatedEligible) {
       throw new MultiServiceAppointmentValidationError(
@@ -599,9 +633,9 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
         "Um dos serviços não está autorizado para realização em horários separados nesta localização.",
       );
     }
-    const preserveExecutionStages = Boolean(options.termsSnapshot) && !separated;
+    const preserveExecutionStages = Boolean(options.termsSnapshot) && !individualStarts;
     const sequentialTerms = snapshotTerms.map((term, position) => ({
-      ...term, executionStage: position, startOffsetMinutes: undefined,
+      ...term, executionStage: position, startOffsetMinutes: undefined, partialOverlap: undefined,
     }));
     let parallelTerms: Array<MultiServiceSegmentTerms & { executionStage: number }> | null = null;
     let parallelFailure: unknown;
@@ -613,7 +647,7 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
         Number(term.executionStage ?? position) !== position,
       );
       parallelTerms = hasParallelStage ? preservedTerms : null;
-    } else if (!separated && currentTerms.length > 1) {
+    } else if (!individualStarts && currentTerms.length > 1) {
       try {
         parallelTerms = await resolveExecutionTermsWithClient(
           client, input.locationId, snapshotTerms, options, table, false, "parallel",
@@ -666,7 +700,7 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
       WHERE location_id = $1 AND barber_id = ANY($2::int[])
       ORDER BY barber_id, day_of_week, start_time, end_time
     `, [input.locationId, barberIds]);
-    const availabilityTerms = separated
+    const availabilityTerms = individualStarts
       ? sequentialTerms.map((term) => [{ ...term, executionStage: 0 }])
       : [terms];
     const startsByPlan = availabilityTerms.map((): string[] => []);
@@ -715,9 +749,11 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
     return {
       date: input.date,
       timeZone,
-      starts: separated ? [] : startsByPlan[0],
+      starts: individualStarts ? [] : startsByPlan[0],
       separatedEligible,
-      ...(separated ? { segmentStarts: startsByPlan } : {}),
+      ...(partialEligible ? { partialEligible } : {}),
+      ...(partial ? { partialOverlap: true } : {}),
+      ...(individualStarts ? { segmentStarts: startsByPlan } : {}),
       executionMode: preserveExecutionStages && parallelTerms ? "parallel" : executionMode,
       parallelEligible: Boolean(parallelPlan && parallelPlan.durationMinutes < sequentialPlan.durationMinutes),
       sequentialDurationMinutes: sequentialPlan.durationMinutes,
@@ -785,8 +821,9 @@ export async function validateMultiServiceAppointmentAvailabilityInTransaction(
     terms,
     options.minimumSegments ?? MIN_MULTI_SERVICE_SEGMENTS,
   );
+  const partial = terms.some((term) => term.partialOverlap);
   if (terms.some((term) => term.startOffsetMinutes !== undefined)) {
-    if (!await canScheduleServicesSeparately(client, table, input.locationId, terms, true)) {
+    if (!partial && !await canScheduleServicesSeparately(client, table, input.locationId, terms, true)) {
       throw new MultiServiceAppointmentValidationError(
         "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Os serviços não estão autorizados para horários separados nesta localização.",
       );
@@ -799,7 +836,7 @@ export async function validateMultiServiceAppointmentAvailabilityInTransaction(
       );
     }
   }
-  if (!input.manualOutsideHours) {
+  if (partial || !input.manualOutsideHours) {
     const workingPeriods = await resolveWorkingPeriods(
       client,
       plan,
@@ -903,7 +940,13 @@ export async function createSequentialAppointmentInTransaction(
   const appointmentId = appointmentResult.rows[0].id;
   const storedSegments: StoredMultiServiceSegment[] = [];
   if (plan.segments.length > 1) {
-    if (options.termsSnapshot?.some((term) => term.startOffsetMinutes !== undefined)) {
+    if (options.termsSnapshot?.some((term) => term.partialOverlap)) {
+      await client.query(`
+        INSERT INTO ${table("appointment_service_sets")} (
+          appointment_id, partial_overlap, manual_command_key, manual_command_fingerprint
+        ) VALUES ($1, true, $2, $3)
+      `, [appointmentId, input.manualCommand?.key ?? null, input.manualCommand?.fingerprint ?? null]);
+    } else if (options.termsSnapshot?.some((term) => term.startOffsetMinutes !== undefined)) {
       await client.query(`
         INSERT INTO ${table("appointment_service_sets")} (
           appointment_id, separated_schedule, manual_command_key, manual_command_fingerprint
@@ -1101,6 +1144,10 @@ async function loadMultiServiceRescheduleContextWithClient(
   const serviceSchedule = summarizeAppointmentServices(segments.map((segment) => ({
     ...segment, name: segment.serviceNameSnapshot,
   })));
+  // Legacy stages always start together. The database permits staggered starts
+  // within a stage only for an explicitly marked partial overlap.
+  const partial = segments.length === 2 && segments[0].executionStage === segments[1].executionStage
+    && +segments[0].startTime !== +segments[1].startTime;
   const originalStart = new Date(appointment.start_time).getTime();
   const snapshots: MultiServiceSegmentTerms[] = segments.map((segment) => ({
     serviceId: segment.serviceId,
@@ -1111,7 +1158,8 @@ async function loadMultiServiceRescheduleContextWithClient(
     bufferBeforeMinutes: segment.bufferBeforeMinutesSnapshot,
     bufferAfterMinutes: segment.bufferAfterMinutesSnapshot,
     executionStage: segment.executionStage,
-    ...(serviceSchedule.gaps.length
+    ...(partial ? { partialOverlap: true as const } : {}),
+    ...(partial || serviceSchedule.gaps.length
       ? { startOffsetMinutes: (segment.startTime.getTime() - originalStart) / 60_000 } : {}),
   }));
   await assertBeautyV2FeaturesEnabledWithClient(client, input.locationId, {
@@ -1173,7 +1221,7 @@ export async function previewMultiServiceRescheduleAvailabilityWithPool(
       await client.query("COMMIT");
       return previewSequentialAppointmentAvailabilityWithPool(databasePool, {
         ...input,
-        executionMode: "separated",
+        executionMode: context.snapshots[0].partialOverlap ? "partial" : "separated",
         excludeAppointmentId: input.appointmentId,
         services: context.snapshots.map(({ serviceId, barberId }) => ({ serviceId, barberId })),
       }, {
@@ -1362,7 +1410,7 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     );
   }
   const snapshots = input.segmentStarts
-    ? withSeparatedServiceStarts(context.snapshots, requestedStartTime, input.segmentStarts)
+    ? withSeparatedServiceStarts(context.snapshots, requestedStartTime, input.segmentStarts, context.snapshots[0].partialOverlap)
     : context.snapshots;
   const plan = await validateMultiServiceAppointmentAvailabilityInTransaction(client, {
     locationId: input.locationId,
@@ -1403,7 +1451,9 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     UPDATE ${table("appointments")}
     SET start_time = $1,
       reschedule_revision = $2,
-      notification_revision = $3
+      notification_revision = $3,
+      duration_minutes = CASE WHEN $7 THEN $8::integer ELSE duration_minutes END,
+      buffer_after_minutes_snapshot = CASE WHEN $7 THEN $9::integer ELSE buffer_after_minutes_snapshot END
     WHERE id = $4 AND location_id = $5 AND status = 'booked' AND reschedule_revision = $6
     RETURNING id, location_id, status, start_time, reschedule_revision, notification_revision,
       manual_outside_hours, customer_name
@@ -1414,6 +1464,9 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     input.appointmentId,
     input.locationId,
     input.expectedRevision,
+    snapshots[0].partialOverlap === true,
+    plan.durationMinutes,
+    plan.bufferAfterMinutesSnapshot,
   ]);
   if (!updated.rows[0]) {
     throw new MultiServiceRescheduleError(

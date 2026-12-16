@@ -95,3 +95,42 @@ Para ativar, é necessário aplicar primeiro a `0026`, configurar explicitamente
 os pares compatíveis e só depois ligar `parallelServiceScheduling` na
 localização. O kill switch global continua a permitir rollback funcional sem
 reescrever marcações existentes.
+
+## Sobreposição parcial de serviços
+
+A migration `0041_beauty_partial_service_overlap.sql` acrescenta controlo por
+localização e por par. Em **Serviços em simultâneo**, o estabelecimento confirma
+quais os pares que podem ter inícios diferentes e ativa essa opção na localização.
+Ambas as escolhas ficam desligadas inicialmente. Os pares existentes conservam
+a autorização apenas para início igual. Um par pode ser autorizado só para
+inícios diferentes, após confirmação das condições pelo estabelecimento. A aplicação valida a disponibilidade dos
+profissionais. O estabelecimento continua responsável por cabines, equipamentos
+e outros recursos que possam ser disputados por marcações independentes.
+
+A opção aparece dentro de **Em simultâneo**, para dois serviços distintos e na
+ordem selecionada. O segundo começa depois do primeiro e antes de este terminar.
+Os segmentos mantêm os horários e buffers próprios. Os pedidos e propostas não
+reservam a agenda antes de serem confirmados, tal como nos modos atuais. A
+confirmação revalida o par e grava o plano completo numa transação com os locks
+e a constraint de exclusão por profissional já existentes. Cada marcação tem
+uma confirmação e um lembrete, se elegível, associados ao início do primeiro
+serviço. A Agenda e os comprovativos usam os horários dos segmentos.
+
+Desligar a opção ou retirar autorização ao par bloqueia novas gravações desse
+plano e o reagendamento em sobreposição. As marcações existentes continuam a
+ser consultáveis e podem ser canceladas. Depois de gravar planos com inícios
+diferentes, qualquer rollback de código deve reconhecer esses segmentos e
+preservar a migration. A versão anterior à `0041` só é compatível enquanto não
+houver marcações parciais nem pares autorizados exclusivamente para inícios
+diferentes. Uma integração futura com a Baptista deve reconciliar a numeração
+das migrations, que diverge entre branches.
+
+### Gestão futura de recursos
+
+Um desenvolvimento independente pode definir recursos por localização, capacidade
+em unidades, indisponibilidades e requisitos de cada serviço. As reservas devem
+usar intervalos operacionais e ser verificadas na mesma transação que reserva os
+profissionais, com locks sobre os recursos numa ordem comum. Marcações simples e
+multi-serviço, alterações e cancelamentos devem usar o mesmo modelo. Antes de ativar
+a capacidade, é necessário definir como tratar as marcações futuras já existentes,
+para que a ausência de uma reserva antiga não seja interpretada como capacidade livre.

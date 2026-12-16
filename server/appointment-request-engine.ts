@@ -86,6 +86,7 @@ type RequestRow = {
   whatsapp_opt_in_at: Date | null;
   requested_start_time: Date;
   separated_schedule?: boolean;
+  partial_overlap?: boolean;
   idempotency_key: string;
   request_fingerprint: string;
   appointment_id: number | null;
@@ -259,6 +260,7 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
     whatsappOptInAt: row.whatsapp_opt_in_at ? new Date(row.whatsapp_opt_in_at) : null,
     requestedStartTime: new Date(row.requested_start_time),
     separatedSchedule: row.separated_schedule === true,
+    ...(row.partial_overlap ? { partialOverlap: true } : {}),
     appointmentId: row.appointment_id === null ? null : Number(row.appointment_id),
     refusalReason: row.refusal_reason,
     decidedAt: row.decided_at ? new Date(row.decided_at) : null,
@@ -286,7 +288,7 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
       expiresAt: new Date(proposal.expires_at),
       createdAt: new Date(proposal.created_at),
       barberIds: proposal.segment_barber_ids ?? undefined,
-      services: formatProposalServices(segments, row.requested_start_time, proposal),
+      services: formatProposalServices(segments, row.requested_start_time, proposal, row.partial_overlap),
       communication: {
         emailStatus: proposal.email_status,
         emailDeliveryRevision: Number(proposal.email_delivery_revision),
@@ -298,12 +300,12 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
   };
 }
 
-function formatProposalServices(rows: SegmentRow[], requestedStart: Date, proposal: ProposalRow) {
+function formatProposalServices(rows: SegmentRow[], requestedStart: Date, proposal: ProposalRow, partial = false) {
   const proposed = new Date(proposal.proposed_start_time).getTime();
   const requested = new Date(requestedStart).getTime();
   return rows.map((row) => ({
     position: Number(row.position),
-    executionStage: proposal.segment_start_offsets ? row.position : Number(row.execution_stage ?? row.position),
+    executionStage: partial ? 0 : proposal.segment_start_offsets ? row.position : Number(row.execution_stage ?? row.position),
     name: row.service_name_snapshot,
     professionalName: proposal.segment_professional_names?.[row.position] ?? row.barber_name ?? null,
     startTime: new Date(proposed + (proposal.segment_start_offsets
@@ -321,7 +323,8 @@ export async function getRequestProposalServicesWithClient(
   const { rows } = await client.query<ProposalRow>(`
     SELECT * FROM ${table("appointment_request_proposals")} WHERE id = $1 AND request_id = $2
   `, [proposalId, requestId]);
-  return formatProposalServices(await loadSegments(client, requestId, table), requestedStart, rows[0]);
+  const segments = await loadSegments(client, requestId, table);
+  return formatProposalServices(segments, requestedStart, rows[0], hasPartialOverlap(segments));
 }
 
 function segmentTerms(rows: SegmentRow[], barberIds?: number[]): MultiServiceSegmentTerms[] {
@@ -341,6 +344,11 @@ function segmentTerms(rows: SegmentRow[], barberIds?: number[]): MultiServiceSeg
   }));
 }
 
+function hasPartialOverlap(rows: SegmentRow[]) {
+  return rows.length === 2 && rows[0].execution_stage === 0 && rows[1].execution_stage === 0
+    && +new Date(rows[0].start_time) !== +new Date(rows[1].start_time);
+}
+
 function termsForDecision(
   request: RequestRow, rows: SegmentRow[], startTime: Date,
   options: { barberIds?: number[]; segmentStarts?: Date[]; proposal?: ProposalRow | null } = {},
@@ -348,11 +356,11 @@ function termsForDecision(
   const proposal = options.proposal;
   const terms = segmentTerms(rows, options.barberIds ?? proposal?.segment_barber_ids ?? undefined);
   const origin = new Date(request.requested_start_time).getTime();
-  const offsets = proposal?.segment_start_offsets ?? (request.separated_schedule
+  const offsets = proposal?.segment_start_offsets ?? ((request.separated_schedule || request.partial_overlap)
     ? rows.map((row) => (new Date(row.start_time).getTime() - origin) / 60_000)
     : undefined);
   const starts = options.segmentStarts ?? offsets?.map((offset) => new Date(startTime.getTime() + offset * 60_000));
-  return starts ? withSeparatedServiceStarts(terms, startTime, starts) : terms;
+  return starts ? withSeparatedServiceStarts(terms, startTime, starts, request.partial_overlap) : terms;
 }
 
 async function loadSegments(client: PoolClient, requestId: number, table: ReturnType<typeof tableFactory>) {
@@ -584,7 +592,7 @@ export async function createManualSeparatedAppointmentWithPool(
     const startTime = input.segmentStarts[0];
     if (startTime <= now) throw new AppointmentRequestAvailabilityError();
     const currentTerms = await resolveAppointmentServiceTermsWithClient(client, locationId, input.services, table);
-    const terms = withSeparatedServiceStarts(currentTerms, startTime, input.segmentStarts);
+    const terms = withSeparatedServiceStarts(currentTerms, startTime, input.segmentStarts, input.executionMode === "partial");
     const { appointment } = await createSequentialAppointmentInTransaction(client, {
       ...input, locationId, startTime, cancelToken: randomUUID(),
       manualCommand: { key: input.commandKey, fingerprint },
@@ -728,13 +736,14 @@ export async function createAppointmentRequestWithPool(
 
     const currentTerms = await resolveAppointmentServiceTermsWithClient(client, locationId, input.services, table);
     const executionMode = input.executionMode ?? "sequential";
-    if ((executionMode === "separated") !== Boolean(input.segmentStarts)) {
+    const partial = executionMode === "partial";
+    if ((executionMode === "separated" || partial) !== Boolean(input.segmentStarts)) {
       throw new AppointmentRequestError(400, "MULTI_SERVICE_SEPARATED_SCHEDULE_INVALID", "Escolha o horário de cada serviço.");
     }
-    const executionTerms = await resolveExecutionTermsWithClient(
+    const executionTerms = partial ? currentTerms : await resolveExecutionTermsWithClient(
       client, locationId, currentTerms, options, table, false, executionMode,
     );
-    const terms = input.segmentStarts ? withSeparatedServiceStarts(executionTerms, input.startTime, input.segmentStarts) : executionTerms;
+    const terms = input.segmentStarts ? withSeparatedServiceStarts(executionTerms, input.startTime, input.segmentStarts, partial) : executionTerms;
     const plan = planAppointmentServices(input.startTime, terms, 1);
     const fingerprint = stableFingerprint({
       locationId,
@@ -842,7 +851,10 @@ export async function createAppointmentRequestWithPool(
       return { request: mapRequest(request, rows, proposal), reused: true, ...(receipt && { receipt }) };
     }
     const request = created.rows[0];
-    if (executionMode === "separated") {
+    if (partial) {
+      await client.query(`UPDATE ${table("appointment_requests")} SET partial_overlap = true WHERE id = $1`, [request.id]);
+      request.partial_overlap = true;
+    } else if (executionMode === "separated") {
       await client.query(`UPDATE ${table("appointment_requests")} SET separated_schedule = true WHERE id = $1`, [request.id]);
       request.separated_schedule = true;
     }
@@ -1363,6 +1375,7 @@ export async function previewAppointmentRequestProposalAvailabilityWithPool(
   let rows: SegmentRow[] = [];
   let names = new Map<number, string>();
   let separated = Boolean(input.separated);
+  let partial = false;
   try {
     await client.query("BEGIN");
     const request = await loadRequest(client, requestId, table);
@@ -1371,6 +1384,7 @@ export async function previewAppointmentRequestProposalAvailabilityWithPool(
     }
     rows = await loadSegments(client, request.id, table);
     separated ||= request.separated_schedule === true;
+    partial = request.partial_overlap === true;
     await assertRequestFeature(client, locationId, rows.length, options, table);
     if (!(["pending", "proposed"] as AppointmentRequestStatus[]).includes(request.status)) {
       throw new AppointmentRequestError(
@@ -1397,7 +1411,7 @@ export async function previewAppointmentRequestProposalAvailabilityWithPool(
   const preview = await previewSequentialAppointmentAvailabilityWithPool(databasePool, {
     locationId,
     date: input.date,
-    ...(separated ? { executionMode: "separated" as const } : {}),
+    ...(partial ? { executionMode: "partial" as const } : separated ? { executionMode: "separated" as const } : {}),
     services: terms.map(({ serviceId, barberId }) => ({ serviceId, barberId })),
     slotIntervalMinutes: input.slotIntervalMinutes,
     now: input.now,
@@ -1987,7 +2001,7 @@ async function loadPublicProposalAppointment(
         || segment.professionalId !== (proposal.segment_barber_ids?.[index] ?? previous.barber_id)
         || segment.name !== previous.service_name_snapshot
         || segment.durationMinutes !== previous.duration_minutes
-        || segment.executionStage !== (proposal.segment_start_offsets ? previous.position : previous.execution_stage ?? previous.position);
+        || segment.executionStage !== (request.partial_overlap ? 0 : proposal.segment_start_offsets ? previous.position : previous.execution_stage ?? previous.position);
     });
   return {
     status: appointment.status,
@@ -2056,7 +2070,7 @@ export async function inspectAppointmentReceiptWithPool(
     const segments = await loadSegments(client, request.id, table);
     const active = request.status === "proposed" ? await loadActiveProposal(client, request.id, table) : null;
     const proposal = active?.revision === request.revision && active.expires_at > new Date() ? active : null;
-    const schedule = proposal ? formatProposalServices(segments, request.requested_start_time, proposal)
+    const schedule = proposal ? formatProposalServices(segments, request.requested_start_time, proposal, request.partial_overlap)
       : segments.map((segment) => ({
         name: segment.service_name_snapshot, professionalName: segment.barber_name ?? null,
         startTime: new Date(segment.start_time), durationMinutes: segment.duration_minutes,
@@ -2113,7 +2127,7 @@ export async function inspectAppointmentRequestProposalWithPool(
       proposedStartTime: new Date(proposal.proposed_start_time),
       expiresAt: new Date(proposal.expires_at),
       timeZone: location.rows[0]?.timezone,
-      services: formatProposalServices(rows, request.requested_start_time, proposal),
+      services: formatProposalServices(rows, request.requested_start_time, proposal, request.partial_overlap),
     };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);

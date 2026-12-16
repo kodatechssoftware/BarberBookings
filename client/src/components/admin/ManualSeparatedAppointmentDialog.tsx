@@ -13,10 +13,11 @@ type ServiceSelection = { serviceId: number; barberId: number };
 const emptySelection: ServiceSelection = { serviceId: 0, barberId: 0 };
 const selectClass = "h-10 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground";
 
-export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, services, professionals }: {
+export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, services, professionals, partial = false }: {
   locationId: number;
   timeZone: string;
   day: Date;
+  partial?: boolean;
   services: { id: number; name: string }[];
   professionals: { id: number; name: string; serviceIds?: number[] | null; isVisible?: boolean | null }[];
 }) {
@@ -29,16 +30,18 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
   const [contact, setContact] = useState({ customerName: "", customerPhone: "", customerEmail: "", whatsappOptIn: false });
   const [commandKey, setCommandKey] = useState("");
   const headers = locationHeaders(locationId);
+  const executionMode = partial ? "partial" : "separated";
+  const title = partial ? "Marcação em simultâneo com inícios diferentes" : "Marcação em horários separados";
   const offers = useQuery<number[]>({
-    queryKey: ["admin-separated-service-offers", locationId],
-    queryFn: async () => (await apiRequest("GET", "/api/admin/separated-appointments/offers", undefined, { headers })).json(),
+    queryKey: ["admin-separated-service-offers", locationId, executionMode],
+    queryFn: async () => (await apiRequest("GET", partial ? "/api/admin/separated-appointments/offers?mode=partial" : "/api/admin/separated-appointments/offers", undefined, { headers })).json(),
   });
   const eligible = services.filter(({ id }) => offers.data?.includes(id));
   const availability = useQuery<SeparatedServiceAvailability>({
-    queryKey: ["admin-separated-appointment-availability", locationId, date, selections],
+    queryKey: ["admin-separated-appointment-availability", locationId, date, selections, executionMode],
     enabled: open && Boolean(date) && selections.every(({ serviceId, barberId }) => serviceId > 0 && barberId > 0),
     queryFn: async () => (await apiRequest("POST", "/api/admin/separated-appointments/availability", {
-      date, services: selections,
+      date, services: selections, executionMode,
     }, { headers })).json(),
   });
   const preview = availability.data && {
@@ -52,7 +55,7 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
       if (!chosen) throw new Error("Escolha o horário de cada serviço.");
       return apiRequest("POST", "/api/admin/separated-appointments", {
         ...contact, customerEmail: contact.customerEmail.trim() || null,
-        commandKey, segmentStarts: chosen, services: selections,
+        commandKey, segmentStarts: chosen, services: selections, ...(partial ? { executionMode } : {}),
       }, { headers });
     },
     onSuccess: () => {
@@ -85,11 +88,13 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
     }
     setOpen(next);
   }}>
-    <DialogTrigger asChild><Button type="button" variant="outline" className="h-10">Marcação em horários separados</Button></DialogTrigger>
+    <DialogTrigger asChild><Button type="button" variant="outline" className="min-h-10 h-auto whitespace-normal">{title}</Button></DialogTrigger>
     <DialogContent mobileViewportAware className="max-w-xl overflow-y-auto">
       <DialogHeader>
-        <DialogTitle>Marcação em horários separados</DialogTitle>
-        <DialogDescription>Crie uma marcação com vários serviços no mesmo dia. Os intervalos entre serviços ficam livres.</DialogDescription>
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription>{partial
+          ? "Escolha dois serviços autorizados e profissionais distintos, com inícios diferentes e tempo em comum."
+          : "Crie uma marcação com vários serviços no mesmo dia. Os intervalos entre serviços ficam livres."}</DialogDescription>
       </DialogHeader>
       <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
         <fieldset className="min-w-0 space-y-3" disabled={create.isPending}>
@@ -117,7 +122,7 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
             </div>
           </div>)}
           <div className="flex flex-wrap gap-2">
-            {selections.length < 12 && <Button type="button" size="sm" variant="outline" onClick={() => {
+            {!partial && selections.length < 12 && <Button type="button" size="sm" variant="outline" onClick={() => {
               setSelections([...selections, emptySelection]); setStarts([]);
             }}>Acrescentar serviço</Button>}
             {selections.length > 2 && <Button type="button" size="sm" variant="outline" onClick={() => {

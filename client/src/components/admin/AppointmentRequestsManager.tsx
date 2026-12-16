@@ -49,6 +49,7 @@ type AppointmentRequest = {
   customerPhone?: string | null;
   requestedStartTime: string;
   separatedSchedule?: boolean;
+  partialOverlap?: boolean;
   appointmentId?: number | null;
   refusalReason?: string | null;
   createdAt: string;
@@ -121,6 +122,7 @@ type ProposalAvailability = {
   starts: string[];
   separatedEligible?: boolean;
   segmentStarts?: string[][];
+  partialOverlap?: boolean;
   durationMinutes: number;
   totalPriceCents: number;
   segments: Array<{
@@ -374,8 +376,10 @@ export function AppointmentRequestsManager({
   });
   const isAgreement = action === "confirm-agreed";
   const isScheduling = action === "propose" || isAgreement;
-  const isSeparated = Boolean(detail?.separatedSchedule || separateServices);
-  const isChangingProfessionals = isAgreement || isSeparated;
+  const isPartial = Boolean(detail?.partialOverlap);
+  const isSeparated = !isPartial && Boolean(detail?.separatedSchedule || separateServices);
+  const individualStarts = isSeparated || isPartial;
+  const isChangingProfessionals = isAgreement || individualStarts;
   const professionals = useQuery<AgreedProfessional[]>({
     queryKey: ["admin-appointment-request-agreed-professionals", locationId, selectedId],
     enabled: !readOnly && isScheduling && isChangingProfessionals && selectedId !== null,
@@ -403,7 +407,7 @@ export function AppointmentRequestsManager({
     },
   });
   const selectedSegments = selectedSeparatedServiceStarts(proposalAvailability.data, segmentStarts);
-  const selectedProposalStart = isSeparated ? selectedSegments?.[0] ?? null : proposalAvailability.data?.starts.includes(proposalTime)
+  const selectedProposalStart = individualStarts ? selectedSegments?.[0] ?? null : proposalAvailability.data?.starts.includes(proposalTime)
     ? proposalTime
     : null;
 
@@ -800,7 +804,7 @@ export function AppointmentRequestsManager({
                 />
               </div>
 
-              {!detail?.separatedSchedule && (isSeparated || proposalAvailability.data?.separatedEligible) &&
+              {!isPartial && !detail?.separatedSchedule && (isSeparated || proposalAvailability.data?.separatedEligible) &&
                 <label className="flex items-center gap-2 text-sm font-medium">
                   <input type="checkbox" checked={isSeparated} disabled={mutation.isPending} onChange={(event) => {
                     setSeparateServices(event.target.checked);
@@ -853,7 +857,7 @@ export function AppointmentRequestsManager({
                 </div> : proposalAvailability.isError ? <div className="space-y-3 rounded-xl border border-red-400/25 bg-red-400/10 p-4 text-sm text-red-100" role="alert">
                   <p>{proposalAvailability.error instanceof Error ? proposalAvailability.error.message : "Não foi possível consultar os horários."}</p>
                   <Button size="sm" variant="outline" onClick={() => proposalAvailability.refetch()}>Tentar novamente</Button>
-                </div> : isSeparated && proposalAvailability.data ? <SeparatedServiceTimes availability={proposalAvailability.data}
+                </div> : individualStarts && proposalAvailability.data ? <SeparatedServiceTimes availability={proposalAvailability.data}
                   values={segmentStarts} onChange={setSegmentStarts} disabled={mutation.isPending} />
                   : proposalAvailability.data?.starts.length === 0 ? <p className="rounded-xl border border-dashed border-white/15 p-5 text-center text-sm text-gray-300" role="status">
                   Não existem horários disponíveis nesta data. Escolha outro dia.
@@ -879,7 +883,7 @@ export function AppointmentRequestsManager({
                 </div>}
               </section>}
 
-              {!isSeparated && selectedProposalStart && proposalAvailability.data && <section className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4" aria-labelledby="proposal-summary-heading" data-testid="proposal-summary">
+              {!individualStarts && selectedProposalStart && proposalAvailability.data && <section className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4" aria-labelledby="proposal-summary-heading" data-testid="proposal-summary">
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
                   <div>
                     <h3 id="proposal-summary-heading" className="font-semibold">{isAgreement ? "Rever marcação" : "Resumo da proposta"}</h3>

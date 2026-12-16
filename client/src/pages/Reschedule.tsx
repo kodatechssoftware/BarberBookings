@@ -133,6 +133,7 @@ export default function Reschedule() {
     ),
   });
   const separatedAvailability = multiServiceAvailability?.segmentStarts ? {
+    partialOverlap: multiServiceAvailability.partialOverlap,
     ...multiServiceAvailability,
     segments: multiServiceAvailability.segments.map((segment) => ({
       ...segment, barberName: appointment?.serviceSegments?.find(({ position }) => position === segment.position)?.barberName,

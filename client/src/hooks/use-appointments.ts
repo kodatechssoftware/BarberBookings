@@ -124,6 +124,7 @@ export type AppointmentByToken = {
 };
 
 export type MultiServiceRescheduleAvailability = {
+  partialOverlap?: boolean;
   date: string;
   timeZone: string;
   starts: string[];

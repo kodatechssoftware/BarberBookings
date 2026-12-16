@@ -41,7 +41,9 @@ export function summarizeAppointmentServices(
   return {
     modeLabel: services.length < 2 ? null : gaps.length ? "Serviços em horários separados"
       : stageDurations.size < services.length ? "Em simultâneo" : "Serviços consecutivos",
-    appointmentDurationMinutes: Array.from(stageDurations.values()).reduce((total, duration) => total + duration, 0),
+    appointmentDurationMinutes: services.every((service) => service.startTime)
+      ? orderedStages.reduce((total, stage) => total + (stage.end - stage.start) / 60_000, 0)
+      : Array.from(stageDurations.values()).reduce((total, duration) => total + duration, 0),
     totalServiceMinutes,
     period: start !== undefined && services.every((service) => service.startTime)
       ? { start: new Date(start), end: new Date(end), durationMinutes: (end - start) / 60_000 }

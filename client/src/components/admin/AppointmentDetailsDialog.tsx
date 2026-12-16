@@ -295,6 +295,7 @@ function EditAppointmentDialog({
     enabled: open && isMultiServiceAppointment,
   });
   const separatedAvailability = multiServiceAvailability?.segmentStarts ? {
+    partialOverlap: multiServiceAvailability.partialOverlap,
     ...multiServiceAvailability,
     segments: multiServiceAvailability.segments.map((segment) => ({
       ...segment, barberName: barbers?.find(({ id }) => id === segment.barberId)?.name,

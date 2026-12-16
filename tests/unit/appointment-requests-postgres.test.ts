@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { copyFile, mkdtemp, rm } from "node:fs/promises";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -95,6 +96,8 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "0035_appointment_request_lifecycle_consistency.sql",
       "0036_beauty_qa_communication_suppression.sql",
       "0039_beauty_separated_service_scheduling.sql",
+      "0040_beauty_appointment_receipts.sql",
+      "0041_beauty_partial_service_overlap.sql",
     ]) {
       await copyFile(path.resolve("migrations", migration), path.join(migrationsDirectory, migration));
     }
@@ -2480,6 +2483,130 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       assert.equal(counts.requests, 0);
       await pool!.query("DELETE FROM blacklist WHERE id=$1", [entry.id]);
       assert.equal((await engine.createAppointmentRequestWithPool(pool!, 1, samePhone, options)).reused, false);
+    });
+    await t.test("partial overlap is opt-in and preserves the plan through approval, proposal, receipt, move and cancel", async () => {
+      const firstProfessional = { serviceId: 3, barberId: 3 };
+      const secondProfessional = { serviceId: 1, barberId: 1 };
+      const services = [firstProfessional, secondProfessional];
+      const at = (day: number, time: string) => new Date(`2036-01-${String(day).padStart(2, "0")}T${time}:00.000Z`);
+      const requestInput = (day: number, secondTime = "10:30", firstTime = "10:00") => ({
+        ...input(at(day, firstTime).toISOString()), executionMode: "partial" as const, idempotencyKey: randomUUID(),
+        services, segmentStarts: [at(day, firstTime), at(day, secondTime)],
+      });
+      const partialOptions = { ...options, appointmentRemindersEnabled: true };
+      await pool!.query(`
+        INSERT INTO parallel_service_compatibilities (location_id, first_service_id, second_service_id, allow_partial_overlap)
+        VALUES (1, 1, 3, true)
+        ON CONFLICT (location_id, first_service_id, second_service_id) DO UPDATE SET allow_partial_overlap = true
+      `);
+      const rejectedInput = requestInput(10);
+      await assert.rejects(engine.createAppointmentRequestWithPool(pool!, 1, rejectedInput, partialOptions),
+        "a pair does not enable partial overlap for the location");
+      await pool!.query("UPDATE locations SET partial_service_overlap_enabled = true, appointment_receipts_enabled = true WHERE id = 1");
+      await pool!.query("UPDATE parallel_service_compatibilities SET allow_partial_overlap = false WHERE location_id = 1 AND second_service_id = 3");
+      await assert.rejects(engine.createAppointmentRequestWithPool(pool!, 1, rejectedInput, partialOptions),
+        "same-start compatibility alone does not authorise staggered starts");
+      await pool!.query("UPDATE parallel_service_compatibilities SET allow_partial_overlap = true, allow_same_start = false WHERE location_id = 1 AND second_service_id = 3");
+      await pool!.query("UPDATE service_locations SET buffer_after_minutes = 7 WHERE location_id = 1 AND service_id = 1");
+      await assert.rejects(engine.createAppointmentRequestWithPool(pool!, 1, {
+        ...rejectedInput, executionMode: "parallel", segmentStarts: undefined,
+      }, partialOptions), "partial approval does not grant same-start permission");
+      for (const invalid of [requestInput(10, "10:00"), requestInput(10, "11:00"), requestInput(10, "08:40", "08:00")]) {
+        await assert.rejects(engine.createAppointmentRequestWithPool(pool!, 1, invalid, partialOptions));
+      }
+      await assert.rejects(engine.createAppointmentRequestWithPool(pool!, 1, rejectedInput, { ...partialOptions, businessVertical: "barber" }));
+      await assert.rejects(engine.createAppointmentRequestWithPool(pool!, 2, rejectedInput, partialOptions));
+      const preview = await multiServiceEngine.previewSequentialAppointmentAvailabilityWithPool(pool!, {
+        locationId: 1, date: "2036-01-10", services, slotIntervalMinutes: 15,
+        executionMode: "partial", now: at(9, "10:00"),
+      }, partialOptions);
+      assert.equal(preview.partialOverlap, true);
+      assert.ok(preview.segmentStarts?.[0].includes(at(10, "10:00").toISOString()));
+      assert.ok(preview.segmentStarts?.[1].includes(at(10, "10:30").toISOString()));
+      assert.equal(preview.segmentStarts?.[0].includes(at(10, "08:00").toISOString()), false, "start buffer fits opening hours");
+
+      const first = await engine.createAppointmentRequestWithPool(pool!, 1, rejectedInput, partialOptions);
+      const competitor = await engine.createAppointmentRequestWithPool(pool!, 1, requestInput(10, "10:45"), partialOptions);
+      assert.equal(first.request.partialOverlap, true);
+      assert.ok(first.receipt);
+      const decisions = await Promise.allSettled([first, competitor].map(({ request }) =>
+        engine.approveAppointmentRequestWithPool(pool!, request.id, 1, admin, partialOptions)));
+      assert.equal(decisions.filter(({ status }) => status === "fulfilled").length, 1);
+      const winner = decisions.find((decision) => decision.status === "fulfilled");
+      assert.ok(winner);
+      const id = winner.value.appointment.id;
+      const occupied = await pool!.query<{
+        barber_id: number; start_time: Date; end_time: Date;
+      }>("SELECT barber_id, start_time, end_time FROM appointment_occupancy_periods WHERE appointment_id = $1 ORDER BY barber_id", [id]);
+      assert.equal(occupied.rowCount, 2);
+      assert.equal(occupied.rows[1].start_time.toISOString(), at(10, "09:45").toISOString());
+      assert.equal(occupied.rows[1].end_time.toISOString(), at(10, "11:05").toISOString());
+      assert.equal((await pool!.query(`
+        SELECT id FROM appointment_notification_events WHERE appointment_id = $1
+          AND event_type IN ('appointment_confirmation', 'appointment_reminder_day_before')
+      `, [id])).rowCount, 2, "one confirmation and one reminder for the logical booking");
+      await assert.rejects(engine.createAppointmentRequestWithPool(pool!, 1, requestInput(10, "11:40", "11:10"), partialOptions),
+        "the first professional's before/after buffers cause a conflict without overlap in service times");
+
+      const pending = await engine.createAppointmentRequestWithPool(pool!, 1, requestInput(11), partialOptions);
+      const proposed = await engine.proposeAppointmentRequestTimeWithPool(pool!, pending.request.id, 1, {
+        startTime: at(12, "10:00"), segmentStarts: [at(12, "10:00"), at(12, "10:45")],
+        expiresAt: new Date(Date.now() + 86_400_000), commandKey: "partial-proposal",
+        barberIds: [3, 1],
+      }, admin, partialOptions);
+      assert.deepEqual(proposed.proposal?.services.map(({ executionStage, startTime }) => [executionStage, startTime.toISOString()]), [
+        [0, at(12, "10:00").toISOString()], [0, at(12, "10:45").toISOString()],
+      ]);
+      const accepted = await engine.respondToAppointmentRequestProposalWithPool(pool!, {
+        token: proposed.responseToken, decision: "accept",
+      }, partialOptions);
+      const acceptedId = accepted.request.appointmentId!;
+      assert.equal((await pool!.query("SELECT duration_minutes FROM appointments WHERE id = $1", [acceptedId])).rows[0].duration_minutes, 75);
+
+      const moved = await multiServiceEngine.rescheduleMultiServiceAppointmentWithPool(pool!, {
+        appointmentId: acceptedId, locationId: 1, expectedRevision: 0,
+        startTime: at(13, "10:00"), segmentStarts: [at(13, "10:00"), at(13, "10:30")],
+      }, partialOptions);
+      assert.equal(moved.segments[1].startTime.toISOString(), at(13, "10:30").toISOString());
+      const movedSummary = await pool!.query("SELECT duration_minutes, buffer_after_minutes_snapshot FROM appointments WHERE id = $1", [acceptedId]);
+      assert.deepEqual(movedSummary.rows[0], { duration_minutes: 60, buffer_after_minutes_snapshot: 7 });
+      await assert.rejects(pool!.query(`
+        UPDATE appointment_service_segments SET start_time = '2036-01-13 11:00'
+        WHERE appointment_id = $1 AND position = 1
+      `, [acceptedId]), { code: "23514" });
+
+      const agreed = await engine.createAppointmentRequestWithPool(pool!, 1, requestInput(15), partialOptions);
+      const agreement = await engine.confirmAgreedAppointmentRequestTimeWithPool(pool!, agreed.request.id, 1, {
+        startTime: at(16, "10:00"), segmentStarts: [at(16, "10:00"), at(16, "10:45")],
+        barberIds: [3, 1], revision: agreed.request.revision,
+      }, admin, partialOptions);
+      assert.equal((await pool!.query("SELECT duration_minutes FROM appointments WHERE id = $1", [agreement.appointment.id])).rows[0].duration_minutes, 75);
+      const manualInput = {
+        ...requestInput(17), commandKey: randomUUID(), customerName: "QA manual", customerEmail: null,
+      };
+      const manual = await Promise.all([0, 1].map(() =>
+        engine.createManualSeparatedAppointmentWithPool(pool!, 1, manualInput, admin, partialOptions)));
+      assert.equal(manual[0].appointment.id, manual[1].appointment.id);
+      assert.equal(manual.filter(({ reused }) => reused).length, 1);
+
+      await pool!.query("UPDATE locations SET partial_service_overlap_enabled = false WHERE id = 1");
+      assert.equal((await engine.createAppointmentRequestWithPool(pool!, 1, rejectedInput, partialOptions)).request.id, first.request.id,
+        "an existing public request is still recoverable when the switch is off");
+      const receipt = await engine.inspectAppointmentReceiptWithPool(pool!, pending.receipt!.token);
+      assert.deepEqual(receipt?.services.map((service) => new Date(service.startTime).toISOString()), [
+        at(13, "10:00").toISOString(), at(13, "10:30").toISOString(),
+      ]);
+      const { DatabaseStorage } = await import("../../server/storage");
+      const cancelled = await new DatabaseStorage().cancelAppointment(acceptedId, "booked", "cancelled");
+      assert.equal(cancelled?.appointment.status, "cancelled");
+      assert.equal(cancelled?.notificationEvent.eventType, "appointment_cancelled");
+      const cancelledReceipt = await engine.inspectAppointmentReceiptWithPool(pool!, pending.receipt!.token);
+      assert.equal(cancelledReceipt?.status, "cancelled");
+      assert.deepEqual(cancelledReceipt?.services.map((service) => new Date(service.startTime).toISOString()), [
+        at(13, "10:00").toISOString(), at(13, "10:30").toISOString(),
+      ]);
+      assert.equal((await pool!.query("SELECT 1 FROM appointment_occupancy_periods WHERE appointment_id = $1", [acceptedId])).rowCount, 0);
+      assert.equal((await multiServiceEngine.getMultiServiceAppointmentSegmentsWithPool(pool!, acceptedId)).length, 2);
     });
   } finally {
     if (timeoutPool) await timeoutPool.end().catch(() => undefined);

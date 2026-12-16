@@ -4729,9 +4729,14 @@ export default function Admin() {
               onManualBooking={openManualBookingDialog}
               renderSeparatedManualBooking={canManageTeamAppointments && canCreateManualAppointment
                 && beautyV2Features?.multiServiceAppointments && activeLocationId
-                ? (day) => <ManualSeparatedAppointmentDialog locationId={activeLocationId}
+                ? (day) => <>
+                  <ManualSeparatedAppointmentDialog locationId={activeLocationId}
                     timeZone={activeLocation?.timezone || "Europe/Lisbon"} day={day}
                     services={services ?? []} professionals={weeklyAgendaBarberOptions ?? []} />
+                  {beautyV2Features?.parallelServiceScheduling && <ManualSeparatedAppointmentDialog partial locationId={activeLocationId}
+                    timeZone={activeLocation?.timezone || "Europe/Lisbon"} day={day}
+                    services={services ?? []} professionals={weeklyAgendaBarberOptions ?? []} />}
+                </>
                 : undefined}
               onCreateAtSlot={openManualBookingAtSlot}
               onMoveAppointment={handleMoveAppointment}
