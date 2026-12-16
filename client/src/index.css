@@ -147,6 +147,12 @@
     background-attachment: fixed;
   }
 
+  @media print {
+    :root[data-brand-theme="beauty-clean"] body:has([data-appointment-receipt-page]) {
+      background: white;
+    }
+  }
+
   :root[data-brand-theme="beauty-clean"] h1,
   :root[data-brand-theme="beauty-clean"] h2,
   :root[data-brand-theme="beauty-clean"] h3,

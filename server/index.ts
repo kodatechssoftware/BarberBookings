@@ -19,6 +19,7 @@ import { startAppointmentRequestProposalEmailWorker } from "./appointment-reques
 import { startAppointmentRequestClientEmailWorker } from "./appointment-request-client-communications";
 import { startAppointmentRequestExpirationWorker } from "./appointment-request-expiration-worker";
 import { parseBeautyV2MasterSwitch } from "@shared/business/v2-features";
+import { appointmentReceiptPath } from "@shared/appointment-receipts";
 import {
   materializeAllDueRecurringExpenseOccurrences,
   startRecurringExpenseMaterializationWorker,
@@ -143,6 +144,13 @@ app.use(
 );
 
 app.use(express.urlencoded({ extended: false, limit: "8mb" }));
+
+if (resolvedBusinessConfig.vertical === "beauty") {
+  app.get(appointmentReceiptPath, (_req, res, next) => {
+    res.set({ "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" });
+    next();
+  });
+}
 
 app.use("/api", (_req, res, next) => {
   res.setHeader("Cache-Control", "no-store, no-cache, must-revalidate, proxy-revalidate");

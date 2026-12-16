@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { createServer } from "node:http";
 import { copyFile, mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
@@ -9,10 +9,10 @@ import path from "node:path";
 import test from "node:test";
 import bcrypt from "bcryptjs";
 import EmbeddedPostgres from "embedded-postgres";
-import { chromium, type Browser } from "playwright";
+import { chromium, webkit, type Browser, type Page } from "playwright";
 import pg from "pg";
 import type { PublicAppointmentRequestProposal } from "../../shared/appointment-requests";
-import { appointmentReceiptHref, type AppointmentReceiptLink, type PublicAppointmentReceipt } from "../../shared/appointment-receipts";
+import { appointmentReceiptHref, appointmentReceiptPath, type AppointmentReceiptLink, type PublicAppointmentReceipt } from "../../shared/appointment-receipts";
 import { formatServiceScheduleClock } from "../../shared/appointment-service-schedule";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { runDatabaseBootstrap } from "../../server/database-bootstrap";
@@ -59,6 +59,46 @@ function utcStart(daysAhead: number, hour: number) {
   value.setUTCDate(value.getUTCDate() + daysAhead);
   value.setUTCHours(hour, 0, 0, 0);
   return value.toISOString();
+}
+
+async function assertReceiptPrintIsPrivate(page: Page) {
+  await page.evaluate(() => {
+    window.print = () => {
+      const count = Number(document.body.dataset.testPrintCount ?? 0);
+      document.body.dataset.testPrintCount = String(count + 1);
+      document.body.dataset.testPrintUrlClean = String(!window.location.search && !window.location.hash);
+    };
+  });
+  const button = page.getByRole("button", { name: "Imprimir ou guardar em PDF" });
+  await button.click();
+  await button.click();
+  assert.equal(await page.locator("body").getAttribute("data-test-print-count"), "2");
+  assert.equal(await page.locator("body").getAttribute("data-test-print-url-clean"), "true");
+}
+
+async function exportAndCheckReceiptPdfs(page: Page, name: string, token: string, labels: string[]) {
+  const output = process.env.BEAUTY_RECEIPT_PRINT_PDFS;
+  const python = process.env.BEAUTY_RECEIPT_PDF_PYTHON;
+  if (!output && !python) return;
+  assert.ok(output && python, "Configure both PDF output and the Python interpreter with pypdf.");
+  await mkdir(output, { recursive: true });
+  await page.emulateMedia({ media: "print" });
+  try {
+    for (const headers of [true, false]) {
+      const filename = path.join(output, `${name}-${headers ? "com" : "sem"}-rodape.pdf`);
+      await page.pdf({
+        path: filename, format: "A4", displayHeaderFooter: headers, printBackground: true,
+        margin: { top: "16mm", right: "12mm", bottom: "16mm", left: "12mm" },
+      });
+      const result = spawnSync(python, ["tests/integration/verify-beauty-receipt-pdf.py", filename], {
+        input: JSON.stringify({ token, labels, headers }),
+        encoding: "utf8", windowsHide: true, timeout: 15_000,
+      });
+      assert.equal(result.status, 0, result.stderr || "PDF privacy check did not run");
+    }
+  } finally {
+    await page.emulateMedia({ media: null });
+  }
 }
 
 test("public browser, real API, PostgreSQL, admin decision and client response remain consistent", { timeout: 300_000 }, async () => {
@@ -1170,16 +1210,84 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
     const agreedReceipt: AppointmentReceiptLink = await agreedReceiptResponse.json();
     const agreedReceiptPage = await publicContext.newPage();
     await agreedReceiptPage.setViewportSize({ width: 1440, height: 900 });
-    await agreedReceiptPage.goto(appointmentReceiptHref(agreedReceipt.token));
+    const printLeaks: string[] = [];
+    let receiptPosts = 0;
+    await agreedReceiptPage.route("**/*", async (route) => {
+      const request = route.request();
+      const target = new URL(request.url());
+      const headers = await request.allHeaders();
+      if ((target.pathname + target.search).includes(agreedReceipt.token)) printLeaks.push("URL");
+      if (Object.values(headers).some((value) => value.includes(agreedReceipt.token))) printLeaks.push("HTTP headers");
+      if (request.postData()?.includes(agreedReceipt.token)) {
+        if (target.origin === baseUrl && target.pathname === "/api/appointment-receipts/inspect") receiptPosts++;
+        else printLeaks.push("unexpected request body");
+      }
+      if (target.origin !== baseUrl) await route.abort();
+      else await route.continue();
+    });
+    await agreedReceiptPage.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { value: { writeText: async () => { throw new Error("Test denial"); } } });
+    });
+    const receiptDocument = await agreedReceiptPage.goto(appointmentReceiptHref(agreedReceipt.token));
+    assert.equal(receiptDocument?.headers()["referrer-policy"], "no-referrer");
+    assert.equal(receiptDocument?.headers()["cache-control"], "no-store");
     await agreedReceiptPage.getByRole("heading", { name: "Comprovativo de marcação" }).waitFor();
+    assert.equal(agreedReceiptPage.url(), baseUrl + appointmentReceiptPath);
     assert.ok((await agreedReceiptPage.getByTestId("appointment-service-schedule").innerText()).includes(timeLabel));
     if (receiptEvidence) await agreedReceiptPage.screenshot({ path: path.join(receiptEvidence, "comprovativo-desktop.png") });
-    await agreedReceiptPage.evaluate(() => { window.print = () => document.body.setAttribute("data-print-called", "true"); });
-    await agreedReceiptPage.getByRole("button", { name: "Imprimir ou guardar em PDF" }).click();
-    assert.equal(await agreedReceiptPage.locator("body").getAttribute("data-print-called"), "true");
+    await agreedReceiptPage.getByRole("button", { name: "Copiar ligação" }).click();
+    const manualCopy = agreedReceiptPage.getByRole("textbox", { name: "Copiar ligação de consulta" });
+    await manualCopy.waitFor();
+    assert.ok((await manualCopy.inputValue()).endsWith(appointmentReceiptHref(agreedReceipt.token)));
+    await assertReceiptPrintIsPrivate(agreedReceiptPage);
+    await exportAndCheckReceiptPdfs(agreedReceiptPage, "marcacao-confirmada", agreedReceipt.token,
+      ["Comprovativo de marcação", "Marcação confirmada", "Manicure Lifecycle QA", timeLabel]);
     await agreedReceiptPage.emulateMedia({ media: "print" });
     assert.equal(await agreedReceiptPage.getByRole("button", { name: "Copiar ligação" }).count(), 0);
+    assert.equal(await manualCopy.isVisible(), false);
+    await agreedReceiptPage.emulateMedia({ media: "screen" });
+    await agreedReceiptPage.getByRole("button", { name: "Atualizar estado" }).click();
+    await agreedReceiptPage.getByRole("heading", { name: "Comprovativo de marcação" }).waitFor();
+    await agreedReceiptPage.reload();
+    await agreedReceiptPage.getByRole("heading", { name: "Comprovativo de marcação" }).waitFor();
+    assert.equal(agreedReceiptPage.url(), baseUrl + appointmentReceiptPath);
+    assert.equal(await agreedReceiptPage.evaluate((token) => JSON.stringify(window.history.state).includes(token),
+      agreedReceipt.token), false);
+    assert.deepEqual(printLeaks, []);
+    assert.ok(receiptPosts >= 3);
+    assert.ok(!serverOutput.includes(agreedReceipt.token));
     await agreedReceiptPage.close();
+
+    const blankTab = await publicContext.newPage();
+    await blankTab.goto(appointmentReceiptPath);
+    await blankTab.getByLabel("Ligação ou código de consulta").waitFor();
+    await blankTab.getByLabel("Ligação ou código de consulta").fill(baseUrl + appointmentReceiptHref(agreedReceipt.token));
+    await blankTab.getByRole("button", { name: "Consultar" }).click();
+    await blankTab.getByRole("heading", { name: "Comprovativo de marcação" }).waitFor();
+    assert.equal(blankTab.url(), baseUrl + appointmentReceiptPath);
+    await blankTab.close();
+
+    if (process.env.BEAUTY_RECEIPT_PRINT_WEBKIT === "true") {
+      const webkitBrowser = await webkit.launch({ headless: true });
+      try {
+        const mobile = await webkitBrowser.newPage({
+          baseURL: baseUrl, viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+        });
+        await mobile.goto(appointmentReceiptHref(agreedReceipt.token));
+        await mobile.getByRole("heading", { name: "Comprovativo de marcação" }).waitFor();
+        assert.equal(mobile.url(), baseUrl + appointmentReceiptPath);
+        await assertReceiptPrintIsPrivate(mobile);
+        await mobile.emulateMedia({ media: "print" });
+        assert.equal(await mobile.getByRole("button", { name: "Imprimir ou guardar em PDF" }).count(), 0);
+        await mobile.emulateMedia({ media: "screen" });
+        await mobile.reload();
+        await mobile.getByText("Marcação confirmada", { exact: true }).waitFor();
+        if (receiptEvidence) await mobile.screenshot({ path: path.join(receiptEvidence, "comprovativo-webkit-mobile.png") });
+        console.log("WebKit mobile retained the receipt after repeated print calls and a reload.");
+      } finally {
+        await webkitBrowser.close();
+      }
+    }
     await requestDialog.getByRole("button", { name: "Close" }).click();
     await adminPage.setViewportSize({ width: 1440, height: 1000 });
     await adminPage.getByRole("tab", { name: "Agenda" }).click();
@@ -1259,6 +1367,9 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       assert.equal(drafted.status(), 201, await drafted.text());
       const { request: draft, receipt: separatedReceipt } = await drafted.json();
       assert.equal(draft.separatedSchedule, true);
+      await booking.emulateMedia({ media: "print" });
+      assert.equal(await booking.getByRole("link", { name: "Consultar pedido" }).count(), 0);
+      await booking.emulateMedia({ media: "screen" });
       await booking.getByRole("link", { name: "Consultar pedido" }).click();
       await booking.getByText("Pedido a aguardar confirmação", { exact: true }).waitFor();
       assert.match(await booking.getByTestId("appointment-service-schedule").innerText(), /10:00–17:00/);
@@ -1324,6 +1435,10 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       assert.match(movedSchedule, /68,00/);
       assert.equal(await booking.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       if (receiptEvidence) await booking.screenshot({ path: path.join(receiptEvidence, "comprovativo-reagendado-320px.png"), fullPage: true });
+      assert.equal(booking.url(), separatedBaseUrl + appointmentReceiptPath);
+      await assertReceiptPrintIsPrivate(booking);
+      await exportAndCheckReceiptPdfs(booking, "reagendada-servicos-separados", separatedReceipt.token,
+        ["Comprovativo de marcação", "Serviços em horários separados", "11:00", "18:00", "68,00"]);
       await manager.reload();
       await manager.getByRole("tab", { name: "Agenda" }).click();
       const agenda = manager.getByTestId("weekly-agenda");
@@ -1370,6 +1485,9 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       await manualLink.waitFor();
       const manualToken = new URLSearchParams(new URL(await manualLink.inputValue()).hash.slice(1)).get("ref");
       assert.ok(manualToken);
+      await manager.emulateMedia({ media: "print" });
+      assert.equal(await manualLink.isVisible(), false);
+      await manager.emulateMedia({ media: "screen" });
       const manualReceipt = await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: manualToken } });
       assert.equal((await manualReceipt.json() as PublicAppointmentReceipt).services.length, 2);
       const gapLink = await separatedAdmin.request.post(
@@ -1389,6 +1507,8 @@ test("public browser, real API, PostgreSQL, admin decision and client response r
       await booking.getByText("Marcação cancelada", { exact: true }).waitFor();
       assert.equal(await booking.getByRole("button", { name: "Imprimir ou guardar em PDF" }).count(), 0);
       if (receiptEvidence) await booking.screenshot({ path: path.join(receiptEvidence, "marcacao-cancelada-mobile.png") });
+      await exportAndCheckReceiptPdfs(booking, "marcacao-cancelada", separatedReceipt.token,
+        ["Consulta de pedido ou marcação", "Marcação cancelada"]);
 
       await databasePool.query("UPDATE appointments SET customer_email = 'updated@example.test' WHERE id = $1", [separatedAppointment.id]);
       const revoked = await separatedPublic.request.post("/api/appointment-receipts/inspect", { data: { token: separatedReceipt.token } });

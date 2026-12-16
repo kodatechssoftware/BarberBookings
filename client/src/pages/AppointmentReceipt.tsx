@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { Button } from "@/components/ui/button-custom";
 import { Input } from "@/components/ui/input";
+import { readAppointmentReceiptToken, rememberAppointmentReceipt } from "@/lib/appointment-receipt-session";
 import {
   appointmentReceiptHref,
   appointmentReceiptPath,
@@ -36,22 +37,42 @@ function referenceFromInput(value: string) {
 }
 
 export default function AppointmentReceipt() {
-  const initialReference = useRef(new URLSearchParams(window.location.hash.slice(1)).get("ref") ?? "");
   const [input, setInput] = useState("");
-  const [token, setToken] = useState(initialReference.current);
+  const [token, setToken] = useState(readAppointmentReceiptToken);
   const [receipt, setReceipt] = useState<PublicAppointmentReceipt | null>(null);
-  const [loading, setLoading] = useState(Boolean(initialReference.current));
+  const [loading, setLoading] = useState(Boolean(token));
   const [error, setError] = useState("");
   const [copied, setCopied] = useState(false);
+  const [manualCopy, setManualCopy] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
   function refreshReceipt() {
     setCopied(false);
+    setManualCopy(false);
     setError("");
     setLoading(true);
     setReceipt(null);
     setAttempt((previous) => previous + 1);
   }
+
+  useEffect(() => {
+    function restoreReceipt() {
+      const restored = readAppointmentReceiptToken();
+      if (restored === token) return;
+      setReceipt(null);
+      setCopied(false);
+      setManualCopy(false);
+      setError("");
+      setLoading(Boolean(restored));
+      setToken(restored);
+    }
+    window.addEventListener("popstate", restoreReceipt);
+    window.addEventListener("hashchange", restoreReceipt);
+    return () => {
+      window.removeEventListener("popstate", restoreReceipt);
+      window.removeEventListener("hashchange", restoreReceipt);
+    };
+  }, [token]);
 
   useEffect(() => {
     if (!token) return;
@@ -67,12 +88,14 @@ export default function AppointmentReceipt() {
           body: JSON.stringify({ token }),
           signal: controller.signal,
         });
+        if (controller.signal.aborted) return;
         if (response.status === 404) {
           setError("Esta ligação está inválida ou já não está disponível. Peça uma nova ao estabelecimento.");
         } else if (response.status === 429) {
           setError("Foram feitas demasiadas consultas. Aguarde alguns minutos e tente novamente.");
         } else if (response.ok) {
-          setReceipt(await response.json());
+          const currentReceipt: PublicAppointmentReceipt = await response.json();
+          if (!controller.signal.aborted) setReceipt(currentReceipt);
         } else {
           throw new Error("Receipt lookup unavailable");
         }
@@ -96,7 +119,10 @@ export default function AppointmentReceipt() {
       setError("A ligação ou o código de consulta é inválido.");
       return;
     }
-    window.history.replaceState(window.history.state, "", appointmentReceiptHref(reference));
+    if (!rememberAppointmentReceipt(reference)) {
+      setError("Não foi possível abrir a ligação de consulta neste navegador.");
+      return;
+    }
     setInput("");
     setToken(reference);
     refreshReceipt();
@@ -106,7 +132,8 @@ export default function AppointmentReceipt() {
     timeZone: receipt.location.timeZone, dateStyle: "long",
   }).format(new Date(receipt.startTime));
   const confirmed = receipt?.status === "booked" || receipt?.status === "completed";
-  return <main className="booking-shell min-h-screen bg-background px-4 py-8 text-foreground sm:py-12 print:min-h-0 print:bg-white print:p-0 print:text-black">
+  return <main data-appointment-receipt-page
+    className="booking-shell min-h-screen bg-background px-4 py-8 text-foreground sm:py-12 print:min-h-0 print:bg-white print:p-0 print:text-black">
     <div className="mx-auto max-w-xl space-y-4">
       {receipt ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-8 print:border-0 print:bg-white print:p-0 print:shadow-none">
         <header className="space-y-2">
@@ -131,17 +158,26 @@ export default function AppointmentReceipt() {
         </p>}
         {confirmed && <p className="text-xs text-muted-foreground">Comprovativo de agendamento. Não substitui uma fatura ou um recibo de pagamento.</p>}
         <div className="flex flex-wrap gap-2 print:hidden">
-          {confirmed && <Button onClick={() => window.print()}>Imprimir ou guardar em PDF</Button>}
+          {confirmed && <Button onClick={() => {
+            if (window.location.pathname !== appointmentReceiptPath || window.location.search || window.location.hash) {
+              setError("Atualize a consulta antes de imprimir o comprovativo.");
+              return;
+            }
+            window.print();
+          }}>Imprimir ou guardar em PDF</Button>}
           <Button variant="outline" onClick={async () => {
             try {
               await navigator.clipboard.writeText(new URL(appointmentReceiptHref(token), window.location.origin).href);
               setCopied(true);
             } catch {
-              setError("Não foi possível copiar. Pode guardar a ligação na barra de endereços.");
+              setManualCopy(true);
             }
           }}>{copied ? "Ligação copiada" : "Copiar ligação"}</Button>
           <Button variant="ghost" onClick={refreshReceipt}>Atualizar estado</Button>
         </div>
+        {manualCopy && <Input className="print:hidden" readOnly aria-label="Copiar ligação de consulta"
+          value={new URL(appointmentReceiptHref(token), window.location.origin).href}
+          onFocus={(event) => event.target.select()} />}
       </article> : <section className="space-y-4 rounded-2xl border border-border bg-card p-5 sm:p-8">
         <h1 className="font-display text-2xl font-bold">Consultar pedido ou marcação</h1>
         {loading ? <p role="status">A consultar a marcação…</p> : <form onSubmit={consult} className="space-y-3">

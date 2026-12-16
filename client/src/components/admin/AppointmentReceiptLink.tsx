@@ -49,7 +49,7 @@ export function AppointmentReceiptLink({ kind, id, locationId }: {
     }
   }
 
-  return <section className="space-y-2 rounded-xl border border-border p-3 text-sm">
+  return <section className="space-y-2 rounded-xl border border-border p-3 text-sm print:hidden">
     <h3 className="font-semibold">Ligação de consulta da cliente</h3>
     <p className="text-muted-foreground">Partilhe-a apenas com a cliente. A ligação permite consultar o pedido ou a marcação.</p>
     <div className="flex flex-wrap gap-2">

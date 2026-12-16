@@ -1,7 +1,9 @@
 import { createRoot } from "react-dom/client";
 import App from "./App";
+import { readAppointmentReceiptToken } from "@/lib/appointment-receipt-session";
 import "./index.css";
 
+readAppointmentReceiptToken();
 createRoot(document.getElementById("root")!).render(<App />);
 
 if ("serviceWorker" in navigator && import.meta.env.PROD) {

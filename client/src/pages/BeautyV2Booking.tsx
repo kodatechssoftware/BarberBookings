@@ -321,7 +321,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             {requestCopy.success.notice}
           </p>
         </div>
-        {submitted.receipt && <div className="space-y-2">
+        {submitted.receipt && <div className="space-y-2 print:hidden">
           <Button asChild><a href={appointmentReceiptHref(submitted.receipt.token)}>Consultar pedido</a></Button>
           <p className="text-sm text-muted-foreground">Guarde a ligação da consulta para voltar a acompanhar o pedido.</p>
         </div>}
