@@ -1,3 +1,4 @@
+import { notificationOperatorTestHeaders } from "../helpers/notification-operator";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import {
   calendarDateTimeToInstant,
@@ -30,7 +31,7 @@ async function loginAdmin(request: APIRequestContext) {
 }
 
 async function eventsFor(request: APIRequestContext, appointmentId: number) {
-  const response = await request.get(`/api/admin/dev/notifications/appointment/${appointmentId}`);
+  const response = await request.get(`/api/admin/dev/notifications/appointment/${appointmentId}`, { headers: notificationOperatorTestHeaders });
   expect(response.ok(), await response.text()).toBe(true);
   return response.json();
 }

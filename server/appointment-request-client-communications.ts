@@ -92,14 +92,12 @@ export async function loadAppointmentRequestClientCommunicationsWithClient(
     request_revision: number;
     communication_type: AppointmentRequestClientCommunicationType;
     email_status: AppointmentRequestClientEmailStatus;
-    email_attempts: number;
-    email_error_code: string | null;
     email_last_attempt_at: Date | null;
     email_sent_at: Date | null;
     created_at: Date;
   }>(`
     SELECT id, proposal_id, request_revision, communication_type,
-      email_status, email_attempts, email_error_code,
+      email_status,
       email_last_attempt_at, email_sent_at, created_at
     FROM ${table("appointment_request_client_communications")}
     WHERE request_id = $1
@@ -111,8 +109,6 @@ export async function loadAppointmentRequestClientCommunicationsWithClient(
     requestRevision: Number(row.request_revision),
     communicationType: row.communication_type,
     emailStatus: row.email_status,
-    emailAttempts: Number(row.email_attempts),
-    emailErrorCode: row.email_error_code,
     emailLastAttemptAt: row.email_last_attempt_at ? new Date(row.email_last_attempt_at) : null,
     emailSentAt: row.email_sent_at ? new Date(row.email_sent_at) : null,
     createdAt: new Date(row.created_at),

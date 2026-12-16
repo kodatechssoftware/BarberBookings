@@ -1625,6 +1625,13 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     await assert.rejects(proposalEmailWorker.requeueAppointmentRequestProposalEmail(
       pool, emailRequest.request.id, 1, admin, { enabled: false, now: proposalEmailNow },
     ), { code: "APPOINTMENT_REQUEST_PROPOSAL_EMAIL_DISABLED" });
+    const operational = await engine.getAppointmentRequestWithPool(
+      pool, emailRequest.request.id, 1, { ...detailOptions, proposalEmailsEnabled: true },
+    );
+    assert.equal(operational?.activeProposal?.communication.emailStatus, "sent");
+    assert.doesNotMatch(JSON.stringify(operational?.activeProposal?.communication),
+      /emailAttempts|emailErrorCode|emailDeliveryRevision|proposal-message-/);
+    assert.doesNotMatch(JSON.stringify(operational?.clientCommunications), /emailAttempts|emailErrorCode|emailProviderMessageId/);
     const concurrentRequeues = await Promise.all([
       proposalEmailWorker.requeueAppointmentRequestProposalEmail(
         pool,

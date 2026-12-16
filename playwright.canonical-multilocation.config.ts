@@ -1,3 +1,4 @@
+import { notificationOperatorTestToken } from "./tests/helpers/notification-operator";
 import { defineConfig } from "@playwright/test";
 
 const port = Number(process.env.E2E_PORT || 5027);
@@ -18,7 +19,7 @@ export default defineConfig({
   },
   webServer: {
     command: `node --import tsx script/run-canonical-multilocation-e2e.ts`,
-    env: { PORT: String(port) },
+    env: { KODATECHS_NOTIFICATION_DIAGNOSTICS_TOKEN: notificationOperatorTestToken, PORT: String(port) },
     url: `${baseURL}/health`,
     reuseExistingServer: false,
     timeout: 180_000,

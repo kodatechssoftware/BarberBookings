@@ -1,5 +1,6 @@
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import { notificationOperationsRoute, notificationPreferenceInput, notificationPreferenceRoute } from "@shared/notification-operations";
+import { requireNotificationOperator } from "./notification-diagnostics";
 import { changeNotificationPreference, getNotificationPreferencePolicy, notificationPreference, readNotificationTimeline } from "./notification-operations";
 import type { Express } from "express";
 import type { Server } from "http";
@@ -2863,6 +2864,7 @@ export async function registerRoutes(
     requireAdmin,
   );
   const requireDiagnostics = requireGlobalCapability("system.diagnostics", requireAdmin);
+  const requireCommunicationOperator = requireNotificationOperator();
   const requireLocationsManage = requireGlobalCapability("locations.manage", requireAdmin);
   const requireAuditView = requireCapabilityAtLocation("audit.view", requireAdmin);
   const requireExtrasManage = requireCapabilityAtLocation("extras.manage", requireAdmin);
@@ -4272,7 +4274,7 @@ export async function registerRoutes(
 
   if (isDevelopmentDeployment) {
 
-    app.post("/api/admin/dev/whatsapp/meta/test", requireDiagnostics, async (req, res) => {
+    app.post("/api/admin/dev/whatsapp/meta/test", requireDiagnostics, requireCommunicationOperator, async (req, res) => {
       const parsed = metaWhatsappTestInputSchema.safeParse(req.body);
       if (!parsed.success) {
         return res.status(400).json({ message: "Indique um destinatario WhatsApp valido." });
@@ -4291,7 +4293,7 @@ export async function registerRoutes(
       }
     });
 
-    app.get("/api/admin/dev/whatsapp/meta/test/:id", requireDiagnostics, async (req, res) => {
+    app.get("/api/admin/dev/whatsapp/meta/test/:id", requireDiagnostics, requireCommunicationOperator, async (req, res) => {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({ message: "Identificador de teste invalido." });
@@ -4314,7 +4316,7 @@ export async function registerRoutes(
       });
     });
 
-    app.get("/api/admin/dev/notifications/reschedule/:id", requireDiagnostics, async (req, res) => {
+    app.get("/api/admin/dev/notifications/reschedule/:id", requireDiagnostics, requireCommunicationOperator, async (req, res) => {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
         return res.status(400).json({ message: "Identificador de notificacao invalido." });
@@ -4345,7 +4347,7 @@ export async function registerRoutes(
       });
     });
 
-    app.get("/api/admin/dev/notifications/appointment/:appointmentId", requireDiagnostics, async (req, res) => {
+    app.get("/api/admin/dev/notifications/appointment/:appointmentId", requireDiagnostics, requireCommunicationOperator, async (req, res) => {
       const appointmentId = Number(req.params.appointmentId);
       if (!Number.isInteger(appointmentId) || appointmentId <= 0) return res.status(400).json({ message: "Identificador invalido." });
       const events = await storage.getAppointmentNotificationEvents(appointmentId);
@@ -4361,7 +4363,7 @@ export async function registerRoutes(
       })));
     });
 
-    app.get("/api/admin/dev/webhooks/meta/receipts/:wamid", requireDiagnostics, async (req, res) => {
+    app.get("/api/admin/dev/webhooks/meta/receipts/:wamid", requireDiagnostics, requireCommunicationOperator, async (req, res) => {
       const wamid = req.params.wamid.trim();
       if (!wamid || wamid.length > 500) return res.status(400).json({ message: "wamid invalido." });
       const receipts = await storage.getMetaWebhookReceipts(wamid);

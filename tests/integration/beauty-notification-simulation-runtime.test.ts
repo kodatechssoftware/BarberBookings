@@ -11,6 +11,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import bcrypt from "bcryptjs";
 import EmbeddedPostgres from "embedded-postgres";
+import ExcelJS from "exceljs";
 import { chromium } from "playwright";
 import pg from "pg";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
@@ -84,8 +85,10 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     ["PATH", "SystemRoot", "WINDIR", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "HOME", "LOCALAPPDATA"]
       .filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]]),
   );
+  const operatorToken = randomBytes(32).toString("hex");
   const common = {
     ...safeEnv, DOTENV_CONFIG_PATH: emptyEnv, TEST_BLOCKED_EGRESS: blockedPath, TZ: "UTC",
+    KODATECHS_NOTIFICATION_DIAGNOSTICS_TOKEN: operatorToken,
     NODE_ENV: "development", APP_ENV: "development", BUSINESS_VERTICAL: "beauty", DATABASE_SCHEMA: "public",
     MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", AUTH_RUNTIME_MODE: "canonical", BEAUTY_V2_FEATURES_ENABLED: "true", DEMO_MODE: "false",
     PUBLIC_URL: baseURL, PORT: String(httpPort), PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
@@ -238,6 +241,27 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     const operations = await context.request.get(operationsPath);
     assert.equal(operations.status(), 200, await operations.text());
     const state = await operations.json();
+    const rawPath = "/api/admin/dev/notifications/appointment/" + a;
+    assert.equal((await context.request.get(rawPath)).status(), 404, "global administrator alone must not read provider metadata");
+    assert.equal((await context.request.get(rawPath, {
+      headers: { "X-KodaTechs-Notification-Operator": operatorToken + "-invalid" },
+    })).status(), 404);
+    const raw = await context.request.get(rawPath, { headers: { "X-KodaTechs-Notification-Operator": operatorToken } });
+    assert.equal(raw.status(), 200, await raw.text());
+    assert.equal(raw.headers()["cache-control"], "private, no-store");
+    assert.ok((await raw.json()).some(event => event.wamid));
+
+    const { rows: [reportDate] } = await db.query("SELECT start_time::date::text AS day FROM appointments WHERE id=$1", [a]);
+    const report = await context.request.get("/api/admin/export", {
+      params: { startDate: reportDate.day, endDate: reportDate.day },
+    });
+    assert.equal(report.status(), 200, (await report.text()).slice(0, 100));
+    const workbook = new ExcelJS.Workbook();
+    await workbook.xlsx.load(await report.body());
+    assert.ok(workbook.worksheets.length);
+    workbook.eachSheet(sheet => sheet.eachRow(row => row.eachCell(cell => {
+      assert.doesNotMatch(cell.text, /wamid\.|sms\.simulation-|email\.simulation-|monthly_budget_limit|estimated_cost_eur_micros/i);
+    })));
     assert.equal(state.preference.whatsappOptIn, true);
     assert.equal(state.preference.smsOptIn, null);
     assert.ok(state.events.some(event => event.activity.some(step => step.status === "delivered")));

@@ -1,3 +1,4 @@
+import { notificationOperatorTestHeaders } from "../helpers/notification-operator";
 import { expect, test, type APIRequestContext } from "@playwright/test";
 import ExcelJS from "exceljs";
 import {
@@ -758,7 +759,7 @@ test("finance, reports, Extras and blacklist remain local under canonical author
     extras: [expect.objectContaining({ extraDefinitionId: extraA.id })],
   });
   const extraEventsResponse = await expectOk(await administrator.get(
-    `/api/admin/dev/notifications/appointment/${withLocalExtra.id}`,
+    `/api/admin/dev/notifications/appointment/${withLocalExtra.id}`, { headers: notificationOperatorTestHeaders }
   ));
   const extraEvents = await extraEventsResponse.json() as Array<{
     eventType: string;
@@ -777,7 +778,7 @@ test("finance, reports, Extras and blacklist remain local under canonical author
     { headers: headersFor(locationA.id) },
   )).ok()).toBe(true);
   const extraEventsAfterRead = await (await expectOk(await administrator.get(
-    `/api/admin/dev/notifications/appointment/${withLocalExtra.id}`,
+    `/api/admin/dev/notifications/appointment/${withLocalExtra.id}`, { headers: notificationOperatorTestHeaders }
   ))).json();
   expect(extraEventsAfterRead.map((event: { eventKey: string }) => event.eventKey))
     .toEqual(extraEvents.map((event) => event.eventKey));

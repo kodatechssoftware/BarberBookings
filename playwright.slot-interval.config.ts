@@ -1,3 +1,4 @@
+import { notificationOperatorTestToken } from "./tests/helpers/notification-operator";
 import { defineConfig } from "@playwright/test";
 
 const port = Number(process.env.E2E_SLOT_INTERVAL_PORT || 5021);
@@ -13,7 +14,7 @@ export default defineConfig({
   reporter: [["list"]],
   use: { baseURL, trace: "on-first-retry", timezoneId: "Europe/Lisbon" },
   webServer: {
-    env: {
+    env: { KODATECHS_NOTIFICATION_DIAGNOSTICS_TOKEN: notificationOperatorTestToken,
       TZ: "UTC",
       APP_ENV: "development",
       USE_MEMORY_STORAGE: "true",

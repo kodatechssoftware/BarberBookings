@@ -74,9 +74,6 @@ type AppointmentRequest = {
     communication: {
       emailStatus: "disabled" | "missing" | "pending" | "sending" | "retry" | "sent" | "failed";
       canResendEmail?: boolean;
-      emailDeliveryRevision: number;
-      emailAttempts: number;
-      emailErrorCode?: string | null;
       emailSentAt?: string | null;
     };
   } | null;
@@ -99,7 +96,6 @@ type AppointmentRequest = {
     id: number;
     communicationType: "request_received" | "request_refused" | "proposal_expired";
     emailStatus: "disabled" | "missing" | "pending" | "sending" | "retry" | "sent" | "failed" | "skipped";
-    emailAttempts: number;
     emailSentAt?: string | null;
     createdAt: string;
   }>;

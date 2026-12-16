@@ -291,9 +291,6 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
       services: formatProposalServices(segments, row.requested_start_time, proposal, row.partial_overlap),
       communication: {
         emailStatus: proposal.email_status,
-        emailDeliveryRevision: Number(proposal.email_delivery_revision),
-        emailAttempts: Number(proposal.email_attempts),
-        emailErrorCode: proposal.email_error_code,
         emailSentAt: proposal.email_sent_at ? new Date(proposal.email_sent_at) : null,
       },
     } : null,

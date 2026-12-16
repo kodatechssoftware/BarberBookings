@@ -1,3 +1,4 @@
+import { notificationOperatorTestHeaders } from "../helpers/notification-operator";
 import { expect, test } from "@playwright/test";
 
 function futureThursdayIso(weeksAhead: number, hour: number, minute = 0) {
@@ -184,7 +185,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   expect(login.ok(), await login.text()).toBe(true);
 
   let publicAppointmentEvents = await (await request.get(
-    `/api/admin/dev/notifications/appointment/${publicAppointment.id}`,
+    `/api/admin/dev/notifications/appointment/${publicAppointment.id}`, { headers: notificationOperatorTestHeaders }
   )).json();
   expect(publicAppointmentEvents.map((event: any) => event.eventType)).toEqual([
     "appointment_confirmation",
@@ -258,7 +259,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   expect(invalidAdminMove.status(), await invalidAdminMove.text()).toBe(400);
 
   publicAppointmentEvents = await (await request.get(
-    `/api/admin/dev/notifications/appointment/${publicAppointment.id}`,
+    `/api/admin/dev/notifications/appointment/${publicAppointment.id}`, { headers: notificationOperatorTestHeaders }
   )).json();
   expect(publicAppointmentEvents.map((event: any) => event.eventType)).toEqual([
     "appointment_confirmation",
@@ -272,7 +273,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   expect(validAdminMove.status(), await validAdminMove.text()).toBe(200);
   expect(await validAdminMove.json()).toMatchObject({ startTime: validAdminMoveStart });
   publicAppointmentEvents = await (await request.get(
-    `/api/admin/dev/notifications/appointment/${publicAppointment.id}`,
+    `/api/admin/dev/notifications/appointment/${publicAppointment.id}`, { headers: notificationOperatorTestHeaders }
   )).json();
   expect(publicAppointmentEvents.map((event: any) => event.eventType)).toEqual([
     "appointment_confirmation",
@@ -286,7 +287,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   } });
   expect(cancellation.status(), await cancellation.text()).toBe(200);
   publicAppointmentEvents = await (await request.get(
-    `/api/admin/dev/notifications/appointment/${publicAppointment.id}`,
+    `/api/admin/dev/notifications/appointment/${publicAppointment.id}`, { headers: notificationOperatorTestHeaders }
   )).json();
   expect(publicAppointmentEvents.map((event: any) => event.eventType)).toEqual([
     "appointment_confirmation",

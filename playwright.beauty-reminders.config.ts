@@ -1,3 +1,4 @@
+import { notificationOperatorTestToken } from "./tests/helpers/notification-operator";
 import { defineConfig } from "@playwright/test";
 
 const port = Number(process.env.E2E_BEAUTY_REMINDERS_PORT || 5046);
@@ -13,7 +14,7 @@ export default defineConfig({
   reporter: "list",
   use: { baseURL, trace: "on-first-retry" },
   webServer: {
-    env: {
+    env: { KODATECHS_NOTIFICATION_DIAGNOSTICS_TOKEN: notificationOperatorTestToken,
       APP_ENV: "development",
       BUSINESS_VERTICAL: "beauty",
       BUSINESS_THEME: "beauty-clean",
