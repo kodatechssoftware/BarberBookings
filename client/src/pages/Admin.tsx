@@ -4964,10 +4964,11 @@ export default function Admin() {
                   key={barber.id}
                   data-testid="team-barber-card"
                   data-barber-id={barber.id}
-                  className="bg-card border-white/10 overflow-hidden text-white"
+                  className={cn("bg-card border-white/10 overflow-hidden text-white", organizeBeautyNavigation && "relative")}
                 >
-                  <div className="aspect-square bg-muted relative">
-                    <img src={getProfessionalAvatar(barber, resolvedShopBranding)} className="w-full h-full object-cover" />
+                  <div className={organizeBeautyNavigation ? "contents" : "aspect-square bg-muted relative"}>
+                    <img src={getProfessionalAvatar(barber, resolvedShopBranding)} alt=""
+                      className={organizeBeautyNavigation ? "absolute left-4 top-4 h-14 w-14 rounded-lg bg-muted object-cover" : "w-full h-full object-cover"} />
                     {(multiLocationConfig?.enabled ? canAssignTeamLocation : canManageTeamGlobal) && <ConfirmAction
                       title={formatBusinessCopy(adminCopy.team.removeTitle, { name: barber.name })}
                       description={adminCopy.team.removeDescription}
@@ -4992,11 +4993,13 @@ export default function Admin() {
                     </ConfirmAction>}
                   </div>
                   <CardContent className="p-4">
-                    <div className="mb-1 flex items-center gap-2">
-                      <span className="h-3 w-3 rounded-full" style={{ backgroundColor: normalizeBarberColor(barber.color) }} />
-                      <h3 className="font-bold text-lg">{barber.name}</h3>
+                    <div className={cn(organizeBeautyNavigation && "mb-3 min-h-14 pl-[4.25rem] pr-8")}>
+                      <div className="mb-1 flex items-center gap-2">
+                        <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: normalizeBarberColor(barber.color) }} />
+                        <h3 className="break-words font-bold text-lg">{barber.name}</h3>
+                      </div>
+                      <p className="text-sm text-primary mb-2">{barber.specialty}</p>
                     </div>
-                    <p className="text-sm text-primary mb-2">{barber.specialty}</p>
                     {multiLocationConfig?.enabled && (barber.locationCount ?? 0) > 1 && (
                       <p className="mb-3 text-xs text-gray-400">{adminCopy.team.sharedAcrossLocations}</p>
                     )}
@@ -5437,6 +5440,12 @@ export default function Admin() {
           </TabsContent>
 
           <TabsContent value="services" className="outline-none">
+            <ParallelServiceCompatibilityManager
+              configurationEnabled={canManageCatalogLocation && beautyV2Features?.enabled === true && beautyV2Features.multiServiceAppointments}
+              locationId={activeLocation?.id ?? activeLocationId}
+              services={services ?? []}
+              onOpenShopHours={canManageShopHours ? () => setActiveTab("settings") : undefined}
+            >
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-6">
               <h2 className="text-xl font-bold text-white">{adminCopy.services.heading}</h2>
               <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
@@ -5462,7 +5471,7 @@ export default function Admin() {
                     <Plus className="w-4 h-4" /> {adminCopy.services.add}
                   </Button>
                 </DialogTrigger>
-                <DialogContent className="bg-card border-white/10 text-white">
+                <DialogContent mobileViewportAware={organizeBeautyNavigation} className="bg-card border-white/10 text-white">
                   <DialogHeader>
                     <DialogTitle>{adminCopy.services.createTitle}</DialogTitle>
                   </DialogHeader>
@@ -5577,13 +5586,6 @@ export default function Admin() {
                 </Dialog>}
               </div>
             </div>
-            {canManageCatalogLocation && beautyV2Features?.enabled && beautyV2Features.multiServiceAppointments && (
-              <ParallelServiceCompatibilityManager
-                locationId={activeLocation?.id ?? activeLocationId}
-                services={services ?? []}
-                canManage={canManageCatalogLocation}
-              />
-            )}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
               {services?.map(service => {
                 const assignedCategory = serviceCategories.find((category) => category.id === service.categoryId);
@@ -5645,7 +5647,7 @@ export default function Admin() {
                         <DialogTrigger asChild>
                           <Button variant="outline" size="sm" className="flex-1 h-8 text-xs">{adminCopy.common.edit}</Button>
                         </DialogTrigger>
-                        <DialogContent className="bg-card border-white/10 text-white">
+                        <DialogContent mobileViewportAware={organizeBeautyNavigation} className="bg-card border-white/10 text-white">
                           <DialogHeader><DialogTitle>{adminCopy.services.edit}</DialogTitle></DialogHeader>
                           <div className="space-y-4 pt-4" data-edit-service-form>
                             {canManageCatalogGlobal && multiLocationConfig?.enabled && (
@@ -5864,6 +5866,7 @@ export default function Admin() {
                 {adminCopy.services.empty}
               </div>
             ) : null}
+            </ParallelServiceCompatibilityManager>
           </TabsContent>
 
           {canManageExtras && (
@@ -6052,13 +6055,22 @@ export default function Admin() {
 
           {canManageLocations && (multiLocationConfig?.enabled || canManageSingleBeautyLocation) && (
             <TabsContent value="locations" className="outline-none">
-              <LocationsTab
-                maxLocations={multiLocationConfig?.maxLocations ?? 1}
-                mode={multiLocationConfig?.enabled ? "multiple" : "single"}
-              />
               {beautyV2Features?.googleReviews === true && notificationLocationId ? (
-                <GoogleReviewsSettings locationId={notificationLocationId} />
-              ) : null}
+                <Tabs key={notificationLocationId} defaultValue="location" className="space-y-4">
+                  <TabsList aria-label="Configuração do estabelecimento" className="grid h-auto w-full max-w-md grid-cols-2">
+                    <TabsTrigger value="location" className="min-h-10 whitespace-normal px-1.5">Dados do estabelecimento</TabsTrigger>
+                    <TabsTrigger value="reviews" className="min-h-10 whitespace-normal px-1.5">Avaliações Google</TabsTrigger>
+                  </TabsList>
+                  <TabsContent value="location">
+                    <LocationsTab maxLocations={multiLocationConfig?.maxLocations ?? 1} mode={multiLocationConfig?.enabled ? "multiple" : "single"} />
+                  </TabsContent>
+                  <TabsContent value="reviews">
+                    <GoogleReviewsSettings locationId={notificationLocationId} />
+                  </TabsContent>
+                </Tabs>
+              ) : (
+                <LocationsTab maxLocations={multiLocationConfig?.maxLocations ?? 1} mode={multiLocationConfig?.enabled ? "multiple" : "single"} />
+              )}
             </TabsContent>
           )}
 

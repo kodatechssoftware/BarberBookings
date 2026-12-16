@@ -2152,6 +2152,7 @@ test("authorized Admin configures and previews official Google review links", as
 
   await page.goto("/admin");
   await page.getByRole("tab", { name: /Estabelecimento|Localiza/ }).click();
+  await page.getByRole("tab", { name: "Avaliações Google", exact: true }).click();
   await expect(page.getByText(/Configure apenas as liga/)).toBeVisible();
   await expect(page.getByText(/permanece oculta/)).toBeVisible();
   await page.getByLabel(/Liga.* ver as avalia/).fill("https://www.google.com/maps/place/Beauty+Studio+QA");
@@ -2170,4 +2171,210 @@ test("authorized Admin configures and previews official Google review links", as
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(page.getByText(/Configure apenas as liga/)).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+});
+
+type CompatibilityFixturePair = {
+  firstServiceId: number;
+  secondServiceId: number;
+  allowSameStart?: boolean;
+  allowPartialOverlap?: boolean;
+};
+
+const compatibilityEndpoint = "**/api/admin/parallel-service-compatibilities";
+
+async function openServiceConfiguration(page: Page) {
+  await page.getByRole("tablist", { name: "Áreas da administração" }).getByRole("tab", { name: "Serviços", exact: true }).click();
+}
+
+async function pickCompatibilityService(page: Page, name: string, search = name) {
+  await page.getByRole("combobox", { name: "Serviço a configurar", exact: true }).click();
+  await page.getByRole("combobox", { name: "Procurar serviço" }).fill(search);
+  await page.getByRole("option", { name, exact: true }).click();
+}
+
+async function prepareServiceConfiguration(page: Page, catalogue = services) {
+  const login = await page.request.post("/api/admin/login", {
+    data: { username: "admin", password: "Playwright-Beauty-v2-Admin-2026!" },
+  });
+  expect(login.ok()).toBe(true);
+  await page.route(/\/api\/services(?:\?.*)?$/, (route) => route.fulfill({ json: catalogue }));
+  await page.route("**/api/beauty-v2/features", (route) => route.fulfill({ json: {
+    enabled: true, appointmentRequests: true, appointmentRequestsAvailable: true,
+    multiServiceAppointments: true, parallelServiceScheduling: true, googleReviews: true,
+  } }));
+  await page.route("**/api/admin/google-reviews", (route) => route.fulfill({ json: {
+    googleReviewPublicUrl: null, googleReviewWriteUrl: null,
+  } }));
+}
+
+test("Beauty services keep the catalogue first and save all compatibility modes symmetrically", async ({ page }, testInfo) => {
+  await prepareServiceConfiguration(page);
+  let settings = {
+    partialOverlapEnabled: true,
+    pairs: [
+      { firstServiceId: 11, secondServiceId: 12 },
+      { firstServiceId: 11, secondServiceId: 15, allowSameStart: true, allowPartialOverlap: false },
+      { firstServiceId: 16, secondServiceId: 18, allowSameStart: false, allowPartialOverlap: true },
+    ] as CompatibilityFixturePair[],
+  };
+  const writes: Array<{ pairs: CompatibilityFixturePair[]; partialOverlapEnabled?: boolean }> = [];
+  let reads = 0;
+  await page.route(compatibilityEndpoint, (route) => {
+    if (route.request().method() === "GET") {
+      reads += 1;
+    } else {
+      expect(route.request().method()).toBe("PUT");
+      const payload = route.request().postDataJSON() as typeof writes[number];
+      writes.push(payload);
+      settings = { pairs: payload.pairs, partialOverlapEnabled: payload.partialOverlapEnabled ?? settings.partialOverlapEnabled };
+    }
+    return route.fulfill({ json: settings });
+  });
+
+  await page.setViewportSize({ width: 1366, height: 900 });
+  await page.goto("/admin");
+  await openServiceConfiguration(page);
+  const tabs = page.getByRole("tablist", { name: "Gestão de serviços" });
+  await expect(tabs.getByRole("tab", { name: "Serviços", exact: true })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByTestId("admin-service-card-11")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Adicionar Serviço", exact: true })).toBeVisible();
+  await expect(page.getByTestId("parallel-service-compatibilities")).toHaveCount(0);
+  expect(reads).toBe(0);
+  await page.screenshot({ path: testInfo.outputPath("servicos-desktop.png"), animations: "disabled" });
+
+  await tabs.getByRole("tab", { name: "Compatibilidades" }).click();
+  await pickCompatibilityService(page, "Manicure");
+  const pair = (name: string) => page.getByRole("combobox", { name: "Compatibilidade com " + name, exact: true });
+  await expect(pair("Nail art")).toHaveValue("same");
+  await pair("Pedicure spa").selectOption("staggered");
+  await pair("Design de sobrancelhas").selectOption("both");
+  await pair("Lifting de pestanas").selectOption("none");
+
+  // Edits are visible from either service even before saving.
+  await tabs.getByRole("tab", { name: "Regras de agendamento" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "Alterações por guardar" })).toBeVisible();
+  await tabs.getByRole("tab", { name: "Compatibilidades" }).click();
+  await pickCompatibilityService(page, "Design de sobrancelhas");
+  await expect(pair("Manicure")).toHaveValue("both");
+  await page.getByRole("button", { name: "Guardar alterações" }).click();
+  await expect.poll(() => writes.length).toBe(1);
+  expect(writes[0].partialOverlapEnabled).toBeUndefined();
+  expect(writes[0].pairs).toEqual(expect.arrayContaining([
+    expect.objectContaining({ firstServiceId: 11, secondServiceId: 12 }),
+    { firstServiceId: 11, secondServiceId: 13, allowSameStart: false, allowPartialOverlap: true },
+    { firstServiceId: 11, secondServiceId: 14, allowSameStart: true, allowPartialOverlap: true },
+    { firstServiceId: 16, secondServiceId: 18, allowSameStart: false, allowPartialOverlap: true },
+  ]));
+  expect(writes[0].pairs).toHaveLength(4);
+  expect(writes[0].pairs.every(({ firstServiceId, secondServiceId }) => firstServiceId < secondServiceId)).toBe(true);
+
+  await page.reload();
+  await openServiceConfiguration(page);
+  await tabs.getByRole("tab", { name: "Compatibilidades" }).click();
+  for (const [service, value] of [["Nail art", "same"], ["Pedicure spa", "staggered"], ["Design de sobrancelhas", "both"], ["Lifting de pestanas", "none"]]) {
+    await pickCompatibilityService(page, service);
+    await expect(pair("Manicure")).toHaveValue(value);
+  }
+  await pickCompatibilityService(page, "Manicure");
+  await page.getByRole("checkbox", { name: "Só compatibilidades configuradas" }).check();
+  await expect(page.getByTestId("parallel-service-compatibilities").getByRole("listitem")).toHaveCount(3);
+  await expect(page.getByRole("combobox", { name: "Procurar serviço" })).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("compatibilidades-desktop.png"), animations: "disabled" });
+
+  await tabs.getByRole("tab", { name: "Regras de agendamento" }).click();
+  const staggered = page.getByRole("checkbox", { name: "Permitir sobreposição com inícios diferentes" });
+  await expect(staggered).toBeChecked();
+  const oldPairs = settings.pairs;
+  await staggered.uncheck();
+  await page.getByRole("button", { name: "Guardar alterações" }).click();
+  await expect.poll(() => writes.length).toBe(2);
+  expect(writes[1].partialOverlapEnabled).toBe(false);
+  expect(writes[1].pairs).toEqual(oldPairs);
+  await page.reload();
+  await openServiceConfiguration(page);
+  await tabs.getByRole("tab", { name: "Regras de agendamento" }).click();
+  await expect(staggered).not.toBeChecked();
+  await expect(tabs.getByRole("tab", { name: "Regras de agendamento" })).toHaveAttribute("aria-selected", "true");
+  await page.screenshot({ path: testInfo.outputPath("regras-desktop.png"), animations: "disabled" });
+  await tabs.getByRole("tab", { name: "Compatibilidades" }).click();
+  await expect(page.getByText("Os inícios diferentes estão desligados neste estabelecimento.", { exact: false })).toBeVisible();
+  await pickCompatibilityService(page, "Pedicure spa");
+  await expect(pair("Manicure")).toHaveValue("staggered");
+});
+
+test("Beauty Admin configuration fits mobile with a large catalogue and keeps other areas accessible", async ({ page }, testInfo) => {
+  const largeCatalogue = [...services, ...Array.from({ length: 88 }, (_, index) => ({
+    ...services[0], id: 101 + index, name: "Tratamento " + String(index + 1).padStart(2, "0"),
+  })), { ...services[0], id: 189, name: "Água Termal e Massagem de Relaxamento Profundo" }];
+  await prepareServiceConfiguration(page, largeCatalogue);
+  await page.route(/\/api\/admin\/(?:appointment-requests|expense-series)(?:\?.*)?$/, (route) => route.fulfill({ json: [] }));
+  await page.route(compatibilityEndpoint, (route) => route.fulfill({ json: {
+    partialOverlapEnabled: true,
+    pairs: [
+      { firstServiceId: 11, secondServiceId: 13, allowSameStart: true, allowPartialOverlap: true },
+      { firstServiceId: 11, secondServiceId: 189, allowSameStart: false, allowPartialOverlap: true },
+    ],
+  } }));
+  await page.setViewportSize({ width: 320, height: 780 });
+  await page.goto("/admin");
+  await openServiceConfiguration(page);
+  const tabs = page.getByRole("tablist", { name: "Gestão de serviços" });
+  const lastService = page.getByTestId("admin-service-card-189");
+  await expect(lastService).toBeVisible();
+  await lastService.getByRole("button", { name: "Editar", exact: true }).click();
+  const editDialog = page.getByRole("dialog");
+  await expectDialogWithinViewport(editDialog);
+  await editDialog.getByRole("button", { name: /Guardar/ }).scrollIntoViewIfNeeded();
+  await expect(editDialog.getByRole("button", { name: /Guardar/ })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(editDialog).toHaveCount(0);
+  await tabs.getByRole("tab", { name: "Compatibilidades" }).click();
+  await pickCompatibilityService(page, "Manicure");
+  const panel = page.getByTestId("parallel-service-compatibilities");
+  await expect(panel.getByRole("listitem")).toHaveCount(12);
+  await expect(panel.getByText("Página 1 de 8")).toBeVisible();
+  await panel.getByRole("button", { name: "Página seguinte" }).click();
+  await expect(panel.getByText("Página 2 de 8")).toBeVisible();
+  await panel.getByRole("searchbox", { name: "Pesquisar outros serviços" }).fill("agua termal");
+  await expect(panel.getByRole("listitem")).toHaveCount(1);
+  await expect(panel.getByRole("combobox", { name: "Compatibilidade com Água Termal e Massagem de Relaxamento Profundo" })).toHaveValue("staggered");
+  await panel.getByRole("searchbox").fill("");
+  await panel.getByRole("checkbox", { name: "Só compatibilidades configuradas" }).check();
+  await expect(panel.getByRole("listitem")).toHaveCount(2);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(321);
+  const tabWidths = await tabs.getByRole("tab").evaluateAll((buttons) => buttons.map((button) => [button.clientWidth, button.scrollWidth]));
+  expect(tabWidths.every(([width, scrollWidth]) => scrollWidth <= width + 1)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("compatibilidades-mobile-320.png"), fullPage: true, animations: "disabled" });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await tabs.getByRole("tab", { name: "Regras de agendamento" }).click();
+  await expect(page.getByRole("button", { name: "Abrir Horário" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("regras-mobile.png"), fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: "Abrir Horário" }).click();
+  const navigation = page.getByRole("tablist", { name: "Áreas da administração" });
+  await expect(navigation.getByRole("tab", { name: "Horário", exact: true })).toHaveAttribute("aria-selected", "true");
+
+  await navigation.getByRole("tab", { name: "Equipa", exact: true }).click();
+  const teamCard = page.getByTestId("team-barber-card").first();
+  await expect(teamCard.getByRole("button", { name: "Editar", exact: true })).toBeVisible();
+  expect((await teamCard.locator("img").boundingBox())!.height).toBeLessThanOrEqual(60);
+  await page.getByRole("tabpanel", { name: "Equipa", exact: true }).screenshot({ path: testInfo.outputPath("equipa-mobile.png"), animations: "disabled" });
+
+  await navigation.getByRole("tab", { name: "Estabelecimento", exact: true }).click();
+  const locationTabs = page.getByRole("tablist", { name: "Configuração do estabelecimento" });
+  await expect(locationTabs.getByRole("tab", { name: "Dados do estabelecimento" })).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("button", { name: /Editar/ }).first()).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /Ligação para ver as avaliações/ })).toHaveCount(0);
+  await page.getByRole("tabpanel", { name: "Estabelecimento", exact: true }).screenshot({ path: testInfo.outputPath("estabelecimento-mobile.png"), animations: "disabled" });
+  await locationTabs.getByRole("tab", { name: "Avaliações Google" }).click();
+  await expect(page.getByRole("textbox", { name: /Ligação para ver as avaliações/ })).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(391);
+
+  for (const name of ["Agenda", "Marcações", "Pedidos", "Complementos / Extras", "Consumos por Serviço", "Bloqueados", "Relatórios", "Funcionalidades"]) {
+    const tab = navigation.getByRole("tab", { name, exact: true });
+    await tab.click();
+    await expect(tab).toHaveAttribute("aria-selected", "true");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), name).toBeLessThanOrEqual(391);
+  }
 });
