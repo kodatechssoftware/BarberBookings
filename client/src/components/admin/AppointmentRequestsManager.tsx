@@ -72,6 +72,7 @@ type AppointmentRequest = {
     barberIds?: number[];
     communication: {
       emailStatus: "disabled" | "missing" | "pending" | "sending" | "retry" | "sent" | "failed";
+      canResendEmail?: boolean;
       emailDeliveryRevision: number;
       emailAttempts: number;
       emailErrorCode?: string | null;
@@ -183,12 +184,12 @@ const proposalEmailCopy: Record<NonNullable<AppointmentRequest["activeProposal"]
   },
   sent: {
     label: "Email aceite pelo fornecedor",
-    description: "O fornecedor aceitou o envio. Isto não confirma que a mensagem tenha sido lida pela cliente.",
+    description: "O fornecedor aceitou o envio. A entrega e a leitura não estão confirmadas.",
     tone: "border-emerald-400/25 bg-emerald-400/10 text-emerald-100",
   },
   failed: {
     label: "Falha no envio",
-    description: "Não foi possível enviar o email. Pode tentar novamente ou copiar a ligação segura.",
+    description: "Não foi possível enviar o email. A ligação segura continua disponível para partilha manual.",
     tone: "border-red-400/25 bg-red-400/10 text-red-100",
   },
 };
@@ -617,14 +618,15 @@ export function AppointmentRequestsManager({
       </div>}
 
     <Dialog open={selectedId !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setSelectedId(null); }}>
-      <DialogContent mobileViewportAware className="w-[calc(100%-1rem)] max-w-2xl grid-cols-[minmax(0,1fr)] overflow-y-auto border-white/10 bg-card p-4 text-white sm:p-6">
-        <DialogHeader className="pr-6 text-left">
+      <DialogContent mobileViewportAware className="flex max-w-2xl flex-col gap-0 overflow-hidden border-white/10 bg-card p-0 text-white sm:p-0">
+        <DialogHeader className="shrink-0 border-b border-white/10 px-4 py-3 pr-10 text-left sm:px-6 sm:pr-10">
           <DialogTitle>Pedido de marcação</DialogTitle>
           <DialogDescription className="text-gray-400">
             {detail ? statusDescriptions[detail.status] : "A carregar o pedido de marcação…"}
           </DialogDescription>
         </DialogHeader>
-        {loadingDetail || !detail ? <Loader2 className="mx-auto my-12 h-7 w-7 animate-spin text-primary" /> : <div className="space-y-4">
+        <div data-dialog-scroll-area className="min-h-0 min-w-0 flex-auto space-y-4 overflow-y-auto overscroll-contain px-4 py-3 sm:px-6">
+          {loadingDetail || !detail ? <Loader2 className="mx-auto my-12 h-7 w-7 animate-spin text-primary" /> : <>
           <div className="grid gap-3 rounded-xl border border-white/10 bg-background/40 p-3 text-sm sm:grid-cols-2">
             <div className="min-w-0 break-words">
               <p className="text-xs text-gray-400">Cliente</p>
@@ -660,7 +662,12 @@ export function AppointmentRequestsManager({
               services={detail.confirmedAppointment.segments.map((segment) => ({ ...segment, name: segment.serviceName }))} />
           </section>}
           {detail.activeProposal && (() => {
-            const email = proposalEmailCopy[detail.activeProposal.communication.emailStatus];
+            const { emailStatus, canResendEmail } = detail.activeProposal.communication;
+            const email = emailStatus === "disabled" && canResendEmail ? {
+              ...proposalEmailCopy.disabled,
+              label: "Email não enviado",
+              description: "O envio estava desativado quando a proposta foi registada.",
+            } : proposalEmailCopy[emailStatus];
             return <section className="space-y-4 rounded-xl border border-primary/20 bg-primary/5 p-4 text-sm" aria-labelledby="active-proposal-heading">
               <div>
                 <h3 id="active-proposal-heading" className="font-semibold">Proposta ativa</h3>
@@ -698,7 +705,7 @@ export function AppointmentRequestsManager({
                   disabled={copyProposalLink.isPending}
                   onClick={() => copyProposalLink.mutate()}
                 >{copyProposalLink.isPending ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Copy className="mr-2 h-4 w-4" />}Copiar ligação segura</Button>
-                {detail.customerEmail && <Button
+                {canResendEmail && <Button
                   type="button"
                   size="sm"
                   variant="outline"
@@ -716,7 +723,7 @@ export function AppointmentRequestsManager({
             <h3 className="font-semibold">Comunicações à cliente</h3>
             {detail.clientCommunications!.map((communication) => <div key={communication.id} className="flex items-center justify-between gap-3 rounded-lg bg-background/35 px-3 py-2">
               <span>{communication.communicationType === "request_received" ? "Pedido recebido" : communication.communicationType === "request_refused" ? "Pedido recusado" : "Proposta expirada"}</span>
-              <span className="text-xs text-gray-300">Email: {communication.emailStatus}</span>
+              <span className="text-xs text-gray-300">{communication.emailStatus === "skipped" ? "Email não enviado" : proposalEmailCopy[communication.emailStatus].label}</span>
             </div>)}
           </section>}
           {(detail.history?.length ?? 0) > 0 && <details className="group rounded-xl border border-white/10 bg-background/25">
@@ -749,13 +756,14 @@ export function AppointmentRequestsManager({
               })}
             </ol>
           </details>}
-          {!readOnly && (detail.status === "pending" || detail.status === "proposed") && <div role="group" aria-label="Decisão do pedido"
-            className="sticky bottom-0 z-10 -mx-4 -mb-4 grid grid-cols-2 gap-2 border-t border-white/10 bg-card p-3 sm:-mx-6 sm:-mb-6 sm:p-4 [&_button]:h-auto [&_button]:min-h-10 [&_button]:whitespace-normal [&_svg]:shrink-0">
-            {detail.status === "pending" && <Button disabled={mutation.isPending} onClick={() => mutation.mutate("approve")}><Check className="mr-2 h-4 w-4" />Aprovar horário pedido</Button>}
-            <Button variant="outline" disabled={mutation.isPending} onClick={() => openScheduleDialog("confirm-agreed")}><CalendarClock className="mr-2 h-4 w-4" />Confirmar horário acordado</Button>
-            <Button variant="outline" disabled={mutation.isPending} onClick={() => openScheduleDialog("propose")}><MessageSquare className="mr-2 h-4 w-4" />Enviar proposta</Button>
-            <Button variant="outline" className="border-red-400/30 text-red-300" disabled={mutation.isPending} onClick={() => setAction("refuse")}><X className="mr-2 h-4 w-4" />Recusar</Button>
-          </div>}
+          </>}
+        </div>
+        {!readOnly && !loadingDetail && detail && (detail.status === "pending" || detail.status === "proposed") && <div role="group" aria-label="Decisão do pedido"
+          className="grid shrink-0 grid-cols-2 gap-2 border-t border-white/10 bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6 [&_button]:h-auto [&_button]:min-h-10 [&_button]:whitespace-normal [&_svg]:shrink-0">
+          {detail.status === "pending" && <Button disabled={mutation.isPending} onClick={() => mutation.mutate("approve")}><Check className="mr-2 h-4 w-4" />Aprovar horário pedido</Button>}
+          <Button variant="outline" disabled={mutation.isPending} onClick={() => openScheduleDialog("confirm-agreed")}><CalendarClock className="mr-2 h-4 w-4" />Confirmar horário acordado</Button>
+          <Button variant="outline" disabled={mutation.isPending} onClick={() => openScheduleDialog("propose")}><MessageSquare className="mr-2 h-4 w-4" />Enviar proposta</Button>
+          <Button variant="outline" className="border-red-400/30 text-red-300" disabled={mutation.isPending} onClick={() => setAction("refuse")}><X className="mr-2 h-4 w-4" />Recusar</Button>
         </div>}
       </DialogContent>
     </Dialog>

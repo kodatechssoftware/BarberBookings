@@ -300,6 +300,16 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await adminPage.getByRole("tab", { name: "Marcações", exact: true }).click();
     await adminPage.getByRole("button", { name: "Próximas" }).click();
     const deliveredBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 0,/ });
+    const communicationTitle = adminPage.getByRole("dialog").locator("summary", {
+      hasText: "Histórico de comunicações e preferências",
+    });
+    let preferenceReads = 0;
+    let preferenceWrites = 0;
+    adminPage.on("request", request => {
+      const route = new URL(request.url()).pathname;
+      if (request.method() === "GET" && route === operationsPath) preferenceReads++;
+      if (request.method() === "PUT" && route === preferenceRoute) preferenceWrites++;
+    });
     assert.equal(await deliveredBooking.getByTestId(`appointment-${a}-whatsapp-failure`).count(), 0);
     await deliveredBooking.click();
     const deliveredDialog = adminPage.getByRole("dialog");
@@ -307,8 +317,43 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await deliveredDialog.getByText("Email alternativo dispensado", { exact: true }).waitFor();
     assert.equal(await deliveredDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     assert.equal(await deliveredDialog.getByTestId("appointment-mark-contacted-phone").count(), 0);
-    await deliveredDialog.getByText("Histórico de comunicações e preferências", { exact: true }).click();
+    assert.equal(await communicationTitle.count(), 1);
+    await communicationTitle.click();
     await deliveredDialog.getByText("SMS · Autorizado", { exact: true }).waitFor();
+    assert.equal(preferenceReads, 1, "opening the section issues exactly one read");
+    const confirmationHistory = deliveredDialog.getByText("Confirmação da marcação · Revisão atual", { exact: true });
+    await confirmationHistory.click();
+    await deliveredDialog.getByText(/WhatsApp · Enviado$/).waitFor();
+    await deliveredDialog.getByText(/WhatsApp · Entregue$/).waitFor();
+    await confirmationHistory.click();
+    assert.equal(preferenceReads, 1, "opening or closing an event does not reload the section");
+    await deliveredDialog.getByLabel("Origem da indicação da pessoa").selectOption("customer_phone");
+    await deliveredDialog.getByRole("button", { name: "Registar recusa SMS" }).click();
+    await deliveredDialog.getByRole("status").getByText("Preferência guardada.").waitFor();
+    await deliveredDialog.getByText("SMS · Recusado", { exact: true }).waitFor();
+    assert.equal(preferenceWrites, 1, "one UI action issues exactly one write");
+    assert.equal(preferenceReads, 2, "one read refreshes the preference after the write");
+    const updatedAudit = await db.query("SELECT opted_in,source,actor_id FROM appointment_sms_preference_audit WHERE appointment_id=$1 ORDER BY created_at, id", [a]);
+    assert.deepEqual(updatedAudit.rows, [
+      { opted_in: true, source: "customer_written", actor_id: user.rows[0].id },
+      { opted_in: false, source: "customer_phone", actor_id: user.rows[0].id },
+    ]);
+    await adminPage.keyboard.press("Escape");
+    await deliveredDialog.waitFor({ state: "hidden" });
+    await deliveredBooking.click();
+    assert.equal(await communicationTitle.count(), 1);
+    await communicationTitle.click();
+    await deliveredDialog.getByText("SMS · Recusado", { exact: true }).waitFor();
+
+    await adminPage.reload();
+    await adminPage.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await adminPage.getByRole("button", { name: "Próximas" }).click();
+    await deliveredBooking.click();
+    await communicationTitle.waitFor();
+    assert.equal(await communicationTitle.count(), 1);
+    await communicationTitle.click();
+    await deliveredDialog.getByText("SMS · Recusado", { exact: true }).waitFor();
+    assert.equal(preferenceWrites, 1);
     const capture = process.env.NOTIFICATION_TEST_SCREENSHOTS;
     if (capture) for (const width of [320,390,1366]) {
       await adminPage.setViewportSize({ width, height: 900 });

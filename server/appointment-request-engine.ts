@@ -1,5 +1,8 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
+import { beautyBusinessCopy } from "@shared/business/copy/beauty.pt";
+import { normalizeEmail } from "@shared/customer-validation";
+import { supportedPhonesMatch } from "@shared/phone-countries";
 import type {
   AppointmentRequestAgreedTimeInput,
   AppointmentRequestProposalResponseInput,
@@ -26,7 +29,7 @@ import {
 } from "@shared/multi-service-appointments";
 import { serializeSafeAuditMetadata } from "./audit-log-security";
 import { getAppointmentReminderAvailableAt } from "./appointment-reminders";
-import { classifyBeautyQaRequest, inheritBeautyQaAppointment } from "./beauty-qa-communications";
+import { classifyBeautyQaRequest, inheritBeautyQaAppointment, isQaRequestSuppressed } from "./beauty-qa-communications";
 import {
   cancelPendingRequestRemindersWithClient,
   insertNewRequestAdminNotificationsWithClient,
@@ -767,6 +770,16 @@ export async function createAppointmentRequestWithPool(
       return { request: mapRequest(existing.rows[0], rows, proposal), reused: true, ...(receipt && { receipt }) };
     }
 
+    // A block prevents new requests while an existing submission can still be recovered.
+    const normalizedEmail = normalizeEmail(input.customerEmail);
+    const { rows: blockedContacts } = await client.query<{ phone: string; email: string | null }>(`
+      SELECT phone, email FROM ${table("blacklist")} WHERE location_id = $1
+    `, [locationId]);
+    if (blockedContacts.some((contact) => supportedPhonesMatch(contact.phone, input.customerPhone)
+      || (normalizedEmail && normalizeEmail(contact.email) === normalizedEmail))) {
+      throw new AppointmentRequestError(403, "APPOINTMENT_REQUEST_CUSTOMER_BLOCKED", beautyBusinessCopy.agenda.backend.bookingBlocked);
+    }
+
     // Pending requests deliberately do not reserve the slot, but accepting a
     // request that is already impossible creates a misleading customer flow.
     // Validate the exact snapshot here and revalidate again on approval.
@@ -1018,6 +1031,11 @@ export async function getAppointmentRequestWithPool(
       LEFT JOIN ${table("services")} legacy_service ON legacy_service.id = appointment.service_id
       WHERE appointment.id = $1 AND appointment.location_id = $2
     `, [request.appointment_id, locationId])).rows[0] ?? null;
+    const mappedRequest = mapRequest(request, rows, proposal);
+    const canResendEmail = Boolean(proposal && options.proposalEmailsEnabled && request.customer_email?.trim()
+      && new Date(proposal.expires_at) > (options.now?.() ?? new Date())
+      && !["pending", "sending", "retry"].includes(proposal.email_status)
+      && !await isQaRequestSuppressed(client, request.id, table));
     const clientCommunications = await loadAppointmentRequestClientCommunicationsWithClient(client, request.id);
     const history = await client.query(`
       SELECT event.id, event.proposal_id, event.appointment_id, event.event_type,
@@ -1031,7 +1049,11 @@ export async function getAppointmentRequestWithPool(
     `, [request.id]);
     await client.query("COMMIT");
     return {
-      ...mapRequest(request, rows, proposal),
+      ...mappedRequest,
+      activeProposal: mappedRequest.activeProposal && {
+        ...mappedRequest.activeProposal,
+        communication: { ...mappedRequest.activeProposal.communication, canResendEmail },
+      },
       confirmedAppointment: confirmedAppointment ? {
         id: Number(confirmedAppointment.id),
         startTime: new Date(confirmedAppointment.start_time),

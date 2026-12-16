@@ -2100,7 +2100,7 @@ export function AppointmentDetailsDialog({
           {!isBeautyCompletion && communicationAlerts}
 
           {open && canViewCustomer && (
-            <NotificationOperations key={appointment.id} appointmentId={appointment.id}
+            <NotificationOperations key={`communications-${appointment.id}`} appointmentId={appointment.id}
               locationId={appointment.locationId} canEdit={canEditAppointment} />
           )}
           {open && canShareAppointmentReceipt && (
@@ -2112,7 +2112,7 @@ export function AppointmentDetailsDialog({
           )}
 
           {canViewCustomer ? (
-          <NotesPanel key={appointment.id} className={cn("rounded-2xl border border-white/10 bg-background/50 p-4", isBeautyCompletion && "group p-3")}>
+          <NotesPanel key={`notes-${appointment.id}`} className={cn("rounded-2xl border border-white/10 bg-background/50 p-4", isBeautyCompletion && "group p-3")}>
             {isBeautyCompletion && <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 rounded-md text-sm font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
               Notas internas <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" aria-hidden="true" />
             </summary>}

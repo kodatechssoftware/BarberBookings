@@ -39,7 +39,9 @@ export function NotificationOperations({ appointmentId, locationId, canEdit }: P
   const date = (value: string) => new Intl.DateTimeFormat("pt-PT", { dateStyle: "short", timeStyle: "short" }).format(new Date(value));
   const preferences = read.data?.preference;
 
-  return <details onToggle={event => setOpen(event.currentTarget.open)} className="min-w-0 rounded-xl border border-border p-3 text-sm text-foreground">
+  return <details onToggle={event => {
+    if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+  }} className="min-w-0 rounded-xl border border-border p-3 text-sm text-foreground">
     <summary className="cursor-pointer font-semibold">Histórico de comunicações e preferências</summary>
     {read.isLoading && open && <p className="mt-2">A carregar…</p>}
     {read.isError && <p role="alert" className="mt-2">Não foi possível consultar os dados de comunicação.</p>}

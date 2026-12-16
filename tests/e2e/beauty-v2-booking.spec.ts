@@ -782,6 +782,16 @@ test("authorized Admin can review and approve a request from the location-scoped
     await page.setViewportSize({ width, height: 780 });
     await expectDialogWithinViewport(requestDialog);
   }
+  await page.setViewportSize({ width: 320, height: 780 });
+  await expectDialogWithinViewport(requestDialog);
+  const requestBody = requestDialog.locator("[data-dialog-scroll-area]");
+  await expect.poll(() => requestBody.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await requestBody.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(requestDialog.getByRole("heading", { name: "Pedido de marcação" })).toBeInViewport({ ratio: 1 });
+  await expect(requestDialog.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
+  await expect(requestDialog.getByRole("group", { name: "Decisão do pedido" })).toBeInViewport({ ratio: 1 });
+  await requestBody.evaluate((el) => { el.scrollTop = 0; });
+  await page.screenshot({ path: testInfo.outputPath("pedido-detalhe-320x780.png"), animations: "disabled" });
   await expect(requestDialog).toContainText("Manicure");
   await expect(requestDialog).toContainText("Mariana Silva");
   await expect(requestDialog).toContainText("Nail art");
@@ -838,6 +848,8 @@ test("authorized Admin can review and approve a request from the location-scoped
   await setKeyboardViewport(page, 330);
   await expectDialogWithinViewport(proposalDialog);
   await expect(proposalDialog.getByLabel("Data")).toBeInViewport({ ratio: 1 });
+  await expect(proposalDialog.getByRole("button", { name: "Cancelar" })).toBeInViewport({ ratio: 1 });
+  await expect(proposalDialog.getByRole("button", { name: "Registar proposta" })).toBeInViewport({ ratio: 1 });
   await setKeyboardViewport(page);
   await page.setViewportSize({ width: 390, height: 940 });
   await proposalBody.evaluate((el) => { el.scrollTop = 0; });
@@ -1018,7 +1030,7 @@ test("Admin presents proposed and refused requests with state-aware PT-PT histor
       expiresAt: "2030-06-04T08:01:00.000Z",
       status: "active",
       communication: {
-        emailStatus: "failed", emailDeliveryRevision: 1, emailAttempts: 5,
+        emailStatus: "failed" as "failed" | "retry" | "disabled", canResendEmail: true, emailDeliveryRevision: 1, emailAttempts: 5,
         emailErrorCode: "EMAIL_PROVIDER_ERROR", emailSentAt: null,
       },
     },
@@ -1035,12 +1047,14 @@ test("Admin presents proposed and refused requests with state-aware PT-PT histor
       { id: 4, event_type: "request_refused", actor_type: "professional", actor_name: "Carla Ferreira", from_status: "pending", to_status: "refused", reason: "Agenda indisponível", created_at: "2030-06-01T09:01:00.000Z" },
     ],
   };
+  let resendRequests = 0;
   await page.route("**/api/admin/appointment-requests**", (route) => {
     const url = new URL(route.request().url());
     if (route.request().method() === "POST" && url.pathname.endsWith("/45/proposal-link")) {
       return route.fulfill({ json: { url: "https://beauty.example.test/appointment-request/proposal#token=safe-token" } });
     }
     if (route.request().method() === "POST" && url.pathname.endsWith("/45/proposal-email/resend")) {
+      resendRequests++;
       return route.fulfill({ json: { queued: true, emailDeliveryRevision: 2 } });
     }
     if (url.pathname.endsWith("/45")) return route.fulfill({ json: proposed });
@@ -1073,6 +1087,20 @@ test("Admin presents proposed and refused requests with state-aware PT-PT histor
   await expect(dialog).toContainText("Novo horário proposto");
   await expect(dialog).toContainText("Proposto por Admin QA");
   await dialog.getByRole("button", { name: "Close" }).click();
+
+  for (const [emailStatus, label] of [["retry", "Nova tentativa agendada"], ["disabled", "Email desativado"]] as const) {
+    proposed.activeProposal.communication.emailStatus = emailStatus;
+    proposed.activeProposal.communication.canResendEmail = false;
+    await page.reload();
+    await page.getByRole("tab", { name: "Pedidos" }).click();
+    await page.getByRole("button", { name: "Proposta registada" }).click();
+    await page.getByRole("button", { name: "Ver e decidir" }).click();
+    await expect(dialog.getByTestId("proposal-email-status")).toContainText(label);
+    await expect(dialog.getByRole("button", { name: "Reenviar email" })).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Copiar ligação segura" })).toBeEnabled();
+    await dialog.getByRole("button", { name: "Close" }).click();
+  }
+  expect(resendRequests).toBe(1);
 
   await page.getByRole("button", { name: "Recusado" }).click();
   await page.getByRole("button", { name: "Ver detalhe" }).click();

@@ -1612,6 +1612,16 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
         && error.code === "APPOINTMENT_REQUEST_PROPOSAL_NOT_FOUND",
       "a proposal link cannot cross the request location boundary",
     );
+    const detailOptions = { ...options, now: () => proposalEmailNow };
+    assert.equal((await engine.getAppointmentRequestWithPool(
+      pool, emailRequest.request.id, 1, { ...detailOptions, proposalEmailsEnabled: false },
+    ))?.activeProposal?.communication.canResendEmail, false);
+    assert.equal((await engine.getAppointmentRequestWithPool(
+      pool, emailRequest.request.id, 1, { ...detailOptions, proposalEmailsEnabled: true },
+    ))?.activeProposal?.communication.canResendEmail, true);
+    await assert.rejects(proposalEmailWorker.requeueAppointmentRequestProposalEmail(
+      pool, emailRequest.request.id, 1, admin, { enabled: false, now: proposalEmailNow },
+    ), { code: "APPOINTMENT_REQUEST_PROPOSAL_EMAIL_DISABLED" });
     const concurrentRequeues = await Promise.all([
       proposalEmailWorker.requeueAppointmentRequestProposalEmail(
         pool,
@@ -1630,6 +1640,9 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     ]);
     assert.deepEqual(concurrentRequeues.map((result) => result.emailDeliveryRevision), [2, 2]);
     assert.equal(concurrentRequeues.filter((result) => result.reused).length, 1, "concurrent resend clicks queue one delivery revision");
+    assert.equal((await engine.getAppointmentRequestWithPool(
+      pool, emailRequest.request.id, 1, { ...detailOptions, proposalEmailsEnabled: true },
+    ))?.activeProposal?.communication.canResendEmail, false, "an email already queued cannot be requeued from the UI");
     assert.equal(await proposalEmailWorker.processNextAppointmentRequestProposalEmail(proposalEmailDependencies), true);
     assert.match(sentProposalEmails.at(-1)!.idempotencyKey, /:email:2$/);
     assert.equal(Number((await pool.query(`
@@ -2443,6 +2456,30 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
           ]);
         }
       }
+    });
+    await t.test("blocking a contact prevents new requests and preserves idempotent recovery", async () => {
+      const first = { ...input("2035-10-10T10:00:00.000Z"), customerPhone: "+447700900511" };
+      const previous = await engine.createAppointmentRequestWithPool(pool!, 1, first, options);
+      const { rows: [entry] } = await pool!.query<{ id: number }>(
+        "INSERT INTO blacklist (location_id, phone, email) VALUES (1,$1,$2) RETURNING id",
+        [first.customerPhone, first.customerEmail.toUpperCase()],
+      );
+      const repeated = await engine.createAppointmentRequestWithPool(pool!, 1, first, options);
+      assert.equal(repeated.request.id, previous.request.id);
+      assert.equal(repeated.reused, true);
+      const samePhone = { ...input("2035-10-10T11:00:00.000Z"), customerPhone: first.customerPhone };
+      const sameEmail = { ...input("2035-10-10T12:00:00.000Z"), customerEmail: first.customerEmail };
+      for (const blocked of [samePhone, sameEmail]) {
+        await assert.rejects(engine.createAppointmentRequestWithPool(pool!, 1, blocked, options),
+          { code: "APPOINTMENT_REQUEST_CUSTOMER_BLOCKED", status: 403 });
+      }
+      const { rows: [counts] } = await pool!.query(
+        "SELECT count(*)::int AS requests FROM appointment_requests WHERE idempotency_key = ANY($1)",
+        [[samePhone.idempotencyKey, sameEmail.idempotencyKey]],
+      );
+      assert.equal(counts.requests, 0);
+      await pool!.query("DELETE FROM blacklist WHERE id=$1", [entry.id]);
+      assert.equal((await engine.createAppointmentRequestWithPool(pool!, 1, samePhone, options)).reused, false);
     });
   } finally {
     if (timeoutPool) await timeoutPool.end().catch(() => undefined);
