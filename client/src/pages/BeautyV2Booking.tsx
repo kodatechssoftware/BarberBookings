@@ -247,6 +247,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   }, [preview]);
   const hasParallelStage = previewStages.some(([, segments]) => segments.length > 1);
   const canAddService = effectiveFeatures.multiServiceAppointments && selections.length < 12;
+  const canChooseTime = selections.length > 0 && completeSelections.length === selections.length;
+  const showContactStep = Boolean(selectedStart || name || email || phone || whatsappOptIn);
   const selectedIds = new Set(selections.map((selection) => selection.serviceId));
   const isDateAllowed = (candidate: Date) => Boolean(bookingWindow
     && format(candidate, "yyyy-MM-dd") >= bookingWindow.today
@@ -379,11 +381,11 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           icon={<Sparkles className="h-5 w-5" />}
         />
 
-        {selections.length > 0 && <div className="mt-5 grid gap-3 md:grid-cols-2">{selections.map((selection, index) => {
+        {selections.length > 0 && <div className="mt-4 grid gap-2 md:grid-cols-2">{selections.map((selection, index) => {
           const service = visibleServices.find((item) => item.id === selection.serviceId);
           const professionals = visibleBarbers.filter((barber) => canBarberPerformService(barber, selection.serviceId));
           return <Card key={`${selection.serviceId}-${index}`} className="border-primary/45 bg-primary/5 shadow-none">
-            <CardContent className="space-y-4 p-4">
+            <CardContent className="space-y-3 p-3 sm:p-4">
               <div className="flex items-start gap-3">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">{index + 1}</span>
                 <div className="min-w-0 flex-1">
@@ -419,10 +421,10 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           </Card>;
         })}</div>}
 
-        <div className="mt-5 border-t border-border pt-5">
+        {(!selections.length || effectiveFeatures.multiServiceAppointments) && <div className="mt-4 border-t border-border pt-4">
           <div className="mb-3 flex items-center justify-between gap-3">
             <p className="text-sm font-semibold text-foreground">{selections.length > 0 ? requestCopy.services.addAnother : requestCopy.services.chooseSingle}</p>
-            {effectiveFeatures.multiServiceAppointments && <span className="rounded-full bg-secondary px-3 py-1 text-xs font-medium text-secondary-foreground">{selections.length}/12 selecionados</span>}
+            {selections.length === 12 && <span className="text-xs font-medium text-muted-foreground">Limite de 12 serviços atingido</span>}
           </div>
           {(loadingServices || loadingBarbers) ? <div className="flex min-h-28 items-center justify-center gap-2 text-muted-foreground" role="status">
             <Loader2 className="h-5 w-5 animate-spin text-primary" /> {requestCopy.services.loading}
@@ -430,17 +432,17 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             icon={<Check className="h-5 w-5" />}
             title={selections.length === 1 ? requestCopy.services.selectedSingle : requestCopy.services.selectedMultiple}
             description={requestCopy.services.allSelectedDescription}
-          /> : <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">{visibleServices.filter((service) => !selectedIds.has(service.id)).map((service) => <button
+          /> : <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{visibleServices.filter((service) => !selectedIds.has(service.id)).map((service) => <button
             key={service.id}
             type="button"
             disabled={!canAddService && selections.length > 0}
             onClick={() => addService(service.id)}
-            className="group flex min-h-28 items-start justify-between gap-3 rounded-2xl border border-border bg-background p-4 text-left shadow-sm transition hover:-translate-y-0.5 hover:border-primary/70 hover:bg-primary/5 hover:shadow-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:translate-y-0"
+            className="group flex min-h-16 items-start justify-between gap-3 rounded-xl border border-border bg-background p-3 text-left transition hover:border-primary/70 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <span className="min-w-0">
               <strong className="block text-base leading-tight text-foreground">{service.name}</strong>
               {service.description && <small className="mt-1 line-clamp-2 block text-sm leading-snug text-muted-foreground">{service.description}</small>}
-              <span className="mt-3 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold text-foreground">
+              <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold text-foreground">
                 <span>{service.duration} min</span><span>{money(service.price)}</span>
               </span>
             </span>
@@ -448,7 +450,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               <Plus className="h-4 w-4" />
             </span>
           </button>)}</div>}
-        </div>
+        </div>}
       </section>
 
       <section className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-6">
@@ -458,58 +460,9 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           description={requestCopy.schedule.instruction}
           icon={<CalendarDays className="h-5 w-5" />}
         />
-        {completeSelections.length > 1
-          && completeSelections.length === selections.length
-          && (parallelOption?.contextKey === executionContextKey || separatedContext === executionContextKey)
-          ? <fieldset className="mt-5 rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="execution-mode-selector">
-              <legend className="px-1 text-sm font-bold text-foreground">{requestCopy.schedule.execution.title}</legend>
-              <p className="mt-1 text-sm leading-relaxed text-muted-foreground">{requestCopy.schedule.execution.description}</p>
-              <div className="mt-3 grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label={requestCopy.schedule.execution.title}>
-                {([
-                  {
-                    mode: "sequential" as const,
-                    label: requestCopy.schedule.execution.sequential,
-                    description: requestCopy.schedule.execution.sequentialDescription,
-                    duration: parallelOption?.sequentialDurationMinutes,
-                  },
-                  {
-                    mode: "parallel" as const,
-                    label: requestCopy.schedule.execution.parallel,
-                    description: requestCopy.schedule.execution.parallelDescription,
-                    duration: parallelOption?.parallelDurationMinutes,
-                  },
-                  {
-                    mode: "separated" as const,
-                    label: "Em horários separados",
-                    description: "Escolha uma hora para cada serviço no mesmo dia.",
-                    duration: null,
-                  },
-                ]).filter((option) => option.mode === "sequential"
-                  || (option.mode === "parallel" && effectiveFeatures.parallelServiceScheduling && parallelOption?.contextKey === executionContextKey)
-                  || (option.mode === "separated" && separatedContext === executionContextKey))
-                  .map((option) => <button
-                  key={option.mode}
-                  type="button"
-                  role="radio"
-                  aria-checked={executionMode === option.mode}
-                  onClick={() => setExecutionMode(option.mode)}
-                  className={cn(
-                    "rounded-2xl border p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
-                    executionMode === option.mode
-                      ? "border-primary bg-card shadow-sm"
-                      : "border-border bg-background hover:border-primary/60 hover:bg-card",
-                  )}
-                >
-                  <span className="flex items-center justify-between gap-3">
-                    <strong className="text-foreground">{option.label}</strong>
-                    {option.duration != null && <span className="rounded-full bg-secondary px-2.5 py-1 text-xs font-bold text-secondary-foreground">{option.duration} min</span>}
-                  </span>
-                  <span className="mt-1 block text-sm text-muted-foreground">{option.description}</span>
-                </button>)}
-              </div>
-            </fieldset>
-          : null}
-        <div className="mt-5 grid gap-5 lg:grid-cols-[minmax(290px,340px)_1fr] lg:items-start">
+        {!canChooseTime ? <p role="status" className="mt-3 text-sm text-muted-foreground">
+          {selections.length ? requestCopy.schedule.chooseProfessionalsDescription : requestCopy.schedule.chooseServiceDescription}
+        </p> : <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(290px,340px)_1fr] lg:items-start">
           <div className="booking-calendar-card overflow-hidden rounded-2xl border bg-card p-2 sm:p-3">
             <Calendar
               mode="single"
@@ -543,6 +496,56 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           </div>
 
           <div className="space-y-3">
+            {completeSelections.length > 1
+              && completeSelections.length === selections.length
+              && (parallelOption?.contextKey === executionContextKey || separatedContext === executionContextKey)
+              ? <fieldset className="min-w-0 space-y-2 rounded-xl border border-border p-3" data-testid="execution-mode-selector">
+                  <legend className="px-1 text-sm font-bold text-foreground">{requestCopy.schedule.execution.title}</legend>
+                  <div className="grid gap-2">
+                    {([
+                      {
+                        mode: "sequential" as const,
+                        label: "Consecutivos",
+                        description: requestCopy.schedule.execution.sequentialDescription,
+                        duration: parallelOption?.sequentialDurationMinutes,
+                      },
+                      {
+                        mode: "parallel" as const,
+                        label: requestCopy.schedule.execution.parallel,
+                        description: requestCopy.schedule.execution.parallelDescription,
+                        duration: parallelOption?.parallelDurationMinutes,
+                      },
+                      {
+                        mode: "separated" as const,
+                        label: "Em horários separados",
+                        description: "Escolha uma hora para cada serviço, com um intervalo livre entre eles.",
+                        duration: null,
+                      },
+                    ]).filter((option) => option.mode === "sequential"
+                      || (option.mode === "parallel" && effectiveFeatures.parallelServiceScheduling && parallelOption?.contextKey === executionContextKey)
+                      || (option.mode === "separated" && separatedContext === executionContextKey))
+                      .map((option) => <label
+                      key={option.mode}
+                      className={cn(
+                        "flex min-h-11 cursor-pointer items-start gap-2 rounded-lg border px-3 py-2 text-left transition focus-within:ring-2 focus-within:ring-ring",
+                        executionMode === option.mode
+                          ? "border-primary bg-primary/5"
+                          : "border-border bg-background hover:border-primary/60 hover:bg-card",
+                      )}
+                    >
+                      <input type="radio" name="execution-mode" value={option.mode} checked={executionMode === option.mode}
+                        onChange={() => setExecutionMode(option.mode)} className="mt-0.5 h-4 w-4 shrink-0 accent-primary" />
+                      <span className="min-w-0 flex-1 text-sm">
+                        <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                          <strong className="text-foreground">{option.label}</strong>
+                          {option.duration != null && <span className="text-xs font-bold text-muted-foreground">{option.duration} min</span>}
+                        </span>
+                        <span className="block text-xs text-muted-foreground">{option.description}</span>
+                      </span>
+                    </label>)}
+                  </div>
+                </fieldset>
+              : null}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 font-bold text-foreground"><Clock className="h-5 w-5 text-primary" />{requestCopy.schedule.availableTimes}</h3>
               <div className="flex gap-3 text-xs font-medium text-muted-foreground" aria-label="Legenda dos horários">
@@ -551,15 +554,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               </div>
             </div>
             <div className="rounded-2xl border border-border bg-background p-3 sm:p-4" aria-live="polite">
-              {selections.length === 0 ? <PanelMessage
-                icon={<Sparkles className="h-5 w-5" />}
-                title={requestCopy.schedule.chooseServiceTitle}
-                description={requestCopy.schedule.chooseServiceDescription}
-              /> : completeSelections.length !== selections.length ? <PanelMessage
-                icon={<UserRound className="h-5 w-5" />}
-                title={requestCopy.schedule.chooseProfessionalsTitle}
-                description={requestCopy.schedule.chooseProfessionalsDescription}
-              /> : loadingPreview ? <div className="flex min-h-32 flex-col items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+              {loadingPreview ? <div className="flex min-h-24 flex-col items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
                 <Loader2 className="h-6 w-6 animate-spin text-primary" /> {requestCopy.schedule.loading}
               </div> : previewError ? <PanelMessage
                 icon={<AlertCircle className="h-5 w-5" />}
@@ -606,10 +601,10 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               <p className="mt-3 text-xs leading-relaxed text-muted-foreground">A duração apresentada já considera os serviços que decorrem em simultâneo.</p>
             </div>}
           </div>
-        </div>
+        </div>}
       </section>
 
-      <section className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-6">
+      <section className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-6" hidden={!showContactStep}>
         <StepHeading
           number={3}
           title={requestCopy.customer.title}
@@ -645,14 +640,13 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         </label>
       </section>
 
-      <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center">
+      {showContactStep && <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center">
         <div className="space-y-1">
           <p className="text-sm font-medium leading-relaxed text-foreground">{requestReviewText(selections.length)}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">{requestCopy.approvalNotice}</p>
         </div>
         <Button
-          variant="gold"
-          className="h-11 w-full px-6 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-secondary disabled:text-foreground disabled:opacity-100 sm:w-auto"
+          className="beauty-booking-submit h-11 w-full px-6 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-secondary disabled:text-foreground disabled:opacity-100 sm:w-auto"
           disabled={submitting || !selectedStart}
           onClick={submit}
         >
@@ -660,7 +654,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{requestCopy.submitting}</>
             : <><Scissors className="mr-2 h-4 w-4" />{requestCopy.submit}</>}
         </Button>
-      </div>
+      </div>}
     </main>
   </div>;
 }

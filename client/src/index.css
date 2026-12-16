@@ -753,6 +753,7 @@
 
 :root[data-brand-theme="beauty-clean"] .booking-shell .booking-time-slot-selected,
 :root[data-brand-theme="beauty-clean"] .booking-shell .booking-time-slot-selected:hover,
+:root[data-brand-theme="beauty-clean"] .booking-shell .beauty-booking-submit:not(:disabled),
 :root[data-brand-theme="beauty-clean"] .public-cycle-shell .booking-time-slot-selected,
 :root[data-brand-theme="beauty-clean"] .public-cycle-shell .booking-time-slot-selected:hover {
   border-color: hsl(348 46% 35%);

@@ -1,6 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
-import { Clock, ExternalLink, MapPin } from "lucide-react";
+import { ChevronRight, Clock, ExternalLink, MapPin } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button-custom";
 import { cn } from "@/lib/utils";
@@ -436,32 +436,39 @@ export default function Home() {
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-              {visibleBarbers.map((barber) => (
-                <motion.article
-                  key={barber.id}
-                  whileHover={{ y: -4 }}
-                  className="home-professional-card flex h-full overflow-hidden rounded-lg border border-white/10 bg-card"
-                >
-                  <div className="grid flex-1 grid-cols-[112px_1fr] gap-0 sm:grid-cols-[160px_1fr]">
-                    <img
-                      src={getProfessionalAvatar(barber, shopBranding)}
-                      alt={businessConfig.vertical === "beauty" && !barber.avatar ? `Identidade visual de ${shopBranding.shortName}` : barber.name}
-                      loading="lazy"
-                      decoding="async"
-                      className={`h-full min-h-44 w-full bg-background ${businessConfig.vertical === "beauty" && !barber.avatar ? "object-contain p-3 sm:p-4" : "object-cover object-top"}`}
-                    />
-                    <div className="flex min-w-0 flex-col justify-center p-4 sm:p-5">
-                      <div className="min-w-0">
-                        <h3 className="truncate text-2xl font-bold text-white">{barber.name}</h3>
-                        <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-primary">{barber.specialty}</p>
-                        {barber.bio && <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-gray-400">{barber.bio}</p>}
-                        {publicProfilesByProfessionalId.get(barber.id)?.services.length ? <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-gray-500">{publicProfilesByProfessionalId.get(barber.id)!.services.map((service) => service.name).join(" · ")}</p> : null}
+              {visibleBarbers.map((barber) => {
+                const profile = publicProfilesByProfessionalId.get(barber.id);
+                return (
+                  <motion.article
+                    key={barber.id}
+                    whileHover={{ y: -4 }}
+                    className={cn("home-professional-card relative flex h-full overflow-hidden rounded-lg border border-white/10 bg-card",
+                      profile && "group transition-colors hover:border-primary/60 focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-background")}
+                  >
+                    <div className="grid flex-1 grid-cols-[112px_1fr] gap-0 sm:grid-cols-[160px_1fr]">
+                      <img
+                        src={getProfessionalAvatar(barber, shopBranding)}
+                        alt={businessConfig.vertical === "beauty" && !barber.avatar ? `Identidade visual de ${shopBranding.shortName}` : barber.name}
+                        loading="lazy"
+                        decoding="async"
+                        className={`h-full min-h-44 w-full bg-background ${businessConfig.vertical === "beauty" && !barber.avatar ? "object-contain p-3 sm:p-4" : "object-cover object-top"}`}
+                      />
+                      <div className="flex min-w-0 flex-col justify-center p-4 sm:p-5">
+                        <div className="min-w-0">
+                          <h3 className={cn("text-2xl font-bold text-white", !profile && "truncate")}>
+                            {profile ? <Link href={`/equipa/${profile.slug}`} className="flex items-start justify-between gap-2 outline-none before:absolute before:inset-0 group-hover:text-primary group-focus-within:text-primary">
+                              <span className="min-w-0 break-words">{barber.name}</span><ChevronRight aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-primary" />
+                            </Link> : barber.name}
+                          </h3>
+                          <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-primary">{barber.specialty}</p>
+                          {barber.bio && <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-gray-400">{barber.bio}</p>}
+                          {profile?.services.length ? <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-gray-500">{profile.services.map((service) => service.name).join(" · ")}</p> : null}
+                        </div>
                       </div>
-                      {publicProfilesByProfessionalId.has(barber.id) && <Link href={`/equipa/${publicProfilesByProfessionalId.get(barber.id)!.slug}`} className="mt-4 inline-flex min-h-10 items-center text-sm font-semibold text-primary hover:underline">Conhecer perfil</Link>}
                     </div>
-                  </div>
-                </motion.article>
-              ))}
+                  </motion.article>
+                );
+              })}
             </div>
           )}
         </div>

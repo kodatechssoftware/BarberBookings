@@ -252,6 +252,8 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await page.getByRole("option", { name: "Ana" }).click();
     await page.getByRole("combobox").nth(1).click();
     await page.getByRole("option", { name: "Beatriz" }).click();
+    await expect(page.getByRole("radio", { name: /Consecutivos/ })).toBeChecked();
+    await expect(page.getByRole("radio", { name: /Em horários separados/ })).toHaveCount(0);
     await expect(page.getByText("Duração prevista: 75 min")).toBeVisible();
     await page.getByRole("button", { name: /10:00/ }).click();
     const schedule = page.getByTestId("appointment-service-schedule");
@@ -394,28 +396,30 @@ test("Beauty v2 booking keeps Beauty contrast, hierarchy and selection states on
 
     await expect(page.getByRole("heading", { name: "Serviços" })).toBeVisible();
     await expect(page.getByText("Escolha um serviço", { exact: true }).last()).toBeVisible();
-    await expect(page.locator(".beauty-v2-calendar-caption")).toBeVisible();
-    await expect(page.locator(".booking-calendar-day-selected")).toHaveCount(1);
-    await expect(page.locator(".booking-calendar-day-disabled").first()).toBeVisible();
-    await expect(page.locator("label[for=request-name]")).toBeVisible();
+    await expect(page.locator(".beauty-v2-calendar-caption")).toBeHidden();
+    await expect(page.locator("label[for=request-name]")).toBeHidden();
 
     const serviceName = page.getByRole("button", { name: /Manicure/ }).locator("strong");
     expect(await contrastRatio(serviceName)).toBeGreaterThanOrEqual(4.5);
-    expect(await contrastRatio(page.locator(".beauty-v2-calendar-caption"))).toBeGreaterThanOrEqual(4.5);
-    expect(await contrastRatio(page.locator("label[for=request-name]"))).toBeGreaterThanOrEqual(4.5);
-    expect(await contrastRatio(page.getByRole("button", { name: "Enviar pedido de marcação" }))).toBeGreaterThanOrEqual(4.5);
 
     await page.getByRole("button", { name: /Manicure/ }).focus();
     await expect(page.getByRole("button", { name: /Manicure/ })).toBeFocused();
     await page.getByRole("button", { name: /Manicure/ }).click();
-    await expect(page.getByText("Escolha os profissionais")).toBeVisible();
+    await expect(page.getByText(/Indique quem deverá realizar cada serviço/)).toBeVisible();
     await page.getByRole("combobox", { name: "Profissional para Manicure" }).click();
     await page.getByRole("option", { name: "Ana" }).click();
+    await expect(page.locator(".beauty-v2-calendar-caption")).toBeVisible();
+    await expect(page.locator(".booking-calendar-day-selected")).toHaveCount(1);
+    await expect(page.locator(".booking-calendar-day-disabled").first()).toBeVisible();
+    expect(await contrastRatio(page.locator(".beauty-v2-calendar-caption"))).toBeGreaterThanOrEqual(4.5);
 
     const availableSlot = page.locator(".booking-time-slot-available").first();
     await expect(availableSlot).toBeVisible();
     expect(await contrastRatio(availableSlot)).toBeGreaterThanOrEqual(4.5);
     await availableSlot.click();
+    await expect(page.locator("label[for=request-name]")).toBeVisible();
+    expect(await contrastRatio(page.locator("label[for=request-name]"))).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastRatio(page.getByRole("button", { name: "Enviar pedido de marcação" }))).toBeGreaterThanOrEqual(4.5);
     const selectedSlot = page.locator(".booking-time-slot-selected");
     await expect(selectedSlot).toHaveAttribute("aria-pressed", "true");
     expect(await contrastRatio(selectedSlot)).toBeGreaterThanOrEqual(4.5);
@@ -1353,7 +1357,7 @@ test("Admin appointment calendar keeps every Beauty day state readable", async (
   }
 });
 
-test("all Beauty v2 modules coexist with a responsive certified team profile and booking CTA", async ({ page }, testInfo) => {
+test("all Beauty v2 modules coexist with clickable team cards and a responsive certified profile", async ({ page }, testInfo) => {
   await mockBeautyV2(page);
   await page.unroute("**/api/beauty-v2/features");
   await page.route("**/api/beauty-v2/features", (route) => route.fulfill({ json: {
@@ -1367,7 +1371,7 @@ test("all Beauty v2 modules coexist with a responsive certified team profile and
     googleReviews: true,
     appointmentRequestsAvailable: true,
   } }));
-  await page.route("**/api/public/team-profiles/mariana", (route) => route.fulfill({ json: {
+  const profile = {
     professionalId: 21,
     slug: "mariana",
     name: "Mariana Silva",
@@ -1378,7 +1382,9 @@ test("all Beauty v2 modules coexist with a responsive certified team profile and
     services: [{ id: 11, name: "Manicure", duration: 45, price: 2500 }],
     qualifications: [{ id: 1, kind: "certification", title: "Nail Expert", issuer: "Academia Beauty", completedYear: 2029, description: "Formação avançada.", certificateUrl: "/api/public/team-profile-certificates/501?locationId=1" }],
     testimonials: [{ authorDisplayName: "Cliente autorizada", quote: "Um atendimento excelente.", sourceLabel: "Opinião autorizada" }],
-  } }));
+  };
+  await page.route("**/api/public/team-profiles", (route) => route.fulfill({ json: [profile] }));
+  await page.route("**/api/public/team-profiles/mariana", (route) => route.fulfill({ json: profile }));
   await page.route("**/api/public/team-profile-certificates/501?locationId=1", (route) => route.fulfill({
     contentType: "image/png",
     body: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64"),
@@ -1386,7 +1392,29 @@ test("all Beauty v2 modules coexist with a responsive certified team profile and
 
   for (const viewport of [{ width: 390, height: 844 }, { width: 1440, height: 960 }]) {
     await page.setViewportSize(viewport);
-    await page.goto("/equipa/mariana");
+    await page.goto("/");
+    const homeCard = page.locator("#team article").filter({ has: page.locator('a[href="/equipa/mariana"]') });
+    const homeLink = homeCard.getByRole("link");
+    await expect(homeLink).toHaveCount(1);
+    await expect(homeCard.getByText("Conhecer perfil")).toHaveCount(0);
+    if (viewport.width < 600) {
+      const photo = homeCard.getByRole("img");
+      await photo.scrollIntoViewIfNeeded();
+      const area = await photo.boundingBox();
+      expect(area).not.toBeNull();
+      await page.mouse.click(area!.x + area!.width / 2, area!.y + area!.height / 2);
+    } else {
+      await homeLink.focus();
+      await expect(homeLink).toBeFocused();
+      await homeLink.press("Enter");
+    }
+    await expect(page).toHaveURL(/\/equipa\/mariana$/);
+    await page.goto("/equipa");
+    const directoryCard = page.getByRole("link", { name: "Mariana Silva" });
+    await expect(directoryCard).toHaveAttribute("href", "/equipa/mariana");
+    await expect(page.getByText("Ver perfil")).toHaveCount(0);
+    await directoryCard.getByRole("img").click();
+    await expect(page).toHaveURL(/\/equipa\/mariana$/);
     await expect(page.getByRole("heading", { name: "Mariana Silva" })).toBeVisible();
     await expect(page.getByText("Nail Expert")).toBeVisible();
     await expect(page.getByRole("img", { name: "Certificado: Nail Expert" })).toBeVisible();
