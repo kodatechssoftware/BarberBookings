@@ -35,6 +35,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { locationHeaders, setActiveLocationId } from "@/lib/location-context";
 import { canBarberPerformService } from "@/lib/availability";
 import { cn } from "@/lib/utils";
+import { formatAppointmentDuration } from "@/lib/appointment-duration";
 import { DEFAULT_PHONE_COUNTRY, isValidPhoneForCountry, toStoredPhone, type PhoneCountryCode } from "@shared/phone-countries";
 import { useBeautyV2Features, type BeautyV2PublicFeatures } from "@/hooks/use-beauty-v2";
 import {
@@ -391,7 +392,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 <div className="min-w-0 flex-1">
                   <strong className="block text-base leading-tight text-foreground">{service?.name}</strong>
                   <div className="mt-2 flex flex-wrap gap-2 text-xs font-medium text-muted-foreground">
-                    <span className="rounded-full border border-border bg-card px-2.5 py-1">{service?.duration} min</span>
+                    {service && <span className="rounded-full border border-border bg-card px-2.5 py-1">{formatAppointmentDuration(service.duration)}</span>}
                     <span className="rounded-full border border-border bg-card px-2.5 py-1">{service ? money(service.price) : ""}</span>
                   </div>
                 </div>
@@ -443,7 +444,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               <strong className="block text-base leading-tight text-foreground">{service.name}</strong>
               {service.description && <small className="mt-1 line-clamp-2 block text-sm leading-snug text-muted-foreground">{service.description}</small>}
               <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold text-foreground">
-                <span>{service.duration} min</span><span>{money(service.price)}</span>
+                <span>{formatAppointmentDuration(service.duration)}</span><span>{money(service.price)}</span>
               </span>
             </span>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/10 text-primary transition group-hover:bg-primary group-hover:text-primary-foreground" aria-hidden="true">
@@ -538,7 +539,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                       <span className="min-w-0 flex-1 text-sm">
                         <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                           <strong className="text-foreground">{option.label}</strong>
-                          {option.duration != null && <span className="text-xs font-bold text-muted-foreground">{option.duration} min</span>}
+                          {option.duration != null && <span className="text-xs font-bold text-muted-foreground">{formatAppointmentDuration(option.duration)}</span>}
                         </span>
                         <span className="block text-xs text-muted-foreground">{option.description}</span>
                       </span>
@@ -581,7 +582,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               })}</div>}
             </div>
             {preview && !separated && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
-              <span>{requestCopy.schedule.totalDuration}: <strong>{preview.durationMinutes} min</strong></span>
+              <span>{requestCopy.schedule.totalDuration}: <strong>{formatAppointmentDuration(preview.durationMinutes)}</strong></span>
               <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>
             </div>}
             {!separated && preview && selectedStart && <AppointmentServiceSchedule showTotal={false} showDuration={false}

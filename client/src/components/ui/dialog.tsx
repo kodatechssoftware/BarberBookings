@@ -56,14 +56,15 @@ const DialogContent = React.forwardRef<
       const reveal = () => {
         const focused = lastFocusedControl ?? document.activeElement
         if (focused instanceof HTMLElement && content.contains(focused)) {
-          const contentRect = content.getBoundingClientRect()
+          const scrollArea = focused.closest<HTMLElement>("[data-dialog-scroll-area]") ?? content
+          const contentRect = scrollArea.getBoundingClientRect()
           const focusedRect = focused.getBoundingClientRect()
           const visibleTop = contentRect.top + 16
           const visibleBottom = contentRect.bottom - 16
           if (focusedRect.bottom > visibleBottom) {
-            content.scrollTop += focusedRect.bottom - visibleBottom
+            scrollArea.scrollTop += focusedRect.bottom - visibleBottom
           } else if (focusedRect.top < visibleTop) {
-            content.scrollTop -= visibleTop - focusedRect.top
+            scrollArea.scrollTop -= visibleTop - focusedRect.top
           }
         }
       }
@@ -113,8 +114,10 @@ const DialogContent = React.forwardRef<
         ref={setContentRef}
         data-mobile-viewport-aware={mobileViewportAware ? "true" : undefined}
         className={cn(
-          "fixed left-[50%] top-[50%] z-50 grid w-full max-w-lg translate-x-[-50%] translate-y-[-50%] gap-4 border bg-background p-6 shadow-lg duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%] sm:rounded-lg",
-          mobileViewportAware && "top-[calc(var(--dialog-visual-viewport-top,0px)+max(0.5rem,env(safe-area-inset-top)))] max-h-[calc(var(--dialog-visual-viewport-height,100dvh)-max(1rem,env(safe-area-inset-top))-max(1rem,env(safe-area-inset-bottom)))] translate-y-0 overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))] touch-pan-y sm:top-[50%] sm:max-h-[90vh] sm:translate-y-[-50%] sm:pb-6",
+          "fixed z-50 grid max-w-lg gap-4 border bg-background p-6 shadow-lg sm:rounded-lg",
+          mobileViewportAware
+            ? "inset-x-0 mx-auto top-[calc(var(--dialog-visual-viewport-top,0px)+max(0.5rem,env(safe-area-inset-top)))] max-h-[calc(var(--dialog-visual-viewport-height,100dvh)-max(1rem,env(safe-area-inset-top))-max(1rem,env(safe-area-inset-bottom)))] w-[calc(100%-1rem)] grid-cols-[minmax(0,1fr)] overflow-y-auto overscroll-contain pb-[max(1.5rem,env(safe-area-inset-bottom))] [overflow-wrap:anywhere] touch-pan-y transition-none sm:top-[calc(var(--dialog-visual-viewport-top,0px)+var(--dialog-visual-viewport-height,100dvh)/2)] sm:max-h-[min(90dvh,calc(var(--dialog-visual-viewport-height,100dvh)-1rem))] sm:translate-y-[-50%] sm:pb-6"
+            : "left-[50%] top-[50%] w-full translate-x-[-50%] translate-y-[-50%] duration-200 data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=open]:fade-in-0 data-[state=closed]:zoom-out-95 data-[state=open]:zoom-in-95 data-[state=closed]:slide-out-to-left-1/2 data-[state=closed]:slide-out-to-top-[48%] data-[state=open]:slide-in-from-left-1/2 data-[state=open]:slide-in-from-top-[48%]",
           className
         )}
         {...props}

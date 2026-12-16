@@ -41,6 +41,7 @@ function formatPublicDateTime(value: Date | string, timeZone: string, dateStyle:
 
 import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
+import { formatAppointmentDuration } from "@/lib/appointment-duration";
 
 function formatPrice(amountCents: number) {
   return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(amountCents / 100);
@@ -310,7 +311,7 @@ export default function Reschedule() {
                   Marcação completa
                 </p>
                 <span className="text-sm text-muted-foreground">
-                  {appointment.duration} min · {formatPrice(appointment.price)}
+                  {formatAppointmentDuration(appointment.duration)} · {formatPrice(appointment.price)}
                 </span>
               </div>
               <div className="mt-3 space-y-2">
@@ -324,7 +325,7 @@ export default function Reschedule() {
                       </p>
                       {stageSegments.map((segment) => <p key={segment.id} className="mt-1 text-sm text-foreground">
                         <strong>{segment.serviceNameSnapshot}</strong>
-                        <span className="text-muted-foreground"> · {segment.barberName || "Profissional"} · {segment.durationMinutes} min</span>
+                        <span className="text-muted-foreground"> · {segment.barberName || "Profissional"} · {formatAppointmentDuration(segment.durationMinutes)}</span>
                       </p>)}
                     </div>;
                   })}

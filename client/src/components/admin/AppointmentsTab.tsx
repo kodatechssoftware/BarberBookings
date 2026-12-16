@@ -15,6 +15,8 @@ import {
   type WeeklyAgendaAppointment,
 } from "@/components/admin/WeeklyAgenda";
 import { useBusinessCopy } from "@/business/use-business-copy";
+import { useBusinessConfig } from "@/business/use-business-config";
+import { formatAppointmentDuration } from "@/lib/appointment-duration";
 import type { PhoneCountryCode } from "@shared/phone-countries";
 import { summarizeAppointmentServices } from "@shared/appointment-service-schedule";
 
@@ -140,6 +142,7 @@ export function AppointmentsTab({
   getStatusClass,
 }: AppointmentsTabProps) {
   const agendaCopy = useBusinessCopy().agenda;
+  const isBeauty = useBusinessConfig().vertical === "beauty";
 
   return (
     <>
@@ -325,7 +328,7 @@ export function AppointmentsTab({
                           <p className="font-display text-lg font-bold text-primary">
                             {separated ? `Desde ${format(start, "HH:mm")}` : `${format(start, "HH:mm")}–${format(end, "HH:mm")}`}
                           </p>
-                          <p className="text-xs text-gray-500">{format(start, "dd/MM/yyyy")} · {appointment.durationMinutes} min{separated && " de serviços"}</p>
+                          <p className="text-xs text-gray-500">{format(start, "dd/MM/yyyy")} · {isBeauty ? formatAppointmentDuration(appointment.durationMinutes) : `${appointment.durationMinutes} min`}{separated && " de serviços"}</p>
                         </div>
                         <div className="min-w-0">
                           <p className="truncate font-semibold text-white">{appointment.customerName}</p>

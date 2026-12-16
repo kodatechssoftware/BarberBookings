@@ -2123,9 +2123,10 @@ test.describe("admin navigation", () => {
 
     await page.addInitScript(() => {
       const listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+      let keyboardHeight: number | undefined;
       const visualViewport = {
-        width: 390,
-        height: 844,
+        get width() { return window.innerWidth; },
+        get height() { return keyboardHeight ?? window.innerHeight; },
         offsetLeft: 0,
         offsetTop: 0,
         pageLeft: 0,
@@ -2143,8 +2144,8 @@ test.describe("admin navigation", () => {
       Object.defineProperty(window, "visualViewport", { configurable: true, value: visualViewport });
       Object.defineProperty(window, "__setVisualViewportForTest", {
         configurable: true,
-        value: (height: number, offsetTop = 0) => {
-          visualViewport.height = height;
+        value: (height?: number, offsetTop = 0) => {
+          keyboardHeight = height;
           visualViewport.offsetTop = offsetTop;
           for (const listener of listeners.get("resize") ?? []) {
             if (typeof listener === "function") listener.call(visualViewport, new Event("resize"));
@@ -2192,7 +2193,7 @@ test.describe("admin navigation", () => {
     await expect(saveNotesButton).toBeVisible();
     await saveNotesButton.click();
     await expect(page.getByText("As notas internas do cliente foram atualizadas.").first()).toBeVisible();
-    await page.evaluate(() => (window as any).__setVisualViewportForTest(844));
+    await page.evaluate(() => (window as any).__setVisualViewportForTest());
     await expectNoHorizontalOverflow(page);
 
     await page.reload();

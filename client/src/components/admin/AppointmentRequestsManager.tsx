@@ -566,11 +566,13 @@ export function AppointmentRequestsManager({
         {(["pending", "proposed", "approved", "refused", "all"] as const).map((value) => <Button
           key={value}
           size="sm"
-          variant={status === value ? "default" : "outline"}
-          className={status === value ? "text-white" : undefined}
+          variant="outline"
+          className={cn("transition-none hover:bg-muted hover:text-foreground",
+            status === value && "border-primary font-semibold text-primary shadow-[inset_0_-2px_0_currentColor] hover:text-primary")}
           aria-pressed={status === value}
           onClick={() => setStatus(value)}
-        >{value === "all" ? "Todos" : statusLabels[value]}</Button>)}
+        >{status === value && <Check className="mr-1.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" data-testid="selected-request-filter-mark" />}
+          {value === "all" ? "Todos" : statusLabels[value]}</Button>)}
     </div>
     {isLoading ? <div className="flex min-h-44 items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-primary" /></div>
       : isError ? <p className="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-red-200">Não foi possível carregar os pedidos.</p>
@@ -759,8 +761,8 @@ export function AppointmentRequestsManager({
     </Dialog>
 
     <Dialog open={!readOnly && action !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setAction(null); }}>
-      <DialogContent mobileViewportAware className="w-[calc(100vw-1rem)] max-w-xl grid-cols-[minmax(0,1fr)] overflow-y-auto border-white/10 bg-card p-4 text-white sm:p-6">
-        <DialogHeader className="pr-6 text-left">
+      <DialogContent mobileViewportAware className="flex max-w-xl flex-col gap-0 overflow-hidden border-white/10 bg-card p-0 text-white sm:p-0">
+        <DialogHeader className="shrink-0 border-b border-white/10 px-4 py-3 pr-10 text-left sm:px-6 sm:pr-10">
           <DialogTitle>{action === "refuse" ? "Recusar pedido" : isAgreement ? "Confirmar horário acordado" : "Enviar proposta"}</DialogTitle>
           <DialogDescription className="text-gray-400">
             {action === "refuse"
@@ -770,123 +772,124 @@ export function AppointmentRequestsManager({
                 : "Escolha uma data e um dos horários disponíveis para todos os serviços e profissionais."}
           </DialogDescription>
         </DialogHeader>
-        {action === "refuse" ? <div className="space-y-2"><Label htmlFor="request-refusal-reason">Motivo opcional</Label><Textarea id="request-refusal-reason" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></div>
-          : <div className="space-y-5 pb-24 sm:pb-0">
-            <div className="space-y-2">
-              <Label htmlFor="proposal-date">Data</Label>
-              <Input
-                id="proposal-date"
-                type="date"
-                min={dateKeyInTimeZone(new Date(), timeZone)}
-                value={proposalDate}
-                disabled={mutation.isPending}
-                onChange={(event) => {
-                  setProposalDate(event.target.value);
-                  setProposalTime("");
-                  setSegmentStarts([]);
-                  setDecisionError("");
-                }}
-              />
-            </div>
-
-            {!detail?.separatedSchedule && (isSeparated || proposalAvailability.data?.separatedEligible) &&
-              <label className="flex items-center gap-2 text-sm font-medium">
-                <input type="checkbox" checked={isSeparated} disabled={mutation.isPending} onChange={(event) => {
-                  setSeparateServices(event.target.checked);
-                  setProposalTime("");
-                  setSegmentStarts([]);
-                }} />
-                Serviços em horários separados
-              </label>}
-            {isChangingProfessionals && <fieldset disabled={mutation.isPending} className="min-w-0 space-y-3">
-              <legend className="text-sm font-semibold">Profissionais por serviço</legend>
-              {professionals.isError
-                ? <div role="alert" className="space-y-2 text-sm text-red-200">
-                  <p>Não foi possível carregar os profissionais.</p>
-                  <Button size="sm" variant="outline" onClick={() => professionals.refetch()}>Tentar novamente</Button>
-                </div>
-                : professionals.isPending
-                  ? <p role="status" className="text-sm text-gray-300">A carregar profissionais…</p>
-                  : detail?.segments.map((segment, index) => {
-                    const choices = professionals.data.filter(({ serviceId }) => serviceId === segment.serviceId);
-                    return <div key={segment.position} className="min-w-0 space-y-1">
-                      <Label htmlFor={`agreed-professional-${segment.position}`}>{segment.serviceNameSnapshot}</Label>
-                      <select
-                        id={`agreed-professional-${segment.position}`}
-                        className="block h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
-                        value={choices.some(({ id }) => id === barberIds[index]) ? barberIds[index] : ""}
-                        onChange={(event) => {
-                          const id = Number(event.target.value);
-                          setBarberIds((current) => current.map((barberId, position) => position === index ? id : barberId));
-                          setProposalTime("");
-                          setSegmentStarts([]);
-                          setDecisionError("");
-                        }}
-                      >
-                        <option value="">{choices.length ? "Selecione um profissional" : "Sem profissionais elegíveis"}</option>
-                        {choices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
-                      </select>
-                    </div>;
-                  })}
-            </fieldset>}
-
-            {(!isChangingProfessionals || hasProfessionalSelection) && <section className="space-y-3" aria-labelledby="proposal-times-heading">
-              <div>
-                <h3 id="proposal-times-heading" className="text-sm font-semibold">Horários disponíveis</h3>
-                <p className="text-xs text-gray-400">{isAgreement
-                  ? "Os horários incluem as margens de tempo dos serviços e a disponibilidade dos profissionais."
-                  : "A disponibilidade inclui os profissionais, buffers e a organização dos serviços."}</p>
+        <div data-dialog-scroll-area className="min-h-0 min-w-0 flex-auto overflow-y-auto overscroll-contain px-4 py-3 sm:px-6">
+          {action === "refuse" ? <div className="space-y-2"><Label htmlFor="request-refusal-reason">Motivo opcional</Label><Textarea id="request-refusal-reason" maxLength={500} value={reason} onChange={(event) => setReason(event.target.value)} /></div>
+            : <div className="space-y-5 pb-24 sm:pb-0">
+              <div className="space-y-2">
+                <Label htmlFor="proposal-date">Data</Label>
+                <Input
+                  id="proposal-date"
+                  type="date"
+                  min={dateKeyInTimeZone(new Date(), timeZone)}
+                  value={proposalDate}
+                  disabled={mutation.isPending}
+                  onChange={(event) => {
+                    setProposalDate(event.target.value);
+                    setProposalTime("");
+                    setSegmentStarts([]);
+                    setDecisionError("");
+                  }}
+                />
               </div>
-              {proposalAvailability.isFetching ? <div className="flex min-h-24 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm text-gray-300" role="status">
-                <Loader2 className="h-5 w-5 animate-spin text-primary" /> A consultar disponibilidade…
-              </div> : proposalAvailability.isError ? <div className="space-y-3 rounded-xl border border-red-400/25 bg-red-400/10 p-4 text-sm text-red-100" role="alert">
-                <p>{proposalAvailability.error instanceof Error ? proposalAvailability.error.message : "Não foi possível consultar os horários."}</p>
-                <Button size="sm" variant="outline" onClick={() => proposalAvailability.refetch()}>Tentar novamente</Button>
-              </div> : isSeparated && proposalAvailability.data ? <SeparatedServiceTimes availability={proposalAvailability.data}
-                values={segmentStarts} onChange={setSegmentStarts} disabled={mutation.isPending} />
-                : proposalAvailability.data?.starts.length === 0 ? <p className="rounded-xl border border-dashed border-white/15 p-5 text-center text-sm text-gray-300" role="status">
-                Não existem horários disponíveis nesta data. Escolha outro dia.
-              </p> : <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" data-testid="proposal-available-times">
-                {proposalAvailability.data?.starts.map((start) => {
-                  const label = timeInTimeZone(start, timeZone);
-                  const selected = proposalTime === start;
-                  return <Button
-                    key={start}
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={mutation.isPending}
-                    className={cn(selected && "border-primary bg-primary font-semibold hover:bg-primary/90",
-                      selected && (isAgreement ? "text-primary-foreground hover:text-primary-foreground" : "text-foreground hover:text-foreground"))}
-                    aria-pressed={selected}
-                    aria-label={`Escolher ${label}`}
-                    onClick={() => {
-                      setProposalTime(start);
-                      setDecisionError("");
-                    }}
-                  >{label}</Button>;
-                })}
-              </div>}
-            </section>}
 
-            {!isSeparated && selectedProposalStart && proposalAvailability.data && <section className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4" aria-labelledby="proposal-summary-heading" data-testid="proposal-summary">
-              <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+              {!detail?.separatedSchedule && (isSeparated || proposalAvailability.data?.separatedEligible) &&
+                <label className="flex items-center gap-2 text-sm font-medium">
+                  <input type="checkbox" checked={isSeparated} disabled={mutation.isPending} onChange={(event) => {
+                    setSeparateServices(event.target.checked);
+                    setProposalTime("");
+                    setSegmentStarts([]);
+                  }} />
+                  Serviços em horários separados
+                </label>}
+              {isChangingProfessionals && <fieldset disabled={mutation.isPending} className="min-w-0 space-y-3">
+                <legend className="text-sm font-semibold">Profissionais por serviço</legend>
+                {professionals.isError
+                  ? <div role="alert" className="space-y-2 text-sm text-red-200">
+                    <p>Não foi possível carregar os profissionais.</p>
+                    <Button size="sm" variant="outline" onClick={() => professionals.refetch()}>Tentar novamente</Button>
+                  </div>
+                  : professionals.isPending
+                    ? <p role="status" className="text-sm text-gray-300">A carregar profissionais…</p>
+                    : detail?.segments.map((segment, index) => {
+                      const choices = professionals.data.filter(({ serviceId }) => serviceId === segment.serviceId);
+                      return <div key={segment.position} className="min-w-0 space-y-1">
+                        <Label htmlFor={`agreed-professional-${segment.position}`}>{segment.serviceNameSnapshot}</Label>
+                        <select
+                          id={`agreed-professional-${segment.position}`}
+                          className="block h-10 w-full rounded-md border border-input bg-background px-3 text-sm text-foreground"
+                          value={choices.some(({ id }) => id === barberIds[index]) ? barberIds[index] : ""}
+                          onChange={(event) => {
+                            const id = Number(event.target.value);
+                            setBarberIds((current) => current.map((barberId, position) => position === index ? id : barberId));
+                            setProposalTime("");
+                            setSegmentStarts([]);
+                            setDecisionError("");
+                          }}
+                        >
+                          <option value="">{choices.length ? "Selecione um profissional" : "Sem profissionais elegíveis"}</option>
+                          {choices.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+                        </select>
+                      </div>;
+                    })}
+              </fieldset>}
+
+              {(!isChangingProfessionals || hasProfessionalSelection) && <section className="space-y-3" aria-labelledby="proposal-times-heading">
                 <div>
-                  <h3 id="proposal-summary-heading" className="font-semibold">{isAgreement ? "Rever marcação" : "Resumo da proposta"}</h3>
-                  <p className="text-sm text-gray-200">{dateTimeInTimeZone(selectedProposalStart, timeZone)}</p>
+                  <h3 id="proposal-times-heading" className="text-sm font-semibold">Horários disponíveis</h3>
+                  <p className="text-xs text-gray-400">{isAgreement
+                    ? "Os horários incluem as margens de tempo dos serviços e a disponibilidade dos profissionais."
+                    : "A disponibilidade inclui os profissionais, buffers e a organização dos serviços."}</p>
                 </div>
-              </div>
-              <AppointmentServiceSchedule timeZone={timeZone} services={proposalAvailability.data.segments.map((segment) => ({
-                ...segment, name: segment.serviceName, professionalName: segment.barberName,
-                startTime: new Date(new Date(selectedProposalStart).getTime() + segment.startOffsetMinutes * 60_000),
-              }))} />
-              <p className="text-xs text-gray-400">{isAgreement
-                ? "Ao confirmar, verificamos novamente a disponibilidade e registamos a notificação habitual de confirmação."
-                : "A disponibilidade será novamente validada ao enviar a proposta e quando a cliente a aceitar."}</p>
-            </section>}
-            {isAgreement && decisionError && <p role="alert" className="rounded-lg border border-red-400/25 bg-red-400/10 p-3 text-sm text-red-100">{decisionError}</p>}
-          </div>}
-        <DialogFooter className="sticky bottom-0 -mx-4 -mb-4 mt-1 grid grid-cols-[auto_minmax(0,1fr)] gap-2 border-t border-white/10 bg-card p-3 sm:mx-0 sm:mb-0 sm:flex sm:gap-0 sm:border-0 sm:p-0 [&_button]:whitespace-normal">
+                {proposalAvailability.isFetching ? <div className="flex min-h-24 items-center justify-center gap-2 rounded-xl border border-white/10 text-sm text-gray-300" role="status">
+                  <Loader2 className="h-5 w-5 animate-spin text-primary" /> A consultar disponibilidade…
+                </div> : proposalAvailability.isError ? <div className="space-y-3 rounded-xl border border-red-400/25 bg-red-400/10 p-4 text-sm text-red-100" role="alert">
+                  <p>{proposalAvailability.error instanceof Error ? proposalAvailability.error.message : "Não foi possível consultar os horários."}</p>
+                  <Button size="sm" variant="outline" onClick={() => proposalAvailability.refetch()}>Tentar novamente</Button>
+                </div> : isSeparated && proposalAvailability.data ? <SeparatedServiceTimes availability={proposalAvailability.data}
+                  values={segmentStarts} onChange={setSegmentStarts} disabled={mutation.isPending} />
+                  : proposalAvailability.data?.starts.length === 0 ? <p className="rounded-xl border border-dashed border-white/15 p-5 text-center text-sm text-gray-300" role="status">
+                  Não existem horários disponíveis nesta data. Escolha outro dia.
+                </p> : <div className="grid grid-cols-3 gap-2 sm:grid-cols-4" data-testid="proposal-available-times">
+                  {proposalAvailability.data?.starts.map((start) => {
+                    const label = timeInTimeZone(start, timeZone);
+                    const selected = proposalTime === start;
+                    return <Button
+                      key={start}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      disabled={mutation.isPending}
+                      className={cn("transition-none", selected && "border-primary bg-primary font-semibold text-white hover:bg-primary/90 hover:text-white")}
+                      aria-pressed={selected}
+                      aria-label={`Escolher ${label}`}
+                      onClick={() => {
+                        setProposalTime(start);
+                        setDecisionError("");
+                      }}
+                    >{label}</Button>;
+                  })}
+                </div>}
+              </section>}
+
+              {!isSeparated && selectedProposalStart && proposalAvailability.data && <section className="space-y-3 rounded-xl border border-primary/25 bg-primary/5 p-4" aria-labelledby="proposal-summary-heading" data-testid="proposal-summary">
+                <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+                  <div>
+                    <h3 id="proposal-summary-heading" className="font-semibold">{isAgreement ? "Rever marcação" : "Resumo da proposta"}</h3>
+                    <p className="text-sm text-gray-200">{dateTimeInTimeZone(selectedProposalStart, timeZone)}</p>
+                  </div>
+                </div>
+                <AppointmentServiceSchedule timeZone={timeZone} services={proposalAvailability.data.segments.map((segment) => ({
+                  ...segment, name: segment.serviceName, professionalName: segment.barberName,
+                  startTime: new Date(new Date(selectedProposalStart).getTime() + segment.startOffsetMinutes * 60_000),
+                }))} />
+                <p className="text-xs text-gray-400">{isAgreement
+                  ? "Ao confirmar, verificamos novamente a disponibilidade e registamos a notificação habitual de confirmação."
+                  : "A disponibilidade será novamente validada ao enviar a proposta e quando a cliente a aceitar."}</p>
+              </section>}
+              {isAgreement && decisionError && <p role="alert" className="rounded-lg border border-red-400/25 bg-red-400/10 p-3 text-sm text-red-100">{decisionError}</p>}
+            </div>}
+        </div>
+        <DialogFooter className="grid shrink-0 grid-cols-[auto_minmax(0,1fr)] gap-2 border-t border-white/10 bg-card px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:flex sm:gap-0 sm:px-6 [&_button]:h-auto [&_button]:min-h-10 [&_button]:whitespace-normal">
           <Button variant="outline" disabled={mutation.isPending} onClick={() => setAction(null)}>Cancelar</Button>
           <Button
             disabled={mutation.isPending || (isScheduling && (!selectedProposalStart || proposalAvailability.isFetching || proposalAvailability.isError))}

@@ -1,4 +1,4 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import type { PublicProposalAppointment } from "../../shared/appointment-requests";
 import {
   beautyV2ConsultationCapabilityCodes,
@@ -26,6 +26,57 @@ const professionals = [
   { id: 22, name: "Beatriz", specialty: "Nail art e pestanas", bio: null, avatar: null, color: "#d6a1ad", isVisible: true, locationCount: 1, serviceIds: [12, 15], allServicesAllowed: false },
   { id: 23, name: "Carolina", specialty: "Rosto e bem-estar", bio: null, avatar: null, color: "#d6a1ad", isVisible: true, locationCount: 1, serviceIds: [14, 16, 17], allServicesAllowed: false },
 ];
+
+const responsiveWidths = [320, 375, 390, 768, 1366];
+
+async function expectDialogWithinViewport(dialog: Locator) {
+  const issues = await dialog.evaluate(async (element) => {
+    const report = new Set<string>();
+    for (let frame = 0; frame < 3; frame++) {
+      const { left, right, top, bottom } = element.getBoundingClientRect();
+      const viewport = window.visualViewport;
+      const visualTop = viewport?.offsetTop ?? 0;
+      if (left < 1 || right > (viewport?.width ?? innerWidth) - 1) report.add(`Dialog outside viewport: ${left}–${right}`);
+      if (top < visualTop - 1 || bottom > visualTop + (viewport?.height ?? innerHeight) + 1) report.add(`Dialog outside visible height: ${top}–${bottom}`);
+      for (const region of [element, ...element.querySelectorAll("[data-dialog-scroll-area]")]) {
+        if (region.scrollWidth > region.clientWidth + 1) report.add(`Horizontal scroll: ${region.scrollWidth} > ${region.clientWidth}`);
+      }
+      for (const control of element.querySelectorAll("h2, h3, p, button, input, textarea, select")) {
+        if (!control.getClientRects().length) continue;
+        const bounds = [control.getBoundingClientRect()];
+        const textNodes = document.createTreeWalker(control, NodeFilter.SHOW_TEXT);
+        for (let node = textNodes.nextNode(); node; node = textNodes.nextNode()) {
+          if (!node.textContent?.trim() || node.parentElement?.closest(".sr-only")) continue;
+          const range = document.createRange();
+          range.selectNodeContents(node);
+          bounds.push(...range.getClientRects());
+        }
+        for (const rect of bounds) {
+          if (rect.left < left - 1 || rect.right > right + 1) report.add(`Clipped: ${control.getAttribute("aria-label") || control.textContent?.trim().slice(0, 60) || control.tagName}`);
+        }
+      }
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    }
+    return [...report];
+  });
+  expect(issues).toEqual([]);
+}
+
+async function setKeyboardViewport(page: Page, height?: number) {
+  await page.evaluate((height) => {
+    const viewport = window.visualViewport!;
+    if (height === undefined) {
+      Reflect.deleteProperty(viewport, "height");
+      Reflect.deleteProperty(viewport, "offsetTop");
+    } else {
+      Object.defineProperties(viewport, {
+        height: { configurable: true, value: height },
+        offsetTop: { configurable: true, value: 12 },
+      });
+    }
+    viewport.dispatchEvent(new Event("resize"));
+  }, height);
+}
 
 test("Beauty v2 operational and consultation profiles expose only their approved actions", async ({ page }, testInfo) => {
   const login = await page.request.post("/api/admin/login", {
@@ -254,7 +305,7 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await page.getByRole("option", { name: "Beatriz" }).click();
     await expect(page.getByRole("radio", { name: /Consecutivos/ })).toBeChecked();
     await expect(page.getByRole("radio", { name: /Em horários separados/ })).toHaveCount(0);
-    await expect(page.getByText("Duração prevista: 75 min")).toBeVisible();
+    await expect(page.getByText("Duração prevista: 1h15")).toBeVisible();
     await page.getByRole("button", { name: /10:00/ }).click();
     const schedule = page.getByTestId("appointment-service-schedule");
     await expect(schedule).toContainText("Serviços consecutivos");
@@ -266,7 +317,7 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await expect(page.getByTestId("parallel-service-plan").getByText("Ao mesmo tempo", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /10:00/ }).click();
     await expect(schedule).toContainText("Em simultâneo");
-    await expect(schedule).not.toContainText("75 min");
+    await expect(schedule).not.toContainText("1h15");
     await page.getByLabel("Nome *").fill("Cliente QA");
     if (viewport.width > 1000) {
       await page.getByLabel(/Aceito receber atualizações deste pedido por WhatsApp/i).check();
@@ -364,7 +415,7 @@ test("public multi-service rescheduling moves the complete parallel plan on desk
     await expect(plan).toContainText("Marcação completa");
     await expect(plan).toContainText("Em simultâneo");
     await expect(plan).toContainText("Manicure · Ana · 45 min");
-    await expect(plan).toContainText("Pedicure spa · Carolina · 60 min");
+    await expect(plan).toContainText("Pedicure spa · Carolina · 1h");
     await expect(page.getByRole("button", { name: "15:00h" })).toBeVisible();
     await page.getByRole("button", { name: "15:00h" }).click();
     await page.getByRole("button", { name: /Confirmar nova data/i }).click();
@@ -387,11 +438,8 @@ test("Beauty v2 booking keeps Beauty contrast, hierarchy and selection states on
   await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
   await mockBeautyV2(page);
 
-  for (const viewport of [
-    { name: "mobile", width: 390, height: 844 },
-    { name: "desktop", width: 1366, height: 900 },
-  ]) {
-    await page.setViewportSize(viewport);
+  for (const width of responsiveWidths) {
+    await page.setViewportSize({ width, height: 844 });
     await page.goto("/booking");
 
     await expect(page.getByRole("heading", { name: "Serviços" })).toBeVisible();
@@ -424,7 +472,7 @@ test("Beauty v2 booking keeps Beauty contrast, hierarchy and selection states on
     await expect(selectedSlot).toHaveAttribute("aria-pressed", "true");
     expect(await contrastRatio(selectedSlot)).toBeGreaterThanOrEqual(4.5);
 
-    await page.screenshot({ path: `test-results/beauty-v2-booking-${viewport.name}.png`, fullPage: true });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
 });
 
@@ -711,14 +759,29 @@ test("authorized Admin can review and approve a request from the location-scoped
   await expect(page.getByText("Cliente QA")).toBeVisible();
   await page.getByRole("button", { name: "Pendente" }).click();
   await expect(page.getByRole("button", { name: "Pendente" })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("button", { name: "Todos" })).toHaveAttribute("aria-pressed", "false");
+  const filterGroup = page.getByRole("group", { name: "Filtrar pedidos por estado" });
+  await expect(filterGroup.locator('button[aria-pressed="true"]')).toHaveCount(1);
+  await expect(filterGroup.getByTestId("selected-request-filter-mark")).toHaveCount(1);
+  await expect(filterGroup.getByRole("button", { name: "Pendente" }).getByTestId("selected-request-filter-mark")).toBeVisible();
   const requests = page.getByRole("table", { name: "Pedidos de marcação" });
   const customerRow = requests.getByRole("row").filter({ hasText: "Cliente QA" });
   await expect(customerRow).toContainText("Manicure");
   await expect(customerRow).toContainText("10:00");
-  await page.screenshot({ path: testInfo.outputPath("beauty-admin-requests-desktop.png"), fullPage: true });
+  for (const width of responsiveWidths) {
+    await page.setViewportSize({ width, height: 844 });
+    expect(await requests.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.mouse.move(0, 0);
+  await page.screenshot({ path: testInfo.outputPath("beauty-admin-requests-desktop.png"), animations: "disabled" });
   await customerRow.getByRole("button", { name: "Ver e decidir" }).click();
   const requestDialog = page.getByRole("dialog", { name: "Pedido de marcação" });
   await expect(page.getByText("Pedido recebido — aguarda aprovação do estabelecimento.")).toBeVisible();
+  for (const width of responsiveWidths) {
+    await page.setViewportSize({ width, height: 780 });
+    await expectDialogWithinViewport(requestDialog);
+  }
   await expect(requestDialog).toContainText("Manicure");
   await expect(requestDialog).toContainText("Mariana Silva");
   await expect(requestDialog).toContainText("Nail art");
@@ -749,19 +812,38 @@ test("authorized Admin can review and approve a request from the location-scoped
   await expect(proposalDialog.getByRole("button", { name: "Escolher 11:30" })).toBeVisible();
   await expect(proposalDialog.getByRole("button", { name: "Escolher 10:15" })).toHaveCount(0);
   await proposalDialog.getByRole("button", { name: "Escolher 10:00" }).click();
+  expect(await contrastRatio(proposalDialog.getByRole("button", { name: "Escolher 10:00" }))).toBeGreaterThanOrEqual(4.5);
   const proposalSummary = proposalDialog.getByTestId("proposal-summary");
   await expect(proposalSummary).toContainText("3 de junho de 2030 às 10:00");
   await expect(proposalSummary).toContainText("Duração da marcação: 45 min");
-  await expect(proposalSummary).not.toContainText("75 min");
+  await expect(proposalSummary).not.toContainText("1h15");
   await expect(proposalSummary).toContainText("34,00 €");
   await expect(proposalSummary).toContainText("Manicure");
   await expect(proposalSummary).toContainText("Mariana Silva · em simultâneo");
   await expect(proposalSummary).toContainText("Nail art");
   await expect(proposalSummary).toContainText("Beatriz Costa · em simultâneo");
-  await page.screenshot({ path: testInfo.outputPath("proposal-availability-desktop.png"), fullPage: true });
-  await page.setViewportSize({ width: 320, height: 844 });
-  expect(await proposalDialog.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
-  await page.screenshot({ path: testInfo.outputPath("proposal-availability-mobile.png"), fullPage: true });
+  for (const width of responsiveWidths) {
+    await page.setViewportSize({ width, height: 780 });
+    await expectDialogWithinViewport(proposalDialog);
+    await expect(proposalDialog.getByRole("button", { name: "Cancelar" })).toBeInViewport({ ratio: 1 });
+    await expect(proposalDialog.getByRole("button", { name: "Registar proposta" })).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width: 320, height: 568 });
+  const proposalBody = proposalDialog.locator("[data-dialog-scroll-area]");
+  expect(await proposalBody.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+  await proposalBody.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await expect(proposalSummary.getByText(/A disponibilidade será novamente validada/)).toBeInViewport({ ratio: 1 });
+  await expect(proposalDialog.getByRole("button", { name: "Cancelar" })).toBeInViewport({ ratio: 1 });
+  await proposalDialog.getByLabel("Data").focus();
+  await setKeyboardViewport(page, 330);
+  await expectDialogWithinViewport(proposalDialog);
+  await expect(proposalDialog.getByLabel("Data")).toBeInViewport({ ratio: 1 });
+  await setKeyboardViewport(page);
+  await page.setViewportSize({ width: 390, height: 940 });
+  await proposalBody.evaluate((el) => { el.scrollTop = 0; });
+  await proposalDialog.getByLabel("Data").blur();
+  expect(await proposalBody.evaluate((el) => el.scrollHeight <= el.clientHeight + 1)).toBe(true);
+  await proposalDialog.screenshot({ path: testInfo.outputPath("proposal-availability-mobile.png"), animations: "disabled" });
   await proposalDialog.getByRole("button", { name: "Registar proposta" }).click();
   await expect(page.getByText("Horário indisponível", { exact: true })).toBeVisible();
   await expect(page.getByLabel("Notifications (F8)").getByText(
@@ -771,6 +853,14 @@ test("authorized Admin can review and approve a request from the location-scoped
   expect(proposedStartTime).toBe("2030-06-03T09:00:00.000Z");
   expect(proposalAvailabilityDates).toEqual(expect.arrayContaining(["2030-06-02", "2030-06-04", "2030-06-05", "2030-06-03"]));
   await proposalDialog.getByRole("button", { name: "Cancelar" }).click();
+  await requestDialog.getByRole("button", { name: "Recusar" }).click();
+  const refusal = page.getByRole("dialog", { name: "Recusar pedido" });
+  await refusal.getByLabel("Motivo opcional").fill("Texto de teste local");
+  await setKeyboardViewport(page, 310);
+  await expectDialogWithinViewport(refusal);
+  await expect(refusal.getByRole("button", { name: "Cancelar" })).toBeInViewport({ ratio: 1 });
+  await setKeyboardViewport(page);
+  await refusal.getByRole("button", { name: "Cancelar" }).click();
   await page.getByRole("button", { name: "Aprovar horário pedido" }).click();
   await expect.poll(() => approvalCount).toBe(1);
   await expect(page.getByTestId("confirmed-appointment-summary")).toContainText("Horário confirmado");
@@ -1178,10 +1268,15 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   const smsDetails = page.getByRole("dialog", { name: "Detalhes da marcação" });
   const bookingActions = smsDetails.getByRole("group", { name: "Ações da marcação" });
   await expect(bookingActions.getByTestId("appointment-action-edit")).toBeInViewport();
-  await expect(bookingActions.getByTestId("appointment-action-cancel")).toBeInViewport();
+  await expect(bookingActions.getByTestId("appointment-action-cancel")).toBeHidden();
+  await bookingActions.getByText("Mais ações", { exact: true }).click();
+  await expect(bookingActions.getByRole("group", { name: "Alterações de estado e bloqueio" }).getByTestId("appointment-action-cancel")).toBeVisible();
+  await expect(bookingActions.getByTestId("appointment-action-no-show")).toBeVisible();
+  await expect(bookingActions.getByTestId("appointment-action-block-customer")).toBeVisible();
+  await bookingActions.getByText("Mais ações", { exact: true }).click();
   await expect(smsDetails.getByRole("textbox", { name: "Notas internas" })).toBeHidden();
-  await expect(smsDetails.getByTestId("appointment-service-schedule")).toContainText("Duração da marcação: 60 min");
-  await expect(smsDetails.getByTestId("appointment-service-schedule")).not.toContainText("120 min");
+  await expect(smsDetails.getByTestId("appointment-service-schedule")).toContainText("Duração da marcação: 1h");
+  await expect(smsDetails.getByTestId("appointment-service-schedule")).not.toContainText("Duração da marcação: 2h");
   const deliveredSms = smsDetails.getByTestId("appointment-communication-failure-8803");
   await expect(deliveredSms).toContainText("SMS entregue");
   await expect(deliveredSms).toContainText("Entrega confirmada por SMS");
@@ -1190,15 +1285,27 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(acceptedSms).toContainText("SMS aceite pelo fornecedor");
   await expect(acceptedSms).toContainText("Em acompanhamento");
   await expect(acceptedSms).not.toContainText("Entrega confirmada");
+  for (const width of responsiveWidths) {
+    await page.setViewportSize({ width, height: 780 });
+    await expectDialogWithinViewport(smsDetails);
+  }
   await page.setViewportSize({ width: 320, height: 780 });
-  expect(await smsDetails.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await smsDetails.getByText("Notas internas", { exact: true }).click();
-  await expect(smsDetails.getByRole("textbox", { name: "Notas internas" })).toBeVisible();
+  const notes = smsDetails.getByRole("textbox", { name: "Notas internas" });
+  await notes.focus();
+  await setKeyboardViewport(page, 330);
+  await expectDialogWithinViewport(smsDetails);
+  await expect.poll(async () => notes.evaluate((element) => {
+    const field = element.getBoundingClientRect();
+    const modal = element.closest('[role="dialog"]')!.getBoundingClientRect();
+    return field.top >= modal.top && field.bottom <= modal.bottom;
+  })).toBe(true);
+  await setKeyboardViewport(page);
   await page.keyboard.press("Escape");
   await page.setViewportSize({ width: 1280, height: 720 });
   expect(await contrastRatio(listFailureBadge)).toBeGreaterThanOrEqual(4.5);
   await expect(multiRow).toContainText("14:30–18:00");
-  await expect(multiRow).toContainText("210 min");
+  await expect(multiRow).toContainText("3h30");
   const multiAssignments = page.getByTestId("appointment-103-service-assignment");
   await expect(multiAssignments).toHaveCount(3);
   await expect(multiAssignments.nth(0)).toHaveAttribute("title", "Manicure gel — Mariana Silva");
@@ -1225,17 +1332,17 @@ test("Admin appointment list keeps one row and filters multi-service appointment
 
   await multiRow.click();
   let details = page.getByRole("dialog", { name: "Detalhes da marcação" });
-  await expect(details.getByTestId("appointment-service-schedule")).toContainText("Duração da marcação: 210 min");
+  await expect(details.getByTestId("appointment-service-schedule")).toContainText("Duração da marcação: 3h30");
   const manicure = details.getByRole("listitem").filter({ hasText: "Manicure gel" });
-  await expect(manicure).toContainText("Mariana Silva · 60 min");
+  await expect(manicure).toContainText("Mariana Silva · 1h");
   await expect(manicure).toContainText("14:30–15:30");
   await expect(details).toContainText("35,00 €");
   const skinCare = details.getByRole("listitem").filter({ hasText: "Limpeza de pele" });
-  await expect(skinCare).toContainText("Carla Ferreira · 60 min");
+  await expect(skinCare).toContainText("Carla Ferreira · 1h");
   await expect(skinCare).toContainText("15:30–16:30");
   await expect(details).toContainText("45,00 €");
   const lashes = details.getByRole("listitem").filter({ hasText: "Extensão de pestanas" });
-  await expect(lashes).toContainText("Beatriz Costa · 90 min");
+  await expect(lashes).toContainText("Beatriz Costa · 1h30");
   await expect(lashes).toContainText("16:30–18:00");
   await expect(details).toContainText("33,00 €");
   const communicationFailure = details.getByTestId("appointment-communication-failure-8801");
@@ -1258,8 +1365,10 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   expect(manualContactRequests).toEqual([{ contactMethod: "sms" }]);
   await details.getByTestId("appointment-action-edit").click();
   const editor = page.getByRole("dialog", { name: "Editar marcação" });
+  await page.setViewportSize({ width: 375, height: 812 });
+  await expectDialogWithinViewport(editor);
   await expect(editor.getByTestId("multi-service-reschedule-editor")).toContainText("Reagendar a marcação completa");
-  await expect(editor.getByTestId("multi-service-reschedule-editor")).toContainText("Manicure gel · Mariana Silva · 60 min");
+  await expect(editor.getByTestId("multi-service-reschedule-editor")).toContainText("Manicure gel · Mariana Silva · 1h");
   await expect(editor.getByText("Permitir horários fora do horário normal")).toHaveCount(0);
   await editor.getByRole("combobox", { name: "Hora" }).click();
   await page.getByRole("option", { name: "16:30" }).click();

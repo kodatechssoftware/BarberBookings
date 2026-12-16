@@ -1,6 +1,7 @@
 import { NotificationOperations } from "@/components/admin/NotificationOperations";
 import { AppointmentReceiptLink } from "@/components/admin/AppointmentReceiptLink";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
+import { formatAppointmentDuration } from "@/lib/appointment-duration";
 import { SeparatedServiceTimes, selectedSeparatedServiceStarts } from "@/components/SeparatedServiceTimes";
 import { formatServiceScheduleClock, getServiceScheduleSpanMinutes } from "@shared/appointment-service-schedule";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -208,6 +209,7 @@ function EditAppointmentDialog({
   bookingSlotIntervalMinutes,
   toast,
   disabled = false,
+  emphasized = false,
   canManageInternalCosts = false,
   canManageAppointmentTerms = false,
   locationLogoUrl,
@@ -221,6 +223,7 @@ function EditAppointmentDialog({
   bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
   toast: ReturnType<typeof useToast>["toast"];
   disabled?: boolean;
+  emphasized?: boolean;
   canManageInternalCosts?: boolean;
   canManageAppointmentTerms?: boolean;
   locationLogoUrl?: string | null;
@@ -728,7 +731,8 @@ function EditAppointmentDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button data-testid="appointment-action-edit" disabled={disabled} size="sm" variant="ghost" className="h-8 text-xs text-primary hover:text-primary/80">
+        <Button data-testid="appointment-action-edit" disabled={disabled} size="sm" variant={emphasized ? "default" : "ghost"}
+          className={emphasized ? "h-9 text-xs text-white" : "h-8 text-xs text-primary hover:text-primary/80"}>
           <Pencil className="mr-1 h-3.5 w-3.5" /> Editar
         </Button>
       </DialogTrigger>
@@ -807,13 +811,13 @@ function EditAppointmentDialog({
                     {segments.map((segment) => {
                       const professional = barbers?.find((candidate) => candidate.id === segment.barberId)?.name || "Profissional";
                       return <p key={segment.id} className="mt-1 text-sm text-gray-200">
-                        <strong className="text-white">{segment.serviceNameSnapshot}</strong> · {professional} · {segment.durationMinutes} min
+                        <strong className="text-white">{segment.serviceNameSnapshot}</strong> · {professional} · {formatAppointmentDuration(segment.durationMinutes)}
                       </p>;
                     })}
                   </div>;
                 })}
               <div className="flex flex-wrap justify-between gap-2 border-t border-white/10 pt-2 text-sm">
-                <span className="text-gray-300">Duração da marcação: <strong className="text-white">{appointment.durationMinutes} min</strong></span>
+                <span className="text-gray-300">Duração da marcação: <strong className="text-white">{formatAppointmentDuration(appointment.durationMinutes)}</strong></span>
                 <span className="text-gray-300">Total: <strong className="text-primary">{formatAppointmentPrice(appointment.servicePriceCentsSnapshot ?? 0)}</strong></span>
               </div>
             </div>
@@ -1708,85 +1712,241 @@ export function AppointmentDetailsDialog({
     }
   };
 
-  const appointmentActions = (
-    <div role={isBeautyCompletion ? "group" : undefined} aria-label={isBeautyCompletion ? "Ações da marcação" : undefined}
-      className={cn("grid grid-cols-2 gap-2 sm:flex sm:flex-wrap",
-        isBeautyCompletion && "mt-3 border-t border-white/10 pt-2")}>
-      {canViewCustomer && contactLinks.tel && (
-        <Button asChild size="sm" variant="outline" className="h-9 border-white/10 text-xs">
-          <a href={contactLinks.tel}>
-            <Phone className="mr-1 h-3.5 w-3.5" /> Ligar
-          </a>
-        </Button>
-      )}
-      {canViewCustomer && <Button size="sm" variant="outline" onClick={handleOpenHistory} className="h-9 border-white/10 text-xs">
-        <User className="mr-1 h-3.5 w-3.5" /> Histórico
-      </Button>}
-      {appointment.status === "booked" && (
-        <>
-          {canChangeStatus && (
-            <>
-              <Button
-                data-testid="appointment-action-complete"
-                size="sm"
-                variant="ghost"
-                onClick={handleOpenCompletion}
-                disabled={Boolean(completeDisabledMessage) || isAppointmentMutationPending}
-                title={completeDisabledMessage || "Marcar como feita"}
-                className="h-9 text-xs text-green-300 hover:text-green-200 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <CheckCircle className="mr-1 h-3.5 w-3.5" /> {isBeautyCompletion ? "Concluir marcação" : "Feita"}
-              </Button>
-              <Button
-                data-testid="appointment-action-no-show"
-                size="sm"
-                variant="ghost"
-                onClick={() => handleStatusChange("no_show")}
-                disabled={Boolean(noShowDisabledMessage) || isAppointmentMutationPending}
-                title={noShowDisabledMessage || "Marcar falta"}
-                className="h-9 text-xs text-rose-300 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                Falta
-              </Button>
-            </>
-          )}
-          {canCancelAppointment && (
-            <Button data-testid="appointment-action-cancel" disabled={isAppointmentMutationPending} size="sm" variant="ghost" onClick={() => handleStatusChange("cancelled")} className="h-9 text-xs text-red-300 hover:text-red-200">
-              <XCircle className="mr-1 h-3.5 w-3.5" /> Cancelar
-            </Button>
-          )}
-          {canBlockCustomer && (
-              <ConfirmAction
-                title="Bloquear cliente?"
-                description={`${appointment.customerName} (${contactLinks.displayPhone || appointment.customerPhone}) deixa de conseguir fazer marcações online.`}
-                confirmLabel="Bloquear"
-                confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                onConfirm={handleBlockCustomer}
-              >
-                <Button data-testid="appointment-action-block-customer" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-9 text-xs text-destructive hover:text-red-300">
-                  Bloquear
-                </Button>
-              </ConfirmAction>
-          )}
-          {canEditAppointment && (
-              <EditAppointmentDialog
-                appointment={appointment}
-                barbers={barbers}
-                services={services}
-                appointments={appointments}
-                availabilityRows={availabilityRows}
-                shopAvailabilityRows={shopAvailabilityRows}
-                bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
-                toast={toast}
-                disabled={isAppointmentMutationPending}
-                canManageInternalCosts={canManageInternalCosts}
-                canManageAppointmentTerms={canManageAppointmentTerms}
-                locationLogoUrl={locationLogoUrl}
-              />
-          )}
-        </>
-      )}
+  const booked = appointment.status === "booked";
+  const canCompleteNow = booked && canChangeStatus && !completeDisabledMessage;
+  const callAction = canViewCustomer && contactLinks.tel && (
+    <Button asChild size="sm" variant="outline" className="h-9 border-white/10 text-xs">
+      <a href={contactLinks.tel}><Phone className="mr-1 h-3.5 w-3.5" /> Ligar</a>
+    </Button>
+  );
+  const historyAction = canViewCustomer && (
+    <Button size="sm" variant="outline" onClick={handleOpenHistory} className="h-9 border-white/10 text-xs">
+      <User className="mr-1 h-3.5 w-3.5" /> Histórico
+    </Button>
+  );
+  const completeAction = booked && canChangeStatus && (
+    <Button
+      data-testid="appointment-action-complete"
+      size="sm"
+      variant={isBeautyCompletion && canCompleteNow ? "default" : "ghost"}
+      onClick={handleOpenCompletion}
+      disabled={Boolean(completeDisabledMessage) || isAppointmentMutationPending}
+      title={completeDisabledMessage || "Marcar como feita"}
+      className={cn("h-9 text-xs disabled:cursor-not-allowed disabled:opacity-50",
+        isBeautyCompletion && canCompleteNow ? "text-white" : "text-green-300 hover:text-green-200")}
+    >
+      <CheckCircle className="mr-1 h-3.5 w-3.5" /> {isBeautyCompletion ? "Concluir marcação" : "Feita"}
+    </Button>
+  );
+  const noShowAction = booked && canChangeStatus && (
+    <Button
+      data-testid="appointment-action-no-show"
+      size="sm"
+      variant="ghost"
+      onClick={() => handleStatusChange("no_show")}
+      disabled={Boolean(noShowDisabledMessage) || isAppointmentMutationPending}
+      title={noShowDisabledMessage || "Marcar falta"}
+      className="h-9 text-xs text-rose-300 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      Falta
+    </Button>
+  );
+  const cancelAction = booked && canCancelAppointment && (
+    <Button data-testid="appointment-action-cancel" disabled={isAppointmentMutationPending} size="sm" variant="ghost"
+      onClick={() => handleStatusChange("cancelled")} className="h-9 text-xs text-red-300 hover:text-red-200">
+      <XCircle className="mr-1 h-3.5 w-3.5" /> Cancelar
+    </Button>
+  );
+  const blockAction = booked && canBlockCustomer && (
+    <ConfirmAction
+      title="Bloquear cliente?"
+      description={`${appointment.customerName} (${contactLinks.displayPhone || appointment.customerPhone}) deixa de conseguir fazer marcações online.`}
+      confirmLabel="Bloquear"
+      confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+      onConfirm={handleBlockCustomer}
+    >
+      <Button data-testid="appointment-action-block-customer" disabled={isAppointmentMutationPending} size="sm" variant="ghost"
+        className="h-9 text-xs text-destructive hover:text-red-300">Bloquear</Button>
+    </ConfirmAction>
+  );
+  const editAction = booked && canEditAppointment && (
+    <EditAppointmentDialog
+      appointment={appointment}
+      barbers={barbers}
+      services={services}
+      appointments={appointments}
+      availabilityRows={availabilityRows}
+      shopAvailabilityRows={shopAvailabilityRows}
+      bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
+      toast={toast}
+      disabled={isAppointmentMutationPending}
+      emphasized={isBeautyCompletion && !canCompleteNow}
+      canManageInternalCosts={canManageInternalCosts}
+      canManageAppointmentTerms={canManageAppointmentTerms}
+      locationLogoUrl={locationLogoUrl}
+    />
+  );
+  const appointmentActions = isBeautyCompletion ? (
+    (callAction || historyAction || completeAction || editAction || noShowAction || cancelAction || blockAction) && (
+      <div role="group" aria-label="Ações da marcação" className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-2">
+        {canCompleteNow && completeAction}
+        {editAction}
+        {callAction}
+        {!booked && historyAction}
+        {booked && (historyAction || completeAction || noShowAction || cancelAction || blockAction) && (
+          <details className="group/more min-w-0 open:basis-full">
+            <summary className="flex min-h-9 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md px-2 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+              Mais ações <ChevronDown className="h-3.5 w-3.5 group-open/more:rotate-180" aria-hidden="true" />
+            </summary>
+            <div className="flex flex-wrap gap-1.5 rounded-lg border border-border px-2 py-1.5">
+              {historyAction}
+              {!canCompleteNow && completeAction}
+              {(noShowAction || cancelAction || blockAction) && <div role="group" aria-label="Alterações de estado e bloqueio"
+                className="flex flex-wrap gap-1 border-t border-border pt-1.5 [flex-basis:100%]">
+                {noShowAction}{cancelAction}{blockAction}
+              </div>}
+            </div>
+          </details>
+        )}
+      </div>
+    )
+  ) : (
+    <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
+      {callAction}{historyAction}{completeAction}{noShowAction}{cancelAction}{blockAction}{editAction}
     </div>
+  );
+  const communicationAlerts = (appointment.communicationFailures?.length ?? 0) > 0 && (
+    <section aria-labelledby="appointment-communication-heading" className="space-y-3" data-testid="appointment-communication-failures">
+      <div>
+        <h3 id="appointment-communication-heading" className="flex items-center gap-2 text-sm font-bold text-white">
+          <MessageSquareText className="h-4 w-4 text-rose-700" /> Comunicação com a cliente
+        </h3>
+        {!isBeautyCompletion && <p className="mt-1 text-xs text-gray-400">
+          Estado das comunicações e do contacto com a cliente.
+        </p>}
+      </div>
+      {(appointment.communicationFailures ?? []).map((failure) => {
+        const isPending = isPendingAppointmentCommunicationFailure(failure);
+        const isUnconfirmed = failure.whatsappStatus === "unconfirmed";
+        const deliveredChannel = ["delivered", "read"].includes(failure.whatsappStatus) ? "WhatsApp"
+          : failure.smsStatus === "delivered" ? "SMS" : null;
+        const resolved = Boolean(failure.contactedAt || deliveredChannel);
+        const canRecordContact = !resolved;
+        const emailAccepted = Boolean(failure.smsStatus && failure.emailStatus === "sent");
+        const title = failure.contactedAt ? "Cliente contactada manualmente"
+          : deliveredChannel ? `Entrega confirmada por ${deliveredChannel}`
+          : emailAccepted ? "Email alternativo submetido"
+          : failure.smsStatus
+            ? (isPending ? "Comunicação a verificar com a cliente" : "Comunicação em acompanhamento")
+            : isUnconfirmed ? "WhatsApp sem confirmação — verificar com a cliente" : "WhatsApp não entregue — contactar cliente";
+        const isSaving = pendingCommunicationEventId === failure.eventId;
+        return (
+          <article
+            key={failure.eventId}
+            className={cn(
+              "rounded-2xl border p-4", isBeautyCompletion && "p-3",
+              isPending
+                ? "border-rose-300/30 bg-rose-400/10"
+                : resolved ? "border-emerald-300/25 bg-emerald-400/5" : "border-border bg-muted/40",
+            )}
+            data-testid={`appointment-communication-failure-${failure.eventId}`}
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div>
+                <p className={cn("font-semibold", isPending ? "text-rose-800" : resolved ? "text-emerald-800" : "text-foreground")}>
+                  {title}
+                </p>
+                <p className="mt-1 text-sm text-white">{communicationEventLabels[failure.eventType]}</p>
+                <p className="mt-1 text-xs text-gray-300">
+                  {failure.smsStatus || deliveredChannel ? "Comunicação de" : isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
+                </p>
+              </div>
+              <span className={cn(
+                "w-fit rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide",
+                isPending
+                  ? "border-rose-400/40 bg-rose-200/25 text-rose-800"
+                  : resolved ? "border-emerald-400/40 bg-emerald-200/25 text-emerald-800" : "border-border text-foreground",
+              )}>
+                {isPending ? "Ação pendente" : resolved ? "Resolvido" : emailAccepted ? "Entrega por confirmar" : "Em acompanhamento"}
+              </span>
+            </div>
+            <div className="mt-3 space-y-1 text-xs text-gray-300">
+              {failure.smsStatus && (
+                <>
+                  <p>{failure.whatsappStatus === "read" ? "WhatsApp lido"
+                    : failure.whatsappStatus === "delivered" ? "WhatsApp entregue"
+                    : failure.whatsappStatus === "skipped" ? "WhatsApp não utilizado"
+                    : failure.whatsappStatus === "failed" ? "WhatsApp não entregue" : "WhatsApp sem confirmação"}</p>
+                  <p>{failure.smsReconciliationOverdue && ["accepted", "sent", "pending"].includes(failure.smsStatus)
+                    ? `${smsStatusLabels[failure.smsStatus]} · entrega por confirmar` : smsStatusLabels[failure.smsStatus]}</p>
+                </>
+              )}
+              {!failure.smsStatus && failure.whatsappStatus === "read" && <p>WhatsApp lido</p>}
+              <p>{getAlternativeEmailLabel(failure)}</p>
+            </div>
+
+            {isPending && canViewCustomer && contactLinks.tel && (
+              <div className="mt-3 flex flex-wrap gap-2">
+                {contactLinks.sms && (
+                  <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
+                    <a href={contactLinks.sms} data-testid="appointment-open-sms">
+                      <MessageSquareText className="mr-1 h-3.5 w-3.5" /> Abrir SMS
+                    </a>
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="h-9 border-white/15 text-xs"
+                  onClick={() => void handleCopyPhone()}
+                  data-testid="appointment-copy-phone"
+                >
+                  <Copy className="mr-1 h-3.5 w-3.5" /> Copiar número
+                </Button>
+                {!isBeautyCompletion && contactLinks.tel && (
+                  <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
+                    <a href={contactLinks.tel}>
+                      <Phone className="mr-1 h-3.5 w-3.5" /> Ligar
+                    </a>
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {canRecordContact && canManageCommunicationFollowups && (
+              <div className="mt-4 border-t border-white/10 pt-3">
+                <p className="text-xs font-semibold text-white">Assinalar como contactada</p>
+                <div className={cn("mt-2 gap-2", isBeautyCompletion ? "flex flex-wrap" : "grid grid-cols-1 sm:grid-cols-3")}>
+                  {(["sms", "phone", "other"] as const).map((method) => (
+                    <Button
+                      key={method}
+                      type="button"
+                      size="sm"
+                      variant={method === "sms" ? isBeautyCompletion ? "default" : "gold" : "outline"}
+                      disabled={isSaving}
+                      onClick={() => void handleMarkCommunicationContacted(failure, method)}
+                      className={cn("h-9 text-xs", isBeautyCompletion && method === "sms" && "text-white")}
+                      data-testid={`appointment-mark-contacted-${method}`}
+                    >
+                      {isSaving ? "A guardar..." : method === "sms" ? "Por SMS" : method === "phone" ? "Por telefone" : "Outro contacto"}
+                    </Button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {!isPending && failure.contactedAt && (
+              <p className="mt-3 text-xs font-medium text-emerald-800" data-testid="appointment-manual-contact-summary">
+                Contactada por {manualContactMethodLabels[failure.contactMethod ?? "other"]} em{" "}
+                {format(parseISO(failure.contactedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
+                {failure.contactedByName ? ` por ${failure.contactedByName}` : ""}.
+              </p>
+            )}
+          </article>
+        );
+      })}
+    </section>
   );
 
   return (
@@ -1806,7 +1966,7 @@ export function AppointmentDetailsDialog({
           <DialogTitle>Detalhes da marcação</DialogTitle>
           <DialogDescription className="text-gray-400">
             {format(start, "dd/MM/yyyy", { locale: pt })}
-            {!isMultiServiceAppointment && ` · ${format(start, "HH:mm")}–${format(end, "HH:mm")} · ${appointment.durationMinutes} min`}
+            {!isMultiServiceAppointment && !isBeautyCompletion && ` · ${format(start, "HH:mm")}–${format(end, "HH:mm")} · ${appointment.durationMinutes} min`}
           </DialogDescription>
         </DialogHeader>
 
@@ -1828,9 +1988,10 @@ export function AppointmentDetailsDialog({
             </div>
 
             {isBeautyCompletion && appointmentActions}
+            {isBeautyCompletion && communicationAlerts && <div className="mt-3">{communicationAlerts}</div>}
 
-            <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
-              <div className="rounded-xl border border-white/10 bg-card px-3 py-2">
+            {(!isBeautyCompletion || (canViewCustomer && appointment.status === "completed")) && <div className="mt-3 grid gap-2 text-sm sm:grid-cols-2">
+              {!isBeautyCompletion && <><div className="rounded-xl border border-white/10 bg-card px-3 py-2">
                 <p className="text-xs uppercase tracking-widest text-gray-500">
                   {isMultiServiceAppointment ? "Profissionais" : agendaCopy.professional.label}
                 </p>
@@ -1853,20 +2014,28 @@ export function AppointmentDetailsDialog({
                     Marcação fora do horário
                   </span>
                 )}
-              </div>
+              </div></>}
               {canViewCustomer && appointment.status === "completed" && (
                 <div className="rounded-xl border border-white/10 bg-card px-3 py-2 sm:col-span-2">
                   <p className="text-xs uppercase tracking-widest text-gray-500">Pagamento</p>
                   <p className="mt-1 font-semibold text-white">{getPaymentMethodLabel(appointment.paymentMethod)}</p>
                 </div>
               )}
-            </div>
-            {isMultiServiceAppointment && (
-              <section aria-label="Serviços e horários" className="mt-3 space-y-3 rounded-xl border border-primary/20 bg-primary/5 px-3 py-3" data-testid="appointment-multi-service-summary">
-                <AppointmentServiceSchedule showTotal={false} services={serviceSegments.map((segment) => ({
+            </div>}
+            {isBeautyCompletion && appointment.manualOutsideHours && (
+              <span className="mt-3 inline-flex rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-200">
+                Marcação fora do horário
+              </span>
+            )}
+            {(isBeautyCompletion || isMultiServiceAppointment) && (
+              <section aria-label="Serviços e horários"
+                className={cn("mt-3", !isBeautyCompletion && "space-y-3 rounded-xl border border-primary/20 bg-primary/5 px-3 py-3")}
+                data-testid={isMultiServiceAppointment ? "appointment-multi-service-summary" : undefined}>
+                <AppointmentServiceSchedule showTotal={false} services={isMultiServiceAppointment ? serviceSegments.map((segment) => ({
                   ...segment, name: segment.serviceNameSnapshot, professionalName: getBarberName(segment.barberId),
                   priceCents: segment.servicePriceCentsSnapshot,
-                }))} />
+                })) : [{ name: serviceName, professionalName: getBarberName(appointment.barberId),
+                  startTime: appointment.startTime, durationMinutes: appointment.durationMinutes, priceCents: finalPrice, executionStage: 0 }]} />
               </section>
             )}
             {(appointment.availabilityWindows?.length ?? 0) > 0 && (
@@ -1893,7 +2062,7 @@ export function AppointmentDetailsDialog({
               </div>
             )}
             <div className="mt-3 space-y-2 rounded-xl border border-white/10 bg-card px-3 py-3 text-sm" data-testid="appointment-price-breakdown">
-              {(!isMultiServiceAppointment || appointmentExtras.length > 0) && (
+              {((!isBeautyCompletion && !isMultiServiceAppointment) || appointmentExtras.length > 0) && (
                 <div className="flex items-start justify-between gap-4">
                   <span className="min-w-0 break-words text-gray-300">{isMultiServiceAppointment ? "Serviços" : "Serviço"}</span>
                   <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(finalPrice)}</span>
@@ -1928,139 +2097,7 @@ export function AppointmentDetailsDialog({
             )}
           </div>
 
-          {(appointment.communicationFailures?.length ?? 0) > 0 && (
-            <section aria-labelledby="appointment-communication-heading" className="space-y-3" data-testid="appointment-communication-failures">
-              <div>
-                <h3 id="appointment-communication-heading" className="flex items-center gap-2 text-sm font-bold text-white">
-                  <MessageSquareText className="h-4 w-4 text-rose-700" /> Comunicação com a cliente
-                </h3>
-                {!isBeautyCompletion && <p className="mt-1 text-xs text-gray-400">
-                  Estado das comunicações e do contacto com a cliente.
-                </p>}
-              </div>
-              {(appointment.communicationFailures ?? []).map((failure) => {
-                const isPending = isPendingAppointmentCommunicationFailure(failure);
-                const isUnconfirmed = failure.whatsappStatus === "unconfirmed";
-                const deliveredChannel = ["delivered", "read"].includes(failure.whatsappStatus) ? "WhatsApp"
-                  : failure.smsStatus === "delivered" ? "SMS" : null;
-                const resolved = Boolean(failure.contactedAt || deliveredChannel);
-                const canRecordContact = !resolved;
-                const emailAccepted = Boolean(failure.smsStatus && failure.emailStatus === "sent");
-                const title = failure.contactedAt ? "Cliente contactada manualmente"
-                  : deliveredChannel ? `Entrega confirmada por ${deliveredChannel}`
-                  : emailAccepted ? "Email alternativo submetido"
-                  : failure.smsStatus
-                    ? (isPending ? "Comunicação a verificar com a cliente" : "Comunicação em acompanhamento")
-                    : isUnconfirmed ? "WhatsApp sem confirmação — verificar com a cliente" : "WhatsApp não entregue — contactar cliente";
-                const isSaving = pendingCommunicationEventId === failure.eventId;
-                return (
-                  <article
-                    key={failure.eventId}
-                    className={cn(
-                      "rounded-2xl border p-4",
-                      isPending
-                        ? "border-rose-300/30 bg-rose-400/10"
-                        : resolved ? "border-emerald-300/25 bg-emerald-400/5" : "border-border bg-muted/40",
-                    )}
-                    data-testid={`appointment-communication-failure-${failure.eventId}`}
-                  >
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                      <div>
-                        <p className={cn("font-semibold", isPending ? "text-rose-800" : resolved ? "text-emerald-800" : "text-foreground")}>
-                          {title}
-                        </p>
-                        <p className="mt-1 text-sm text-white">{communicationEventLabels[failure.eventType]}</p>
-                        <p className="mt-1 text-xs text-gray-300">
-                          {failure.smsStatus || deliveredChannel ? "Comunicação de" : isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
-                        </p>
-                      </div>
-                      <span className={cn(
-                        "w-fit rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide",
-                        isPending
-                          ? "border-rose-400/40 bg-rose-200/25 text-rose-800"
-                          : resolved ? "border-emerald-400/40 bg-emerald-200/25 text-emerald-800" : "border-border text-foreground",
-                      )}>
-                        {isPending ? "Ação pendente" : resolved ? "Resolvido" : emailAccepted ? "Entrega por confirmar" : "Em acompanhamento"}
-                      </span>
-                    </div>
-                    <div className="mt-3 space-y-1 text-xs text-gray-300">
-                      {failure.smsStatus && (
-                        <>
-                          <p>{failure.whatsappStatus === "read" ? "WhatsApp lido"
-                            : failure.whatsappStatus === "delivered" ? "WhatsApp entregue"
-                            : failure.whatsappStatus === "skipped" ? "WhatsApp não utilizado"
-                            : failure.whatsappStatus === "failed" ? "WhatsApp não entregue" : "WhatsApp sem confirmação"}</p>
-                          <p>{failure.smsReconciliationOverdue && ["accepted", "sent", "pending"].includes(failure.smsStatus)
-                            ? `${smsStatusLabels[failure.smsStatus]} · entrega por confirmar` : smsStatusLabels[failure.smsStatus]}</p>
-                        </>
-                      )}
-                      {!failure.smsStatus && failure.whatsappStatus === "read" && <p>WhatsApp lido</p>}
-                      <p>{getAlternativeEmailLabel(failure)}</p>
-                    </div>
-
-                    {isPending && canViewCustomer && contactLinks.tel && (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        {contactLinks.sms && (
-                          <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
-                            <a href={contactLinks.sms} data-testid="appointment-open-sms">
-                              <MessageSquareText className="mr-1 h-3.5 w-3.5" /> Abrir SMS
-                            </a>
-                          </Button>
-                        )}
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="outline"
-                          className="h-9 border-white/15 text-xs"
-                          onClick={() => void handleCopyPhone()}
-                          data-testid="appointment-copy-phone"
-                        >
-                          <Copy className="mr-1 h-3.5 w-3.5" /> Copiar número
-                        </Button>
-                        {contactLinks.tel && (
-                          <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
-                            <a href={contactLinks.tel}>
-                              <Phone className="mr-1 h-3.5 w-3.5" /> Ligar
-                            </a>
-                          </Button>
-                        )}
-                      </div>
-                    )}
-
-                    {canRecordContact && canManageCommunicationFollowups && (
-                      <div className="mt-4 border-t border-white/10 pt-3">
-                        <p className="text-xs font-semibold text-white">Assinalar como contactada</p>
-                        <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-3">
-                          {(["sms", "phone", "other"] as const).map((method) => (
-                            <Button
-                              key={method}
-                              type="button"
-                              size="sm"
-                              variant={method === "sms" ? "gold" : "outline"}
-                              disabled={isSaving}
-                              onClick={() => void handleMarkCommunicationContacted(failure, method)}
-                              className="h-9 text-xs"
-                              data-testid={`appointment-mark-contacted-${method}`}
-                            >
-                              {isSaving ? "A guardar..." : method === "sms" ? "Por SMS" : method === "phone" ? "Por telefone" : "Outro contacto"}
-                            </Button>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {!isPending && failure.contactedAt && (
-                      <p className="mt-3 text-xs font-medium text-emerald-800" data-testid="appointment-manual-contact-summary">
-                        Contactada por {manualContactMethodLabels[failure.contactMethod ?? "other"]} em{" "}
-                        {format(parseISO(failure.contactedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
-                        {failure.contactedByName ? ` por ${failure.contactedByName}` : ""}.
-                      </p>
-                    )}
-                  </article>
-                );
-              })}
-            </section>
-          )}
+          {!isBeautyCompletion && communicationAlerts}
 
           {open && canViewCustomer && (
             <NotificationOperations key={appointment.id} appointmentId={appointment.id}
