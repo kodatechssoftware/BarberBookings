@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +13,7 @@ import pg from "pg";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { createAppointmentSmsFallback, type SmsPilotPolicy } from "../../server/appointment-sms-fallback";
 import { formatAppointmentSms } from "../../server/appointment-sms-message";
+import { readNotificationTimeline } from "../../server/notification-operations";
 import { runSchemaMigrations } from "../../server/migrations";
 import { createSimulatedSmsProvider, measureSmsSegments, type SmsOutcome, type SmsSubmission } from "../../server/sms-provider";
 import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
@@ -156,6 +157,15 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       const third = await fixture(engine);
       assert.equal(await engine.canContinueToEmail(third.eventId), true);
       assert.equal((await attempt(third.eventId)).reason, "MONTHLY_BUDGET_LIMIT");
+      await pool.query(`
+        UPDATE appointment_notification_events SET email_status='skipped',
+          provider_message_id='private-whatsapp-provider-id', email_provider_message_id='private-email-provider-id',
+          email_error_code='PRIVATE_EMAIL_CREDITS_LIMIT' WHERE id=$1
+      `, [third.eventId]);
+      const timeline = await readNotificationTimeline(pool, { id: third.appointmentId, locationId: site.id });
+      assert.ok(timeline[0].activity.some(record => record.channel === "sms" && record.status === "skipped"));
+      assert.ok(timeline[0].activity.some(record => record.channel === "email" && record.status === "skipped"));
+      assert.doesNotMatch(JSON.stringify(timeline), /budget|credit|cost|private-.*-provider-id/i);
 
       const differentBusiness = pilot({ businessKey: "qa-other", locationIds: [otherSite.id] });
       assert.equal(await differentBusiness.recordCharge(b.id, b.provider_message_id, 0), false);
@@ -244,6 +254,34 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
         FROM unnest($1::text[]) r CROSS JOIN unnest($2::text[]) t
       `, [["anon", "authenticated", "service_role"], tables]);
       assert.equal(rows[0].exposed, false);
+    });
+
+    await t.test("the communication migration removes legacy Data API grants without blocking the runtime", async () => {
+      await pool.query(`
+        GRANT SELECT ON appointment_notification_events, meta_webhook_receipts, whatsapp_messages TO anon;
+        GRANT SELECT ON appointment_sms_attempts, appointment_sms_budget_alerts TO authenticated;
+        GRANT SELECT (email_provider_message_id) ON appointment_notification_events TO PUBLIC;
+        GRANT SELECT (provider_message_id) ON meta_webhook_receipts TO authenticated;
+        GRANT USAGE ON SEQUENCE appointment_notification_events_id_seq TO service_role;
+      `);
+      const migration = await readFile("migrations/0043_private_communication_records.sql", "utf8");
+      await pool.query(migration.replaceAll("{{schema}}", '"public"'));
+      const { rows } = await pool.query(`
+        SELECT c.relname, c.relrowsecurity AS rls,
+          EXISTS (SELECT 1 FROM unnest(ARRAY['anon','authenticated','service_role']) role_name
+            WHERE has_any_column_privilege(role_name, c.oid, 'SELECT')) AS exposed
+        FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE n.nspname='public' AND c.relname=ANY($1::text[])
+      `, [["appointment_notification_events", "meta_webhook_receipts", "whatsapp_messages",
+        "appointment_sms_attempts", "appointment_sms_budget_alerts"]]);
+      assert.equal(rows.length, 5);
+      assert.ok(rows.every(row => row.rls && !row.exposed));
+      const { rows: [acl] } = await pool.query(`
+        SELECT has_sequence_privilege('service_role','appointment_notification_events_id_seq','USAGE') AS sequence_exposed
+      `);
+      assert.equal(acl.sequence_exposed, false);
+      const engine = pilot({ businessKey: "qa-private-relations" });
+      assert.equal(await engine.canContinueToEmail((await fixture(engine)).eventId), false);
     });
 
     await t.test("checks pause and increased charges again after the reservation commits", async () => {

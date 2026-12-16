@@ -1,5 +1,13 @@
 # Operação interna do SMS
 
+## Fronteira de acesso aplicável a WhatsApp, SMS e email
+
+A KodaTechs detém os custos, consumos agregados, partes faturadas, créditos, orçamentos, limites financeiros, faturas, contas de fornecedor e alertas de despesa. O frontend, as APIs de estabelecimento, a Data API, os relatórios e as exportações devem ficar fora desse circuito, incluindo com a sessão de administrador global do estabelecimento. Usar projeções operacionais explícitas por canal, por exemplo «Não enviado», «Entrega confirmada» ou «A aguardar confirmação», sem códigos de fornecedor nem motivos financeiros. A contabilidade das marcações e dos serviços do estabelecimento tem finalidade distinta.
+
+A migration 0043 protege as tabelas técnicas e as sequências associadas de WhatsApp, SMS e email. Na publicação, confirmar que os papéis PostgreSQL de runtime e operação têm o acesso legítimo necessário e que as roles expostas pela Data API não o têm. A consulta financeira continua a ser executada numa sessão de base de dados da KodaTechs. As rotas DEV de diagnóstico técnico só aceitam um administrador autorizado que também apresente a credencial independente `KODATECHS_NOTIFICATION_DIAGNOSTICS_TOKEN` no cabeçalho `X-KodaTechs-Notification-Operator`. Omitir a credencial mantém as rotas inacessíveis. Guardá-la exclusivamente no ambiente do servidor e usar o cabeçalho somente em clientes operacionais controlados.
+
+Para novos adaptadores ou projetos, colocar a cobrança, os débitos, os alertas e os metadados de fornecedores em relações privadas. Aplicar a política de grants e RLS quando forem criadas e testar o contrato das APIs e ficheiros com o papel máximo do estabelecimento. O Admin recebe apenas os estados de comunicação necessários à operação.
+
 Os dois perfis continuam a usar fornecedores simulados. A migration 0042 mantém as tentativas e os recibos existentes. Aplicar primeiro a migration e atualizar todos os executores. Uma versão anterior pode ignorar o interruptor de submissões e usar apenas o valor em cêntimos. Manter envios reais desligados se for preciso voltar a essa versão.
 
 ## Custos
