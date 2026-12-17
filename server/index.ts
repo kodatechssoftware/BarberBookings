@@ -1,5 +1,6 @@
 import { registerAppointmentResendWebhook } from "./appointment-resend-webhook";
 import { prepareBulkGateSmsRuntime } from "./sms-bulkgate-runtime";
+import { registerBaptistaDevBulkGateProbe } from "./sms-bulkgate-delivery";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import "express-async-errors";
 import express, { type Request, Response, NextFunction } from "express";
@@ -134,6 +135,7 @@ app.use((req, res, next) => {
 });
 
 registerAppointmentResendWebhook(app, pool);
+registerBaptistaDevBulkGateProbe(app);
 const bulkGateRuntime = prepareBulkGateSmsRuntime(app, pool, "Baptista");
 
 app.use(

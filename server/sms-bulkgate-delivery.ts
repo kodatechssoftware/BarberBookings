@@ -17,7 +17,7 @@ const dlr = z.object({
   channel: z.literal("sms").optional(),
 });
 
-function verifiedSource(req: Request, scope: Scope, gatewaySecret: string) {
+function verifiedSource(req: Request, providerKey: string, gatewaySecret: string) {
   if (!Buffer.isBuffer(req.body)) return false;
   const timestamp = req.get("X-KodaTechs-DLR-Timestamp") ?? "";
   const signature = req.get("X-KodaTechs-DLR-Signature") ?? "";
@@ -25,15 +25,38 @@ function verifiedSource(req: Request, scope: Scope, gatewaySecret: string) {
     || Math.abs(Date.now() - Number(timestamp) * 1000) > 5 * 60_000) return false;
   // This is the KodaTechs ingress signature, not a feature of BulkGate.
   const expected = createHmac("sha256", gatewaySecret)
-    .update(`bulkgate-dlr:v1:${scope.providerKey}:${timestamp}:`).update(req.body).digest();
+    .update(`bulkgate-dlr:v1:${providerKey}:${timestamp}:`).update(req.body).digest();
   return timingSafeEqual(expected, Buffer.from(signature, "hex"));
+}
+
+export function registerBaptistaDevBulkGateProbe(app: Application, env = process.env) {
+  const expiry = env.BAPTISTA_DEV_BULKGATE_PROBE_UNTIL;
+  if (!expiry) return;
+  const deadline = Date.parse(expiry);
+  const secret = env.NOTIFICATION_BULKGATE_GATEWAY_SECRET;
+  const remaining = deadline - Date.now();
+  if (env.RENDER_SERVICE_ID !== "srv-d98c6juq1p3s7386f3fg" || env.APP_ENV !== "development"
+    || env.NOTIFICATION_BULKGATE_ENABLED === "true" || env.NOTIFICATION_OUTBOX_WORKER_ENABLED !== "false"
+    || !secret || !/^[0-9a-f]{64}$/.test(secret)
+    || !Number.isFinite(remaining) || remaining > 30 * 60_000) {
+    throw new Error("BulkGate ingress probe requires an isolated Baptista DEV window");
+  }
+  if (remaining <= 0) return;
+  app.post(bulkGateDeliveryPath, express.raw({ type: "application/json", limit: "64b", inflate: false }), (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (Date.now() >= deadline) return res.sendStatus(404);
+    if (!verifiedSource(req, "bulkgate-0", secret)) return res.sendStatus(401);
+    if (!req.body.equals(Buffer.from("[]"))) return res.sendStatus(400);
+    console.info("BARBER_DEV_BULKGATE_PROBE_OK");
+    return res.sendStatus(200);
+  });
 }
 
 export function registerBulkGateDeliveryWebhook(app: Application, pool: Pick<Pool, "query">, scope: Scope, gatewaySecret: string) {
   const reports = notificationTable("appointment_bulkgate_reports");
   app.post(bulkGateDeliveryPath, express.raw({ type: "application/json", limit: "64kb", inflate: false }), async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
-    if (!verifiedSource(req, scope, gatewaySecret)) return res.sendStatus(401);
+    if (!verifiedSource(req, scope.providerKey, gatewaySecret)) return res.sendStatus(401);
     if (!Buffer.isBuffer(req.body)) return res.sendStatus(400);
     let parsed: unknown;
     try {

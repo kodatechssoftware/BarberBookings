@@ -16,7 +16,7 @@ import { createAppointmentSmsFallback, type SmsPilotPolicy } from "../../server/
 import { formatAppointmentSms } from "../../server/appointment-sms-message";
 import { bulkGatePilotDatabaseMarker, createBulkGatePilotProvider } from "../../server/sms-bulkgate-pilot";
 import { createBulkGateSmsProvider, interpretBulkGateSmsResponse } from "../../server/sms-bulkgate";
-import { bulkGateDeliveryPath, reconcileBulkGateDeliveryReports } from "../../server/sms-bulkgate-delivery";
+import { bulkGateDeliveryPath, reconcileBulkGateDeliveryReports, registerBaptistaDevBulkGateProbe } from "../../server/sms-bulkgate-delivery";
 import { prepareBulkGateSmsRuntime } from "../../server/sms-bulkgate-runtime";
 import { readNotificationTimeline } from "../../server/notification-operations";
 import { runSchemaMigrations } from "../../server/migrations";
@@ -119,6 +119,41 @@ test("Baptista SMS formatter preserves all original service names with the verif
   assert.deepEqual(measureSmsText(`Reserva confirmada\n${tooLong}\n${date} 10h00`), { alphabet: "Unicode", units: 71, segments: 2 });
   assert.equal(formatAppointmentSms(establishment, confirm, day, zone, tooLong, "Baptista"),
     `${establishment}\n\nReserva confirmada\n\n${date} 10h00`);
+});
+
+test("Baptista DEV ingress probe only accepts an authenticated empty batch during its window", async () => {
+  const app = express();
+  const secret = "ab".repeat(32);
+  const env = {
+    APP_ENV: "development", RENDER_SERVICE_ID: "srv-d98c6juq1p3s7386f3fg",
+    NOTIFICATION_OUTBOX_WORKER_ENABLED: "false",
+    BAPTISTA_DEV_BULKGATE_PROBE_UNTIL: new Date(Date.now() + 60_000).toISOString(),
+    NOTIFICATION_BULKGATE_GATEWAY_SECRET: secret,
+  };
+  assert.throws(() => registerBaptistaDevBulkGateProbe(app, { ...env, RENDER_SERVICE_ID: "other" }), /isolated/);
+  assert.throws(() => registerBaptistaDevBulkGateProbe(app, { ...env, NOTIFICATION_BULKGATE_ENABLED: "true" }), /isolated/);
+  assert.throws(() => registerBaptistaDevBulkGateProbe(app, { ...env, NOTIFICATION_OUTBOX_WORKER_ENABLED: "true" }), /isolated/);
+  registerBaptistaDevBulkGateProbe(app, env);
+  const server = app.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + (server.address() as { port: number }).port + bulkGateDeliveryPath;
+  const stamp = String(Math.floor(Date.now() / 1000));
+  const signature = (key: string, body: string) => createHmac("sha256", secret)
+    .update("bulkgate-dlr:v1:" + key + ":" + stamp + ":" + body).digest("hex");
+  const post = (body: string, signatureValue = "") => fetch(url, {
+    method: "POST", body,
+    headers: { "Content-Type": "application/json", "X-Forwarded-For": "193.179.246.118",
+      "X-KodaTechs-DLR-Timestamp": stamp, "X-KodaTechs-DLR-Signature": signatureValue },
+  });
+  try {
+    assert.equal((await post("[]")).status, 401);
+    assert.equal((await post("[]", signature("bulkgate-123", "[]"))).status, 401);
+    const nonEmpty = '[{"status":"1","smsID":"fake"}]';
+    assert.equal((await post(nonEmpty, signature("bulkgate-0", nonEmpty))).status, 400);
+    assert.equal((await post("[]", signature("bulkgate-0", "[]"))).status, 200);
+  } finally {
+    await new Promise<void>(resolve => server.close(() => resolve()));
+  }
 });
 
 test("BulkGate response requires one correlated recipient and one verified part", () => {
