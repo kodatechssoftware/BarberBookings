@@ -45,8 +45,14 @@ const smsMigration = "0037_beauty_simulated_sms_fallback.sql";
 const separatedSchedulingMigration = "0039_beauty_separated_service_scheduling.sql";
 const appointmentReceiptsMigration = "0040_beauty_appointment_receipts.sql";
 const partialServiceOverlapMigration = "0041_beauty_partial_service_overlap.sql";
+const qaAndLaterMigrations = [
+  qaMigration, smsMigration, "0038_notification_preference_audit.sql", separatedSchedulingMigration,
+  appointmentReceiptsMigration, partialServiceOverlapMigration, "0042_sms_operational_controls.sql",
+  "0043_private_communication_records.sql", "0044_appointment_resend_email_receipts.sql",
+  "0045_appointment_bulkgate_reports.sql",
+];
 for (const name of await readdir(migrationsDirectory)) {
-  if (/^\d{4}_.+\.sql$/.test(name) && ![qaMigration, smsMigration, "0038_notification_preference_audit.sql", separatedSchedulingMigration, appointmentReceiptsMigration, partialServiceOverlapMigration].includes(name)) {
+  if (/^\d{4}_.+\.sql$/.test(name) && !qaAndLaterMigrations.includes(name)) {
     await copyFile(path.join(migrationsDirectory, name), path.join(preQaMigrationsDirectory, name));
   }
 }
@@ -308,8 +314,8 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 40,
-    "an empty legacy baseline must apply every migration through 0041");
+  assert.equal(freshRun.applied.length, 44,
+    "an empty legacy baseline must apply every migration through 0045");
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointment_extras")}`)).rows[0].count), 0);
@@ -411,7 +417,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 40);
+  assert.equal(secondFreshRun.alreadyApplied, 44);
 
   const firstRun = await runSchemaMigrations(pool, {
     schemaName: schema,
@@ -1243,7 +1249,7 @@ try {
     SELECT
       (SELECT md5(COALESCE(jsonb_agg(a ORDER BY a.id)::text, '')) FROM ${table("appointments")} a) AS appointments,
       (SELECT md5(COALESCE(jsonb_agg(r ORDER BY r.id)::text, '')) FROM ${table("appointment_requests")} r) AS requests,
-      (SELECT md5(COALESCE(jsonb_agg(e ORDER BY e.id)::text, '')) FROM ${table("appointment_notification_events")} e) AS events
+      (SELECT md5(COALESCE(jsonb_agg(to_jsonb(e) - 'resend_receipt_token' ORDER BY e.id)::text, '')) FROM ${table("appointment_notification_events")} e) AS events
   `)).rows[0];
   const qaBefore = await qaBaseline();
   await pool.query(`
@@ -1267,8 +1273,9 @@ try {
     ALTER DEFAULT PRIVILEGES IN SCHEMA "${schema}" GRANT EXECUTE ON FUNCTIONS TO anon, authenticated, service_role;
   `);
   const qaRun = await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory });
-  assert.deepEqual(qaRun.applied, [qaMigration, smsMigration, "0038_notification_preference_audit.sql", separatedSchedulingMigration, appointmentReceiptsMigration, partialServiceOverlapMigration]);
-  assert.deepEqual(await qaBaseline(), qaBefore, "0036 does not reclassify or modify historical records");
+  assert.deepEqual(qaRun.applied, qaAndLaterMigrations);
+  assert.deepEqual(await qaBaseline(), qaBefore, "the release preserves historical records");
+  assert.equal((await pool.query(`SELECT count(*)::int AS n FROM ${table("appointment_notification_events")} WHERE resend_receipt_token IS NOT NULL`)).rows[0].n, 0);
   for (const name of ["beauty_qa_campaigns", "beauty_qa_subjects", "appointment_sms_preferences",
     "appointment_sms_attempts", "appointment_sms_receipts", "appointment_sms_budget_alerts", "appointment_sms_preference_audit",
     "beauty_appointment_receipts"]) {
@@ -1671,7 +1678,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondCompensationRun.applied.length, 0);
-  assert.equal(secondCompensationRun.alreadyApplied, 40);
+  assert.equal(secondCompensationRun.alreadyApplied, 44);
 
   const indexes = new Set((await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [schema])).rows.map((row) => row.indexname));
   for (const index of [
@@ -2443,7 +2450,7 @@ try {
   assert.equal(inboundClaims.filter(Boolean).length, 1,
     "concurrent inbound messages from one sender must have exactly one auto-reply claim");
 
-  console.log("PASS: migrations 0007 through 0041, legacy data preservation, QA outbox security, transactional rollback and controlled re-execution passed on real PostgreSQL.");
+  console.log("PASS: migrations 0007 through 0045, legacy data preservation, QA outbox security, transactional rollback and controlled re-execution passed on real PostgreSQL.");
 } finally {
   if (applicationPool) await applicationPool.end();
   if (pool) await pool.end();

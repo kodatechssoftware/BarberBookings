@@ -1,6 +1,7 @@
-export type SmsOutcome =
+export type SmsOutcome = (
   | { status: "accepted" | "sent" | "delivered"; messageId: string }
-  | { status: "failed" | "temporary" | "unknown"; messageId?: string; reason: string };
+  | { status: "failed" | "temporary" | "unknown"; messageId?: string; reason: string }
+) & { partId?: string };
 
 export type SmsSubmission = {
   attemptId: string;
@@ -15,6 +16,8 @@ export type SmsReceipt = SmsOutcome & {
 };
 
 export interface SmsProvider {
+  readonly verifiedSenderId?: string;
+  supportsRecipient?(recipient: string): boolean;
   submit(submission: SmsSubmission): Promise<SmsOutcome>;
 }
 

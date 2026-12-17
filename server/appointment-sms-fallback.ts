@@ -83,6 +83,7 @@ type Attempt = {
   contact_key: string | null;
   provider: string;
   provider_message_id: string | null;
+  provider_part_id: string | null;
   started_at: Date | null;
   reserved_at: Date;
   budget_month: string;
@@ -258,7 +259,9 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       if (!attempt || !await lockEvent(client, attempt.event_id)) return false;
       const { rows: [saved] } = await client.query<Attempt>(`SELECT * FROM ${table("appointment_sms_attempts")} WHERE id = $1`, [attempt.id]);
       if (!saved || saved.status === "skipped" || saved.status === "suppressed"
-        || (receipt.messageId && saved.provider_message_id && receipt.messageId !== saved.provider_message_id)) return false;
+        || (receipt.messageId && saved.provider_message_id && receipt.messageId !== saved.provider_message_id)
+        || (receipt.partId && (!receipt.messageId || saved.segments !== 1
+          || (saved.provider_part_id && receipt.partId !== saved.provider_part_id)))) return false;
       const receivedAt = now();
       const reason = "reason" in receipt ? receipt.reason : null;
       const inserted = await client.query(`
@@ -272,9 +275,10 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       await client.query(`
         UPDATE ${table("appointment_sms_attempts")}
         SET status = CASE WHEN $2 THEN $3 ELSE status END, reason = CASE WHEN $2 THEN $4 ELSE reason END,
-          provider_message_id = coalesce(provider_message_id, $5), updated_at = $6, started_at = coalesce(started_at, $6)
+          provider_message_id = coalesce(provider_message_id, $5), provider_part_id = coalesce(provider_part_id, $7),
+          updated_at = $6, started_at = coalesce(started_at, $6)
         WHERE id = $1
-      `, [attempt.id, advances, status, reason, receipt.messageId ?? null, receivedAt]);
+      `, [attempt.id, advances, status, reason, receipt.messageId ?? null, receivedAt, receipt.partId ?? null]);
       if (receipt.status === "delivered") await client.query(`
         UPDATE ${table("appointment_notification_events")}
         SET email_status = 'not_needed', updated_at = $2::timestamptz AT TIME ZONE 'UTC'
@@ -357,7 +361,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       if (!canSubmit(event, at)) return { decision: "hold" };
       const eligibleType = (policy.eventTypes ?? appointmentCommunicationEventTypes).includes(event.event_type);
       const recipient = normalizePhoneNumber(event.customer_phone);
-      const key = recipient ? smsContactKey(policy, recipient) : null;
+      const key = recipient && provider.supportsRecipient?.(recipient) !== false ? smsContactKey(policy, recipient) : null;
       const body = eligibleType ? await message(client, event) : undefined;
       const segments = body ? measureSmsSegments(body).segments : 0;
       let reason = !eligibleType ? "EVENT_TYPE_DISABLED" : segments !== 1 ? "SMS_CONTENT_DOES_NOT_FIT" : !key ? "PHONE_INELIGIBLE" :
@@ -487,8 +491,8 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
         UPDATE ${table("appointment_sms_attempts")}
         SET status = 'unknown', reason = 'SMS_RESERVATION_INTERRUPTED', updated_at = $3
         WHERE business_key = $1 AND location_id = ANY($2::int[]) AND status = 'pending'
-          AND reserved_at <= $3::timestamptz - interval '1 minute'
-      `, [policy.businessKey, policy.locationIds, now()]);
+          AND reserved_at <= $3::timestamptz - interval '1 minute' AND provider = $4
+      `, [policy.businessKey, policy.locationIds, now(), providerKey]);
     },
     async canContinueToEmail(eventId: number) {
       if (!policy.enabled) return true;

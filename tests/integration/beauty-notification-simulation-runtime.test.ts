@@ -408,6 +408,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await expectBlocked(simulation, /pre-existing outbox/);
     await start({ ...common, DATABASE_URL: dsn + "/beauty_normal_test", BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "false" }, false);
     assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM appointment_sms_attempts")).rows[0].n, 0);
+    assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 45);
     assert.equal(await readFile(blockedPath, "utf8"), "", "the application attempted a non-loopback connection");
   } finally {
     await browser?.close();
