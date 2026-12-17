@@ -780,6 +780,7 @@ export const appointmentNotificationEvents = appPgTable("appointment_notificatio
   emailErrorCode: text("email_error_code"),
   emailAttemptedAt: timestamp("email_attempted_at"),
   emailSentAt: timestamp("email_sent_at"),
+  emailDeliveredAt: timestamp("email_delivered_at"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => ({

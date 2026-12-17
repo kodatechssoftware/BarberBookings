@@ -93,8 +93,8 @@ export function readBeautyNotificationSimulation(env: NodeJS.ProcessEnv): Beauty
 
   if (env.APP_ENV !== "development" || !["development", "test"].includes(env.NODE_ENV ?? "")
     || env.BUSINESS_VERTICAL !== "barber"
-    || env.AUTH_RUNTIME_MODE !== "canonical" || env.RENDER || env.RENDER_SERVICE_ID) {
-    throw new Error("Beauty notification simulation requires a local canonical Baptista development runtime.");
+    || env.RENDER || env.RENDER_SERVICE_ID) {
+    throw new Error("Notification simulation requires a local Baptista development runtime.");
   }
   if (!url || !["postgres:", "postgresql:"].includes(url.protocol) || url.hostname !== "127.0.0.1"
     || !url.port || !url.username || !url.password || url.search || url.hash

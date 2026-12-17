@@ -65,6 +65,7 @@ import {
   manualWhatsAppAuditActions,
   communicationContact,
   contactableNotifications,
+  manualContactAuditSummary,
   manualWhatsAppAuditScope,
 } from "./appointment-communication";
 import {
@@ -2550,6 +2551,7 @@ export async function registerRoutes(
   }
 
   if (isDevelopmentDeployment) {
+    const requireCommunicationOperator = requireNotificationOperator();
 
     app.post("/api/admin/dev/whatsapp/meta/test", requireDiagnostics, requireCommunicationOperator, async (req, res) => {
       const parsed = metaWhatsappTestInputSchema.safeParse(req.body);
@@ -5621,23 +5623,24 @@ export async function registerRoutes(
   app.get(notificationOperationsRoute, requireAuth, async (req, res) => {
     const appointment = await getScopedCommunicationAppointment(req, res);
     if (!appointment) return;
-    if (authRuntimeMode !== "canonical") return res.sendStatus(403);
     const policy = beautyNotificationSimulation?.policy ?? getNotificationPreferencePolicy();
-    const [events, preference] = await Promise.all([readNotificationTimeline(pool, appointment), notificationPreference(pool, appointment, policy)]);
+    const [events, preference] = await Promise.all([
+      req.query.view === "preferences" || process.env.USE_MEMORY_STORAGE === "true" ? [] : readNotificationTimeline(pool, appointment),
+      notificationPreference(pool, appointment, process.env.USE_MEMORY_STORAGE === "true" ? undefined : policy),
+    ]);
     return res.json({ events, preference });
   });
 
   app.put(notificationPreferenceRoute, requireAuth, async (req, res) => {
     const appointment = await getScopedCommunicationAppointment(req, res);
     if (!appointment) return;
-    const context = getCanonicalRequestAuthContext(req);
-    if (authRuntimeMode !== "canonical" || !context || (!hasCanonicalCapability(context, "appointments.manage_team", appointment.locationId)
-      && !hasCanonicalOwnCapability(context, "appointments.manage_own", appointment.barberId, appointment.locationId))) return res.sendStatus(403);
+    const actor = await getAuditActor(req);
+    if ((actor.actorType !== "admin" && actor.actorType !== "barber") || !actor.actorId) return res.sendStatus(403);
     const input = notificationPreferenceInput.safeParse(req.body);
     if (!req.is("application/json") || !input.success) return res.sendStatus(400);
     const policy = beautyNotificationSimulation?.policy ?? getNotificationPreferencePolicy();
     if (!policy || !(await notificationPreference(pool, appointment, policy)).version) return res.sendStatus(409);
-    if (!await changeNotificationPreference(pool, appointment, policy, input.data, context.user.id)) return res.sendStatus(409);
+    if (!await changeNotificationPreference(pool, appointment, policy, input.data, { type: actor.actorType, id: actor.actorId })) return res.sendStatus(409);
     return res.sendStatus(204);
   });
 
@@ -5646,9 +5649,10 @@ export async function registerRoutes(
     if (!appointment) return;
     if (!appointmentNotificationEventsEnabled) return res.json(null);
 
-    const [events, logs] = await Promise.all([
+    const [events, logs, timeline] = await Promise.all([
       storage.getAppointmentNotificationEvents(appointment.id).then(events => withSmsStatuses(pool, events, [appointment.id])),
       storage.getManualWhatsAppAudit(appointment.id),
+      process.env.USE_MEMORY_STORAGE === "true" ? [] : readNotificationTimeline(pool, appointment),
     ]);
     const now = new Date();
     const history = getManualWhatsAppHistory(logs, events, appointment.locationId);
@@ -5656,6 +5660,10 @@ export async function registerRoutes(
     const reminderTimeZone = appointmentRemindersEnabled && appointmentNotificationWorkerEnabled && areWhatsappNotificationsEnabled()
       ? requestLocationTimeZone(res) : undefined;
     const details = getAppointmentCommunicationDetails(appointment, events, now, history, reminderTimeZone);
+    const activityByEvent = new Map(timeline.map(({ eventId, activity }) => [eventId, activity]));
+    for (const item of [...details.current, ...details.history]) {
+      if (item.eventId) item.steps = activityByEvent.get(item.eventId);
+    }
     const drafts = (await getManualWhatsAppDrafts(appointment, events)).map(({ draft }) => draft);
     const contacts = contactableNotifications(appointment, events, now)
       .filter(({ event }) => !contacted.has(event.id))
@@ -5669,7 +5677,8 @@ export async function registerRoutes(
     eventId: z.number().int().positive(),
     snapshot: z.string().regex(/^[a-f0-9]{64}$/),
     action: z.enum(["open", "copy", "contacted"]),
-  }).strict();
+    method: z.enum(["whatsapp", "phone", "email", "in_person", "other"]).optional(),
+  }).strict().refine(({ action, method }) => !method || action === "contacted");
 
   app.post(appointmentManualWhatsAppRoute, requireAuth, async (req, res) => {
     const appointment = await getScopedCommunicationAppointment(req, res);
@@ -5715,7 +5724,7 @@ export async function registerRoutes(
       entityType: "appointment",
       entityId: appointment.id,
       locationId: appointment.locationId,
-      summary: action === "open" ? "Abertura manual do WhatsApp iniciada" : "Contacto manual registado",
+      summary: action === "open" ? "Abertura manual do WhatsApp iniciada" : manualContactAuditSummary(input.data.method),
       metadata: manualWhatsAppAuditScope(eventId, appointment.locationId),
     });
     if (!recorded) return stale();

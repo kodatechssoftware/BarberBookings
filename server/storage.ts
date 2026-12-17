@@ -2293,7 +2293,7 @@ export class DatabaseStorage implements IStorage {
         barberId === undefined ? undefined : eq(appointments.barberId, barberId),
         gt(appointments.startTime, now),
         inArray(appointments.status, communicationAlertStatuses),
-        or(inArray(events.whatsappStatus, ["failed", "skipped"]), isNotNull(events.failedAt),
+        or(inArray(events.whatsappStatus, ["failed", "skipped", "unknown"]), isNotNull(events.failedAt),
           eq(events.emailStatus, "unknown"),
           and(eq(events.emailStatus, "sending"), lte(events.emailAttemptedAt, new Date(now.getTime() - appointmentEmailOutcomeTimeoutMs)))),
       )).as("communication_candidates");
@@ -2334,6 +2334,10 @@ export class DatabaseStorage implements IStorage {
         emailStatus: events.emailStatus,
         emailErrorCode: events.emailErrorCode,
         emailAttemptedAt: events.emailAttemptedAt,
+        emailSentAt: events.emailSentAt,
+        emailDeliveredAt: events.emailDeliveredAt,
+        whatsappAttemptedAt: events.whatsappAttemptedAt,
+        createdAt: events.createdAt,
         processingCompletedAt: events.processingCompletedAt,
         webhookFallbackClaimedAt: events.webhookFallbackClaimedAt,
       },
@@ -3303,7 +3307,7 @@ export class MemoryStorage implements IStorage {
             lastProviderTimestamp: null, webhookFallbackClaimedAt: null,
             payloadSnapshot: null,
             emailStatus: "not_needed", emailProviderMessageId: null, emailErrorCode: null,
-            emailAttemptedAt: null, emailSentAt: null, createdAt: now, updatedAt: now,
+            emailAttemptedAt: null, emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
           });
         }
         if (appointment.reminderAvailableAt) {
@@ -3320,7 +3324,7 @@ export class MemoryStorage implements IStorage {
             whatsappAttemptedAt: null, whatsappAcceptedAt: null, sentAt: null, deliveredAt: null,
             readAt: null, failedAt: null, lastProviderTimestamp: null, webhookFallbackClaimedAt: null,
             payloadSnapshot: null, emailStatus: "not_needed", emailProviderMessageId: null,
-            emailErrorCode: null, emailAttemptedAt: null, emailSentAt: null, createdAt: now, updatedAt: now,
+            emailErrorCode: null, emailAttemptedAt: null, emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
           });
         }
         createdAppointments.push(newAppointment);
@@ -3392,7 +3396,7 @@ export class MemoryStorage implements IStorage {
             whatsappAttemptedAt: null, whatsappAcceptedAt: null, sentAt: null, deliveredAt: null,
             readAt: null, failedAt: null, lastProviderTimestamp: null, webhookFallbackClaimedAt: null,
             payloadSnapshot: null, emailStatus: "not_needed", emailProviderMessageId: null,
-            emailErrorCode: null, emailAttemptedAt: null, emailSentAt: null, createdAt: now, updatedAt: now,
+            emailErrorCode: null, emailAttemptedAt: null, emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
           });
         }
       }
@@ -3408,7 +3412,7 @@ export class MemoryStorage implements IStorage {
         sentAt: null, deliveredAt: null, readAt: null, failedAt: null,
         lastProviderTimestamp: null, webhookFallbackClaimedAt: null, payloadSnapshot,
         emailStatus: "not_needed", emailProviderMessageId: null, emailErrorCode: null,
-        emailAttemptedAt: null, emailSentAt: null, createdAt: now, updatedAt: now,
+        emailAttemptedAt: null, emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
       };
       this.appointmentSeries.push(series);
       this.appointmentNotificationEvents.push(notificationEvent);
@@ -3543,7 +3547,7 @@ export class MemoryStorage implements IStorage {
         sentAt: null, deliveredAt: null, readAt: null, failedAt: null, lastProviderTimestamp: null,
         webhookFallbackClaimedAt: null, payloadSnapshot: null, emailStatus: "not_needed",
         emailProviderMessageId: null, emailErrorCode: null, emailAttemptedAt: null,
-        emailSentAt: null, createdAt: now, updatedAt: now,
+        emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
       };
       this.appointmentNotificationEvents.push(notificationEvent);
     }
@@ -3559,7 +3563,7 @@ export class MemoryStorage implements IStorage {
         whatsappAttemptedAt: null, whatsappAcceptedAt: null, sentAt: null, deliveredAt: null,
         readAt: null, failedAt: null, lastProviderTimestamp: null, webhookFallbackClaimedAt: null,
         payloadSnapshot: null, emailStatus: "not_needed", emailProviderMessageId: null,
-        emailErrorCode: null, emailAttemptedAt: null, emailSentAt: null, createdAt: now, updatedAt: now,
+        emailErrorCode: null, emailAttemptedAt: null, emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
       });
     }
     return { appointment: updated, notificationEvent };
@@ -3623,7 +3627,7 @@ export class MemoryStorage implements IStorage {
       emailProviderMessageId: null,
       emailErrorCode: null,
       emailAttemptedAt: null,
-      emailSentAt: null,
+      emailSentAt: null, emailDeliveredAt: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -3674,7 +3678,7 @@ export class MemoryStorage implements IStorage {
       lastProviderTimestamp: null, webhookFallbackClaimedAt: null,
       payloadSnapshot: null,
       emailStatus: "not_needed", emailProviderMessageId: null, emailErrorCode: null,
-      emailAttemptedAt: null, emailSentAt: null, createdAt: now, updatedAt: now,
+      emailAttemptedAt: null, emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
     };
     this.appointmentNotificationEvents.push(notificationEvent);
     return { appointment: updated, notificationEvent };

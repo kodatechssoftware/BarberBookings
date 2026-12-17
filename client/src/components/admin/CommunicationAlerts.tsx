@@ -7,21 +7,22 @@ import {
   type AppointmentCommunicationAlert,
   type AppointmentCommunicationContact,
   type AppointmentEmailStatus,
+  type AppointmentManualContactMethod,
 } from "@shared/appointment-communication";
 import { Button } from "@/components/ui/button-custom";
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useRecordCommunicationContact } from "@/hooks/use-record-communication-contact";
 import { apiFetch } from "@/lib/api";
 import { locationHeaders } from "@/lib/location-context";
-import { cn } from "@/lib/utils";
-import { communicationKindLabels } from "./AppointmentCommunicationPanel";
+import { communicationKindLabels, ManualContactMethodSelect } from "./AppointmentCommunicationPanel";
 
 const pageSize = 10;
 const fallbackLabels: Record<AppointmentEmailStatus, string> = {
   pending: "Email alternativo a aguardar envio.",
   sending: "A enviar email alternativo.",
   unknown: "Resultado do envio por confirmar.",
-  sent: "Email alternativo enviado. Entrega por confirmar.",
+  sent: "Email aceite pelo fornecedor. Entrega por confirmar.",
+  delivered: "Email entregue.",
   failed: "O email alternativo também falhou.",
   missing: "Sem email alternativo disponível.",
   not_sent: "Email alternativo não enviado.",
@@ -82,6 +83,7 @@ export function CommunicationAlerts({
   const disclosure = useRef<HTMLButtonElement>(null);
   const contactTrigger = useRef<HTMLButtonElement | null>(null);
   const [confirming, setConfirming] = useState<{ appointmentId: number; customerName: string; startTime: string; contact: AppointmentCommunicationContact } | null>(null);
+  const [method, setMethod] = useState<AppointmentManualContactMethod | "">("");
   const mutation = useRecordCommunicationContact(locationId);
   const appointmentTime = (startTime: string) => new Intl.DateTimeFormat("pt-PT", {
     dateStyle: "short", timeStyle: "short", timeZone,
@@ -90,7 +92,7 @@ export function CommunicationAlerts({
   async function confirmContact() {
     if (!confirming || mutation.isPending) return;
     try {
-      await mutation.mutateAsync({ appointmentId: confirming.appointmentId, ...confirming.contact });
+      await mutation.mutateAsync({ appointmentId: confirming.appointmentId, ...confirming.contact, method: method || undefined });
       setConfirming(null);
     } catch {
       // Keep the dialog open so the operator can read the failure.
@@ -100,12 +102,8 @@ export function CommunicationAlerts({
 
   const pageCount = Math.ceil(alerts.length / pageSize);
   const visiblePage = Math.min(page, pageCount);
-  const notifySalon = alerts.some(({ notifications }) => notifications.some(({ email }) => email !== "sent" && email !== "sending" && email !== "pending"));
   return (
-    <section aria-label="Problemas de comunicação" className={cn(
-      "mb-5 min-w-0 rounded-xl border bg-card px-4 py-3",
-      notifySalon ? "border-amber-500/45" : "border-white/15",
-    )}>
+    <section aria-label="Comunicações a resolver" className="mb-5 min-w-0 rounded-xl border border-amber-500/45 bg-card px-4 py-3">
       <button
         type="button"
         ref={disclosure}
@@ -114,12 +112,12 @@ export function CommunicationAlerts({
         className="flex w-full min-w-0 items-center gap-3 rounded-sm text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
         onClick={() => setExpanded(!expanded)}
       >
-        <AlertTriangle aria-hidden="true" className={cn("h-5 w-5 shrink-0", notifySalon ? "text-amber-300" : "text-gray-300")} />
+        <AlertTriangle aria-hidden="true" className="h-5 w-5 shrink-0 text-amber-300" />
         <span className="min-w-0 flex-1">
           <span role="status" className="block text-sm font-semibold text-white">
-            {alerts.length === 1 ? "1 marcação com problemas de comunicação" : `${alerts.length} marcações com problemas de comunicação`}
+            Comunicações a resolver
           </span>
-          <span className="block text-xs text-gray-300">Há comunicações que precisam de atenção.</span>
+          <span className="block text-xs text-gray-300">{alerts.length === 1 ? "1 marcação precisa de atenção" : `${alerts.length} marcações precisam de atenção`}</span>
         </span>
         <span className="text-xs font-medium text-amber-200">{expanded ? "Ocultar" : "Ver marcações"}</span>
       </button>
@@ -138,19 +136,21 @@ export function CommunicationAlerts({
                         {appointmentTime(startTime)}{canOpen && <> · {getBarberName(appointment.barberId)}</>}
                       </p>
                       {notifications.map((contact) => {
-                        const { kind, email, whatsapp = "failed" } = contact;
+                        const { kind, email, sms, whatsapp = "failed" } = contact;
+                        const waitingForSms = sms && ["pending", "accepted", "sent", "unknown"].includes(sms);
                         return <div key={contact.eventId} className="my-1 flex flex-wrap items-center gap-2">
                           <p className="text-xs leading-relaxed text-gray-300">
                             <span className="font-medium text-amber-200">
-                              {communicationKindLabels[kind]} · {whatsapp === "failed" ? "WhatsApp falhou." : "Comunicação por confirmar."}
+                              {communicationKindLabels[kind]} · {waitingForSms ? "SMS por confirmar." : whatsapp === "failed" ? "WhatsApp falhou." : "Comunicação por confirmar."}
                             </span>{" "}
-                            {fallbackLabels[email ?? "not_sent"]}
-                            {email !== "sent" && email !== "sending" && email !== "pending" && " Verifique se o cliente foi informado."}
+                            {waitingForSms ? "Resultado do SMS ainda desconhecido." : fallbackLabels[email ?? "not_sent"]}
+                            {" Verifique se o cliente foi informado."}
                           </p>
                           {canRecordContact(appointmentId) && (
                             <Button type="button" size="sm" variant="outline" onClick={(event) => {
                               contactTrigger.current = event.currentTarget;
                               mutation.reset();
+                              setMethod("");
                               setConfirming({ appointmentId, customerName, startTime, contact });
                             }}>
                               Marcar como contactado
@@ -199,6 +199,7 @@ export function CommunicationAlerts({
               </AlertDialogDescription>
             )}
           </AlertDialogHeader>
+          <ManualContactMethodSelect value={method} onChange={setMethod} disabled={mutation.isPending} />
           {mutation.error && <p role="alert" className="text-sm text-amber-200">{mutation.error.message}</p>}
           <AlertDialogFooter>
             <AlertDialogCancel disabled={mutation.isPending}>Cancelar</AlertDialogCancel>
@@ -214,9 +215,9 @@ export function CommunicationAlerts({
 
 export function CommunicationAlertMarker({ compact = false }: { compact?: boolean }) {
   return (
-    <span className="inline-flex max-w-full items-center gap-1 text-xs font-medium text-amber-200" title="Falha de comunicação">
+    <span className="inline-flex max-w-full items-center gap-1 text-xs font-medium text-amber-200" title="Comunicação a resolver">
       <AlertTriangle aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-      <span className={compact ? "sr-only" : undefined}>Falha de comunicação</span>
+      <span className={compact ? "sr-only" : undefined}>Comunicação a resolver</span>
     </span>
   );
 }

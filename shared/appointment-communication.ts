@@ -1,4 +1,5 @@
 import type { AppointmentSmsStatus } from "./appointment-sms";
+import type { NotificationOperation } from "./notification-operations";
 export const appointmentCommunicationRoute = "/api/appointments/:id/communication";
 export const appointmentCommunicationAlertsRoute = "/api/admin/appointment-communication/alerts";
 export const appointmentManualWhatsAppRoute = "/api/appointments/:id/communication/manual-whatsapp";
@@ -20,7 +21,7 @@ export type AppointmentWhatsAppStatus =
   | "skipped"
   | "unknown";
 
-export type AppointmentEmailStatus = "pending" | "sending" | "sent" | "failed" | "unknown" | "missing" | "not_sent";
+export type AppointmentEmailStatus = "pending" | "sending" | "sent" | "delivered" | "failed" | "unknown" | "missing" | "not_sent";
 
 export type AppointmentCommunication = {
   kind: AppointmentCommunicationKind;
@@ -37,16 +38,18 @@ export type AppointmentCommunicationOmission =
 type AppointmentCommunicationActivity = {
   at: string;
   kind: "registered" | "whatsapp_attempted" | "whatsapp_accepted" | "whatsapp_sent"
-    | "whatsapp_delivered" | "whatsapp_read" | "whatsapp_failed" | "email_attempted" | "email_accepted";
+    | "whatsapp_delivered" | "whatsapp_read" | "whatsapp_failed" | "email_attempted" | "email_accepted" | "email_delivered";
 };
 
 type AppointmentCommunicationDisplay = AppointmentCommunication & {
   eventId?: number;
+  revision?: number;
   whatsappOmission?: AppointmentCommunicationOmission;
   emailOmission?: AppointmentCommunicationOmission;
   activity?: AppointmentCommunicationActivity;
+  steps?: NotificationOperation["activity"];
   scheduledWhatsApp?: { at: string; timeZone: string };
-  manualContact?: Pick<AppointmentManualWhatsAppAudit, "at" | "actor">;
+  manualContact?: Pick<AppointmentManualWhatsAppAudit, "at" | "actor" | "method">;
 };
 
 export type AppointmentCommunicationDetails = {
@@ -74,7 +77,11 @@ export type AppointmentManualWhatsAppAudit = {
   action: "opened" | "contacted";
   actor: string;
   at: string;
+  method?: AppointmentManualContactMethod;
 };
+
+export const manualContactMethods = { whatsapp: "WhatsApp", phone: "Telefone", email: "Email", in_person: "Presencial", other: "Outro" } as const;
+export type AppointmentManualContactMethod = keyof typeof manualContactMethods;
 
 export type AppointmentCommunicationContact = {
   eventId: number;
@@ -86,5 +93,19 @@ export type AppointmentCommunicationAlert = {
   appointmentId: number;
   customerName: string;
   startTime: string;
-  notifications: Array<AppointmentCommunicationContact & Pick<AppointmentCommunication, "email"> & { whatsapp?: AppointmentWhatsAppStatus }>;
+  notifications: Array<AppointmentCommunicationContact & Pick<AppointmentCommunication, "email" | "sms"> & { whatsapp?: AppointmentWhatsAppStatus }>;
 };
+
+export function communicationOutcome({ whatsapp, sms, email }: Pick<AppointmentCommunication, "whatsapp" | "sms" | "email">) {
+  if (whatsapp === "read" || whatsapp === "delivered") return "WhatsApp entregue";
+  if (sms === "delivered") return "SMS entregue";
+  if (email === "delivered") return "Email entregue";
+  if (email === "sent") return "Email aceite pelo fornecedor";
+  if (sms === "accepted") return "SMS aceite pelo fornecedor";
+  if (whatsapp === "accepted") return "WhatsApp aceite para envio";
+  if (sms === "sent" || whatsapp === "sent" || sms === "unknown" || whatsapp === "unknown" || email === "unknown") {
+    return "Entrega por confirmar";
+  }
+  if (sms === "pending" || whatsapp === "pending" || email === "sending" || email === "pending") return "Em processamento";
+  return "Sem entrega confirmada";
+}

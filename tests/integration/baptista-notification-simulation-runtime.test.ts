@@ -16,7 +16,6 @@ import { chromium } from "playwright";
 import pg from "pg";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { runSchemaMigrations } from "../../server/migrations";
-import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 
 async function availablePort() {
   const server = createServer().listen(0, "127.0.0.1");
@@ -91,12 +90,13 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     ...safeEnv, DOTENV_CONFIG_PATH: emptyEnv, TEST_BLOCKED_EGRESS: blockedPath, TZ: "UTC",
     KODATECHS_NOTIFICATION_DIAGNOSTICS_TOKEN: operatorToken,
     NODE_ENV: "development", APP_ENV: "development", BUSINESS_VERTICAL: "barber", DATABASE_SCHEMA: "public",
-    MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", AUTH_RUNTIME_MODE: "canonical", BEAUTY_V2_FEATURES_ENABLED: "true", DEMO_MODE: "false",
+    MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", DEMO_MODE: "false",
     PUBLIC_URL: baseURL, PORT: String(httpPort), PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
+    PUBLIC_BOOKING_RECOVERY_MODE: "optional",
     SESSION_SECRET: "local-disposable-simulation-new-browser-secret", ADMIN_INITIAL_PASSWORD: password,
     APPOINTMENT_NOTIFICATION_EVENTS_ENABLED: "true", NOTIFICATION_OUTBOX_WORKER_ENABLED: "true",
     NOTIFICATION_OUTBOX_POLL_INTERVAL_MS: "100", MESSAGING_PROVIDER: "none", WHATSAPP_NOTIFICATIONS_ENABLED: "false",
-    MIGRATION_DEFAULT_LOCATION_NAME: "Beauty Simulation", MIGRATION_DEFAULT_LOCATION_ADDRESS: "Rua Simulation",
+    MIGRATION_DEFAULT_LOCATION_NAME: "Baptista QA", MIGRATION_DEFAULT_LOCATION_ADDRESS: "Rua de teste",
     MIGRATION_DEFAULT_LOCATION_TIME_ZONE: "Europe/Lisbon",
   };
   const simulation = {
@@ -109,10 +109,10 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     }),
   };
   let output = "";
-  function launch(environment: NodeJS.ProcessEnv) {
+  function launch(environment: NodeJS.ProcessEnv, cwd?: string) {
     output = "";
     child = spawn(process.execPath, ["--require", networkGuard, "--import", "tsx", "server/index.ts"], {
-      env: environment, stdio: ["ignore", "pipe", "pipe"],
+      cwd, env: environment, stdio: ["ignore", "pipe", "pipe"],
     });
     child.stdout?.on("data", chunk => { output += chunk; });
     child.stderr?.on("data", chunk => { output += chunk; });
@@ -125,8 +125,8 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     assert.match(output, message);
     assert.doesNotMatch(output, /serving on|simulation ready/);
   }
-  async function start(environment: NodeJS.ProcessEnv, simulated: boolean) {
-    launch(environment);
+  async function start(environment: NodeJS.ProcessEnv, simulated: boolean, cwd?: string) {
+    launch(environment, cwd);
     await waitFor("runtime health", async () => {
       assert.equal(child?.exitCode, null, output);
       const response = await fetch(baseURL + "/health").catch(() => undefined);
@@ -152,25 +152,21 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
       await execFileAsync(process.execPath, ["node_modules/drizzle-kit/bin.cjs", "push", "--force"], {
         env: { ...common, DATABASE_URL: url }, timeout: 35_000, windowsHide:true,
       });
-      await prepareDevMigrationFixture(pool);
       await runSchemaMigrations(pool, { environment: common });
     }
-    await expectBlocked({ ...simulation, APP_ENV: "production" }, /local canonical Baptista development runtime/);
+    await expectBlocked({ ...simulation, APP_ENV: "production" }, /local Baptista development runtime/);
     await expectBlocked({ ...simulation, RESEND_API_KEY: "synthetic-blocked-key" }, /external provider configuration/);
     assert.doesNotMatch(output, /synthetic-blocked-key/);
     await expectBlocked(simulation, /explicitly marked, isolated PostgreSQL/);
     await root.query(`COMMENT ON DATABASE ${databaseName} IS 'barberbookings:isolated-baptista-notification-simulation:v1'`);
 
-    await db.query("INSERT INTO barbers(name,specialty) VALUES('Ana Simulation','Unhas')");
-    await db.query("INSERT INTO services(name,description,price,duration) VALUES('Manicure Simulation','Teste',2000,60)");
+    await db.query("INSERT INTO barbers(name,specialty) VALUES('Barbeiro QA','Corte')");
+    await db.query("INSERT INTO services(name,description,price,duration) VALUES('Corte de teste','Teste',2000,60)");
     await db.query("INSERT INTO barber_locations(barber_id,location_id,is_active) VALUES(1,1,true)");
     await db.query("INSERT INTO service_locations(service_id,location_id,is_active) VALUES(1,1,true)");
-    await db.query("INSERT INTO barber_services(barber_id,service_id,location_id) VALUES(1,1,1)");
+    await db.query("INSERT INTO barber_services(barber_id,service_id) VALUES(1,1)");
     await db.query("INSERT INTO shop_availability(location_id,day_of_week,start_time,end_time,is_open) SELECT 1,d,'08:00','20:00',true FROM generate_series(0,6) d");
     await db.query("INSERT INTO barber_availability(location_id,barber_id,day_of_week,start_time,end_time,is_working) SELECT 1,1,d,'08:00','20:00',true FROM generate_series(0,6) d");
-    const user = await db.query(`INSERT INTO users(username,email,display_name,password_hash,status)
-      VALUES('admin','admin@example.test','Admin Simulation',$1,'active') RETURNING id`, [await bcrypt.hash(password, 4)]);
-    await db.query("INSERT INTO user_access_scopes(user_id,location_id,preset_key) VALUES($1,NULL,'administrator')", [user.rows[0].id]);
 
     await start(simulation, true);
     assert.equal((await fetch(baseURL + "/api/webhooks/whatsapp/meta", { method: "POST" })).status, 404);
@@ -179,6 +175,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     ] });
     const newIsolatedContext = async () => {
       const context = await browser!.newContext({ baseURL, serviceWorkers: "block", extraHTTPHeaders: { "x-location-id": "1" }, viewport: { width: 320, height: 900 } });
+      await context.addInitScript(() => localStorage.setItem("barberbookings:location-id", "1"));
       await context.route("**/*", route => new URL(route.request().url()).origin === baseURL
         ? route.continue() : route.abort("blockedbyclient"));
       return context;
@@ -277,12 +274,9 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     const scopedHeaders = { "x-location-id": String(otherLocation.id) };
     assert.ok([403,404].includes((await context.request.get(operationsPath, { headers: scopedHeaders })).status()));
     assert.ok([403,404].includes((await context.request.put(preferenceRoute, { headers: scopedHeaders, data: preference })).status()));
-    const { rows:[viewer] } = await db.query(`INSERT INTO users(username,email,display_name,password_hash,status)
-      VALUES('viewer','viewer@example.test','QA Viewer',$1,'active') RETURNING id`, [await bcrypt.hash(password, 4)]);
-    await db.query("INSERT INTO user_access_scopes(user_id,location_id,preset_key) VALUES($1,1,'professional')", [viewer.id]);
-    await db.query("INSERT INTO barbers(name,specialty,user_id) VALUES('QA Viewer','Cuts',$1)", [viewer.id]);
+    await db.query("INSERT INTO barbers(name,specialty,email,password) VALUES('QA Viewer','Cuts','viewer@example.test',$1)", [await bcrypt.hash(password, 4)]);
     const restricted = await newIsolatedContext();
-    const viewerLogin = await restricted.request.post("/api/admin/login", { data: { username: "viewer", password } });
+    const viewerLogin = await restricted.request.post("/api/admin/login", { data: { username: "viewer@example.test", password } });
     assert.equal(viewerLogin.status(), 200, await viewerLogin.text());
     assert.ok([403,404].includes((await restricted.request.get(operationsPath)).status()));
     assert.ok([403,404].includes((await restricted.request.put(preferenceRoute, { data: preference })).status()));
@@ -291,7 +285,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     assert.deepEqual(writes.map(r => r.status()).sort(), [204, 409], output);
     assert.equal((await (await context.request.get(operationsPath)).json()).preference.smsOptIn, true);
     const audit = await db.query("SELECT opted_in,source,actor_id FROM appointment_sms_preference_audit WHERE appointment_id=$1", [a]);
-    assert.deepEqual(audit.rows, [{ opted_in:true, source:"customer_written", actor_id:user.rows[0].id }]);
+    assert.deepEqual(audit.rows, [{ opted_in:true, source:"customer_written", actor_id:1 }]);
     const grants = await db.query(`SELECT count(*)::int AS n FROM (VALUES ('anon'),('authenticated'),('service_role')) AS roles(name)
       CROSS JOIN (VALUES ('appointment_sms_attempts'),('appointment_sms_budget_alerts'),('appointment_sms_preference_audit')) AS relations(name)
       WHERE has_table_privilege(roles.name, relations.name, 'SELECT') OR has_table_privilege(roles.name,relations.name,'UPDATE')`);
@@ -329,11 +323,12 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     assert.equal(await deliveredBooking.getByTestId(`appointment-${a}-whatsapp-failure`).count(), 0);
     await deliveredBooking.click();
     const deliveredDialog = adminPage.getByRole("dialog");
-    await deliveredDialog.getByText("Entregue", { exact: true }).first().waitFor();
+    await deliveredDialog.getByText("WhatsApp entregue", { exact: true }).first().waitFor();
+    await deliveredDialog.getByText("Ver canais e tentativas", { exact: true }).first().click();
 
     assert.equal(await deliveredDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
 
-    await deliveredDialog.getByText("Histórico de comunicações e preferências", { exact: true }).click();
+    await deliveredDialog.getByText("Preferências de comunicação", { exact: true }).click();
     await deliveredDialog.getByText("SMS · Autorizado", { exact: true }).waitFor();
     const capture = process.env.NOTIFICATION_TEST_SCREENSHOTS;
     if (capture) for (const width of [320,390,1366]) {
@@ -345,18 +340,34 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     const fallbackBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 2,/ });
     await fallbackBooking.click();
     const fallbackDialog = adminPage.getByRole("dialog");
-    await fallbackDialog.getByText(/Aceite pelo fornecedor · entrega por confirmar/i).waitFor();
+    await fallbackDialog.getByText("Email aceite pelo fornecedor", { exact: true }).waitFor();
+    // The local fixture supplies verified delivery evidence. The earlier HTTP
+    // acceptance and the failed WhatsApp/SMS attempts remain in the audit.
+    await db.query("UPDATE appointment_notification_events SET email_delivered_at = now() AT TIME ZONE 'UTC' WHERE id = $1", [email.event_id]);
+    const proven = await (await restartedContext.request.get(`/api/appointments/${c}/communication`)).json();
+    assert.equal(proven.current[0]?.email, "delivered");
+    assert.equal(proven.current[0]?.needsAttention, false);
+    assert.ok(proven.current[0]?.steps.some(step => step.channel === "email" && step.status === "delivered"));
+    await fallbackDialog.getByText("Email entregue", { exact: true }).waitFor({ timeout: 35_000 });
+    await fallbackDialog.getByText("Ver canais e tentativas", { exact: true }).first().click();
+    if (capture) for (const width of [390, 1366]) {
+      await adminPage.setViewportSize({ width, height: 900 });
+      await fallbackDialog.getByRole("region", { name: "Comunicação com o cliente" }).screenshot({
+        path: path.join(capture, `email-entregue-${width}.png`), animations: "disabled",
+      });
+    }
 
     assert.equal(await fallbackDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     await adminPage.keyboard.press("Escape");
     await fallbackDialog.waitFor({ state: "hidden" });
     await adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 5,/ }).click();
     const dialog = adminPage.getByRole("dialog");
-    await dialog.getByText("A aguardar confirmação de entrega", { exact: true }).first().waitFor();
+    await dialog.getByText("Ver canais e tentativas", { exact: true }).first().click();
     await dialog.getByText("A aguardar resultado do SMS", { exact: true }).waitFor();
     assert.equal(await dialog.getByText("Email alternativo pendente", { exact: true }).count(), 0);
     await adminPage.keyboard.press("Escape");
     await adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 4,/ }).click();
+    await dialog.getByText("Ver canais e tentativas", { exact: true }).first().click();
     await dialog.getByText("Aceite pelo fornecedor", { exact: true }).waitFor();
     await dialog.getByText("A aguardar resultado do SMS", { exact: true }).waitFor();
 
@@ -367,8 +378,38 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     const detail = await (await restartedContext.request.get(detailRoute)).json();
     const contact = detail.contacts.find(contact => contact.eventId === omitted.event_id);
     assert.ok(contact);
+    const alertsPath = "/api/admin/appointment-communication/alerts";
+    const alerts = await (await restartedContext.request.get(alertsPath)).json();
+    assert.ok(alerts.some(alert => alert.appointmentId === manualId));
+    for (const resolvedId of [a, b, c]) assert.ok(!alerts.some(alert => alert.appointmentId === resolvedId));
+    await adminPage.reload();
+    const intervention = adminPage.getByRole("region", { name: "Comunicações a resolver" });
+    const reveal = intervention.locator("button[aria-controls]").first();
+    await reveal.click();
+    await intervention.getByText("QA Simulation 6", { exact: true }).waitFor();
+    await adminPage.getByRole("tab", { name: "Agenda", exact: true }).click();
+    await adminPage.setViewportSize({ width: 1366, height: 900 });
+    const manualStart = new Date();
+    manualStart.setUTCDate(manualStart.getUTCDate() + 8);
+    const weeksAhead = Math.floor(((new Date().getUTCDay() + 6) % 7 + 8) / 7);
+    for (let week = 0; week < weeksAhead; week++) await adminPage.getByRole("button", { name: "Semana seguinte" }).click();
+    const dateInAgenda = new Intl.DateTimeFormat("pt-PT", {
+      day: "2-digit", month: "2-digit", timeZone: "Europe/Lisbon",
+    }).format(manualStart);
+    await adminPage.getByRole("button", { name: new RegExp(dateInAgenda) }).first().click();
+    const appointmentInAgenda = adminPage.getByRole("button", { name: /QA Simulation 6/ }).filter({
+      has: adminPage.getByText("Comunicação a resolver", { exact: true }),
+    });
+    await appointmentInAgenda.first().waitFor();
+    if (capture) for (const width of [390, 1366]) {
+      await adminPage.setViewportSize({ width, height: 900 });
+      await intervention.screenshot({ path: path.join(capture, `comunicacoes-a-resolver-${width}.png`), animations: "disabled" });
+      await reveal.click();
+      await adminPage.screenshot({ path: path.join(capture, `agenda-${width}.png`), animations: "disabled" });
+      await reveal.click();
+    }
     const attempts = await Promise.all([1, 2].map(() => restartedContext.request.post(detailRoute + "/manual-whatsapp", {
-      data: { action:"contacted", eventId:contact.eventId, snapshot:contact.snapshot },
+      data: { action:"contacted", eventId:contact.eventId, snapshot:contact.snapshot, method: "phone" },
     })));
     assert.ok(attempts.some(response => response.status() === 200));
     assert.deepEqual((await db.query("SELECT action FROM audit_logs WHERE entity_type='appointment' AND entity_id=$1 AND action='appointment.whatsapp_manual_contacted'", [manualId])).rows,
@@ -377,12 +418,64 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     assert.ok(timeline.events.some(event => event.activity.some(step => step.status === "contacted" && step.actor)));
     const after = await (await restartedContext.request.get(detailRoute)).json();
     assert.equal(after.contacts?.length ?? 0, 0);
+    assert.equal(after.current[0]?.manualContact?.method, "phone");
     assert.equal((await read(manualId)).email_id, null);
+    assert.ok(!(await (await restartedContext.request.get(alertsPath)).json()).some(alert => alert.appointmentId === manualId));
+    await adminPage.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await adminPage.getByRole("button", { name: "Próximas" }).click();
+    await adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 6,/ }).click();
+    await adminPage.getByRole("button", { name: "Histórico", exact: true }).click();
+    const history = adminPage.getByRole("dialog");
+    await history.getByText("Ver comunicações da marcação", { exact: true }).click();
+    const recorded = history.getByText("Contacto manual efetuado", { exact: true });
+    await recorded.waitFor();
+    assert.equal(await history.getByRole("button", { name: "Marcar como contactado" }).count(), 0);
+    if (capture) for (const width of [390, 1366]) {
+      await adminPage.setViewportSize({ width, height: 900 });
+      await recorded.scrollIntoViewIfNeeded();
+      await history.getByRole("region", { name: "Comunicação com o cliente" }).screenshot({
+        path: path.join(capture, `historico-cliente-${width}.png`), animations: "disabled",
+      });
+    }
     await stopChild(child);
     await db.query("UPDATE appointment_notification_events SET created_at='2000-01-01' WHERE id=$1", [delivered.event_id]);
     await expectBlocked(simulation, /pre-existing outbox/);
-    await start({ ...common, DATABASE_URL: dsn + "/baptista_normal_test", BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "false" }, false);
+    const normal = {
+      ...common, DATABASE_URL: dsn + "/baptista_normal_test", BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "false",
+      NOTIFICATION_OUTBOX_WORKER_ENABLED: "false",
+    };
+    await start(normal, false);
     assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM appointment_sms_attempts")).rows[0].n, 0);
+    await normalDb.query(`WITH professional AS (
+      INSERT INTO barbers(name,specialty) VALUES('Barbeiro de rollback','Corte') RETURNING id
+    ), booking AS (
+      INSERT INTO appointments(location_id,barber_id,start_time,customer_name,customer_phone,cancel_token,status,notification_revision)
+      SELECT 1,id,TIMESTAMP '2038-01-02 10:00','QA Rollback','','qa-rollback-not-a-public-receipt','booked',1
+      FROM professional RETURNING id,start_time
+    )
+    INSERT INTO appointment_notification_events(appointment_id,event_type,event_key,event_revision,appointment_start_time)
+    SELECT id,'appointment_confirmation','qa-rollback-existing-outbox',1,start_time FROM booking`);
+    const snapshot = () => normalDb.query(`
+      SELECT e.id, e.event_revision, e.whatsapp_status, e.email_status, e.processing_started_at,
+        e.processing_completed_at, a.status FROM appointment_notification_events e
+      INNER JOIN appointments a ON a.id=e.appointment_id WHERE e.event_key='qa-rollback-existing-outbox'
+    `).then(({ rows }) => rows);
+    const beforeRollback = await snapshot();
+    assert.equal(beforeRollback.length, 1);
+    const rollback = process.env.BAPTISTA_SMS_ROLLBACK_CHECKOUT;
+    if (rollback) {
+      assert.equal((await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: rollback })).stdout.trim(),
+        "d4884889643e72338fb82a9e747e1186952eb653");
+      await stopChild(child);
+      await start(normal, false, rollback);
+      const restored = await newIsolatedContext();
+      assert.equal((await restored.request.get("/booking")).status(), 200);
+      assert.equal((await restored.request.post("/api/admin/login", { data: { username: "admin", password } })).status(), 200);
+      assert.equal((await restored.request.get("/api/admin/appointment-communication/alerts")).status(), 200);
+      assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 20);
+      assert.deepEqual(await snapshot(), beforeRollback);
+      await restored.close();
+    }
     assert.equal(await readFile(blockedPath, "utf8"), "", "the application attempted a non-loopback connection");
   } finally {
     await browser?.close();
