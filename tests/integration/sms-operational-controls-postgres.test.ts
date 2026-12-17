@@ -141,6 +141,48 @@ test("the consolidated BulkGate transport sends one SMS segment and holds ambigu
   assert.equal(calls.length, 1);
 });
 
+test("BulkGate separates recipient-level acceptance, rejection and retention from ambiguity", () => {
+  const number = "+351919000000";
+  const result = (row: Record<string, unknown>, httpStatus = 200) =>
+    interpretBulkGateSmsResponse({ data: { response: [{ number, channel: "sms", ...row }] } }, number, httpStatus);
+  const parts = { message_id: "fixture-message", part_id: ["fixture-part"] };
+  assert.deepEqual(result({ status: "accepted", ...parts }), { status: "accepted", messageId: "fixture-message", partId: "fixture-part" });
+  assert.deepEqual(result({ status: "paused_in_outbox" }), { status: "unknown", reason: "SMS_PROVIDER_HELD" });
+  assert.deepEqual(result({ status: "scheduled_to_next_day", ...parts }), { status: "unknown", reason: "SMS_PROVIDER_HELD", messageId: "fixture-message", partId: "fixture-part" });
+  assert.deepEqual(result({ status: "scheduled" }), { status: "unknown", reason: "SMS_PROVIDER_DEFERRED" });
+  assert.deepEqual(result({ status: "discarded", error: "fixture" }), { status: "failed", reason: "SMS_PROVIDER_QUOTA_REACHED" });
+  assert.deepEqual(result({ status: "invalid_number", error: "fixture" }), { status: "failed", reason: "SMS_PROVIDER_REJECTED" });
+  for (const ambiguous of [
+    result({ status: "paused_in_outbox", number: "+351919000001" }),
+    result({ status: "discarded", ...parts }), result({ status: "duplicity_message" }),
+    result({ status: "error", error: "fixture" }), result({ status: "new_status" }),
+    result({ status: "accepted", ...parts }, 429),
+    interpretBulkGateSmsResponse({ data: { total: { status: { paused_in_outbox: 1 } } } }, number),
+    interpretBulkGateSmsResponse({ code: 409, type: "request_is_in_progress", error: "fixture" }, number, 409),
+    interpretBulkGateSmsResponse({ code: 429, type: "future", error: "fixture" }, number, 502),
+  ]) assert.deepEqual(ambiguous, { status: "unknown", reason: "SMS_RESPONSE_UNKNOWN" });
+  assert.deepEqual(interpretBulkGateSmsResponse({ code: 429, error: "fixture" }, number, 429),
+    { status: "failed", reason: "SMS_PROVIDER_QUOTA_REACHED" });
+});
+
+test("BulkGate balance lookup uses the documented API and verifies the wallet and minimum", async () => {
+  let response: unknown = { data: { wallet: "qa-wallet", credit: 0.425, currency: "credits", free_messages: 0 } };
+  const provider = createBulkGateSmsProvider({ applicationId: "321", applicationToken: "fixture-token-only-local",
+    senderId: "Baptista", wallet: { id: "qa-wallet", minimumCreditsMicros: 425_000 } }, async (url, init) => {
+    assert.equal(url, "https://portal.bulkgate.com/api/2.0/advanced/info");
+    assert.equal(init?.method, "POST");
+    assert.equal(new Headers(init?.headers).get("idempotency-key"), null);
+    return Response.json(response);
+  });
+  assert.equal(await provider.checkAvailability?.(), null);
+  response = { data: { wallet: "qa-wallet", credit: 0.424999, currency: "credits" } };
+  assert.equal(await provider.checkAvailability?.(), "SMS_PROVIDER_LOW_CREDIT");
+  response = { data: { wallet: "other-wallet", credit: 100, currency: "credits" } };
+  assert.equal(await provider.checkAvailability?.(), "SMS_PROVIDER_BALANCE_UNVERIFIED");
+  response = { data: { wallet: "qa-wallet", credit: "100", currency: "credits" } };
+  assert.equal(await provider.checkAvailability?.(), "SMS_PROVIDER_BALANCE_UNVERIFIED");
+});
+
 test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout: 120_000 }, async t => {
   const listener = createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -282,8 +324,10 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
           locationIds: scope.locationIds, eligibleFrom: policy.eligibleFrom.toISOString(), monthlySegments: 2,
           monthlyBudgetEurMicros: 34_000, segmentCostEurMicros: 17_000, hourlyMessages: 2,
           dailyPerContact: 1, perAppointment: 1,
+          dailyMessages: 2, wallet: { id: "qa-wallet", minimumCreditsMicros: 425_000 },
         }),
-      }, async (_url, init) => {
+      }, async (url, init) => {
+        if (String(url).endsWith("/info")) return Response.json({ data: { wallet: "qa-wallet", credit: 1, currency: "credits" } });
         const payload = JSON.parse(String(init?.body));
         return Response.json({ data: { number: payload.number[0], channel: "sms", status: "accepted",
           message_id: "fixture-bulk-message", part_id: ["fixture-bulk-part"] } });
@@ -349,6 +393,63 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       } finally {
         await new Promise<void>((resolve, reject) => http.close(error => error ? reject(error) : resolve()));
       }
+    });
+
+    async function readInternalAlertConditions(businessKey: string) {
+      const sql = await readFile("script/notification-sms-internal-usage.sql", "utf8");
+      const alerts = sql.match(/SELECT business_key, provider, reason AS condition,[\s\S]+?ORDER BY provider, reason;/)?.[0];
+      assert.ok(alerts);
+      const { rows } = await pool.query(alerts.replace(':"schema"', '"public"').replace(":'business_key'", "$1"), [businessKey]);
+      return rows.map((row) => row.condition).sort();
+    }
+    await t.test("concurrent BulkGate attempts share the daily reservation and do not resend held messages", async () => {
+      const current = { ...policy, locationIds: [site.id], businessKey: "qa-bulk-held", providerKey: "bulkgate-321",
+        limits: { ...policy.limits, dailyMessages: 1 } };
+      let calls = 0;
+      const engine = createAppointmentSmsFallback(pool, createBulkGateSmsProvider({
+        applicationId: "321", applicationToken: "fixture-token-only-local", senderId: "BeautySalon",
+      }, async (_url, init) => {
+        calls++;
+        const { number } = JSON.parse(String(init?.body));
+        return Response.json({ data: { response: [{ number: number[0], channel: "sms", status: "paused_in_outbox" }] } });
+      }), current, () => now);
+      await setPause(current.businessKey, false, current.providerKey);
+      const first = await fixture(engine, site.id, "failed", "+351919000001");
+      const second = await fixture(engine, site.id, "failed", "+351919000002");
+      await Promise.all([engine.canContinueToEmail(first.eventId), engine.canContinueToEmail(first.eventId), engine.canContinueToEmail(second.eventId)]);
+      const rows = await Promise.all([attempt(first.eventId), attempt(second.eventId)]);
+      const held = rows.find(row => row.status === "unknown");
+      const skipped = rows.find(row => row.status === "skipped");
+      assert.equal(held.reason, "SMS_PROVIDER_HELD");
+      assert.equal(skipped.reason, "DAILY_LIMIT");
+      assert.deepEqual(await readInternalAlertConditions(current.businessKey), ["DAILY_LIMIT", "SMS_PROVIDER_HELD"]);
+      assert.equal(await engine.canContinueToEmail(held.event_id), false);
+      assert.equal(calls, 1);
+      const timeline = await readNotificationTimeline(pool, { id: held.appointment_id, locationId: site.id });
+      assert.match(JSON.stringify(timeline), /"unknown"/);
+      assert.doesNotMatch(JSON.stringify(timeline), /SMS_PROVIDER_HELD|DAILY_LIMIT|estimated_cost|bulkgate/);
+    });
+
+    await t.test("insufficient credit prevents submission and allows the existing email policy", async () => {
+      const current = { ...policy, locationIds: [site.id], businessKey: "qa-bulk-low", providerKey: "bulkgate-321" };
+      let reads = 0;
+      const provider = createBulkGateSmsProvider({ applicationId: "321", applicationToken: "fixture-token-only-local",
+        senderId: "BeautySalon", wallet: { id: "qa-wallet", minimumCreditsMicros: 425_000 } }, async (url) => {
+        assert.match(String(url), /\/info$/);
+        reads++;
+        return Response.json({ data: { wallet: "qa-wallet", credit: 0.1, currency: "credits" } });
+      });
+      const engine = createAppointmentSmsFallback(pool, provider, current, () => now);
+      await setPause(current.businessKey, false, current.providerKey);
+      const event = await fixture(engine, site.id, "failed", "+351919000003");
+      const outcomes = await Promise.all(Array.from({ length: 5 }, () => engine.canContinueToEmail(event.eventId)));
+      assert.ok(outcomes.includes(true));
+      const saved = await attempt(event.eventId);
+      assert.equal(saved.status, "skipped");
+      assert.equal(saved.reason, "SMS_PROVIDER_LOW_CREDIT");
+      assert.equal(saved.started_at, null);
+      assert.equal(reads, 1);
+      assert.deepEqual(await readInternalAlertConditions(current.businessKey), ["SMS_PROVIDER_LOW_CREDIT"]);
     });
 
     await t.test("concurrent reservations use exact micros, isolate usage and reconcile a verified debit once", async () => {

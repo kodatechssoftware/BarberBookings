@@ -15,8 +15,13 @@ const policySchema = z.strictObject({
   monthlyBudgetEurMicros: positiveInteger,
   segmentCostEurMicros: positiveInteger,
   hourlyMessages: positiveInteger,
+  dailyMessages: positiveInteger,
   dailyPerContact: positiveInteger,
   perAppointment: positiveInteger,
+  wallet: z.strictObject({
+    id: z.string().regex(/^[a-zA-Z0-9_-]{1,60}$/),
+    minimumCreditsMicros: positiveInteger,
+  }),
 });
 
 export function prepareBulkGateSmsRuntime(
@@ -41,9 +46,9 @@ export function prepareBulkGateSmsRuntime(
   }
   const policy = policySchema.safeParse(candidate);
   if (!policy.success) throw new Error("Invalid BulkGate SMS policy");
-  const { locationIds, eligibleFrom, ...limits } = policy.data;
+  const { locationIds, eligibleFrom, wallet, ...limits } = policy.data;
   const scope = { businessKey, providerKey: "bulkgate-" + applicationId, locationIds };
-  const provider = createBulkGateSmsProvider({ applicationId, applicationToken, senderId, senderVerified: true, country: "pt" }, request);
+  const provider = createBulkGateSmsProvider({ applicationId, applicationToken, senderId, senderVerified: true, country: "pt", wallet }, request);
   const engine = createAppointmentSmsFallback(pool, provider, {
     ...scope, enabled: true, eligibleFrom: new Date(eligibleFrom), contactKeySecret, limits,
   });
