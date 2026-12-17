@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import net from "node:net";
 import EmbeddedPostgres from "embedded-postgres";
+import { stopEmbeddedPostgres } from "./embedded-postgres-lifecycle";
 import pg from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { boolean, integer, pgSchema, text, timestamp } from "drizzle-orm/pg-core";
@@ -273,7 +274,7 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 23, "a fresh empty application schema must apply the 18 DEV migrations and the 3 recovery migrations");
+  assert.equal(freshRun.applied.length, 28, "a fresh schema must apply the complete Baptista DEV ledger");
   assert.ok(freshRun.applied.includes("0037_public_booking_recovery.sql"));
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
@@ -312,7 +313,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 23);
+  assert.equal(secondFreshRun.alreadyApplied, 28);
 
   const firstRun = await runSchemaMigrations(pool, {
     schemaName: schema,
@@ -1033,6 +1034,11 @@ try {
     "0039_appointment_email_outcome.sql",
     "0040_simulated_sms_fallback.sql",
     "0041_notification_preference_audit.sql",
+    "0042_sms_operational_controls.sql",
+    "0043_private_communication_records.sql",
+    "0044_appointment_email_delivery_evidence.sql",
+    "0045_appointment_resend_email_receipts.sql",
+    "0046_appointment_bulkgate_reports.sql",
   ]);
   assert.equal(compensationMigrationRun.alreadyApplied, 13);
   assert.equal(Number((await pool.query(`
@@ -1176,7 +1182,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondCompensationRun.applied.length, 0);
-  assert.equal(secondCompensationRun.alreadyApplied, 23);
+  assert.equal(secondCompensationRun.alreadyApplied, 28);
 
   const indexes = new Set((await pool.query(`SELECT indexname FROM pg_indexes WHERE schemaname = $1`, [schema])).rows.map((row) => row.indexname));
   for (const index of [
@@ -1897,7 +1903,7 @@ try {
 } finally {
   if (applicationPool) await applicationPool.end();
   if (pool) await pool.end();
-  await embedded.stop().catch(() => undefined);
+  await stopEmbeddedPostgres(embedded, databaseDir);
   await rm(databaseDir, { recursive: true, force: true });
   await rm(preServiceTermsMigrationsDirectory, { recursive: true, force: true });
   await rm(preExtrasMigrationsDirectory, { recursive: true, force: true });

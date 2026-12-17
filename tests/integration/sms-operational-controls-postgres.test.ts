@@ -20,6 +20,7 @@ import { bulkGateDeliveryPath, reconcileBulkGateDeliveryReports } from "../../se
 import { prepareBulkGateSmsRuntime } from "../../server/sms-bulkgate-runtime";
 import { readNotificationTimeline } from "../../server/notification-operations";
 import { runSchemaMigrations } from "../../server/migrations";
+import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 import { createSimulatedSmsProvider, measureSmsText, type SmsOutcome, type SmsSubmission } from "../../server/sms-provider";
 
 test("Baptista SMS formatter keeps the establishment when the sender is unverified", () => {
@@ -204,6 +205,7 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
     await promisify(execFile)(process.execPath, ["node_modules/drizzle-kit/bin.cjs", "push", "--force"], {
       env, timeout: 35_000, windowsHide: true,
     });
+    await prepareDevMigrationFixture(pool);
     await runSchemaMigrations(pool, { environment: env });
     const { rows: [site] } = await pool.query("SELECT id FROM locations WHERE is_default");
     const { rows: [otherSite] } = await pool.query(

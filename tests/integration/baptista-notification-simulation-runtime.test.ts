@@ -16,6 +16,7 @@ import { chromium } from "playwright";
 import pg from "pg";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { runSchemaMigrations } from "../../server/migrations";
+import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 
 async function availablePort() {
   const server = createServer().listen(0, "127.0.0.1");
@@ -90,7 +91,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     ...safeEnv, DOTENV_CONFIG_PATH: emptyEnv, TEST_BLOCKED_EGRESS: blockedPath, TZ: "UTC",
     KODATECHS_NOTIFICATION_DIAGNOSTICS_TOKEN: operatorToken,
     NODE_ENV: "development", APP_ENV: "development", BUSINESS_VERTICAL: "barber", DATABASE_SCHEMA: "public",
-    MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", DEMO_MODE: "false",
+    MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", AUTH_RUNTIME_MODE: "canonical", BEAUTY_V2_FEATURES_ENABLED: "true", DEMO_MODE: "false",
     PUBLIC_URL: baseURL, PORT: String(httpPort), PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
     PUBLIC_BOOKING_RECOVERY_MODE: "optional",
     SESSION_SECRET: "local-disposable-simulation-new-browser-secret", ADMIN_INITIAL_PASSWORD: password,
@@ -152,7 +153,11 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
       await execFileAsync(process.execPath, ["node_modules/drizzle-kit/bin.cjs", "push", "--force"], {
         env: { ...common, DATABASE_URL: url }, timeout: 35_000, windowsHide:true,
       });
+      await prepareDevMigrationFixture(pool);
       await runSchemaMigrations(pool, { environment: common });
+      const { rows: [admin] } = await pool.query(`INSERT INTO users(username,email,display_name,password_hash,status)
+        VALUES('admin','admin@example.test','Admin Simulation',$1,'active') RETURNING id`, [await bcrypt.hash(password, 4)]);
+      await pool.query("INSERT INTO user_access_scopes(user_id,location_id,preset_key) VALUES($1,NULL,'administrator')", [admin.id]);
     }
     await expectBlocked({ ...simulation, APP_ENV: "production" }, /local Baptista development runtime/);
     await expectBlocked({ ...simulation, RESEND_API_KEY: "synthetic-blocked-key" }, /external provider configuration/);
@@ -164,7 +169,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     await db.query("INSERT INTO services(name,description,price,duration) VALUES('Corte de teste','Teste',2000,60)");
     await db.query("INSERT INTO barber_locations(barber_id,location_id,is_active) VALUES(1,1,true)");
     await db.query("INSERT INTO service_locations(service_id,location_id,is_active) VALUES(1,1,true)");
-    await db.query("INSERT INTO barber_services(barber_id,service_id) VALUES(1,1)");
+    await db.query("INSERT INTO barber_services(barber_id,service_id,location_id) VALUES(1,1,1)");
     await db.query("INSERT INTO shop_availability(location_id,day_of_week,start_time,end_time,is_open) SELECT 1,d,'08:00','20:00',true FROM generate_series(0,6) d");
     await db.query("INSERT INTO barber_availability(location_id,barber_id,day_of_week,start_time,end_time,is_working) SELECT 1,1,d,'08:00','20:00',true FROM generate_series(0,6) d");
 
@@ -274,9 +279,12 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     const scopedHeaders = { "x-location-id": String(otherLocation.id) };
     assert.ok([403,404].includes((await context.request.get(operationsPath, { headers: scopedHeaders })).status()));
     assert.ok([403,404].includes((await context.request.put(preferenceRoute, { headers: scopedHeaders, data: preference })).status()));
-    await db.query("INSERT INTO barbers(name,specialty,email,password) VALUES('QA Viewer','Cuts','viewer@example.test',$1)", [await bcrypt.hash(password, 4)]);
+    const { rows: [viewer] } = await db.query(`INSERT INTO users(username,email,display_name,password_hash,status)
+      VALUES('viewer','viewer@example.test','QA Viewer',$1,'active') RETURNING id`, [await bcrypt.hash(password, 4)]);
+    await db.query("INSERT INTO user_access_scopes(user_id,location_id,preset_key) VALUES($1,1,'professional')", [viewer.id]);
+    await db.query("INSERT INTO barbers(name,specialty,user_id) VALUES('QA Viewer','Cuts',$1)", [viewer.id]);
     const restricted = await newIsolatedContext();
-    const viewerLogin = await restricted.request.post("/api/admin/login", { data: { username: "viewer@example.test", password } });
+    const viewerLogin = await restricted.request.post("/api/admin/login", { data: { username: "viewer", password } });
     assert.equal(viewerLogin.status(), 200, await viewerLogin.text());
     assert.ok([403,404].includes((await restricted.request.get(operationsPath)).status()));
     assert.ok([403,404].includes((await restricted.request.put(preferenceRoute, { data: preference })).status()));
@@ -465,14 +473,14 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     const rollback = process.env.BAPTISTA_SMS_ROLLBACK_CHECKOUT;
     if (rollback) {
       assert.equal((await execFileAsync("git", ["rev-parse", "HEAD"], { cwd: rollback })).stdout.trim(),
-        "d4884889643e72338fb82a9e747e1186952eb653");
+        "d92aa83945287df87eb1654169064ad0346f7f00");
       await stopChild(child);
       await start(normal, false, rollback);
       const restored = await newIsolatedContext();
       assert.equal((await restored.request.get("/booking")).status(), 200);
       assert.equal((await restored.request.post("/api/admin/login", { data: { username: "admin", password } })).status(), 200);
       assert.equal((await restored.request.get("/api/admin/appointment-communication/alerts")).status(), 200);
-      assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 22);
+      assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 28);
       assert.deepEqual(await snapshot(), beforeRollback);
       await restored.close();
     }
