@@ -19,6 +19,7 @@ export interface SmsProvider {
   // Only an adapter that guarantees this verified sender on every submission may set it.
   readonly verifiedSenderId?: string;
   supportsRecipient?(recipient: string): boolean;
+  checkAvailability?(): Promise<"SMS_PROVIDER_LOW_CREDIT" | "SMS_PROVIDER_BALANCE_UNVERIFIED" | null>;
   submit(submission: SmsSubmission): Promise<SmsOutcome>;
 }
 

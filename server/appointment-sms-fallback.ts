@@ -15,6 +15,7 @@ type PilotLimits = {
   monthlyBudgetEurMicros: number;
   segmentCostEurMicros: number;
   hourlyMessages: number;
+  dailyMessages: number;
   dailyPerContact: number;
   perAppointment: number;
   spikeWindowMinutes: number;
@@ -29,6 +30,7 @@ const defaultLimits: PilotLimits = {
   monthlyBudgetEurMicros: 8_000_000,
   segmentCostEurMicros: 80_000,
   hourlyMessages: 10,
+  dailyMessages: Number.MAX_SAFE_INTEGER,
   dailyPerContact: 2,
   perAppointment: 3,
   spikeWindowMinutes: 60,
@@ -267,13 +269,15 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       if (!inserted.rowCount) return false;
       const status = receipt.status === "temporary" ? "unknown" : receipt.status;
       const advances = receiptPrecedence.indexOf(status) > receiptPrecedence.indexOf(saved.status);
+      const identifiesHold = saved.status === "unknown" && status === "unknown"
+        && receipt.receiptKey === "submission:result" && (reason === "SMS_PROVIDER_HELD" || reason === "SMS_PROVIDER_DEFERRED");
       await client.query(`
         UPDATE ${table("appointment_sms_attempts")}
-        SET status = CASE WHEN $2 THEN $3 ELSE status END, reason = CASE WHEN $2 THEN $4 ELSE reason END,
+        SET status = CASE WHEN $2 THEN $3 ELSE status END, reason = CASE WHEN $2 OR $8 THEN $4 ELSE reason END,
           provider_message_id = coalesce(provider_message_id, $5), provider_part_id = coalesce(provider_part_id, $7),
           updated_at = $6, started_at = coalesce(started_at, $6)
         WHERE id = $1
-      `, [attempt.id, advances, status, reason, receipt.messageId ?? null, receivedAt, receipt.partId ?? null]);
+      `, [attempt.id, advances, status, reason, receipt.messageId ?? null, receivedAt, receipt.partId ?? null, identifiesHold]);
       if (receipt.status === "delivered") await client.query(`
         UPDATE ${table("appointment_notification_events")}
         SET email_status = 'not_needed', updated_at = $2::timestamptz AT TIME ZONE 'UTC'
@@ -302,12 +306,13 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
 
   async function budgetReason(client: PoolClient, event: LockedEvent, key: string, segments: number, at: Date, month: string) {
     const { rows: [usage] } = await client.query<{
-      segments: number; micros: string; hourly: number; contact: number; appointment: number; wa_total: number; wa_failures: number;
+      segments: number; micros: string; hourly: number; daily: number; contact: number; appointment: number; wa_total: number; wa_failures: number;
     }>(`
       WITH usage AS (
         SELECT coalesce(sum(segments) FILTER (WHERE budget_month = $2::date), 0)::int AS segments,
           coalesce(sum(${budgetedCostSql}) FILTER (WHERE budget_month = $2::date), 0)::text AS micros,
           count(*) FILTER (WHERE reserved_at > $3::timestamptz - interval '1 hour')::int AS hourly,
+          count(*) FILTER (WHERE reserved_at >= date_trunc('day', $3::timestamptz, $9::text))::int AS daily,
           count(*) FILTER (WHERE contact_key = $4 AND reserved_at > $3::timestamptz - interval '1 day')::int AS contact,
           count(*) FILTER (WHERE appointment_id = $5)::int AS appointment
         FROM ${table("appointment_sms_attempts")} WHERE business_key = $1 AND status NOT IN ('skipped', 'suppressed')
@@ -318,12 +323,13 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
           AND n.whatsapp_attempted_at >= ($3::timestamptz AT TIME ZONE 'UTC') - ($7::int * interval '1 minute')
       )
       SELECT * FROM usage CROSS JOIN whatsapp
-    `, [policy.businessKey, month, at, key, event.appointment_id, policy.locationIds, limits.spikeWindowMinutes, policy.eligibleFrom]);
+    `, [policy.businessKey, month, at, key, event.appointment_id, policy.locationIds, limits.spikeWindowMinutes, policy.eligibleFrom, policy.businessTimeZone ?? "Europe/Lisbon"]);
     if (usage.wa_failures >= limits.spikeMinimumFailures
       && 100 * usage.wa_failures >= limits.spikeFailurePercent * usage.wa_total) return "WHATSAPP_FAILURE_SPIKE";
     if (usage.appointment >= limits.perAppointment) return "APPOINTMENT_LIMIT";
     if (usage.contact >= limits.dailyPerContact) return "CONTACT_LIMIT";
     if (usage.hourly >= limits.hourlyMessages) return "HOURLY_LIMIT";
+    if (usage.daily >= limits.dailyMessages) return "DAILY_LIMIT";
     const newSegments = usage.segments + segments;
     const usedMicros = BigInt(usage.micros);
     const newMicros = usedMicros + BigInt(segments) * BigInt(limits.segmentCostEurMicros);
@@ -389,6 +395,9 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
   }
 
   async function submit(reservation: Extract<Reservation, { attemptId: string }>) {
+    // Keep the balance lookup outside the dispatch transaction. The original
+    // lock, pause check and reservation expiry still fence the actual send.
+    const unavailable = await provider.checkAvailability?.().catch(() => "SMS_PROVIDER_BALANCE_UNVERIFIED" as const);
     const submission = await transaction(pool, async client => {
       if (!await lockEvent(client, reservation.eventId)) return undefined;
       const event = await readEvent(client, reservation.eventId);
@@ -433,6 +442,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
         `, [policy.businessKey, month, limits.monthlyBudgetEurMicros]);
         if (!usage.within_budget) skipReason = "MONTHLY_BUDGET_LIMIT";
       }
+      skipReason ??= unavailable ?? null;
       if (skipReason) {
         await client.query(`
           UPDATE ${table("appointment_sms_attempts")} SET status = 'skipped', reason = $3, updated_at = $2
