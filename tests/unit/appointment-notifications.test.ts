@@ -744,6 +744,49 @@ test("Development keeps existing defaults and appointment_updated requires expli
   }), null);
 });
 
+test("the Meta adapter separates explicit rejection from network and unreadable responses", async (t) => {
+  const config = {
+    WHATSAPP_NOTIFICATIONS_ENABLED: "true",
+    MESSAGING_PROVIDER: "meta",
+    META_WHATSAPP_GRAPH_API_VERSION: "v25.0",
+    META_WHATSAPP_WABA_ID: "waba",
+    META_WHATSAPP_PHONE_NUMBER_ID: "phone",
+    META_WHATSAPP_ACCESS_TOKEN: "fake",
+    META_WHATSAPP_DEV_ALLOWLIST: "+351910000000",
+    META_WHATSAPP_CONFIRMATION_TEMPLATE: "appointment_confirmation_v1",
+  };
+  const previous = Object.entries(config).map(([name]) => [name, process.env[name]] as const);
+  Object.assign(process.env, config);
+  t.after(() => previous.forEach(([name, value]) => {
+    if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  }));
+  const send = () => sendMetaTemplate({
+    recipient: "+351910000000", eventType: "appointment_confirmation", customerName: "Cliente QA",
+    locationName: "Local QA", serviceName: "Serviço QA", barberName: "Profissional QA",
+    startTime: new Date("2026-09-15T13:30:00.000Z"), timeZone: "Europe/Lisbon", address: "Morada QA", managementToken: token,
+  });
+  let respond: () => Promise<Response> = async () => { throw new TypeError("fetch failed"); };
+  t.mock.method(globalThis, "fetch", () => respond());
+  assert.equal((await send()).outcome, "unknown");
+  for (const [status, response, expected, providerStatus] of [
+    [200, "{}", "unknown", "META_AMBIGUOUS"], [502, '{"error":{"code":2}}', "unknown", "META_AMBIGUOUS"],
+    [429, '{"error":{"code":4}}', "unknown", "META_TRANSIENT"], [400, "unreadable", "unknown", "META_AMBIGUOUS"],
+    [408, '{"error":{"code":131026}}', "unknown", "META_AMBIGUOUS"],
+    [400, '{"error":{"code":131056}}', "unknown", "META_TRANSIENT"],
+    [400, '{"error":{"code":131026,"is_transient":true}}', "unknown", "META_TRANSIENT"],
+    [400, '{"error":{"code":132001}}', "failed", "META_CONFIGURATION"],
+    [403, '{"error":{"code":131026}}', "failed", "META_CONFIGURATION"],
+    [400, '{"error":{"code":131026}}', "failed", "META_DEFINITIVE"],
+    [400, '{"error":{"code":999999}}', "unknown", "META_AMBIGUOUS"],
+  ] as const) {
+    respond = async (): Promise<Response> => new Response(response, { status });
+    const result = await send();
+    assert.equal(result.outcome, expected);
+    assert.equal(result.responseStatus, status);
+    assert.equal(result.providerStatus, providerStatus);
+  }
+});
+
 test("disabled WhatsApp or messaging provider none never calls Meta with configured template names", async () => {
   const environmentNames = ["WHATSAPP_NOTIFICATIONS_ENABLED", "MESSAGING_PROVIDER",
     "META_WHATSAPP_CONFIRMATION_TEMPLATE"] as const;

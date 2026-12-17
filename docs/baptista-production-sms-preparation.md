@@ -51,3 +51,5 @@ A transição esperada é 15/15 para 22/22. Aplicar apenas a sequência da branc
 ## BeautySalon
 
 Na Beauty, a reconciliação autenticada foi integrada separadamente a partir de `c2b4b430`, na branch `feat/beauty-resend-delivery`. A Agenda, o detalhe e o histórico usam o resultado do Resend sem alterações ao agendamento, aos pedidos ou à apresentação SMS aprovada.
+
+O ensaio local desta candidata arrancou com o schema de 22 entradas e os envios desligados, com regressão funcional em booking, Admin, fila e comunicações simuladas. Antes de ativar os novos canais, arrancou também o rollback `d4884889643e72338fb82a9e747e1186952eb653` sobre o mesmo schema, com o ledger e o evento de teste intactos. Este ensaio aplica-se à reversão antes de existir tráfego BulkGate ou de ser ativado o webhook Resend. Depois da ativação, a primeira resposta é pausar novas submissões no PostgreSQL e manter o consumidor compatível a reconciliar recibos. A publicação real exige reconfirmar o ambiente e o backup na janela.

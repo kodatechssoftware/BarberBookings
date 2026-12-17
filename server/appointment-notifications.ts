@@ -42,7 +42,7 @@ export type AppointmentNotificationDependencies = {
   storage: Pick<IStorage,
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
-    | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
+    | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt" | "startReservedNotificationWhatsapp"
     | "claimAppointmentNotificationEmailAttempt" | "startReservedNotificationEmail"
     | "markInterruptedAppointmentEmailsUnknown"
     | "claimAppointmentNotificationWebhookFallback" | "startAppointmentNotificationWebhookFallback"
@@ -533,11 +533,16 @@ async function processClaimedCore(
   await updateEvent(deps, event.id, { provider: "meta", templateName: templateName(type) });
   let result: MetaTemplateDeliveryResult;
   try {
-    result = await deps.sendWhatsApp({ recipient: appointment!.customerPhone, eventType: type,
+    const submit = () => deps.sendWhatsApp({ recipient: appointment!.customerPhone, eventType: type,
       customerName: appointment!.customerName, locationName: details.locationName,
       serviceName: details.serviceName, barberName: details.barberName,
       startTime: new Date(event.appointmentStartTime), timeZone: details.locationTimeZone,
       address: details.locationAddress, managementToken: appointment!.cancelToken });
+    const started = deps.storage.startReservedNotificationWhatsapp
+      ? await deps.storage.startReservedNotificationWhatsapp(event.id, appointment!, submit)
+      : { result: submit() };
+    if (!started) return "none";
+    result = await started.result;
   } catch {
     result = { outcome: "unknown", provider: "meta", templateName: templateName(type) || "", providerMessageId: null,
       providerStatus: "META_UNEXPECTED_ERROR", responseStatus: null, errorCode: "META_UNEXPECTED_ERROR" };
