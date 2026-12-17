@@ -26,6 +26,14 @@ function smsField(value: string) {
   return value.normalize("NFC").replace(/\s+/g, " ").trim();
 }
 
+function minimumLayouts(establishment: string, status: string, details: string) {
+  return [
+    [establishment, status, details].join("\n\n"),
+    [establishment, status].join("\n") + "\n\n" + details,
+    [establishment, status, details].join("\n"),
+  ];
+}
+
 function clock(value: Date, timeZone: string) {
   return formatServiceScheduleClock(value, timeZone).replace(":", "h");
 }
@@ -48,6 +56,8 @@ export function formatAppointmentSms(
   const name = smsField(establishment);
   if (!name) return undefined;
   const title = appointmentSmsCopy[type];
+  const plainTitle = title.replace(/[.!]$/, "");
+  const compactTitle = type === "appointment_reminder_day_before" ? "Lembrete da reserva" : plainTitle;
   const date = smsDate(start, timeZone);
   const time = clock(start, timeZone);
   const rescheduled = type === "appointment_rescheduled";
@@ -71,16 +81,22 @@ export function formatAppointmentSms(
     // Keep every distinct service interval, including appointments with gaps or overlap.
     // If even the timetable is too long, the caller must use an alternative channel.
     const windows = Array.from(new Set(intervals.map(line => line.interval)));
+    const fullDetails = [dateLine, ...full].join("\n");
     return firstSingleSegment([
-      [name, title, [dateLine, ...full].join("\n")].join("\n\n"),
-      [name, title, date, ...labelled].join("\n"),
-      [name, title, date, ...windows].join("\n"),
+      [name, title, fullDetails].join("\n\n"),
+      [name, plainTitle, fullDetails].join("\n\n"),
+      [name, compactTitle, [date, ...labelled].join("\n")].join("\n\n"),
+      ...minimumLayouts(name, compactTitle, [date, ...windows].join("\n")),
     ], details.receiptUrl);
   }
 
   const serviceName = smsField(schedule[0]?.name ?? details.serviceName ?? "");
-  const full = [name, title, serviceName, dateLine + "\n" + timeLine].filter(Boolean).join("\n\n");
-  const compact = [name, title, serviceName, date + " " + time].filter(Boolean).join("\n");
-  const essential = [name, title, date + " " + time].join("\n");
-  return firstSingleSegment([full, compact, essential], details.receiptUrl);
+  const fullDetails = dateLine + "\n" + timeLine;
+  const compactDetails = date + " " + time;
+  return firstSingleSegment([
+    [name, title, serviceName, fullDetails].filter(Boolean).join("\n\n"),
+    [name, plainTitle, serviceName, fullDetails].filter(Boolean).join("\n\n"),
+    [name, compactTitle, [serviceName, compactDetails].filter(Boolean).join("\n")].join("\n\n"),
+    ...minimumLayouts(name, compactTitle, compactDetails),
+  ], details.receiptUrl);
 }

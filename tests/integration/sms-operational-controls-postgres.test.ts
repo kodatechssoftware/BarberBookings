@@ -40,6 +40,28 @@ test("Beauty uses one SMS only when essential schedules and establishment still 
       assert.ok(body.includes(start + "-" + end));
     }
   }
+
+  const sample = formatAppointmentSms("BeautySalon Mó", "appointment_confirmation", day, "Europe/Lisbon", { schedule: [hair, nail] });
+  assert.equal(sample, "BeautySalon Mó\n\nReserva confirmada\n\n23/12/2026\n10h00-11h00\n16h00-16h30");
+  assert.deepEqual(measureSmsText(sample), { alphabet: "Unicode", units: 70, segments: 1 });
+  for (const [suffix, breaks] of [["X", 1], ["XY", 0]] as const) {
+    const name = "BeautySalon Mó" + suffix;
+    const compact = formatAppointmentSms(name, "appointment_confirmation", day, "Europe/Lisbon", { schedule: [hair, nail] });
+    assert.ok(compact?.startsWith(name + "\n"));
+    assert.deepEqual(compact!.split("\n").filter(Boolean),
+      [name, "Reserva confirmada", "23/12/2026", "10h00-11h00", "16h00-16h30"]);
+    assert.equal(compact!.split("\n\n").length - 1, breaks);
+    assert.deepEqual(measureSmsText(compact!), { alphabet: "Unicode", units: 70, segments: 1 });
+  }
+  assert.equal(formatAppointmentSms("BeautySalon MóXYZ", "appointment_confirmation", day, "Europe/Lisbon",
+    { schedule: [hair, nail] }), undefined);
+
+  const readableNames = formatAppointmentSms("BeautySalon", "appointment_confirmation", day, "Europe/Lisbon", {
+    schedule: [{ ...hair, name: "Cabelo", professionalName: "Inês" }, { ...nail, name: "Pés", professionalName: "João" }],
+  });
+  assert.equal(readableNames, "BeautySalon\n\nReserva confirmada\n\n23/12/2026\nCabelo: 10h00-11h00\nPés: 16h00-16h30");
+  assert.equal(measureSmsText(readableNames).segments, 1);
+
   const link = "https://b.test/consultar-marcacao#ref=" + "a".repeat(43);
   const long = [{ ...hair, name: "Coloração " + "ê".repeat(100) }, nail];
   const body = formatAppointmentSms("BeautySalon", "appointment_confirmation", day, "Europe/Lisbon", { schedule: long, receiptUrl: link });
