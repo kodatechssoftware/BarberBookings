@@ -472,7 +472,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
       assert.equal((await restored.request.get("/booking")).status(), 200);
       assert.equal((await restored.request.post("/api/admin/login", { data: { username: "admin", password } })).status(), 200);
       assert.equal((await restored.request.get("/api/admin/appointment-communication/alerts")).status(), 200);
-      assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 21);
+      assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 22);
       assert.deepEqual(await snapshot(), beforeRollback);
       await restored.close();
     }

@@ -1,4 +1,5 @@
 import { registerAppointmentResendWebhook } from "./appointment-resend-webhook";
+import { prepareBulkGateSmsRuntime } from "./sms-bulkgate-runtime";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import "express-async-errors";
 import express, { type Request, Response, NextFunction } from "express";
@@ -129,6 +130,7 @@ app.use((req, res, next) => {
 });
 
 registerAppointmentResendWebhook(app, pool);
+const bulkGateRuntime = prepareBulkGateSmsRuntime(app, pool, "Baptista");
 
 app.use(
   express.json({
@@ -195,6 +197,10 @@ app.use((req, res, next) => {
 });
 
 (async () => {
+  if (bulkGateRuntime) {
+    await bulkGateRuntime.assertReady();
+    Object.assign(defaultDependencies, bulkGateRuntime.dependencies);
+  }
   validateRuntimeConfiguration();
   if (beautyNotificationSimulation) await assertSimulationDatabase(pool, beautyNotificationSimulation);
   await assertBookingRecoveryReady();

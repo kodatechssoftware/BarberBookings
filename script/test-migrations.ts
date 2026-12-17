@@ -218,7 +218,7 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 21);
+  assert.equal(freshRun.applied.length, 22);
   assert.ok(freshRun.applied.includes("0037_public_booking_recovery.sql"));
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
@@ -243,7 +243,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 21);
+  assert.equal(secondFreshRun.alreadyApplied, 22);
 
   const recurringRollbackSchema = "recurring_expense_rollback_fixture";
   await pool.query(`
@@ -842,6 +842,7 @@ try {
     "0043_private_communication_records.sql",
     "0044_appointment_email_delivery_evidence.sql",
     "0045_appointment_resend_email_receipts.sql",
+    "0046_appointment_bulkgate_reports.sql",
   ]);
   assert.equal(secondVoucherMigrationRun.alreadyApplied, 15);
   const afterSmsPreparation = await captureReleaseData();
@@ -854,7 +855,7 @@ try {
     }),
   }, beforeSmsPreparation);
   assert.equal((await pool.query(`SELECT count(*)::int AS count FROM ${table("appointment_sms_attempts")}`)).rows[0].count, 0);
-  assert.equal((await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory })).alreadyApplied, 21);
+  assert.equal((await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory })).alreadyApplied, 22);
 
   process.env.DATABASE_URL = databaseUrl;
   process.env.DATABASE_SCHEMA = schema;

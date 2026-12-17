@@ -64,6 +64,7 @@ export type AppointmentNotificationDependencies = {
   remindersEnabled?: boolean;
   deferWhatsappWhenDisabled?: boolean;
   smsFallback?: AppointmentSmsFallback;
+  reconcileSmsProviderReceipts?: () => Promise<void>;
   enrollEmailReceipt?: (eventId: number) => Promise<string | undefined>;
   now?: () => Date;
 };
@@ -586,6 +587,11 @@ export async function processAppointmentNotification(id: number, deps = defaultD
 export async function processPendingAppointmentNotifications(deps = defaultDependencies, leaseMs = 60_000, shouldClaim = () => true) {
   if (!deps.processingEnabled) return 0;
   await deps.smsFallback?.reconcileInterrupted();
+  try {
+    await deps.reconcileSmsProviderReceipts?.();
+  } catch {
+    console.warn("BulkGate receipt reconciliation deferred");
+  }
   if (shouldClaim()) {
     const now = deps.now?.() ?? new Date();
     await deps.storage.markInterruptedAppointmentEmailsUnknown(new Date(now.getTime() - appointmentEmailOutcomeTimeoutMs));
