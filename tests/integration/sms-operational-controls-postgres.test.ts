@@ -32,19 +32,32 @@ test("each Baptista service works for every SMS event without changing its name"
   for (const [type, title] of Object.entries(events)) {
     for (const service of services) {
       const body = formatAppointmentSms("Baptista Barber Shop", type as keyof typeof events, day, "Europe/Lisbon", service);
-      assert.ok(body && body.includes("Baptista") && body.includes("23/12/2026") && body.includes("10h00"));
-      assert.ok(body.includes(title.replace(/[.!]$/, "")) || (type === "appointment_reminder_day_before" && body.includes("Lembrete da visita")));
-      assert.ok(body.includes(service), "the service name must be unchanged in these fixtures");
+      assert.ok(body && body.startsWith("Baptista Barber Shop\n\n") && body.includes("23/12/2026") && body.includes("10h00"));
+      assert.ok(body.includes(title.replace(/[.!]$/, "")) || (type === "appointment_reminder_day_before" && body.includes("Lembrete da reserva")));
+      if (service.includes("\u00ea")) assert.ok(!body.includes("Degrad"), "optional service must be omitted whole");
+      else assert.ok(body.includes(service), "a service that fits must retain its exact name");
       assert.equal(measureSmsText(body).segments, 1);
     }
   }
   assert.equal(formatAppointmentSms("Baptista Barber Shop", "appointment_confirmation", day, "Europe/Lisbon", "Corte simples"),
     "Baptista Barber Shop\n\nReserva confirmada!\n\nCorte simples\n\nData: 23/12/2026\nHora: 10h00");
   assert.equal(formatAppointmentSms("Baptista Barber Shop", "appointment_confirmation", day, "Europe/Lisbon", services[0]),
-    "Baptista\nReserva confirmada\nCorte de Cabelo (Degradê)\n23/12/2026 10h00");
+    "Baptista Barber Shop\n\nReserva confirmada\n\n23/12/2026 10h00");
+  const accent = formatAppointmentSms("Barbearia João", "appointment_confirmation", day, "Europe/Lisbon", "Corte Degradê");
+  assert.equal(accent, "Barbearia João\n\nReserva confirmada\n\nCorte Degradê\n23/12/2026 10h00");
+  assert.deepEqual(measureSmsText(accent), { alphabet: "Unicode", units: 66, segments: 1 });
   const long = "Corte de edição limitada {especial} € " + "ê".repeat(90);
   const condensed = formatAppointmentSms("Baptista Barber Shop", "appointment_updated", day, "Europe/Lisbon", long);
-  assert.equal(condensed, "Baptista\nReserva atualizada.\n23/12/2026 10h00");
+  assert.equal(condensed, "Baptista Barber Shop\n\nReserva atualizada\n\n23/12/2026 10h00");
+  for (const [length, expectedBreaks] of [[32, 2], [33, 1], [34, 0]] as const) {
+    const brand = "Á".repeat(length);
+    const body = formatAppointmentSms(brand, "appointment_confirmation", day, "Europe/Lisbon", long);
+    assert.ok(body);
+    assert.deepEqual(body.split("\n").filter(Boolean), [brand, "Reserva confirmada", "23/12/2026 10h00"]);
+    assert.equal(body.split("\n\n").length - 1, expectedBreaks);
+    assert.deepEqual(measureSmsText(body), { alphabet: "Unicode", units: 70, segments: 1 });
+  }
+  assert.equal(formatAppointmentSms("Á".repeat(35), "appointment_confirmation", day, "Europe/Lisbon", long), undefined);
   const symbols = formatAppointmentSms("Baptista Barber Shop", "appointment_updated", day, "Europe/Lisbon", "Corte {QA} €")!;
   assert.ok(symbols.includes("Corte {QA} €"));
   assert.equal(measureSmsText(symbols).units, symbols.length + 3);
