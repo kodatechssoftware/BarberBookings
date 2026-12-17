@@ -2552,7 +2552,6 @@ export async function registerRoutes(
   }
 
   if (isDevelopmentDeployment) {
-    const requireCommunicationOperator = requireNotificationOperator();
 
     app.post("/api/admin/dev/whatsapp/meta/test", requireDiagnostics, requireCommunicationOperator, async (req, res) => {
       const parsed = metaWhatsappTestInputSchema.safeParse(req.body);
@@ -5624,6 +5623,7 @@ export async function registerRoutes(
   app.get(notificationOperationsRoute, requireAuth, async (req, res) => {
     const appointment = await getScopedCommunicationAppointment(req, res);
     if (!appointment) return;
+    if (authRuntimeMode !== "canonical") return res.sendStatus(403);
     const policy = beautyNotificationSimulation?.policy ?? getNotificationPreferencePolicy();
     const [events, preference] = await Promise.all([
       req.query.view === "preferences" || process.env.USE_MEMORY_STORAGE === "true" ? [] : readNotificationTimeline(pool, appointment),
@@ -5635,13 +5635,14 @@ export async function registerRoutes(
   app.put(notificationPreferenceRoute, requireAuth, async (req, res) => {
     const appointment = await getScopedCommunicationAppointment(req, res);
     if (!appointment) return;
-    const actor = await getAuditActor(req);
-    if ((actor.actorType !== "admin" && actor.actorType !== "barber") || !actor.actorId) return res.sendStatus(403);
+    const context = getCanonicalRequestAuthContext(req);
+    if (authRuntimeMode !== "canonical" || !context || (!hasCanonicalCapability(context, "appointments.manage_team", appointment.locationId)
+      && !hasCanonicalOwnCapability(context, "appointments.manage_own", appointment.barberId, appointment.locationId))) return res.sendStatus(403);
     const input = notificationPreferenceInput.safeParse(req.body);
     if (!req.is("application/json") || !input.success) return res.sendStatus(400);
     const policy = beautyNotificationSimulation?.policy ?? getNotificationPreferencePolicy();
     if (!policy || !(await notificationPreference(pool, appointment, policy)).version) return res.sendStatus(409);
-    if (!await changeNotificationPreference(pool, appointment, policy, input.data, { type: actor.actorType, id: actor.actorId })) return res.sendStatus(409);
+    if (!await changeNotificationPreference(pool, appointment, policy, input.data, context.user.id)) return res.sendStatus(409);
     return res.sendStatus(204);
   });
 

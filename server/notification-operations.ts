@@ -49,8 +49,7 @@ export async function notificationPreference(pool: Pool, appointment: Contact, p
 }
 
 export async function changeNotificationPreference(
-  pool: Pool, appointment: Contact, policy: Policy, input: z.infer<typeof notificationPreferenceInput>,
-  actor: { type: "admin" | "barber"; id: number },
+  pool: Pool, appointment: Contact, policy: Policy, input: z.infer<typeof notificationPreferenceInput>, actorId: number,
 ) {
   const client = await pool.connect();
   try {
@@ -77,9 +76,9 @@ export async function changeNotificationPreference(
       `, [...params, input.optedIn]);
       await client.query(`
         INSERT INTO ${table("appointment_sms_preference_audit")}
-          (location_id,contact_key,appointment_id,actor_type,actor_id,previous_opt_in,opted_in,source)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
-      `, [...params, appointment.id, actor.type, actor.id, previous?.opted_in ?? null, input.optedIn, input.source]);
+          (location_id,contact_key,appointment_id,actor_id,previous_opt_in,opted_in,source)
+        VALUES($1,$2,$3,$4,$5,$6,$7)
+      `, [...params, appointment.id, actorId, previous?.opted_in ?? null, input.optedIn, input.source]);
     }
     await client.query("COMMIT");
     return true;
@@ -158,7 +157,7 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
           audit.created_at AT TIME ZONE 'UTC',audit.actor_name
         FROM ${table("audit_logs")} audit
         WHERE audit.entity_type='appointment' AND audit.entity_id=event.appointment_id
-          AND audit.action IN ('appointment.whatsapp_manual_contacted','appointment.whatsapp_manual_opened')
+          AND audit.location_id=$2 AND audit.action IN ('appointment.whatsapp_manual_contacted','appointment.whatsapp_manual_opened')
           AND audit.metadata=concat('{"eventId":',event.id,',"locationId":',$2::int,'}')
         ORDER BY at DESC LIMIT 40
       ) activity ON true ORDER BY event.id DESC,activity.at DESC
