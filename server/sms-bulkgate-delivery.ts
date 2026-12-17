@@ -7,7 +7,7 @@ import { notificationTable } from "./notification-sms-profile";
 
 export const bulkGateDeliveryPath = "/api/webhooks/sms/bulkgate";
 
-type Scope = { businessKey: string; providerKey: string; locationIds: readonly number[] };
+type Scope = { businessKey: string; providerKey: string; locationIds: readonly number[]; eventId?: number };
 const outcomes = { "1": "delivered", "2": "sent", "3": "failed" } as const;
 const dlr = z.object({
   status: z.union([z.number(), z.string()]).transform(String).pipe(z.enum(["1", "2", "3"])),
@@ -52,10 +52,11 @@ export function registerBaptistaDevBulkGateProbe(app: Application, env = process
   });
 }
 
-export function registerBulkGateDeliveryWebhook(app: Application, pool: Pick<Pool, "query">, scope: Scope, gatewaySecret: string) {
+export function registerBulkGateDeliveryWebhook(app: Application, pool: Pick<Pool, "query">, scope: Scope, gatewaySecret: string, active = () => true) {
   const reports = notificationTable("appointment_bulkgate_reports");
   app.post(bulkGateDeliveryPath, express.raw({ type: "application/json", limit: "64kb", inflate: false }), async (req, res) => {
     res.setHeader("Cache-Control", "no-store");
+        if (!active()) return res.sendStatus(404);
     if (!verifiedSource(req, scope.providerKey, gatewaySecret)) return res.sendStatus(401);
     if (!Buffer.isBuffer(req.body)) return res.sendStatus(400);
     let parsed: unknown;
@@ -103,8 +104,8 @@ export async function reconcileBulkGateDeliveryReports(
     SELECT r.report_key, a.id AS attempt_id, a.provider_message_id AS message_id, r.provider_part_id AS part_id, r.outcome
     FROM ${reports} r JOIN ${attempts} a USING(business_key,provider,provider_part_id)
     WHERE r.business_key=$1 AND r.provider=$2 AND a.location_id=ANY($3::int[]) AND a.started_at IS NOT NULL
-      AND r.reconciled_at IS NULL ORDER BY r.received_at LIMIT 100
-  `, [scope.businessKey, scope.providerKey, scope.locationIds]);
+      AND ($4::integer IS NULL OR a.event_id=$4) AND r.reconciled_at IS NULL ORDER BY r.received_at LIMIT 100
+  `, [scope.businessKey, scope.providerKey, scope.locationIds, scope.eventId ?? null]);
   for (const row of rows) {
     const receiptKey = "bulkgate:" + row.report_key;
     const common = { attemptId: row.attempt_id, receiptKey, messageId: row.message_id, partId: row.part_id };
