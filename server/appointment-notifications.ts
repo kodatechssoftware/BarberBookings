@@ -140,9 +140,16 @@ async function beginEmailFallback(deps: AppointmentNotificationDependencies, eve
 
 const emailSchema = z.string().email();
 
-function permitsFallback(event: AppointmentNotificationEvent) {
+function permitsSmsFallback(event: AppointmentNotificationEvent) {
   return event.whatsappStatus === "skipped" || (event.whatsappStatus === "failed"
     && event.providerStatus !== "META_CONFIGURATION" && classifyMetaAppointmentError(event.errorCode) === "definitive");
+}
+
+function permitsFallback(event: AppointmentNotificationEvent) {
+  // An explicit Meta configuration rejection can still use the existing email
+  // path. Never enqueue SMS for a configuration incident or an ambiguous send.
+  return permitsSmsFallback(event) || (event.whatsappStatus === "failed"
+    && (event.providerStatus === "META_CONFIGURATION" || classifyMetaAppointmentError(event.errorCode) === "configuration"));
 }
 
 function emailResultStatus(result: EmailDeliveryResult) {
@@ -159,7 +166,7 @@ async function emailFallback(
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
   if (!permitsFallback(event)) return "none";
-  if (!lateMetaFailure && deps.smsFallback && !await deps.smsFallback.canContinueToEmail(event.id)) return "none";
+  if (!lateMetaFailure && deps.smsFallback && permitsSmsFallback(event) && !await deps.smsFallback.canContinueToEmail(event.id)) return "none";
   const updatedAppointment = await deps.storage.getAppointment(appointment.id);
   if (!isCurrentEvent(updatedAppointment, event)) {
     await updateEvent(deps, event.id, { emailStatus: "skipped", emailErrorCode: "STALE_EVENT" });
@@ -367,7 +374,7 @@ export async function processMetaLateFailureEmailFallback(
   if (!deps.processingEnabled) return "none";
   const candidate = await deps.storage.getAppointmentNotificationEvent(eventId);
   if (!candidate || !permitsFallback(candidate)) return "none";
-  if (candidate.eventType !== "appointment_recurring_confirmation" && deps.smsFallback
+  if (candidate.eventType !== "appointment_recurring_confirmation" && deps.smsFallback && permitsSmsFallback(candidate)
     && !await deps.smsFallback.canContinueToEmail(eventId)) return "none";
   const claimed = await deps.storage.claimAppointmentNotificationWebhookFallback(eventId);
   if (!claimed) {

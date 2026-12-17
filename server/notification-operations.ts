@@ -48,7 +48,8 @@ export async function notificationPreference(pool: Pool, appointment: Contact, p
 }
 
 export async function changeNotificationPreference(
-  pool: Pool, appointment: Contact, policy: Policy, input: z.infer<typeof notificationPreferenceInput>, actorId: number,
+  pool: Pool, appointment: Contact, policy: Policy, input: z.infer<typeof notificationPreferenceInput>,
+  actor: { type: "admin" | "barber"; id: number },
 ) {
   const client = await pool.connect();
   try {
@@ -75,9 +76,9 @@ export async function changeNotificationPreference(
       `, [...params, input.optedIn]);
       await client.query(`
         INSERT INTO ${table("appointment_sms_preference_audit")}
-          (location_id,contact_key,appointment_id,actor_id,previous_opt_in,opted_in,source)
-        VALUES($1,$2,$3,$4,$5,$6,$7)
-      `, [...params, appointment.id, actorId, previous?.opted_in ?? null, input.optedIn, input.source]);
+          (location_id,contact_key,appointment_id,actor_type,actor_id,previous_opt_in,opted_in,source)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8)
+      `, [...params, appointment.id, actor.type, actor.id, previous?.opted_in ?? null, input.optedIn, input.source]);
     }
     await client.query("COMMIT");
     return true;
@@ -125,6 +126,7 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
           ('whatsapp','unknown',CASE WHEN event.whatsapp_status='unknown' THEN event.whatsapp_attempted_at END),
           ('email','attempted',event.email_attempted_at),
           ('email','accepted',event.email_sent_at),
+          ('email','delivered',event.email_delivered_at),
           ('email',event.email_status,CASE WHEN event.email_status IN ('unknown','failed','skipped') THEN event.updated_at END)
         ) step(channel,status,at) WHERE step.at IS NOT NULL
         ${relations.sms ? `UNION ALL
@@ -136,15 +138,17 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
           FROM ${table("appointment_sms_attempts")} attempt
           WHERE attempt.event_id=event.id AND attempt.started_at IS NOT NULL
           UNION ALL
-          SELECT 'sms','skipped',attempt.updated_at,NULL
+          SELECT 'sms',attempt.status,attempt.updated_at,NULL
           FROM ${table("appointment_sms_attempts")} attempt
-          WHERE attempt.event_id=event.id AND attempt.status='skipped'` : ""}
+          WHERE attempt.event_id=event.id AND NOT EXISTS (
+            SELECT 1 FROM ${table("appointment_sms_receipts")} r WHERE r.attempt_id=attempt.id AND r.status=attempt.status
+          )` : ""}
         UNION ALL
         SELECT 'manual',CASE WHEN audit.action='appointment.whatsapp_manual_contacted' THEN 'contacted' ELSE 'opened' END,
           audit.created_at AT TIME ZONE 'UTC',audit.actor_name
         FROM ${table("audit_logs")} audit
         WHERE audit.entity_type='appointment' AND audit.entity_id=event.appointment_id
-          AND audit.location_id=$2 AND audit.action IN ('appointment.whatsapp_manual_contacted','appointment.whatsapp_manual_opened')
+          AND audit.action IN ('appointment.whatsapp_manual_contacted','appointment.whatsapp_manual_opened')
           AND audit.metadata=concat('{"eventId":',event.id,',"locationId":',$2::int,'}')
         ORDER BY at DESC LIMIT 40
       ) activity ON true ORDER BY event.id DESC,activity.at DESC

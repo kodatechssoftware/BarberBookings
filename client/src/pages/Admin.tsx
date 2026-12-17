@@ -37,6 +37,7 @@ import { BookingMaintenanceSettings } from "@/components/BookingMaintenanceSetti
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AppointmentsTab, blockTimeOptions, type AppointmentBlockData, type AppointmentStatusFilter, type AppointmentViewMode } from "@/components/admin/AppointmentsTab";
 import { AppointmentBlockDialog } from "@/components/admin/AppointmentBlockDialog";
+import { CustomerHistoryCommunication } from "@/components/admin/AppointmentCommunicationPanel";
 import {
   AppointmentDetailsDialog,
   type AppointmentMutationPendingAction,
@@ -3533,6 +3534,7 @@ export default function Admin() {
                           <span className="shrink-0 text-primary">{formatCents(appointment.totalPrice)}</span>
                         </div>
                       </div>
+                      <CustomerHistoryCommunication appointment={appointment} />
                     </div>
                   ))}
                   {customerHistory.appointments.length === 0 && (

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFile, mkdtemp, rm } from "node:fs/promises";
+import { copyFile, mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import net from "node:net";
@@ -10,6 +10,7 @@ import { boolean, integer, pgSchema, text, timestamp } from "drizzle-orm/pg-core
 import { asc } from "drizzle-orm";
 import { getMigrationLocationConfig, migrationChecksum, runSchemaMigrations } from "../server/migrations";
 import { calculateAppointmentsFinancials } from "../server/appointment-finance";
+import { stopEmbeddedPostgres } from "./embedded-postgres-lifecycle";
 
 async function availablePort() {
   const server = net.createServer();
@@ -35,6 +36,7 @@ const preCustomerNoteIdentityMigrationsDirectory = await mkdtemp(path.join(tmpdi
 const preVoucherPaymentMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-before-voucher-payment-"));
 const recurringOnlyMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-recurring-only-"));
 const reminderOnlyMigrationsDirectory = await mkdtemp(path.join(tmpdir(), "barberbookings-migrations-reminder-only-"));
+const productionBaselineDirectory = await mkdtemp(path.join(tmpdir(), "baptista-production-ledger-"));
 const migrationsDirectory = path.resolve(process.cwd(), "migrations");
 for (const file of [
   "0001_multi_location_foundation.sql",
@@ -216,7 +218,7 @@ try {
     environment,
     migrationsDirectory,
   });
-  assert.equal(freshRun.applied.length, 15);
+  assert.equal(freshRun.applied.length, 20);
   assert.ok(freshRun.applied.includes("0037_public_booking_recovery.sql"));
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("appointments")}`)).rows[0].count), 0);
   assert.equal(Number((await pool.query(`SELECT count(*) AS count FROM ${freshTable("extra_definitions")}`)).rows[0].count), 0);
@@ -241,7 +243,7 @@ try {
     migrationsDirectory,
   });
   assert.equal(secondFreshRun.applied.length, 0);
-  assert.equal(secondFreshRun.alreadyApplied, 15);
+  assert.equal(secondFreshRun.alreadyApplied, 20);
 
   const recurringRollbackSchema = "recurring_expense_rollback_fixture";
   await pool.query(`
@@ -792,7 +794,12 @@ try {
   assert.equal(secondCustomerNoteIdentityRun.alreadyApplied, 9);
 
   const releaseDataBeforeVoucherMigration = await captureReleaseData();
-  const voucherMigrationRun = await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory });
+  for (const migration of await readdir(migrationsDirectory)) {
+    if (/^\d{4}_.*\.sql$/.test(migration) && migration.slice(0, 4) <= "0039") {
+      await copyFile(path.join(migrationsDirectory, migration), path.join(productionBaselineDirectory, migration));
+    }
+  }
+  const voucherMigrationRun = await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory: productionBaselineDirectory });
   assert.deepEqual(voucherMigrationRun.applied, [
     "0011_appointment_voucher_payment.sql",
     "0018_recurring_expense_management.sql",
@@ -826,9 +833,26 @@ try {
     /appointments_payment_method_check/,
   );
   await pool.query(`UPDATE ${table("appointments")} SET payment_method = 'pending' WHERE id = 1`);
+  const beforeSmsPreparation = await captureReleaseData();
   const secondVoucherMigrationRun = await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory });
-  assert.equal(secondVoucherMigrationRun.applied.length, 0);
+  assert.deepEqual(secondVoucherMigrationRun.applied, [
+    "0040_simulated_sms_fallback.sql",
+    "0041_baptista_sms_preference_audit.sql",
+    "0042_sms_operational_controls.sql",
+    "0043_private_communication_records.sql",
+    "0044_appointment_email_delivery_evidence.sql",
+  ]);
   assert.equal(secondVoucherMigrationRun.alreadyApplied, 15);
+  const afterSmsPreparation = await captureReleaseData();
+  assert.deepEqual({
+    ...afterSmsPreparation,
+    notificationEvents: afterSmsPreparation.notificationEvents.map(({ email_delivered_at, ...event }) => {
+      assert.equal(email_delivered_at, null, "legacy acceptance cannot become verified delivery");
+      return event;
+    }),
+  }, beforeSmsPreparation);
+  assert.equal((await pool.query(`SELECT count(*)::int AS count FROM ${table("appointment_sms_attempts")}`)).rows[0].count, 0);
+  assert.equal((await runSchemaMigrations(pool, { schemaName: schema, environment, migrationsDirectory })).alreadyApplied, 20);
 
   process.env.DATABASE_URL = databaseUrl;
   process.env.DATABASE_SCHEMA = schema;
@@ -857,7 +881,7 @@ try {
   ]);
   assert.deepEqual(
     await captureReleaseData(),
-    releaseDataAfterReleaseMigrations,
+    afterSmsPreparation,
     "startup database guards and representative application reads must not mutate operational data",
   );
   const reminderDue = new Date("2034-05-09T10:00:00.000Z");
@@ -1543,7 +1567,7 @@ try {
 } finally {
   if (applicationPool) await applicationPool.end();
   if (pool) await pool.end();
-  await embedded.stop().catch(() => undefined);
+  await stopEmbeddedPostgres(embedded, databaseDir);
   await rm(databaseDir, { recursive: true, force: true });
   await rm(preCategoriesMigrationsDirectory, { recursive: true, force: true });
   await rm(preCustomerNotesMigrationsDirectory, { recursive: true, force: true });
@@ -1553,4 +1577,5 @@ try {
   await rm(preVoucherPaymentMigrationsDirectory, { recursive: true, force: true });
   await rm(recurringOnlyMigrationsDirectory, { recursive: true, force: true });
   await rm(reminderOnlyMigrationsDirectory, { recursive: true, force: true });
+  await rm(productionBaselineDirectory, { recursive: true, force: true });
 }

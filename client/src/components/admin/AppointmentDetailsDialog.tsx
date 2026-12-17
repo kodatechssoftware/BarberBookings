@@ -1052,7 +1052,7 @@ export function AppointmentDetailsDialog({
           </div>
 
           {open && canManageAppointment && <>
-            <AppointmentCommunicationPanel appointment={appointment} canRecordContact={canManageAppointment} />
+            <AppointmentCommunicationPanel appointment={appointment} />
             <NotificationOperations key={appointment.id} appointmentId={appointment.id} locationId={appointment.locationId} canEdit={canManageAppointment} />
           </>}
 

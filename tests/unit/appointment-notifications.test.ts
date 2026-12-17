@@ -1207,7 +1207,7 @@ test("delivery committed while the fallback is being prepared prevents email", a
     await recordMetaWebhookStatuses(webhook(wamid, [{ status: "delivered", timestamp: "500" }]), storage);
     return getLocation(...args);
   };
-  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "400" }]), storage, lateFallbackHandler(dependencies));
+  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "400", errors: [{ code: 131026 }] }]), storage, lateFallbackHandler(dependencies));
   const saved = await storage.getAppointmentNotificationEvent(event.id);
   assert.equal(saved?.whatsappStatus, "delivered");
   assert.equal(saved?.emailAttemptedAt, null);
@@ -1283,7 +1283,7 @@ test("a worker recovering the event lease cannot repeat a webhook email fallback
     }
     return getLocation(...args);
   };
-  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "400" }]), storage, lateFallbackHandler(dependencies));
+  await recordMetaWebhookStatuses(webhook(wamid, [{ status: "failed", timestamp: "400", errors: [{ code: 131026 }] }]), storage, lateFallbackHandler(dependencies));
   assert.deepEqual(counters, { wa: 0, email: 1 });
   assert.equal((await storage.getAppointmentNotificationEvent(event.id))?.emailStatus, "sent");
 });

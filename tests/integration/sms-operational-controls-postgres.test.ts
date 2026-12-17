@@ -17,7 +17,6 @@ import { bulkGatePilotDatabaseMarker, createBulkGatePilotProvider, interpretBulk
 import { readNotificationTimeline } from "../../server/notification-operations";
 import { runSchemaMigrations } from "../../server/migrations";
 import { createSimulatedSmsProvider, measureSmsText, type SmsOutcome, type SmsSubmission } from "../../server/sms-provider";
-import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 
 test("Baptista SMS formatter keeps the establishment when the sender is unverified", () => {
   const day = new Date("2026-12-23T10:00:00Z");
@@ -169,7 +168,6 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
     await promisify(execFile)(process.execPath, ["node_modules/drizzle-kit/bin.cjs", "push", "--force"], {
       env, timeout: 35_000, windowsHide: true,
     });
-    await prepareDevMigrationFixture(pool);
     await runSchemaMigrations(pool, { environment: env });
     const { rows: [site] } = await pool.query("SELECT id FROM locations WHERE is_default");
     const { rows: [otherSite] } = await pool.query(
@@ -214,6 +212,17 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       ON CONFLICT (business_key) DO UPDATE SET paused=EXCLUDED.paused
       WHERE appointment_sms_submission_control.provider=EXCLUDED.provider
     `, [business, provider, paused]);
+
+    await t.test("the activation cutoff uses event creation, including reminders due later", async () => {
+      const engine = pilot({ businessKey: "qa-activation-cutoff", eligibleFrom: now });
+      const historical = await fixture(engine);
+      await pool.query(`UPDATE appointment_notification_events SET created_at=available_at - interval '1 day',
+        event_type='appointment_reminder_day_before' WHERE id=$1`, [historical.eventId]);
+      const before = calls.length;
+      assert.equal(await engine.canContinueToEmail(historical.eventId), true);
+      assert.equal(await attempt(historical.eventId), undefined);
+      assert.equal(calls.length, before);
+    });
 
     function afterReservation(action: () => Promise<unknown>) {
       return new Proxy(pool, {

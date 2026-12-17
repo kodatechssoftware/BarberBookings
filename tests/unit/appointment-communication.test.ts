@@ -180,7 +180,7 @@ test("failed WhatsApp shows fallback progress without claiming email delivery", 
     const [summary] = summarizeAppointmentCommunication(appointment, [event({
       whatsappStatus: "failed", errorCode: "META_ERROR_131026", emailStatus, emailErrorCode,
     })], now);
-    assert.deepEqual(summary, { kind: "confirmation", whatsapp: "failed", email: expected, needsAttention: true });
+    assert.deepEqual(summary, { kind: "confirmation", whatsapp: "failed", email: expected, needsAttention: expected !== "sending" });
   }
 });
 
@@ -188,8 +188,8 @@ test("the Admin distinguishes a queued, active or interrupted email and respects
   const recent = new Date(now.getTime() - 10_000);
   const interrupted = new Date(now.getTime() - 120_000);
   for (const [patch, email, needsAttention] of [
-    [{ whatsappStatus: "failed", processingCompletedAt: null }, "pending", true],
-    [{ whatsappStatus: "failed", emailStatus: "sending", emailAttemptedAt: recent }, "sending", true],
+    [{ whatsappStatus: "failed", processingCompletedAt: null, createdAt: recent }, "pending", false],
+    [{ whatsappStatus: "failed", emailStatus: "sending", emailAttemptedAt: recent }, "sending", false],
     [{ whatsappStatus: "failed", emailStatus: "sending", emailAttemptedAt: interrupted }, "unknown", true],
     [{ whatsappStatus: "skipped", emailStatus: "unknown" }, "unknown", true],
     [{ whatsappStatus: "failed", deliveredAt: now, emailStatus: "unknown" }, "unknown", false],
@@ -198,6 +198,29 @@ test("the Admin distinguishes a queued, active or interrupted email and respects
     assert.equal(summary.email, email);
     assert.equal(summary.needsAttention, needsAttention);
   }
+});
+
+test("delivery by any channel settles the alert while the history keeps failures and late receipts", () => {
+  const recent = new Date(now.getTime() - 10_000);
+  const failed = { whatsappStatus: "failed", failedAt: recent, smsStatus: "failed", emailStatus: "sent", emailSentAt: recent } as const;
+  for (const [patch, attention] of [
+    [{ ...failed }, false],
+    [{ ...failed, emailSentAt: new Date(now.getTime() - 120_001) }, true],
+    [{ ...failed, emailDeliveredAt: now }, false],
+    [{ ...failed, emailStatus: "failed" }, true],
+    [{ ...failed, emailStatus: "not_needed", smsStatus: "unknown", smsOverdue: false }, false],
+    [{ ...failed, emailStatus: "not_needed", smsStatus: "unknown", smsOverdue: true }, true],
+    [{ ...failed, emailStatus: "failed", smsStatus: "delivered" }, false],
+    [{ ...failed, emailStatus: "failed", deliveredAt: now }, false],
+  ] as const) {
+    assert.equal(summarizeAppointmentCommunication(appointment, [event(patch)], now)[0].needsAttention, attention);
+  }
+  const earlier = event({ ...failed, eventRevision: 1, emailDeliveredAt: now });
+  const { current, history } = getAppointmentCommunicationDetails({ ...appointment, customerPhone: "" }, [earlier], now);
+  assert.equal(current.length, 0);
+  assert.equal(history[0]?.whatsapp, "failed");
+  assert.equal(history[0]?.sms, "failed");
+  assert.equal(history[0]?.email, "delivered");
 });
 
 test("only the latest current change and current reminder are presented", () => {
