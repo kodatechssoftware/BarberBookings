@@ -1330,6 +1330,10 @@ const manualContactMethodLabels: Record<AppointmentManualContactMethod, string> 
 };
 
 function getAlternativeEmailLabel(failure: AppointmentCommunicationFailure) {
+  if (failure.emailStatus === "delivered") return "Email entregue";
+  if (failure.emailStatus === "complained") return "Email entregue · assinalado como spam";
+  if (failure.emailStatus === "delayed") return "Entrega do email adiada";
+  if (failure.emailStatus === "bounced") return "O email alternativo foi rejeitado";
   if (failure.emailStatus === "sent") return "Email aceite pelo fornecedor";
   if (failure.emailStatus === "failed") return "O email alternativo também falhou";
   if ((failure.emailStatus === "pending" || failure.emailStatus === "not_needed")
@@ -1830,13 +1834,17 @@ export function AppointmentDetailsDialog({
         const isPending = isPendingAppointmentCommunicationFailure(failure);
         const isUnconfirmed = failure.whatsappStatus === "unconfirmed";
         const deliveredChannel = ["delivered", "read"].includes(failure.whatsappStatus) ? "WhatsApp"
-          : failure.smsStatus === "delivered" ? "SMS" : null;
+          : failure.smsStatus === "delivered" ? "SMS"
+          : ["delivered", "complained"].includes(failure.emailStatus) ? "email" : null;
         const resolved = Boolean(failure.contactedAt || deliveredChannel);
-        const canRecordContact = !resolved;
-        const emailAccepted = Boolean(failure.smsStatus && failure.emailStatus === "sent");
+        const canRecordContact = !resolved && (failure.emailReconciliationOverdue === undefined || isPending);
+        const emailAccepted = failure.emailStatus === "sent";
+        const emailReconciling = failure.emailReconciliationOverdue !== undefined
+          && ["delayed", "unknown", "pending", "sending"].includes(failure.emailStatus);
         const title = failure.contactedAt ? "Cliente contactada manualmente"
           : deliveredChannel ? `Entrega confirmada por ${deliveredChannel}`
-          : emailAccepted ? "Email alternativo submetido"
+          : emailAccepted ? "Email alternativo aceite"
+          : emailReconciling ? "Entrega do email por confirmar"
           : failure.smsStatus
             ? (isPending ? "Comunicação a verificar com a cliente" : "Comunicação em acompanhamento")
             : isUnconfirmed ? "WhatsApp sem confirmação — verificar com a cliente" : "WhatsApp não entregue — contactar cliente";

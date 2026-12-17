@@ -10,6 +10,7 @@ type Source = "customer_in_person" | "customer_phone" | "customer_written";
 const statusLabels: Record<string, string> = {
   pending: "Pendente", accepted: "Aceite pelo fornecedor", sent: "Enviado", delivered: "Entregue",
   read: "Lido", failed: "Falhou", unknown: "Sem confirmação", temporary: "Sem confirmação",
+  delayed: "Entrega adiada", bounced: "Não entregue", complained: "Entregue · assinalado como spam",
   attempted: "Tentativa iniciada", contacted: "Contacto registado", skipped: "Não utilizado", suppressed: "Não enviado",
 };
 const channels = { whatsapp: "WhatsApp", sms: "SMS", email: "Email", manual: "Contacto manual" };

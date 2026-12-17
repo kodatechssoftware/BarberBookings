@@ -1,0 +1,28 @@
+# Recibos Resend para comunicações de marcações
+
+O endpoint `POST /api/webhooks/email/resend` valida a assinatura com o SDK do Resend, os três cabeçalhos Svix e o corpo original. Aplica-se a emails da outbox de confirmações, lembretes, alterações, reagendamentos, cancelamentos e confirmações de séries. Os emails de pedidos, propostas e mensagens administrativas da Beauty mantêm percursos próprios. [Verificação de webhooks](https://resend.com/docs/webhooks/verify-webhooks-requests) · [Tipos de eventos](https://resend.com/docs/webhooks/event-types)
+
+| Evento | Resultado |
+| --- | --- |
+| `email.sent` | Aceite. Entrega por confirmar |
+| `email.delivered` | Entregue ao servidor de correio do destinatário |
+| `email.delivery_delayed` | Adiado. Aguarda confirmação |
+| `email.bounced` | Falha definitiva de entrega |
+| `email.failed` | Falha de envio, quando o recibo identifica uma tentativa |
+| `email.complained` | Entregue e assinalado como spam, com a reclamação no histórico |
+
+A aplicação guarda um UUID opaco na tentativa já reservada, antes da submissão, e envia-o na tag `appointment_receipt`. A chave de idempotência de envio permanece a mesma. O UUID liga o recibo ao evento, à marcação ou série e à revisão. Quando disponível, o ID da resposta do envio confirma o `email_id` do recibo. Se só chegou o recibo, uma associação assinada e inequívoca é suficiente. IDs contraditórios ficam em estado desconhecido até haver ligação inequívoca. O identificador Svix e a chave semântica deduplicam replays e entregas concorrentes.
+
+A prova de entrega resolve a intervenção sem inferir leitura. Uma falha posterior contraditória permanece na auditoria. As tentativas seguidas sem resultado final aguardam dez minutos desde a tentativa ou último sinal de aceitação/adiamento. As aceitações anteriores à ativação mantêm-se sem prova e fora dessa regra. A entrada de recibos não submete comunicações nem muda o estado técnico da reserva do envio.
+
+A tabela de recibos guarda apenas identificadores técnicos, estado e instantes. O corpo, endereços, assunto e motivo técnico de rejeição ficam fora da tabela, dos logs e das respostas do Admin. A tabela tem RLS. A tabela e a vista revogam os grants Data API. As vistas administrativas continuam sujeitas ao âmbito de localização e às permissões existentes.
+
+## Ativação futura por ambiente
+
+1. Confirmar backup, ledger, permissões e SHA do ambiente. Aplicar a migration da branch correspondente e publicar inicialmente com `RESEND_APPOINTMENT_WEBHOOK_ENABLED=false`. Confirmar os percursos atuais de booking, Agenda e comunicações.
+2. Após substituir todas as instâncias anteriores e obter autorização, criar um webhook Resend distinto por negócio/ambiente e selecionar os seis eventos. Instalar `RESEND_APPOINTMENT_WEBHOOK_SECRET` no cofre do ambiente, separado da chave de envio. Configurar a URL HTTPS do serviço correto e ativar explicitamente `RESEND_APPOINTMENT_WEBHOOK_ENABLED=true`.
+3. Observar recibos das primeiras comunicações naturais. Confirmar a associação ao evento, a ausência de alterações em registos sem tag e a ingestão após rotação do segredo. Um erro de persistência devolve 503 para o Resend poder repetir o recibo. [Retries e replay no Resend](https://resend.com/docs/webhooks/retries-and-replays)
+4. Num incidente, desligar o flag e manter o schema. Os recibos já gravados continuam consultáveis. Enquanto o endpoint estiver desligado, avaliar no Resend as entregas pendentes do webhook e a necessidade de replay. Se houver rollback para uma versão anterior a esta projeção, manter o webhook desligado e preservar o ledger e a auditoria. Essa versão apresenta apenas os estados que já conhecia.
+5. O SMS mantém uma autorização e mecanismo de suspensão próprios. A BulkGate ainda precisa de confirmar autenticação, correlação e consulta de recibos após timeout, idempotência e tarifação.
+
+A migration Beauty `0044_appointment_resend_email_receipts.sql` é aditiva. O ledger previsto passa de 43/43 para 44/44 na base Beauty compatível. A numeração da Baptista Production pertence a outra branch.

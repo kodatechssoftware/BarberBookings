@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -12,6 +12,7 @@ import { runDatabaseBootstrap } from "../../server/database-bootstrap";
 import type { SmsPilotPolicy } from "../../server/appointment-sms-fallback";
 import { createSimulatedSmsProvider, measureSmsSegments, type SmsOutcome, type SmsSubmission } from "../../server/sms-provider";
 import { isPendingAppointmentCommunicationFailure } from "../../shared/appointment-communications";
+import { enrollAppointmentResendReceipt } from "../../server/appointment-resend-webhook";
 
 test("SMS segments account for GSM extension characters and Unicode pairs", () => {
   assert.deepEqual(measureSmsSegments("A".repeat(160)), { alphabet: "GSM-7", segments: 1 });
@@ -176,6 +177,44 @@ test("Beauty SMS pilot uses PostgreSQL, fake providers and the existing outbox",
       assert.ok(row);
       return row;
     };
+
+    await t.test("verified email delivery resolves the scoped Beauty intervention and preserves the earlier failures", async () => {
+      resetCounters();
+      const pilot = sms(fail);
+      const row = await fixture();
+      const emailId = randomUUID();
+      await pilot.setPreference(row.locationId, row.phone, true);
+      const env = {
+        RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true",
+        RESEND_APPOINTMENT_WEBHOOK_SECRET: "whsec_" + randomBytes(32).toString("base64"),
+      };
+      await processMetaLateFailureEmailFallback(row.eventId, {
+        ...deps(pilot), enrollEmailReceipt: (id) => enrollAppointmentResendReceipt(database, id, env),
+        sendConfirmationEmail: async ({ customerEmail, resendReceiptToken }) => {
+          assert.ok(resendReceiptToken);
+          emailCalls.push(customerEmail);
+          await database.query(`
+            INSERT INTO appointment_resend_email_receipts (receipt_key,event_id,provider_message_id,status,occurred_at)
+            SELECT 'fixture-beauty-delivery',id,$2,'delivered',clock_timestamp()
+            FROM appointment_notification_events WHERE resend_receipt_token=$1
+          `, [resendReceiptToken, emailId]);
+          return { sent: true, providerMessageId: emailId, errorCode: null };
+        },
+      });
+      assert.deepEqual([smsCalls.length,emailCalls.length], [1,1]);
+      assert.equal((await eventFor(row.eventId)).emailStatus, "sent");
+      const options = { businessVertical: "beauty", masterEnabled: true };
+      const result = await getAppointmentCommunicationFailures(database, row.locationId, [row.appointmentId], options);
+      const [event] = result.get(row.appointmentId) ?? [];
+      assert.ok(event);
+      assert.equal(event.emailStatus, "delivered");
+      assert.equal(event.whatsappStatus, "failed");
+      assert.equal(event.smsStatus, "failed");
+      assert.equal(isPendingAppointmentCommunicationFailure(event), false);
+      assert.doesNotMatch(JSON.stringify(event), new RegExp(emailId));
+      assert.equal((await getAppointmentCommunicationFailures(database, other.id, [row.appointmentId], options)).size, 0);
+      await assert.rejects(followup(row), /já não é atual/);
+    });
 
     await t.test("confirmed, unknown, transient and configuration WhatsApp outcomes do not submit SMS or email", async () => {
       resetCounters();

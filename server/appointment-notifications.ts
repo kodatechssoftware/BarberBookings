@@ -1,3 +1,4 @@
+import { enrollAppointmentResendReceipt } from "./appointment-resend-webhook";
 import type { Appointment, AppointmentNotificationEvent, RecurringNotificationSnapshot } from "@shared/schema";
 import { z } from "zod";
 import type { CommunicationsCopy } from "@shared/business/copy/types";
@@ -85,6 +86,7 @@ export type AppointmentNotificationDependencies = {
   remindersEnabled?: boolean;
   deferWhatsappWhenDisabled?: boolean;
   smsFallback?: AppointmentSmsFallback;
+  enrollEmailReceipt?: (eventId: number) => Promise<string | undefined>;
   now?: () => Date;
 };
 
@@ -100,6 +102,7 @@ export const defaultDependencies: AppointmentNotificationDependencies = {
   sendCancellationEmail: sendBookingCancellationConfirmation,
   sendReminderEmail: sendAppointmentReminder,
   sendRecurringConfirmationEmail: sendRecurringBookingConfirmation,
+  enrollEmailReceipt: (eventId) => enrollAppointmentResendReceipt(pool, eventId),
   processingEnabled: appointmentNotificationWorkerEnabled,
   whatsappEnabled: areWhatsappNotificationsEnabled(),
   recurringWhatsappEnabled: recurringWhatsappNotificationsEnabled,
@@ -214,6 +217,7 @@ async function emailFallback(
     : undefined;
   const reserved = await deps.storage.claimAppointmentNotificationEmail(event.id, skipReason);
   if (!reserved || skipReason) return "none";
+  const resendReceiptToken = await deps.enrollEmailReceipt?.(event.id);
 
   const common = {
     customerName: appointment.customerName,
@@ -225,6 +229,7 @@ async function emailFallback(
     locationTimeZone: details.locationTimeZone,
     serviceSchedule: details.serviceSchedule,
     idempotencyKey: `${event.eventKey}:email`,
+    ...(resendReceiptToken && { resendReceiptToken }),
   };
   return submitReservedEmail(reserved, deps, eligibilityError, () => {
     switch (event.eventType) {
@@ -260,6 +265,7 @@ async function recurringEmailFallback(
   const skipReason = await eligibilityError();
   const reserved = await deps.storage.claimAppointmentNotificationEmail(event.id, skipReason);
   if (!reserved || skipReason) return "none";
+  const resendReceiptToken = await deps.enrollEmailReceipt?.(event.id);
   return submitReservedEmail(reserved, deps, eligibilityError, () => deps.sendRecurringConfirmationEmail({
     customerName: snapshot.customerName,
     customerEmail: snapshot.customerEmail?.trim() ?? "",
@@ -272,6 +278,7 @@ async function recurringEmailFallback(
     durationMonths: snapshot.recurrence.durationMonths,
     occurrences: snapshot.occurrences.map((occurrence) => new Date(occurrence.startTime)),
     idempotencyKey: `${event.eventKey}:email`,
+    ...(resendReceiptToken && { resendReceiptToken }),
   }));
 }
 

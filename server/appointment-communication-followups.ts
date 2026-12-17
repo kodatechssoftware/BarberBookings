@@ -9,6 +9,7 @@ import { serializeSafeAuditMetadata } from "./audit-log-security";
 import { isBeautyV2FeatureEnabledWithClient } from "./multi-service-appointment-engine";
 import { parseBeautyV2MasterSwitch } from "@shared/business/v2-features";
 import type { AppointmentSmsStatus } from "@shared/appointment-sms";
+import { isResendDeliveryConfirmed, resendAppointmentNeedsAttention, type ResendAppointmentOutcome } from "@shared/appointment-resend-delivery";
 
 type FeatureOptions = {
   masterEnabled?: boolean;
@@ -31,6 +32,10 @@ type FailureRow = {
   failed_at: Date | string;
   email_status: string;
   email_sent_at: Date | string | null;
+  email_attempted_at?: Date | string | null;
+  resend_tracked?: boolean;
+  resend_status?: ResendAppointmentOutcome | null;
+  resend_last_signal_at?: Date | string | null;
   contacted_at: Date | string | null;
   contacted_by_user_id: number | null;
   contacted_by_name: string | null;
@@ -91,13 +96,18 @@ const unconfirmedWhatsApp = `(
 )`;
 
 function mapFailureRow(row: FailureRow): AppointmentCommunicationFailure {
+  const emailStatus = row.resend_status === "accepted" ? "sent" : row.resend_status ?? row.email_status;
   return {
     eventId: Number(row.event_id),
     eventType: row.event_type,
     whatsappStatus: row.whatsapp_status,
     ...(row.sms_status ? { smsStatus: row.sms_status, smsReconciliationOverdue: row.sms_overdue === true } : {}),
     failedAt: new Date(row.failed_at).toISOString(),
-    emailStatus: row.email_status,
+    emailStatus,
+    ...(row.resend_tracked && { emailReconciliationOverdue: emailStatus === "failed" || resendAppointmentNeedsAttention({
+      status: row.resend_status ?? null,
+      lastSignalAt: row.resend_last_signal_at ? new Date(row.resend_last_signal_at) : null,
+    }, row.email_attempted_at ? new Date(row.email_attempted_at) : null, new Date()) }),
     emailSentAt: toIso(row.email_sent_at),
     contactedAt: toIso(row.contacted_at),
     contactedByUserId: row.contacted_by_user_id === null ? null : Number(row.contacted_by_user_id),
@@ -113,6 +123,14 @@ async function smsJoin(client: PoolClient, table: ReturnType<typeof tableFactory
   return relation.sms
     ? `LEFT JOIN ${table("appointment_sms_attempts")} sms ON sms.event_id = event.id`
     : "LEFT JOIN (SELECT NULL::text AS status, NULL::timestamptz AS reserved_at) sms ON false";
+}
+
+async function resendJoin(client: PoolClient, table: ReturnType<typeof tableFactory>) {
+  const view = table("appointment_resend_email_outcomes");
+  const { rows: [availability] } = await client.query<{ ready: boolean }>("SELECT to_regclass($1) IS NOT NULL AS ready", [view]);
+  return availability.ready
+    ? `LEFT JOIN ${view} resend ON resend.event_id = event.id`
+    : "LEFT JOIN (SELECT NULL::int AS event_id, NULL::text AS status, NULL::timestamptz AS last_signal_at) resend ON false";
 }
 
 async function featureEnabled(
@@ -146,6 +164,7 @@ export async function getAppointmentCommunicationFailures(
   try {
     if (!await featureEnabled(client, locationId, options, table)) return failures;
     const join = await smsJoin(client, table);
+    const emailJoin = await resendJoin(client, table);
     const result = await client.query<FailureRow>(`
       SELECT appointment.id AS appointment_id,
         event.id AS event_id,
@@ -160,6 +179,8 @@ export async function getAppointmentCommunicationFailures(
           (statement_timestamp() AT TIME ZONE 'UTC') - interval '10 minutes'
           THEN 'unknown' ELSE event.email_status END AS email_status,
         event.email_sent_at,
+        event.email_attempted_at AT TIME ZONE 'UTC' AS email_attempted_at, resend.event_id IS NOT NULL AS resend_tracked,
+        resend.status AS resend_status, resend.last_signal_at AS resend_last_signal_at,
         followup.contacted_at,
         followup.contacted_by_user_id,
         user_account.display_name AS contacted_by_name,
@@ -169,13 +190,14 @@ export async function getAppointmentCommunicationFailures(
         ON appointment.id = event.appointment_id
       INNER JOIN ${table("locations")} location ON location.id = appointment.location_id
       ${join}
+      ${emailJoin}
       LEFT JOIN ${table("appointment_communication_followups")} followup
         ON followup.appointment_notification_event_id = event.id
       LEFT JOIN ${table("users")} user_account
         ON user_account.id = followup.contacted_by_user_id
       WHERE appointment.location_id = $1
         AND appointment.id = ANY($2::int[])
-        AND (event.whatsapp_status IN ('failed', 'delivered', 'read') OR ${unconfirmedWhatsApp} OR sms.status IS NOT NULL)
+        AND (event.whatsapp_status IN ('failed', 'delivered', 'read') OR ${unconfirmedWhatsApp} OR sms.status IS NOT NULL OR resend.event_id IS NOT NULL)
         AND event.event_type = ANY($3::text[])
         AND event.event_revision = appointment.notification_revision
         AND event.appointment_start_time = appointment.start_time
@@ -252,22 +274,35 @@ export async function markAppointmentCommunicationContacted(
     await client.query(`SELECT id FROM ${table("appointments")} WHERE id = $1 AND location_id = $2 FOR UPDATE`,
       [input.appointmentId, input.locationId]);
     const join = await smsJoin(client, table);
+    const emailJoin = await resendJoin(client, table);
+    // Take the event lock before reading receipts so a receipt committed while
+    // this transaction was waiting is visible to the eligibility query.
+    await client.query(`SELECT id FROM ${table("appointment_notification_events")}
+      WHERE id = $1 AND appointment_id = $2 FOR UPDATE`, [input.eventId, input.appointmentId]);
     const eligible = await client.query<{
       event_id: number;
       event_type: AppointmentCommunicationEventType;
       whatsapp_status: string;
+      resend_status: ResendAppointmentOutcome | null;
+      resend_tracked: boolean;
+      last_signal_at: Date | null;
+      email_status: string;
+      email_attempted_at: Date | null;
     }>(`
-      SELECT event.id AS event_id, event.event_type, event.whatsapp_status
+      SELECT event.id AS event_id, event.event_type, event.whatsapp_status, resend.status AS resend_status,
+        resend.event_id IS NOT NULL AS resend_tracked, resend.last_signal_at,
+        event.email_status, event.email_attempted_at AT TIME ZONE 'UTC' AS email_attempted_at
       FROM ${table("appointment_notification_events")} event
       INNER JOIN ${table("appointments")} appointment
         ON appointment.id = event.appointment_id
       INNER JOIN ${table("locations")} location ON location.id = appointment.location_id
       ${join}
+      ${emailJoin}
       WHERE event.id = $1
         AND appointment.id = $2
         AND appointment.location_id = $3
         AND (event.whatsapp_status = 'failed' OR ${unconfirmedWhatsApp}
-          OR (event.whatsapp_status = 'skipped' AND sms.status IS NOT NULL))
+          OR (event.whatsapp_status = 'skipped' AND (sms.status IS NOT NULL OR resend.event_id IS NOT NULL)))
         AND sms.status IS DISTINCT FROM 'delivered'
         AND event.event_type = ANY($4::text[])
         AND event.event_revision = appointment.notification_revision
@@ -279,7 +314,8 @@ export async function markAppointmentCommunicationContacted(
       FOR UPDATE OF event, appointment
     `, [input.eventId, input.appointmentId, input.locationId, appointmentCommunicationEventTypes]);
     const event = eligible.rows[0];
-    if (!event) {
+    if (!event || isResendDeliveryConfirmed(event.resend_status) || (event.resend_tracked && event.email_status !== "failed"
+      && !resendAppointmentNeedsAttention({ status: event.resend_status, lastSignalAt: event.last_signal_at }, event.email_attempted_at, now))) {
       throw new AppointmentCommunicationFollowupError(
         "A falha de comunicação não existe, já não é atual ou não pertence a esta localização.",
         "APPOINTMENT_COMMUNICATION_FAILURE_NOT_FOUND",

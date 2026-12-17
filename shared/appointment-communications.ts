@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AppointmentSmsStatus } from "./appointment-sms";
+import { isResendDeliveryConfirmed } from "./appointment-resend-delivery";
 
 export const appointmentManualContactMethodSchema = z.enum(["sms", "phone", "other"]);
 
@@ -24,6 +25,7 @@ export type AppointmentCommunicationFailure = {
   failedAt: string;
   emailStatus: string;
   emailSentAt: string | null;
+  emailReconciliationOverdue?: boolean;
   contactedAt: string | null;
   contactedByUserId: number | null;
   contactedByName: string | null;
@@ -34,9 +36,15 @@ export function isPendingAppointmentCommunicationFailure(
   failure: AppointmentCommunicationFailure,
 ) {
   if (failure.contactedAt || failure.whatsappStatus === "delivered" || failure.whatsappStatus === "read"
-    || failure.smsStatus === "delivered" || failure.smsStatus === "suppressed") return false;
+    || failure.smsStatus === "delivered" || failure.smsStatus === "suppressed" || isResendDeliveryConfirmed(failure.emailStatus)) return false;
+  if (failure.emailReconciliationOverdue !== undefined) {
+    if (failure.smsStatus && ["pending", "accepted", "sent", "unknown"].includes(failure.smsStatus)
+      && !failure.smsReconciliationOverdue) return false;
+    return failure.emailReconciliationOverdue;
+  }
+  if (["sent", "pending", "sending"].includes(failure.emailStatus) && !failure.smsStatus) return false;
   if (!failure.smsStatus) return true;
   if (failure.emailStatus === "sent") return false;
-  if (["pending", "accepted", "sent"].includes(failure.smsStatus)) return failure.smsReconciliationOverdue === true;
+  if (["pending", "accepted", "sent", "unknown"].includes(failure.smsStatus)) return failure.smsReconciliationOverdue === true;
   return true;
 }
