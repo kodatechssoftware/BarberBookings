@@ -30,7 +30,7 @@ export function prepareBulkGateSmsRuntime(
   const applicationToken = env.NOTIFICATION_BULKGATE_APPLICATION_TOKEN ?? "";
   if (env.USE_MEMORY_STORAGE === "true" || env.BEAUTY_NOTIFICATION_SIMULATION_ENABLED === "true"
     || env.NOTIFICATION_BULKGATE_VERIFIED_SENDER !== senderId
-    || ((env.RENDER || env.RENDER_SERVICE_ID || gatewaySecret) && (!gatewaySecret || !/^[0-9a-f]{64}$/.test(gatewaySecret)))) {
+    || !gatewaySecret || !/^[0-9a-f]{64}$/.test(gatewaySecret)) {
     throw new Error("BulkGate requires an isolated account, validated sender and trusted ingress");
   }
   let candidate: unknown;

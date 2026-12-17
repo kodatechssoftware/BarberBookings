@@ -320,6 +320,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     const restartedLogin = await restartedContext.request.post("/api/admin/login", { data: { username: "admin", password } });
     assert.equal(restartedLogin.status(), 200, await restartedLogin.text());
     const adminPage = await restartedContext.newPage();
+    await adminPage.clock.install();
     await adminPage.goto("/admin");
     await adminPage.getByRole("tab", { name: "Marcações", exact: true }).click();
     await adminPage.getByRole("button", { name: "Próximas" }).click();
@@ -390,6 +391,36 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     const fallbackDialog = adminPage.getByRole("dialog");
     await fallbackDialog.getByText("Email aceite pelo fornecedor", { exact: true }).waitFor();
     await fallbackDialog.getByText("Entrega por confirmar", { exact: true }).waitFor();
+    let historyReads = 0;
+    const fallbackHistoryPath = "/api/appointments/" + c + "/notification-operations";
+    adminPage.on("request", request => {
+      if (request.method() === "GET" && new URL(request.url()).pathname === fallbackHistoryPath) historyReads++;
+    });
+    const section = fallbackDialog.locator("summary", { hasText: "Histórico de comunicações e preferências" });
+    await section.click();
+    await fallbackDialog.getByText("Confirmação da marcação · Revisão atual", { exact: true }).click();
+    await fallbackDialog.getByText(/Email · Aceite pelo fornecedor$/).waitFor();
+    assert.equal(historyReads, 1);
+
+    // In this disposable database, model the evidence that the authenticated webhook persists.
+    const providerId = randomUUID();
+    await db.query(`
+      UPDATE appointment_notification_events SET email_provider_message_id=$2, resend_receipt_token=gen_random_uuid()
+      WHERE id=$1
+    `, [email.event_id, providerId]);
+    await db.query(`
+      INSERT INTO appointment_resend_email_receipts (receipt_key,event_id,provider_message_id,status,occurred_at)
+      VALUES ('qa-fresh-email-delivery',$1,$2,'delivered',clock_timestamp())
+    `, [email.event_id, providerId]);
+    await adminPage.clock.fastForward(30_001);
+    await fallbackDialog.getByText(/Email · Entregue$/).waitFor();
+    assert.equal(historyReads, 2, "a new receipt updates the open history with one read");
+    await section.click();
+    const agendaRefresh = adminPage.waitForResponse(response => new URL(response.url()).pathname === "/api/appointments");
+    await adminPage.clock.fastForward(30_001);
+    await agendaRefresh;
+    assert.equal(historyReads, 2, "collapsed history makes no periodic request");
+
     assert.equal(await fallbackDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     await adminPage.keyboard.press("Escape");
     await fallbackDialog.waitFor({ state: "hidden" });

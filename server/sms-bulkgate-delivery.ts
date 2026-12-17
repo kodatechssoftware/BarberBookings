@@ -6,7 +6,6 @@ import type { AppointmentSmsFallback } from "./appointment-sms-fallback";
 import { notificationTable } from "./notification-sms-profile";
 
 export const bulkGateDeliveryPath = "/api/webhooks/sms/bulkgate";
-export const bulkGateDeliverySource = "193.179.246.118";
 
 type Scope = { businessKey: string; providerKey: string; locationIds: readonly number[] };
 const outcomes = { "1": "delivered", "2": "sent", "3": "failed" } as const;
@@ -18,10 +17,8 @@ const dlr = z.object({
   channel: z.literal("sms").optional(),
 });
 
-function verifiedSource(req: Request, scope: Scope, gatewaySecret?: string) {
-  const peer = req.socket.remoteAddress;
-  if (peer === bulkGateDeliverySource || peer === "::ffff:" + bulkGateDeliverySource) return true;
-  if (!gatewaySecret || !Buffer.isBuffer(req.body)) return false;
+function verifiedSource(req: Request, scope: Scope, gatewaySecret: string) {
+  if (!Buffer.isBuffer(req.body)) return false;
   const timestamp = req.get("X-KodaTechs-DLR-Timestamp") ?? "";
   const signature = req.get("X-KodaTechs-DLR-Signature") ?? "";
   if (!/^\d{10}$/.test(timestamp) || !/^[a-f0-9]{64}$/.test(signature)
@@ -32,7 +29,7 @@ function verifiedSource(req: Request, scope: Scope, gatewaySecret?: string) {
   return timingSafeEqual(expected, Buffer.from(signature, "hex"));
 }
 
-export function registerBulkGateDeliveryWebhook(app: Application, pool: Pick<Pool, "query">, scope: Scope, gatewaySecret?: string) {
+export function registerBulkGateDeliveryWebhook(app: Application, pool: Pick<Pool, "query">, scope: Scope, gatewaySecret: string) {
   const reports = notificationTable("appointment_bulkgate_reports");
   app.post(bulkGateDeliveryPath, express.raw({ type: "application/json", limit: "64kb", inflate: false }), async (req, res) => {
     res.setHeader("Cache-Control", "no-store");

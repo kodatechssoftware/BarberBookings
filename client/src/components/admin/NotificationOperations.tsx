@@ -25,6 +25,8 @@ export function NotificationOperations({ appointmentId, locationId, canEdit }: P
   const read = useQuery({
     queryKey,
     enabled: open,
+    refetchInterval: open ? 30_000 : false,
+    refetchOnWindowFocus: true,
     queryFn: async () => (await (await apiRequest("GET", route, undefined, { headers })).json()) as Data,
   });
   const save = useMutation({
