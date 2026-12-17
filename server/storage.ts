@@ -1,4 +1,6 @@
 import { withSmsStatuses } from "./notification-sms-status";
+import { withAppointmentResendStatuses } from "./appointment-resend-status";
+import type { ResendAppointmentOutcome } from "@shared/appointment-resend-delivery";
 import { notificationManualContactSql, notificationTable } from "./notification-sms-profile";
 import { db, pool } from "./db";
 import { appointmentEmailOutcomeTimeoutMs } from "@shared/appointment-email-outcome";
@@ -2162,8 +2164,16 @@ export class DatabaseStorage implements IStorage {
         FROM ${sql.raw(notificationTable("appointment_sms_attempts"))} WHERE appointment_id=${appointment.id}
       `)).rows : [];
       const smsByEvent = new Map(attempts.map(row => [Number(row.event_id), row]));
+      const resendRows = (await tx.execute<{ event_id: number; status: ResendAppointmentOutcome | null; last_signal_at: string | null }>(sql`
+        SELECT event_id,status,last_signal_at::text FROM ${sql.raw(notificationTable("appointment_resend_email_outcomes"))}
+        WHERE event_id IN (SELECT id FROM ${appointmentNotificationEvents} WHERE appointment_id=${appointment.id})
+      `)).rows;
+      const resendByEvent = new Map(resendRows.map(row => [row.event_id, {
+        status: row.status, lastSignalAt: row.last_signal_at ? new Date(row.last_signal_at) : null,
+      }]));
       const states = events.map(event => ({
         ...event,
+        resendDelivery: resendByEvent.get(event.id),
         smsStatus: smsByEvent.get(event.id)?.status as import("@shared/appointment-sms").AppointmentSmsStatus | undefined,
         smsOverdue: smsByEvent.get(event.id)?.overdue === true,
       }));
@@ -2294,7 +2304,7 @@ export class DatabaseStorage implements IStorage {
         gt(appointments.startTime, now),
         inArray(appointments.status, communicationAlertStatuses),
         or(inArray(events.whatsappStatus, ["failed", "skipped", "unknown"]), isNotNull(events.failedAt),
-          eq(events.emailStatus, "unknown"),
+          inArray(events.emailStatus, ["unknown", "failed"]),
           and(eq(events.emailStatus, "sending"), lte(events.emailAttemptedAt, new Date(now.getTime() - appointmentEmailOutcomeTimeoutMs)))),
       )).as("communication_candidates");
 
@@ -2346,7 +2356,8 @@ export class DatabaseStorage implements IStorage {
       .innerJoin(events, currentNotification);
     if (!rows.length) return [];
     const enriched = await withSmsStatuses(pool, rows.map(row => row.notification), Array.from(new Set(rows.map(row => row.appointment.id))));
-    return summarizeAppointmentCommunicationAlerts(rows.map((row, index) => ({ ...row, notification: enriched[index] })), now, secret);
+    const withEmail = await withAppointmentResendStatuses(pool, enriched);
+    return summarizeAppointmentCommunicationAlerts(rows.map((row, index) => ({ ...row, notification: withEmail[index] })), now, secret);
   }
 
   async getAppointmentNotificationEvents(appointmentId: number): Promise<AppointmentNotificationEvent[]> {

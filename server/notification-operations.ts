@@ -16,7 +16,8 @@ function table(name: string) {
 type Contact = Pick<Appointment, "id" | "locationId" | "customerPhone" | "customerEmail" | "barberId" | "notificationRevision" | "whatsappOptIn">;
 type Policy = { businessKey: string; contactKeySecret: string };
 const emailSchema = z.string().email();
-const safeStates = new Set(["pending", "accepted", "sent", "delivered", "read", "failed", "temporary", "unknown", "skipped", "suppressed"]);
+const safeStates = new Set(["pending", "accepted", "sent", "delivered", "read", "failed", "temporary", "unknown", "skipped", "suppressed",
+  "delayed", "bounced", "complained"]);
 
 export function getNotificationPreferencePolicy() {
   const contactKeySecret = process.env.NOTIFICATION_SMS_CONTACT_KEY?.trim() ?? "";
@@ -91,6 +92,9 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
   const client = await pool.connect();
   try {
     await client.query("BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY");
+    const { rows: [resend] } = await client.query<{ ready: boolean }>(
+      "SELECT to_regclass($1) IS NOT NULL AS ready", [table("appointment_resend_email_outcomes")],
+    );
     const { rows:[relations] } = await client.query<{ sms: boolean; followups: boolean }>(
       "SELECT to_regclass($1) IS NOT NULL AS sms,to_regclass($2) IS NOT NULL AS followups",
       [table("appointment_sms_receipts"), table("appointment_communication_followups")]);
@@ -129,6 +133,12 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
           ('email','delivered',event.email_delivered_at),
           ('email',event.email_status,CASE WHEN event.email_status IN ('unknown','failed','skipped') THEN event.updated_at END)
         ) step(channel,status,at) WHERE step.at IS NOT NULL
+        ${resend.ready ? `UNION ALL
+          SELECT 'email',receipt.status,receipt.occurred_at,NULL
+          FROM ${table("appointment_resend_email_receipts")} receipt
+          JOIN ${table("appointment_resend_email_outcomes")} outcome ON outcome.event_id=receipt.event_id
+            AND outcome.provider_message_id=receipt.provider_message_id::text
+          WHERE receipt.event_id=event.id` : ""}
         ${relations.sms ? `UNION ALL
           SELECT 'sms',receipt.status,receipt.received_at,NULL
           FROM ${table("appointment_sms_attempts")} attempt JOIN ${table("appointment_sms_receipts")} receipt ON receipt.attempt_id=attempt.id

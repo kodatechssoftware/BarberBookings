@@ -180,7 +180,7 @@ test("failed WhatsApp shows fallback progress without claiming email delivery", 
     const [summary] = summarizeAppointmentCommunication(appointment, [event({
       whatsappStatus: "failed", errorCode: "META_ERROR_131026", emailStatus, emailErrorCode,
     })], now);
-    assert.deepEqual(summary, { kind: "confirmation", whatsapp: "failed", email: expected, needsAttention: expected !== "sending" });
+    assert.deepEqual(summary, { kind: "confirmation", whatsapp: "failed", email: expected, needsAttention: !["sending", "sent"].includes(expected) });
   }
 });
 
@@ -205,7 +205,13 @@ test("delivery by any channel settles the alert while the history keeps failures
   const failed = { whatsappStatus: "failed", failedAt: recent, smsStatus: "failed", emailStatus: "sent", emailSentAt: recent } as const;
   for (const [patch, attention] of [
     [{ ...failed }, false],
-    [{ ...failed, emailSentAt: new Date(now.getTime() - 120_001) }, true],
+    [{ ...failed, emailSentAt: new Date(now.getTime() - 86_400_000) }, false],
+    [{ ...failed, emailAttemptedAt: recent, resendDelivery: { status: "accepted", lastSignalAt: recent } }, false],
+    [{ ...failed, emailAttemptedAt: recent, resendDelivery: { status: "delayed", lastSignalAt: recent } }, false],
+    [{ ...failed, emailAttemptedAt: new Date(now.getTime() - 600_000), resendDelivery: { status: "accepted", lastSignalAt: null } }, true],
+    [{ ...failed, resendDelivery: { status: "bounced", lastSignalAt: recent } }, true],
+    [{ ...failed, resendDelivery: { status: "delivered", lastSignalAt: recent } }, false],
+    [{ ...failed, resendDelivery: { status: "complained", lastSignalAt: recent } }, false],
     [{ ...failed, emailDeliveredAt: now }, false],
     [{ ...failed, emailStatus: "failed" }, true],
     [{ ...failed, emailStatus: "not_needed", smsStatus: "unknown", smsOverdue: false }, false],

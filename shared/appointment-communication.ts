@@ -21,7 +21,8 @@ export type AppointmentWhatsAppStatus =
   | "skipped"
   | "unknown";
 
-export type AppointmentEmailStatus = "pending" | "sending" | "sent" | "delivered" | "failed" | "unknown" | "missing" | "not_sent";
+export type AppointmentEmailStatus = "pending" | "sending" | "sent" | "delivered" | "failed" | "unknown" | "missing" | "not_sent"
+  | "delayed" | "bounced" | "complained";
 
 export type AppointmentCommunication = {
   kind: AppointmentCommunicationKind;
@@ -100,10 +101,11 @@ export function communicationOutcome({ whatsapp, sms, email }: Pick<AppointmentC
   if (whatsapp === "read" || whatsapp === "delivered") return "WhatsApp entregue";
   if (sms === "delivered") return "SMS entregue";
   if (email === "delivered") return "Email entregue";
+  if (email === "complained") return "Email entregue · assinalado como spam";
   if (email === "sent") return "Email aceite pelo fornecedor";
   if (sms === "accepted") return "SMS aceite pelo fornecedor";
   if (whatsapp === "accepted") return "WhatsApp aceite para envio";
-  if (sms === "sent" || whatsapp === "sent" || sms === "unknown" || whatsapp === "unknown" || email === "unknown") {
+  if (sms === "sent" || whatsapp === "sent" || sms === "unknown" || whatsapp === "unknown" || email === "unknown" || email === "delayed") {
     return "Entrega por confirmar";
   }
   if (sms === "pending" || whatsapp === "pending" || email === "sending" || email === "pending") return "Em processamento";

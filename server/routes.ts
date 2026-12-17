@@ -1,4 +1,5 @@
 import { withSmsStatuses } from "./notification-sms-status";
+import { withAppointmentResendStatuses } from "./appointment-resend-status";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import { notificationOperationsRoute, notificationPreferenceInput, notificationPreferenceRoute } from "@shared/notification-operations";
 import { requireNotificationOperator } from "./notification-diagnostics";
@@ -5650,7 +5651,8 @@ export async function registerRoutes(
     if (!appointmentNotificationEventsEnabled) return res.json(null);
 
     const [events, logs, timeline] = await Promise.all([
-      storage.getAppointmentNotificationEvents(appointment.id).then(events => withSmsStatuses(pool, events, [appointment.id])),
+      storage.getAppointmentNotificationEvents(appointment.id).then(events => withSmsStatuses(pool, events, [appointment.id]))
+        .then(events => withAppointmentResendStatuses(pool, events)),
       storage.getManualWhatsAppAudit(appointment.id),
       process.env.USE_MEMORY_STORAGE === "true" ? [] : readNotificationTimeline(pool, appointment),
     ]);
@@ -5698,7 +5700,8 @@ export async function registerRoutes(
       }
     }
     const stale = () => res.status(409).json({ message: "A marcação ou a comunicação foi atualizada. Reveja a informação atual." });
-    const events = await withSmsStatuses(pool, await storage.getAppointmentNotificationEvents(appointment.id), [appointment.id]);
+    const events = await withAppointmentResendStatuses(pool,
+      await withSmsStatuses(pool, await storage.getAppointmentNotificationEvents(appointment.id), [appointment.id]));
     const validated = action === "contacted" ? null : (await getManualWhatsAppDrafts(appointment, events))
       .find(({ draft }) => draft.eventId === eventId && draft.snapshot === snapshot);
     if (action === "contacted") {

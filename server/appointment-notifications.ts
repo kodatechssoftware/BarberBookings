@@ -1,3 +1,5 @@
+import { pool } from "./db";
+import { enrollAppointmentResendReceipt } from "./appointment-resend-webhook";
 import { z } from "zod";
 import { normalizePhoneNumber } from "@shared/phone-countries";
 import { classifyMetaAppointmentError } from "./meta-appointment-errors";
@@ -62,6 +64,7 @@ export type AppointmentNotificationDependencies = {
   remindersEnabled?: boolean;
   deferWhatsappWhenDisabled?: boolean;
   smsFallback?: AppointmentSmsFallback;
+  enrollEmailReceipt?: (eventId: number) => Promise<string | undefined>;
   now?: () => Date;
 };
 
@@ -75,6 +78,7 @@ export const defaultDependencies: AppointmentNotificationDependencies = {
   sendCancellationEmail: sendBookingCancellationConfirmation,
   sendReminderEmail: sendAppointmentReminder,
   sendRecurringConfirmationEmail: sendRecurringBookingConfirmation,
+  enrollEmailReceipt: (eventId) => enrollAppointmentResendReceipt(pool, eventId),
   processingEnabled: appointmentNotificationWorkerEnabled,
   whatsappEnabled: areWhatsappNotificationsEnabled(),
   recurringWhatsappEnabled: recurringWhatsappNotificationsEnabled,
@@ -204,6 +208,7 @@ async function emailFallback(
   }
 
   if (!await beginEmailFallback(deps, event.id, lateMetaFailure)) return "none";
+  const resendReceiptToken = await deps.enrollEmailReceipt?.(event.id);
   const common = {
     customerName: appointment.customerName,
     customerEmail: appointment.customerEmail?.trim() ?? "",
@@ -213,6 +218,7 @@ async function emailFallback(
     locationName: details.locationName,
     locationTimeZone: details.locationTimeZone,
     idempotencyKey: `${event.eventKey}:email`,
+    ...(resendReceiptToken && { resendReceiptToken }),
   };
   const submit = async (): Promise<EmailDeliveryResult> => {
     try {
@@ -272,6 +278,7 @@ async function recurringEmailFallback(
     return "none";
   }
   if (!await beginEmailFallback(deps, event.id, lateMetaFailure)) return "none";
+  const resendReceiptToken = await deps.enrollEmailReceipt?.(event.id);
   const submit = async (): Promise<EmailDeliveryResult> => {
     try {
       return await deps.sendRecurringConfirmationEmail({
@@ -286,6 +293,7 @@ async function recurringEmailFallback(
         durationMonths: snapshot.recurrence.durationMonths,
         occurrences: snapshot.occurrences.map((occurrence) => new Date(occurrence.startTime)),
         idempotencyKey: `${event.eventKey}:email`,
+    ...(resendReceiptToken && { resendReceiptToken }),
       });
     } catch {
       return { sent: false, providerMessageId: null, errorCode: "EMAIL_UNEXPECTED_ERROR" };

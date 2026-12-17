@@ -1,3 +1,4 @@
+import { registerAppointmentResendWebhook } from "./appointment-resend-webhook";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import "express-async-errors";
 import express, { type Request, Response, NextFunction } from "express";
@@ -130,6 +131,8 @@ app.use((req, res, next) => {
 
   next();
 });
+
+registerAppointmentResendWebhook(app, pool);
 
 app.use(
   express.json({

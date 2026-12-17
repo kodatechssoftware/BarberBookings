@@ -2,6 +2,8 @@ import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { enrollAppointmentResendReceipt } from "../../server/appointment-resend-webhook";
 import { promisify } from "node:util";
 import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:net";
@@ -110,7 +112,6 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
         timings.push(performance.now() - start);
         assert.deepEqual(alerts, [
           { appointmentId: 11, notifications: [confirmation, reminder] },
-          { appointmentId: 12, notifications: [{ kind: "cancellation", email: "sent" }] },
         ]);
       }
       timings.sort((a, b) => a - b);
@@ -196,13 +197,39 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       `);
       const fallbackEvent = await storage.getAppointmentNotificationEventByProviderId("wamid.qa-fallback");
       assert.ok(fallbackEvent);
-      await Promise.all(Array.from({ length: 10 }, () => processMetaLateFailureEmailFallback(fallbackEvent.id, deps)));
+      const emailId = randomUUID();
+      const enrolledDeps = {
+        ...deps,
+        enrollEmailReceipt: (id: number) => enrollAppointmentResendReceipt(pool, id, {
+          RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true",
+          RESEND_APPOINTMENT_WEBHOOK_SECRET: "whsec_" + randomBytes(32).toString("base64"),
+        }),
+        sendConfirmationEmail: async ({ resendReceiptToken }: { resendReceiptToken?: string }) => {
+          fallbackCalls += 1;
+          assert.ok(resendReceiptToken);
+          await pool.query(`
+            INSERT INTO appointment_resend_email_receipts (receipt_key,event_id,provider_message_id,status,occurred_at)
+            SELECT 'fixture-resend-delivery',id,$2,'delivered',clock_timestamp()
+            FROM appointment_notification_events WHERE resend_receipt_token=$1
+          `, [resendReceiptToken, emailId]);
+          return { sent: true, providerMessageId: emailId, errorCode: null };
+        },
+      };
+      await Promise.all(Array.from({ length: 10 }, () => processMetaLateFailureEmailFallback(fallbackEvent.id, enrolledDeps)));
       assert.equal(fallbackCalls, 1);
       assert.equal((await storage.getAppointmentNotificationEvent(fallbackEvent.id))?.emailStatus, "sent");
       assert.deepEqual(await listAlerts(100, now, 100), [
         { appointmentId: 11, notifications: [reminder] },
-        { appointmentId: 16, notifications: [{ kind: "confirmation", email: "sent" }] },
       ]);
+      const { readNotificationTimeline } = await import("../../server/notification-operations");
+      const [visible] = await readNotificationTimeline(pool, { id: 16, locationId: 100 });
+      assert.ok(visible?.activity.some(step => step.channel === "email" && step.status === "delivered"));
+      assert.doesNotMatch(JSON.stringify(visible), new RegExp(emailId));
+      const booking = await storage.getAppointment(16);
+      assert.ok(booking);
+      assert.equal(await storage.recordManualWhatsAppAudit(booking, fallbackEvent.id, {
+        ...audit, entityId: booking.id, metadata: manualWhatsAppAuditScope(fallbackEvent.id, 100),
+      }), false);
     } finally {
       await pool.end();
     }
