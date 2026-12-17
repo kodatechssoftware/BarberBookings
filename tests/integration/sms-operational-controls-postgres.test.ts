@@ -308,14 +308,15 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       await once(http, "listening");
       try {
         const url = "http://127.0.0.1:" + (http.address() as { port: number }).port + bulkGateDeliveryPath;
-        const timestamp = String(Math.floor(Date.now() / 1000));
-        const post = (body: string, signer?: string) => {
+        const post = (body: string, signer?: string, {
+          timestamp = String(Math.floor(Date.now() / 1000)), signedBody = body, providerKey = scope.providerKey,
+        } = {}) => {
           const headers: Record<string, string> = { "Content-Type": "application/json",
             "X-Forwarded-For": "193.179.246.118", "CF-Connecting-IP": "193.179.246.118" };
           if (signer) {
             headers["X-KodaTechs-DLR-Timestamp"] = timestamp;
             headers["X-KodaTechs-DLR-Signature"] = createHmac("sha256", signer)
-              .update("bulkgate-dlr:v1:" + scope.providerKey + ":" + timestamp + ":" + body).digest("hex");
+              .update("bulkgate-dlr:v1:" + providerKey + ":" + timestamp + ":" + signedBody).digest("hex");
           }
           return fetch(url, { method: "POST", headers, body });
         };
@@ -323,6 +324,10 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
           date: "2612171300;2612171301" }, { status: 10, from: "private-fixture", message: "private-bulk-body" }]);
         assert.equal((await post(report("1"))).status, 401);
         assert.equal((await post(report("1"), "ba".repeat(32))).status, 401);
+        assert.equal((await post(report("1"), secret, { providerKey: "bulkgate-654" })).status, 401);
+        assert.equal((await post(report("1"), secret, { signedBody: report("3") })).status, 401);
+        const expired = String(Math.floor(Date.now() / 1000) - 301);
+        assert.equal((await post(report("1"), secret, { timestamp: expired })).status, 401);
         assert.equal((await post(report("1"), secret)).status, 200);
         assert.equal((await post(report("1").replace("0.425", "0.4250"), secret)).status, 200);
         await reconcile();
