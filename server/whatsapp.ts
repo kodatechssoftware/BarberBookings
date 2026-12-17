@@ -1,3 +1,4 @@
+import { classifyMetaAppointmentHttpError } from "./meta-appointment-errors";
 import "dotenv/config";
 import type { RecurringNotificationSnapshot, WhatsappMessageStatus, WhatsappMessageType } from "@shared/schema";
 import { PHONE_COUNTRIES, normalizeSupportedPhone, type PhoneCountryCode } from "@shared/phone-countries";
@@ -606,7 +607,7 @@ export async function sendMetaTemplate(
     const isTimeout = error instanceof DOMException
       && (error.name === "TimeoutError" || error.name === "AbortError");
     return {
-      outcome: isTimeout ? "unknown" : "failed",
+      outcome: "unknown",
       provider: "meta",
       templateName,
       providerMessageId: null,
@@ -636,12 +637,15 @@ export async function sendMetaTemplate(
     };
   }
 
+  const failureKind = classifyMetaAppointmentHttpError(
+    response.status, safeResponse.providerStatus, getNestedValue(responseJson, ["error", "is_transient"]) === true,
+  );
   return {
-    outcome: "failed",
+    outcome: failureKind === "definitive" || failureKind === "configuration" ? "failed" : "unknown",
     provider: "meta",
     templateName,
     providerMessageId: null,
-    providerStatus: safeResponse.providerStatus,
+    providerStatus: `META_${failureKind.toUpperCase()}`,
     responseStatus: response.status,
     errorCode: safeResponse.providerStatus,
   };

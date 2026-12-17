@@ -10,6 +10,14 @@
 \else
   \set monthly_eur_micros_limit ''
 \endif
+\if :{?business_time_zone}
+\else
+\set business_time_zone Europe/Lisbon
+\endif
+\if :{?daily_limit}
+\else
+\set daily_limit ''
+\endif
 \if :{?hourly_limit}
 \else
   \set hourly_limit ''
@@ -63,7 +71,10 @@ WITH reserved AS (
   FROM :"schema".appointment_sms_attempts
   WHERE business_key = :'business_key' AND status NOT IN ('skipped', 'suppressed')
 )
-SELECT (SELECT count(*) FROM reserved WHERE reserved_at > now() - interval '1 hour') AS reservations_last_hour,
+SELECT (SELECT count(*) FROM reserved WHERE timezone(:'business_time_zone', reserved_at)::date =
+          timezone(:'business_time_zone', now())::date) AS reservations_today,
+       nullif(:'daily_limit', '')::bigint AS daily_limit,
+       (SELECT count(*) FROM reserved WHERE reserved_at > now() - interval '1 hour') AS reservations_last_hour,
        nullif(:'hourly_limit', '')::bigint AS hourly_limit,
        (SELECT coalesce(max(used), 0) FROM (
           SELECT count(*) AS used FROM reserved WHERE reserved_at > now() - interval '1 day' AND contact_key IS NOT NULL
@@ -95,7 +106,7 @@ WHERE business_key = :'business_key'
   AND (
     (status = 'unknown' AND reason IN ('SMS_PROVIDER_HELD', 'SMS_PROVIDER_DEFERRED'))
     OR (updated_at >= now() - interval '1 hour' AND status = 'skipped'
-        AND reason IN ('SMS_PROVIDER_LOW_CREDIT', 'SMS_PROVIDER_BALANCE_UNVERIFIED', 'DAILY_LIMIT', 'HOURLY_LIMIT'))
+        AND reason IN ('SMS_PROVIDER_LOW_CREDIT', 'SMS_PROVIDER_BALANCE_UNVERIFIED', 'DAILY_LIMIT', 'HOURLY_LIMIT', 'MONTHLY_BUDGET_LIMIT', 'CONTACT_LIMIT', 'APPOINTMENT_LIMIT'))
     OR (updated_at >= now() - interval '1 hour' AND status = 'failed' AND reason = 'SMS_PROVIDER_QUOTA_REACHED')
   )
 GROUP BY business_key, provider, reason

@@ -1,7 +1,7 @@
 import { withSmsStatuses } from "./notification-sms-status";
 import { withAppointmentResendStatuses } from "./appointment-resend-status";
 import type { ResendAppointmentOutcome } from "@shared/appointment-resend-delivery";
-import { notificationManualContactSql, notificationTable } from "./notification-sms-profile";
+import { notificationManualContactSql, notificationSuppressedSql, notificationTable } from "./notification-sms-profile";
 import { db, pool } from "./db";
 import { appointmentEmailOutcomeTimeoutMs } from "@shared/appointment-email-outcome";
 import { lockBookingAdmission, setBookingWriteContext, type BookingWriteContext } from "./public-booking-recovery";
@@ -716,6 +716,10 @@ export interface IStorage {
   claimAppointmentNotificationEmailAttempt(id: number): Promise<AppointmentNotificationEvent | undefined>;
   markInterruptedAppointmentEmailsUnknown(before: Date): Promise<void>;
   claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined>;
+  startReservedNotificationWhatsapp?<T>(
+    id: number, expected: Pick<Appointment, "customerPhone" | "customerName" | "cancelToken">, submit: () => Promise<T>,
+  ): Promise<{ result: Promise<T> } | undefined>;
+
   claimAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined>;
   startAppointmentNotificationWebhookFallback(id: number): Promise<AppointmentNotificationEvent | undefined>;
   startReservedNotificationEmail?<T>(id: number, expectedEmail: string | undefined, includeSms: boolean, submit: () => Promise<T>): Promise<{ result: Promise<T> } | undefined>;
@@ -2449,11 +2453,55 @@ export class DatabaseStorage implements IStorage {
     return event;
   }
 
+  async startReservedNotificationWhatsapp<T>(
+    id: number, expected: Pick<Appointment, "customerPhone" | "customerName" | "cancelToken">, submit: () => Promise<T>,
+  ): Promise<{ result: Promise<T> } | undefined> {
+    return db.transaction(async (tx) => {
+      // The booking, manual-contact and SMS paths lock the appointment first.
+      await tx.execute(sql`
+        SELECT a.id FROM ${appointments} a JOIN ${appointmentNotificationEvents} e ON e.appointment_id = a.id
+        WHERE e.id = ${id} FOR UPDATE OF a
+      `);
+      const [reserved] = await tx.select({ id: appointmentNotificationEvents.id }).from(appointmentNotificationEvents)
+        .where(and(eq(appointmentNotificationEvents.id, id), eq(appointmentNotificationEvents.whatsappStatus, "pending"),
+          sql`${appointmentNotificationEvents.whatsappAttemptedAt} IS NOT NULL`,
+          sql`${appointmentNotificationEvents.providerStatus} IS DISTINCT FROM 'META_SUBMISSION_STARTED'`))
+        .for("update");
+      if (!reserved) return undefined;
+      const { rows: [state] } = await tx.execute<{ current: boolean; blocked: boolean }>(sql`
+        SELECT EXISTS (
+          SELECT FROM ${appointments} a WHERE a.id=e.appointment_id
+            AND a.notification_revision=e.event_revision AND a.start_time=e.appointment_start_time
+            AND a.whatsapp_opt_in AND a.customer_phone=${expected.customerPhone}
+            AND a.customer_name=${expected.customerName} AND a.cancel_token=${expected.cancelToken}
+            AND CASE WHEN e.event_type='appointment_cancelled' THEN a.status IN ('cancelled', 'late_cancelled')
+              ELSE a.status='booked' END
+        ) AS current,
+        ${sql.raw(notificationManualContactSql("e"))} OR ${sql.raw(notificationSuppressedSql("e"))} AS blocked
+        FROM ${appointmentNotificationEvents} e WHERE e.id=${id}
+      `);
+      if (!state?.current || state.blocked) {
+        const reason = state?.blocked ? "COMMUNICATION_SUPPRESSED" : "STALE_EVENT";
+        await tx.update(appointmentNotificationEvents).set({
+          whatsappStatus: "skipped", errorCode: reason,
+          emailStatus: "skipped", emailErrorCode: reason, updatedAt: new Date(),
+        }).where(eq(appointmentNotificationEvents.id, id));
+        return undefined;
+      }
+      // On entry the claim is already committed. Release the locks without
+      // waiting for the external response; a restart never reuses the claim.
+      await tx.update(appointmentNotificationEvents).set({ providerStatus: "META_SUBMISSION_STARTED" })
+        .where(eq(appointmentNotificationEvents.id, id));
+      return { result: submit() };
+    });
+  }
+
   async claimAppointmentNotificationWhatsappAttempt(id: number): Promise<AppointmentNotificationEvent | undefined> {
     const [event] = await db.update(appointmentNotificationEvents)
       .set({ whatsappAttemptedAt: new Date(), updatedAt: new Date() })
       .where(and(
         eq(appointmentNotificationEvents.id, id),
+        eq(appointmentNotificationEvents.whatsappStatus, "pending"),
         isNull(appointmentNotificationEvents.whatsappAttemptedAt),
       ))
       .returning();
