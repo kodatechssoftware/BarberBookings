@@ -85,6 +85,35 @@ test("Beauty uses one SMS only when essential schedules and establishment still 
   assert.deepEqual(measureSmsText("ã".repeat(71)), { alphabet: "Unicode", units: 71, segments: 2 });
 });
 
+test("every operational SMS preserves its purpose and timing with extreme dynamic content", () => {
+  const day = new Date("2026-12-23T10:00:00Z");
+  const events = [
+    ["appointment_confirmation", "Reserva confirmada"],
+    ["appointment_reminder_day_before", "Lembrete"],
+    ["appointment_rescheduled", "Reserva reagendada"],
+    ["appointment_updated", "Reserva atualizada"],
+    ["appointment_cancelled", "Reserva cancelada"],
+  ] as const;
+  const long = " Edição {especial} € 𐍈".repeat(12);
+  for (const [type, status] of events) {
+    const zone = "Europe/Lisbon";
+    const schedules = [{
+      name: "Coloração" + long, professionalName: "Ana" + long, startTime: day, durationMinutes: 60, executionStage: 0,
+    }, {
+      name: "Manicure" + long, professionalName: "Sónia" + long,
+      startTime: new Date("2026-12-24T10:30:00Z"), durationMinutes: 45, executionStage: 1,
+    }];
+    const body = formatAppointmentSms("BeautySalon", type, day, zone, { schedule: schedules });
+    const oversized = formatAppointmentSms("BeautySalon Mó" + long, type, day, zone, { schedule: schedules });
+    assert.ok(body?.includes("10h00-11h00") && body.includes("24/12/2026 10h30-11h15"));
+    assert.equal(formatAppointmentSms("BeautySalon Mó", type, day, zone, { schedule: schedules }), undefined);
+    assert.ok(body?.includes(status));
+    assert.ok(body?.includes("23/12/2026"));
+    assert.equal(measureSmsText(body!).segments, 1);
+    assert.equal(oversized, undefined);
+  }
+});
+
 test("BulkGate response requires one correlated recipient and one verified part", () => {
   const phone = "+351911000000";
   const message_id = "sms-qa-pilot";
@@ -803,6 +832,62 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       assert.equal(await engine.canContinueToEmail((await fixture(engine)).eventId), false);
     });
 
+    await t.test("contact, appointment, hourly and monthly limits remain independent", async () => {
+      const firstPhone = "+447700900991";
+      const otherPhone = "+447700900992";
+      const limits = {
+        monthlySegments: 20, monthlyBudgetEurMicros: 340_000, segmentCostEurMicros: 17_000,
+        hourlyMessages: 20, dailyMessages: 20, dailyPerContact: 20, perAppointment: 20,
+      };
+      for (const [label, overrides, reason] of [
+        ["contact", { dailyPerContact: 1 }, "CONTACT_LIMIT"],
+        ["appointment", { perAppointment: 1 }, "APPOINTMENT_LIMIT"],
+        ["hourly", { hourlyMessages: 1 }, "HOURLY_LIMIT"],
+        ["monthly", { monthlySegments: 1 }, "MONTHLY_BUDGET_LIMIT"],
+      ] as const) {
+        const businessKey = "qa-independent-" + label;
+        const engine = pilot({ businessKey, limits: { ...limits, ...overrides } });
+        const first = await fixture(engine, site.id, "failed", firstPhone);
+        assert.equal(await engine.canContinueToEmail(first.eventId), false);
+        const duplicates = await Promise.all([0, 1].map(async () => {
+          if (label !== "appointment") return (await fixture(engine, site.id, "failed", label === "contact" ? firstPhone : otherPhone)).eventId;
+          const { rows: [event] } = await pool.query(`
+            INSERT INTO appointment_notification_events(appointment_id,event_type,event_key,event_revision,
+              appointment_start_time,available_at,created_at,whatsapp_status,email_status,error_code)
+            VALUES($1,'appointment_updated',$2,1,$3,$4,$4,'failed','pending','META_ERROR_131026') RETURNING id
+          `, [first.appointmentId, randomUUID(), first.start, now]);
+          return event.id;
+        }));
+        assert.deepEqual(await Promise.all(duplicates.map(id => engine.canContinueToEmail(id))), [true, true]);
+        for (const id of duplicates) {
+          const saved = await attempt(id);
+          assert.equal(saved.reason, reason);
+          assert.equal(saved.started_at, null);
+        }
+        if (label === "monthly") {
+          const { rows } = await pool.query(`
+            SELECT threshold_pct FROM appointment_sms_budget_alerts WHERE business_key=$1 ORDER BY threshold_pct
+          `, [businessKey]);
+          assert.deepEqual(rows.map(row => row.threshold_pct), [70, 90, 100]);
+        }
+      }
+    });
+
+    await t.test("the local day cannot change between a reservation and SMS submission", async () => {
+      let clock = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), Math.max(1, now.getUTCDate() - 1), 23, 59, 59));
+      const engine = createAppointmentSmsFallback(afterReservation(async () => {
+        clock = new Date(+clock + 2_000);
+      }), createSimulatedSmsProvider(() => assert.fail("A reservation from yesterday must not submit")), {
+        ...policy, eligibleFrom: new Date(Math.min(+clock, +now) - 86_400_000),
+        businessKey: "qa-midnight", businessTimeZone: "UTC",
+      }, () => clock);
+      const row = await fixture(engine);
+      assert.equal(await engine.canContinueToEmail(row.eventId), true);
+      const saved = await attempt(row.eventId);
+      assert.equal(saved.reason, "BUDGET_DAY_CHANGED");
+      assert.equal(saved.started_at, null);
+    });
+
     await t.test("checks pause and increased charges again after the reservation commits", async () => {
       const paused = pilot({ businessKey: "qa-pause-race" }, afterReservation(() => setPause("qa-pause-race", true)));
       const before = calls.length;
@@ -877,6 +962,54 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
         assert.equal((await attempt(row.eventId)).estimated_cost_eur_micros, "17000");
       }
     });
+
+    await t.test("only one WhatsApp start can win, and a stale or manually contacted event cannot start", async () => {
+      const { DatabaseStorage } = await import("../../server/storage");
+      const storage = new DatabaseStorage();
+      const engine = pilot({ businessKey: "qa-wa-submission-fence" });
+      let submissions = 0;
+      const submit = async () => ++submissions;
+      async function prepare() {
+        const row = await fixture(engine, site.id, "pending");
+        const { rows: [snapshot] } = await pool.query(`
+          UPDATE appointments SET whatsapp_opt_in=true WHERE id=$1
+          RETURNING customer_phone AS "customerPhone", customer_name AS "customerName", cancel_token AS "cancelToken"
+        `, [row.appointmentId]);
+        assert.ok(await storage.claimAppointmentNotificationWhatsappAttempt(row.eventId));
+        return { ...row, snapshot };
+      }
+      const current = await prepare();
+      const started = await Promise.all([
+        storage.startReservedNotificationWhatsapp(current.eventId, current.snapshot, submit),
+        storage.startReservedNotificationWhatsapp(current.eventId, current.snapshot, submit),
+      ]);
+      assert.equal(started.filter(Boolean).length, 1);
+      assert.equal(await started.find(Boolean)?.result, 1);
+      assert.equal(await new DatabaseStorage().startReservedNotificationWhatsapp(current.eventId, current.snapshot, submit), undefined);
+      const changed = await prepare();
+      await pool.query("UPDATE appointments SET customer_phone='+447700900991' WHERE id=$1", [changed.appointmentId]);
+      assert.equal(await storage.startReservedNotificationWhatsapp(changed.eventId, changed.snapshot, submit), undefined);
+      const cancelled = await prepare();
+      await pool.query("UPDATE appointments SET status='cancelled', notification_revision=2 WHERE id=$1", [cancelled.appointmentId]);
+      assert.equal(await storage.startReservedNotificationWhatsapp(cancelled.eventId, cancelled.snapshot, submit), undefined);
+      const handled = await prepare();
+      const { rows: [actor] } = await pool.query(`
+        INSERT INTO users(display_name, email) VALUES ('QA manual contact','qa-manual@example.test') RETURNING id
+      `);
+      await pool.query(`
+        INSERT INTO appointment_communication_followups(appointment_notification_event_id,contacted_by_user_id,contact_method,contacted_at)
+        VALUES ($1,$2,'phone',now())
+      `, [handled.eventId, actor.id]);
+      assert.equal(await storage.startReservedNotificationWhatsapp(handled.eventId, handled.snapshot, submit), undefined);
+      assert.equal(submissions, 1);
+      const { rows } = await pool.query(`
+        SELECT id, whatsapp_status, email_status FROM appointment_notification_events WHERE id=ANY($1) ORDER BY id
+      `, [[changed.eventId, cancelled.eventId, handled.eventId]]);
+      assert.equal(rows.length, 3);
+      assert.ok(rows.every(row => row.whatsapp_status === "skipped" && row.email_status === "skipped"));
+    });
+
+    await (await import("../../server/db")).pool.end();
 
     if (process.env.SMS_TEST_PSQL_PATH) {
       const { stdout } = await promisify(execFile)(process.env.SMS_TEST_PSQL_PATH, [

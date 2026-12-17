@@ -24,3 +24,26 @@ Publicar inicialmente com `NOTIFICATION_BULKGATE_ENABLED=false` e `RESEND_APPOIN
 ## Pausa e reversão
 
 Se forem identificados erros com tentativas reais já iniciadas, suspender novas submissões no PostgreSQL e manter o binário que reconhece os recibos e bloqueia o fallback para resultados ambíguos. Desligar o webhook de email separadamente se a ocorrência estiver isolada a esse canal. Preservar o ledger, as ACL, as chaves e todo o histórico. Um binário anterior à interpretação destas tentativas e recibos só é alternativa antes da ativação dos novos canais e depois de confirmar a compatibilidade com o schema já migrado.
+
+## Verificações desta revisão
+
+- As alterações desta revisão não acrescentam migrations. Confirmar a identidade, o SHA inicial, o ledger do perfil, os checksums, o papel PostgreSQL efetivo e as ACL na janela autorizada. A eventual publicação da Baptista Production continua condicionada a backup fresco, checksum e prova de recuperação isolada, com a sequência de migrations própria da Production.
+- Uma reserva que atravesse a meia-noite do negócio antes da submissão é encerrada sem enviar SMS. A elegibilidade para email mantém a política normal. Um contacto manual confirmado, cancelamento ou revisão anterior ao início do pedido invalida a submissão para o evento anterior. Pedidos que já entraram no fornecedor só podem ser reconciliados.
+- A recuperação operacional da BulkGate começa pelo `tag` em Reports → History, na aplicação e carteira certas. Guardar a evidência sanitizada e a decisão do operador. A salvaguarda de 24 horas exige o pedido original exato e a mesma chave. Não há replay automático nem reconstrução do corpo a partir de dados atuais.
+- Os agregados e alertas de consumo seguem o [contrato interno do KodaTechs Manager](./kodatechs-manager-communication-usage.md). Nenhum destes dados integra o Admin dos estabelecimentos.
+
+### Evidência de formatação
+
+Com o nome fictício BeautySalon Mó e dois serviços no mesmo dia, das 10h00 às 11h00 e das 16h00 às 16h30, o formatador devolve respetivamente **70, 70, 70, 70 e 69 unidades Unicode** para confirmação, lembrete, reagendamento, atualização e cancelamento. Todos ocupam um segmento.
+
+```text
+BeautySalon Mó
+
+Reserva confirmada
+
+23/12/2026
+10h00-11h00
+16h00-16h30
+```
+
+Os horários individuais, incluindo dias diferentes quando relevantes, mantêm-se no texto. Os nomes dos serviços e profissionais, a pontuação e a apresentação ajustam-se ao espaço. A ligação já existente ao comprovativo requer a versão e contacto atuais e só é incluída se couber. Quando a informação essencial não cabe, o software segue a política existente de canais.

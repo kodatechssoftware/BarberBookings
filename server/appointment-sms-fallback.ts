@@ -422,12 +422,14 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
         `, [attempt.id, at]);
         return undefined;
       }
-      const { rows: [{ month }] } = await client.query<{ month: string }>(
-        `SELECT to_char(timezone($1, $2::timestamptz), 'YYYY-MM-01') AS month`, [policy.businessTimeZone ?? "Europe/Lisbon", at],
+      const { rows: [{ month, same_day }] } = await client.query<{ month: string; same_day: boolean }>(
+        `SELECT to_char(timezone($1, $2::timestamptz), 'YYYY-MM-01') AS month,
+          timezone($1, $2::timestamptz)::date=timezone($1, $3::timestamptz)::date AS same_day`,
+        [policy.businessTimeZone ?? "Europe/Lisbon", at, attempt.reserved_at],
       );
       const body = await message(client, event);
       let skipReason = !body || attempt.segments !== 1 || measureSmsSegments(body).segments !== 1
-        ? "SMS_CONTENT_DOES_NOT_FIT" : month !== attempt.budget_month ? "BUDGET_MONTH_CHANGED" : null;
+        ? "SMS_CONTENT_DOES_NOT_FIT" : month !== attempt.budget_month ? "BUDGET_MONTH_CHANGED" : !same_day ? "BUDGET_DAY_CHANGED" : null;
       if (!skipReason && body !== reservation.body) {
         await client.query(`
           UPDATE ${table("appointment_sms_attempts")} SET status = 'suppressed', reason = 'ELIGIBILITY_CHANGED', updated_at = $2

@@ -285,7 +285,7 @@ async function mockBeautyV2(page: Page) {
 }
 
 test("Beauty v2 public flow submits a multi-service request without claiming confirmation on desktop and mobile", async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   await mockBeautyV2(page);
   const submitted: unknown[] = [];
   await page.route("**/api/appointment-requests", async (route) => {
@@ -339,7 +339,7 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
 });
 
 test("Beauty keeps staggered starts inside the parallel booking mode", async ({ page }, testInfo) => {
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   await mockBeautyV2(page);
   let enablePartial = false;
   let enableSameStart = true;
@@ -413,7 +413,7 @@ test("Beauty keeps staggered starts inside the parallel booking mode", async ({ 
 });
 
 test("public multi-service rescheduling moves the complete parallel plan on desktop and mobile", async ({ page }, testInfo) => {
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   await mockBeautyV2(page);
   const token = "multi-reschedule-qa";
   const appointment = {
@@ -510,7 +510,7 @@ test("public multi-service rescheduling moves the complete parallel plan on desk
 });
 
 test("Beauty v2 booking keeps Beauty contrast, hierarchy and selection states on desktop and mobile", async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   await mockBeautyV2(page);
 
   for (const width of responsiveWidths) {
@@ -552,7 +552,7 @@ test("Beauty v2 booking keeps Beauty contrast, hierarchy and selection states on
 });
 
 test("Beauty v2 booking exposes loading, empty and error availability states", async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   await mockBeautyV2(page);
   await page.unroute("**/api/appointment-requests/availability");
 
@@ -702,7 +702,7 @@ test("invalid proposal links and submit failures use safe public copy", async ({
   await expect(page.getByRole("heading", { name: "Ligação indisponível" })).toBeVisible();
   await expect(page.getByText(/não é válida, expirou ou já não está disponível/i)).toBeVisible();
 
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   await mockBeautyV2(page);
   await page.route("**/api/appointment-requests", (route) => route.fulfill({
     status: 500,
@@ -1188,7 +1188,7 @@ test("Admin presents proposed and refused requests with state-aware PT-PT histor
 });
 
 test("Admin appointment list keeps one row and filters multi-service appointments by every professional", async ({ page }, testInfo) => {
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   const login = await page.request.post("/api/admin/login", {
     data: { username: "admin", password: "Playwright-Beauty-v2-Admin-2026!" },
   });
@@ -1249,8 +1249,8 @@ test("Admin appointment list keeps one row and filters multi-service appointment
         eventId: 8801,
         eventType: "appointment_confirmation",
         failedAt: "2030-06-01T13:20:00.000Z",
-        emailStatus: "sent",
-        emailSentAt: "2030-06-01T13:21:00.000Z",
+        emailStatus: "failed",
+        emailSentAt: null,
         contactedAt: null,
         contactedByUserId: null,
         contactedByName: null,
@@ -1388,6 +1388,11 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(acceptedSms).toContainText("SMS aceite pelo fornecedor");
   await expect(acceptedSms).toContainText("Em acompanhamento");
   await expect(acceptedSms).not.toContainText("Entrega confirmada");
+  const acceptedFixture = appointments[3].communicationFailures!.find(({ eventId }) => eventId === 8804)!;
+  acceptedFixture.smsStatus = "delivered";
+  await page.clock.fastForward(11_000);
+  await expect(acceptedSms).toContainText("Entrega confirmada por SMS");
+  await expect(acceptedSms.getByTestId("appointment-mark-contacted-sms")).toHaveCount(0);
   for (const width of responsiveWidths) {
     await page.setViewportSize({ width, height: 780 });
     await expectDialogWithinViewport(smsDetails);
@@ -1452,7 +1457,7 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await expect(communicationFailure).toContainText("WhatsApp não entregue — contactar cliente");
   expect(await contrastRatio(communicationFailure.getByText("WhatsApp não entregue — contactar cliente"))).toBeGreaterThanOrEqual(4.5);
   await expect(communicationFailure).toContainText("Confirmação da marcação");
-  await expect(communicationFailure).toContainText("Email aceite pelo fornecedor");
+  await expect(communicationFailure).toContainText("O email alternativo também falhou");
   await expect(communicationFailure.getByTestId("appointment-open-sms")).toHaveAttribute("href", "sms:+351912345678");
   await details.screenshot({ path: testInfo.outputPath("appointment-whatsapp-failure-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -1517,7 +1522,7 @@ test("Admin appointment list keeps one row and filters multi-service appointment
 });
 
 test("Admin appointment calendar keeps every Beauty day state readable", async ({ page }) => {
-  await page.clock.setFixedTime(new Date("2030-06-01T08:00:00+01:00"));
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   const login = await page.request.post("/api/admin/login", {
     data: { username: "admin", password: "Playwright-Beauty-v2-Admin-2026!" },
   });

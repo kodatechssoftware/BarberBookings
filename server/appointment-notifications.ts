@@ -63,7 +63,7 @@ export type AppointmentNotificationDependencies = {
     | "getAppointment" | "getAppointmentSeries" | "getAppointmentSeriesAppointments" | "getBarber" | "getService"
     | "getSeparatedAppointmentSchedule"
     | "getAppointmentNotificationEvent" | "claimAppointmentNotificationEvent"
-    | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt"
+    | "claimNextAppointmentNotificationEvent" | "claimAppointmentNotificationWhatsappAttempt" | "startReservedNotificationWhatsapp"
     | "isAppointmentNotificationSuppressed"
     | "claimAppointmentNotificationEmail" | "applyAppointmentNotificationReceipt"
     | "hasAppointmentNotificationManualContact" | "startReservedAppointmentNotificationEmail"
@@ -252,7 +252,7 @@ async function emailFallback(
         return deps.sendCancellationEmail({ ...common, lateCancellation: appointment.status === "late_cancelled",
           includeLateCancellationNotice: false });
     }
-  }, deps.smsFallback?.enabled ? common.customerEmail : undefined);
+  }, common.customerEmail);
 }
 
 async function recurringEmailFallback(
@@ -306,11 +306,17 @@ async function sendAppointmentWhatsApp(
   event: AppointmentNotificationEvent,
   params: MetaAppointmentTemplateParams,
   deps: AppointmentNotificationDependencies,
+  appointment?: Appointment,
 ) {
   if (await deps.storage.isAppointmentNotificationSuppressed?.(event.id)) return "none";
   let result: MetaTemplateDeliveryResult;
   try {
-    result = await deps.sendWhatsApp(params);
+    const submit = () => deps.sendWhatsApp(params);
+    const started = appointment && deps.storage.startReservedNotificationWhatsapp
+      ? await deps.storage.startReservedNotificationWhatsapp(event.id, appointment, submit)
+      : { result: submit() };
+    if (!started) return "none";
+    result = await started.result;
   } catch {
     result = { outcome: "unknown", provider: "meta", templateName: templateName(params.eventType) || "",
       providerMessageId: null, providerStatus: "META_UNEXPECTED_ERROR", responseStatus: null,
@@ -488,7 +494,7 @@ async function processClaimedCore(
       serviceName: intervals ? `${details.serviceName} (horários: ${intervals})` : details.serviceName,
       barberName: professionals.length > 1 ? "Equipa do estabelecimento" : details.barberName,
       startTime: new Date(event.appointmentStartTime), timeZone: details.locationTimeZone,
-      address: details.locationAddress, managementToken: appointment.cancelToken }, deps);
+      address: details.locationAddress, managementToken: appointment.cancelToken }, deps, appointment);
 }
 
 export async function processClaimedAppointmentNotification(
