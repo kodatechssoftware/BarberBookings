@@ -50,6 +50,9 @@ const emailLabels: Record<AppointmentEmailStatus, string> = {
   sending: "A enviar",
   sent: "Aceite pelo fornecedor · entrega por confirmar",
   delivered: "Entregue",
+  delayed: "Entrega adiada · a aguardar confirmação",
+  bounced: "Não entregue",
+  complained: "Entregue · assinalado como spam",
   failed: "Falhou",
   unknown: "Resultado do envio por confirmar",
   missing: "Não enviado",
@@ -87,6 +90,7 @@ const stepLabels: Record<string, string> = {
   delivered: "Entregue", read: "Lido", failed: "Falhou", unknown: "Resultado por confirmar",
   skipped: "Não utilizado", suppressed: "Não enviado", contacted: "Contacto registado", opened: "WhatsApp aberto",
   temporary: "Resultado por confirmar",
+  delayed: "Entrega adiada", bounced: "Destinatário rejeitou a entrega", complained: "Assinalado como spam após entrega",
 };
 
 function CommunicationTime({ at }: { at: string }) {

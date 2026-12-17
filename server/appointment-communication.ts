@@ -4,6 +4,7 @@ import type { Appointment, AppointmentNotificationEvent, AuditLog } from "@share
 import { isDigitsOnly, normalizePhoneNumber, normalizeSupportedPhone } from "@shared/phone-countries";
 import { appointmentEmailOutcomeTimeoutMs } from "@shared/appointment-email-outcome";
 import { isAppointmentReminderDeliveryWindow } from "./appointment-reminders";
+import { isResendDeliveryConfirmed, resendAppointmentNeedsAttention, type ResendAppointmentDelivery } from "@shared/appointment-resend-delivery";
 import { manualContactMethods, type AppointmentManualContactMethod } from "@shared/appointment-communication";
 import type {
   AppointmentCommunication,
@@ -18,7 +19,7 @@ import type {
   AppointmentWhatsAppStatus,
 } from "@shared/appointment-communication";
 
-export type CommunicationNotification = { smsStatus?: AppointmentSmsStatus; smsOverdue?: boolean } & Pick<AppointmentNotificationEvent,
+export type CommunicationNotification = { smsStatus?: AppointmentSmsStatus; smsOverdue?: boolean; resendDelivery?: ResendAppointmentDelivery } & Pick<AppointmentNotificationEvent,
   | "id" | "appointmentId" | "eventType" | "eventRevision" | "appointmentStartTime"
   | "whatsappStatus" | "errorCode" | "sentAt" | "deliveredAt" | "readAt" | "failedAt"
   | "whatsappAcceptedAt" | "emailStatus" | "emailErrorCode"
@@ -49,7 +50,9 @@ function whatsappStatus(event: CommunicationNotification): AppointmentWhatsAppSt
 }
 
 function emailStatus(event: CommunicationNotification, whatsapp: AppointmentWhatsAppStatus, now: Date): AppointmentEmailStatus | null {
+  if (event.resendDelivery?.status === "complained") return "complained";
   if (event.emailDeliveredAt) return "delivered";
+  if (event.resendDelivery?.status) return event.resendDelivery.status === "accepted" ? "sent" : event.resendDelivery.status;
   const cutoff = now.getTime() - appointmentEmailOutcomeTimeoutMs;
   switch (event.emailStatus) {
     case "sending":
@@ -75,18 +78,20 @@ export type CommunicationContactAppointment = CommunicationAppointment & Pick<Ap
 export const communicationAlertStatuses = ["booked", "cancelled", "late_cancelled"] as const;
 
 function requiresFollowUp(event: CommunicationNotification, whatsapp: AppointmentWhatsAppStatus, email: AppointmentEmailStatus | null, now: Date) {
-  if (whatsapp === "delivered" || whatsapp === "read" || event.smsStatus === "delivered" || email === "delivered"
-    || event.smsStatus === "suppressed" || email === "sending") return false;
-  if (email === "sent" && event.emailSentAt && now.getTime() - event.emailSentAt.getTime() < appointmentEmailOutcomeTimeoutMs) return false;
+  if (whatsapp === "delivered" || whatsapp === "read" || event.smsStatus === "delivered" || isResendDeliveryConfirmed(email)
+    || event.smsStatus === "suppressed") return false;
   if (event.smsStatus && ["pending", "accepted", "sent", "unknown"].includes(event.smsStatus)) return event.smsOverdue === true;
-  if (email === "pending") return false;
+  if (email === "failed" || email === "bounced") return true;
+  if (event.resendDelivery) return resendAppointmentNeedsAttention(event.resendDelivery, event.emailAttemptedAt, now);
+  if (email === "pending" || email === "sending" || email === "sent") return false;
+  if (email === "unknown") return !event.emailAttemptedAt || now.getTime() - event.emailAttemptedAt.getTime() >= appointmentEmailOutcomeTimeoutMs;
   if (whatsapp === "unknown" && event.whatsappAttemptedAt) {
     return now.getTime() - event.whatsappAttemptedAt.getTime() >= appointmentEmailOutcomeTimeoutMs;
   }
   if (whatsapp === "skipped" && event.processingCompletedAt && event.emailStatus === "skipped") {
     return !["STALE_EVENT", "REMINDER_WINDOW_EXPIRED", "REMINDERS_DISABLED"].includes(event.errorCode ?? "");
   }
-  return whatsapp === "failed" || email === "unknown" || Boolean(event.smsStatus);
+  return whatsapp === "failed" || Boolean(event.smsStatus);
 }
 
 function currentCommunication(
@@ -310,7 +315,7 @@ export function getAppointmentCommunicationDetails(
     const whatsapp = whatsappStatus(event);
     const email = emailStatus(event, whatsapp, now);
     const showOutcome = ["accepted", "sent", "delivered", "read", "failed", "unknown"].includes(whatsapp)
-      || email === "sent" || email === "delivered" || email === "failed" || email === "unknown" || Boolean(event.smsStatus);
+      || (email !== null && ["sent", "delivered", "failed", "unknown", "bounced", "complained", "delayed"].includes(email)) || Boolean(event.smsStatus);
     const display = communicationDisplay(appointment, event, whatsapp, email);
     if (!showOutcome && !display.whatsappOmission && !display.emailOmission) return [];
     const contact = manualHistory.find(({ action, eventId }) => action === "contacted" && eventId === event.id);

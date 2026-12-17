@@ -1,3 +1,4 @@
+import { resendAppointmentReceiptTag } from "./appointment-resend-webhook";
 ﻿import { Resend } from "resend";
 import "dotenv/config";
 import { getPublicBaseUrl } from "./public-url";
@@ -26,6 +27,7 @@ interface SendConfirmationParams {
   locationAddress?: string;
   locationTimeZone?: string;
   idempotencyKey?: string;
+  resendReceiptToken?: string;
 }
 
 interface SendCancellationParams {
@@ -40,6 +42,7 @@ interface SendCancellationParams {
   locationName?: string;
   locationTimeZone?: string;
   idempotencyKey?: string;
+  resendReceiptToken?: string;
 }
 
 interface SendRescheduleParams {
@@ -54,6 +57,7 @@ interface SendRescheduleParams {
   locationAddress?: string;
   locationTimeZone?: string;
   idempotencyKey?: string;
+  resendReceiptToken?: string;
 }
 
 export interface SendUpdatedParams extends SendRescheduleParams {}
@@ -72,6 +76,7 @@ export interface SendRecurringConfirmationParams {
   durationMonths: number;
   occurrences: Date[];
   idempotencyKey?: string;
+  resendReceiptToken?: string;
 }
 
 export type EmailDeliveryResult = {
@@ -168,6 +173,7 @@ export async function sendRecurringBookingConfirmation(
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
+      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -241,6 +247,7 @@ export async function sendAppointmentReminder(params: SendReminderParams): Promi
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
+      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -297,6 +304,7 @@ export async function sendBookingConfirmation({
   locationAddress = shopAddress,
   locationTimeZone = shopTimeZone,
   idempotencyKey,
+  resendReceiptToken,
 }: SendConfirmationParams): Promise<EmailDeliveryResult> {
   if (!resend) {
     console.warn("RESEND_API_KEY or RESEND_FROM_EMAIL not found; booking confirmation email was skipped.");
@@ -314,6 +322,7 @@ export async function sendBookingConfirmation({
     const response = await resend.emails.send({
       from: emailFrom,
       to: customerEmail,
+      ...(resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: resendReceiptToken }] }),
       subject: `Confirmação de marcação - ${locationName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
@@ -367,6 +376,7 @@ export async function sendBookingRescheduled({
   locationAddress = shopAddress,
   locationTimeZone = shopTimeZone,
   idempotencyKey,
+  resendReceiptToken,
 }: SendRescheduleParams): Promise<EmailDeliveryResult> {
   if (!resend) {
     console.warn("RESEND_API_KEY or RESEND_FROM_EMAIL not found; reschedule email was skipped.");
@@ -383,6 +393,7 @@ export async function sendBookingRescheduled({
     const response = await resend.emails.send({
       from: emailFrom,
       to: customerEmail,
+      ...(resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: resendReceiptToken }] }),
       subject: `Marcação reagendada - ${locationName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
@@ -471,6 +482,7 @@ export async function sendBookingUpdated(params: SendUpdatedParams): Promise<Ema
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
+      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -496,6 +508,7 @@ export async function sendBookingCancellationConfirmation({
   locationName = shopName,
   locationTimeZone = shopTimeZone,
   idempotencyKey,
+  resendReceiptToken,
 }: SendCancellationParams): Promise<EmailDeliveryResult> {
   if (!resend) {
     console.warn("RESEND_API_KEY or RESEND_FROM_EMAIL not found; booking cancellation email was skipped.");
@@ -508,6 +521,7 @@ export async function sendBookingCancellationConfirmation({
     const response = await resend.emails.send({
       from: emailFrom,
       to: customerEmail,
+      ...(resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: resendReceiptToken }] }),
       subject: `Cancelamento de marcação - ${locationName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
