@@ -15,6 +15,8 @@ export type SmsReceipt = SmsOutcome & {
 };
 
 export interface SmsProvider {
+  // Only an adapter that guarantees this verified sender on every submission may set it.
+  readonly verifiedSenderId?: string;
   submit(submission: SmsSubmission): Promise<SmsOutcome>;
 }
 

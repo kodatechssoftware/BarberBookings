@@ -19,7 +19,7 @@ import { runSchemaMigrations } from "../../server/migrations";
 import { createSimulatedSmsProvider, measureSmsText, type SmsOutcome, type SmsSubmission } from "../../server/sms-provider";
 import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 
-test("each Baptista service works for every SMS event without changing its name", () => {
+test("Baptista SMS formatter keeps the establishment when the sender is unverified", () => {
   const day = new Date("2026-12-23T10:00:00Z");
   const services = ["Corte de Cabelo (Degradê)", "Corte simples", "Corte Degradê + Barba", "Corte Simples + Barba"];
   const events = {
@@ -44,8 +44,8 @@ test("each Baptista service works for every SMS event without changing its name"
   assert.equal(formatAppointmentSms("Baptista Barber Shop", "appointment_confirmation", day, "Europe/Lisbon", services[0]),
     "Baptista Barber Shop\n\nReserva confirmada\n\n23/12/2026 10h00");
   const accent = formatAppointmentSms("Barbearia João", "appointment_confirmation", day, "Europe/Lisbon", "Corte Degradê");
-  assert.equal(accent, "Barbearia João\n\nReserva confirmada\n\nCorte Degradê\n23/12/2026 10h00");
-  assert.deepEqual(measureSmsText(accent), { alphabet: "Unicode", units: 66, segments: 1 });
+  assert.equal(accent, "Barbearia João\n\nReserva confirmada\n\nCorte Degradê\n\n23/12/2026, 10h00");
+  assert.deepEqual(measureSmsText(accent), { alphabet: "Unicode", units: 68, segments: 1 });
   const long = "Corte de edição limitada {especial} € " + "ê".repeat(90);
   const condensed = formatAppointmentSms("Baptista Barber Shop", "appointment_updated", day, "Europe/Lisbon", long);
   assert.equal(condensed, "Baptista Barber Shop\n\nReserva atualizada\n\n23/12/2026 10h00");
@@ -66,6 +66,55 @@ test("each Baptista service works for every SMS event without changing its name"
   assert.deepEqual(measureSmsText("A\n€".repeat(40)), { alphabet: "GSM-7", units: 160, segments: 1 });
   assert.deepEqual(measureSmsText("€".repeat(81)), { alphabet: "GSM-7", units: 162, segments: 2 });
   assert.deepEqual(measureSmsText("ã".repeat(71)), { alphabet: "Unicode", units: 71, segments: 2 });
+});
+
+test("Baptista SMS formatter preserves all original service names with the verified sender", () => {
+  const establishment = "Baptista Barber Shop";
+  const date = "23/12/2026";
+  const zone = "Europe/Lisbon";
+  const day = new Date("2026-12-23T10:00:00Z");
+  const events = [
+    ["appointment_confirmation", "Reserva confirmada!"],
+    ["appointment_reminder_day_before", "Lembrete da sua reserva."],
+    ["appointment_rescheduled", "Reserva reagendada."],
+    ["appointment_updated", "Reserva atualizada."],
+    ["appointment_cancelled", "Reserva cancelada."],
+  ] as const;
+  const services = [
+    ["Corte de Cabelo (Degradê)", "Unicode", [65, 70, 65, 65, 64]],
+    ["Corte simples", "GSM-7", [86, 91, 96, 86, 85]],
+    ["Corte Degradê + Barba", "Unicode", [61, 66, 61, 61, 60]],
+    ["Corte Simples + Barba", "GSM-7", [94, 99, 104, 94, 93]],
+  ] as const;
+  for (const [service, alphabet, units] of services) {
+    events.forEach(([event, title], index) => {
+      const rescheduled = event === "appointment_rescheduled";
+      const start = rescheduled ? new Date("2026-12-23T15:30:00Z") : day;
+      const time = rescheduled ? "15h30" : "10h00";
+      const body = formatAppointmentSms(establishment, event, start, zone, service, "Baptista");
+      const expected = alphabet === "Unicode"
+        ? [title, service, date + ", " + time].join("\n\n")
+        : [establishment, title, service, rescheduled ? `Nova data: ${date}\nNova hora: ${time}` : `Data: ${date}\nHora: ${time}`].join("\n\n");
+      assert.equal(body, expected, `${event} · ${service}`);
+      assert.deepEqual(measureSmsText(body), { alphabet, units: units[index], segments: 1 });
+    });
+  }
+
+  const confirm = "appointment_confirmation";
+  const [service] = services[0];
+  assert.equal(formatAppointmentSms(establishment, confirm, day, zone, service, "Outro"),
+    formatAppointmentSms(establishment, confirm, day, zone, service));
+  assert.equal(formatAppointmentSms("Barbearia João", confirm, day, zone, service, "Baptista"),
+    formatAppointmentSms("Barbearia João", confirm, day, zone, service));
+
+  const fits = "ê".repeat(34);
+  const compact = formatAppointmentSms(establishment, confirm, day, zone, fits, "Baptista");
+  assert.equal(compact, `Reserva confirmada\n${fits}\n${date} 10h00`);
+  assert.deepEqual(measureSmsText(compact), { alphabet: "Unicode", units: 70, segments: 1 });
+  const tooLong = fits + "ê";
+  assert.deepEqual(measureSmsText(`Reserva confirmada\n${tooLong}\n${date} 10h00`), { alphabet: "Unicode", units: 71, segments: 2 });
+  assert.equal(formatAppointmentSms(establishment, confirm, day, zone, tooLong, "Baptista"),
+    `${establishment}\n\nReserva confirmada\n\n${date} 10h00`);
 });
 
 test("BulkGate response requires one correlated recipient and one verified part", () => {

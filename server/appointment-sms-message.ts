@@ -34,7 +34,8 @@ function clock(value: Date, timeZone: string) {
 }
 
 export function formatAppointmentSms(
-  establishment: string, type: AppointmentCommunicationEventType, start: Date, timeZone: string, service?: string | null,
+  establishment: string, type: AppointmentCommunicationEventType, start: Date, timeZone: string,
+  service?: string | null, verifiedSenderId?: string,
 ) {
   const name = smsField(establishment);
   if (!name) return undefined;
@@ -49,10 +50,24 @@ export function formatAppointmentSms(
   const serviceName = smsField(service ?? "");
   const fullDetails = dateLine + "\n" + timeLine;
   const compactDetails = date + " " + time;
+  const dateAndTime = date + ", " + time;
+  const [brandedCompact, ...condensedBranded] = serviceName
+    ? minimumLayouts(name, compactTitle, serviceName + "\n" + compactDetails)
+    : [];
+  const senderIdentifiesEstablishment = name === "Baptista Barber Shop" && verifiedSenderId === "Baptista";
+  const senderLayouts = senderIdentifiesEstablishment && serviceName
+    ? [
+      [title, serviceName, dateAndTime].join("\n\n"),
+      [compactTitle, serviceName, dateAndTime].join("\n\n"),
+      [compactTitle, serviceName, compactDetails].join("\n"),
+    ]
+    : [];
   return [
     [name, title, serviceName, fullDetails].filter(Boolean).join("\n\n"),
     [name, plainTitle, serviceName, fullDetails].filter(Boolean).join("\n\n"),
-    [name, compactTitle, [serviceName, compactDetails].filter(Boolean).join("\n")].join("\n\n"),
+    ...(brandedCompact ? [[name, compactTitle, serviceName, dateAndTime].join("\n\n"), brandedCompact] : []),
+    ...senderLayouts,
+    ...condensedBranded,
     ...minimumLayouts(name, compactTitle, compactDetails),
   ].find(body => measureSmsSegments(body).segments === 1);
 }

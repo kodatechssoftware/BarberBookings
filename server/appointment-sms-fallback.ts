@@ -97,10 +97,6 @@ function isPilotEvent(policy: SmsPilotPolicy, event: LockedEvent) {
   return policy.locationIds.includes(event.location_id) && event.event_created >= policy.eligibleFrom;
 }
 
-function message(event: LockedEvent) {
-  return formatAppointmentSms(event.location_name, event.event_type, event.start_time, event.timezone, event.service_name);
-}
-
 function canSubmit(event: LockedEvent, now: Date) {
   if (!event.current || event.suppressed || event.manual || event.whatsapp_delivered || event.email_attempted_at) return false;
   if (!["not_needed", "pending"].includes(event.email_status)) return false;
@@ -191,6 +187,12 @@ function validate(policy: SmsPilotPolicy, limits: PilotLimits) {
 export type AppointmentSmsFallback = ReturnType<typeof createAppointmentSmsFallback>;
 
 export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, policy: SmsPilotPolicy, now = () => new Date()) {
+  function message(event: LockedEvent) {
+    return formatAppointmentSms(
+      event.location_name, event.event_type, event.start_time, event.timezone, event.service_name, provider.verifiedSenderId,
+    );
+  }
+
   const { monthlyCents, segmentCostCents, ...configuredLimits } = policy.limits ?? {};
   const providerKey = policy.providerKey ?? "simulated";
   if ((monthlyCents !== undefined && configuredLimits.monthlyBudgetEurMicros !== undefined)
