@@ -229,7 +229,7 @@ async function emailFallback(
     locationName: details.locationName,
     locationTimeZone: details.locationTimeZone,
     serviceSchedule: details.serviceSchedule,
-    idempotencyKey: `${event.eventKey}:email`,
+    idempotencyKey: resendReceiptToken ? "appointment-email:" + resendReceiptToken : `${event.eventKey}:email`,
     ...(resendReceiptToken && { resendReceiptToken }),
   };
   return submitReservedEmail(reserved, deps, eligibilityError, () => {
@@ -278,7 +278,7 @@ async function recurringEmailFallback(
     intervalWeeks: snapshot.recurrence.intervalWeeks,
     durationMonths: snapshot.recurrence.durationMonths,
     occurrences: snapshot.occurrences.map((occurrence) => new Date(occurrence.startTime)),
-    idempotencyKey: `${event.eventKey}:email`,
+    idempotencyKey: resendReceiptToken ? "appointment-email:" + resendReceiptToken : `${event.eventKey}:email`,
     ...(resendReceiptToken && { resendReceiptToken }),
   }));
 }
