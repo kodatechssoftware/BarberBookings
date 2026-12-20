@@ -1342,3 +1342,43 @@ test("production environment does not activate Development deployment", () => {
     { cwd: process.cwd(), env: { ...process.env, NODE_ENV: "production", APP_ENV: "production" }, encoding: "utf8" }).trim();
   assert.equal(output, "false");
 });
+
+test("tracked emails use the durable globally unique receipt token for idempotency", async () => {
+  const keys: string[] = [];
+  for (const receiptToken of ["11111111-2222-4333-8444-555555555555", "22222222-3333-4444-8555-666666666666", undefined]) {
+    const { storage, appointment } = await fixture();
+    const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+    const dependencies = deps(storage, failed);
+    dependencies.enrollEmailReceipt = async (id) => {
+      assert.equal(id, event.id);
+      return receiptToken;
+    };
+    dependencies.sendConfirmationEmail = async (params) => {
+      assert.equal(params.resendReceiptToken, receiptToken);
+      const expected = receiptToken ? "appointment-email:" + receiptToken : event.eventKey + ":email";
+      assert.equal(params.idempotencyKey, expected);
+      keys.push(params.idempotencyKey!);
+      return { sent: true, providerMessageId: "email.qa", errorCode: null };
+    };
+    assert.equal(await processAppointmentNotification(event.id, dependencies), "email");
+    assert.equal(await processAppointmentNotification(event.id, dependencies), "none");
+  }
+  assert.equal(new Set(keys).size, 3);
+});
+
+test("tracked recurring confirmations also use the committed receipt token", async () => {
+  const { storage, notificationEvent } = await recurringFixture();
+  const dependencies = deps(storage, accepted());
+  dependencies.whatsappEnabled = false;
+  dependencies.enrollEmailReceipt = async (id) => {
+    assert.equal(id, notificationEvent.id);
+    return token;
+  };
+  dependencies.sendRecurringConfirmationEmail = async (params) => {
+    assert.equal(params.resendReceiptToken, token);
+    assert.equal(params.idempotencyKey, "appointment-email:" + token);
+    return { sent: true, providerMessageId: "email.qa-series", errorCode: null };
+  };
+  assert.equal(await processAppointmentNotification(notificationEvent.id, dependencies), "email");
+  assert.equal(await processAppointmentNotification(notificationEvent.id, dependencies), "none");
+});

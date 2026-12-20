@@ -218,7 +218,7 @@ async function emailFallback(
     startTime: new Date(event.appointmentStartTime),
     locationName: details.locationName,
     locationTimeZone: details.locationTimeZone,
-    idempotencyKey: `${event.eventKey}:email`,
+    idempotencyKey: resendReceiptToken ? "appointment-email:" + resendReceiptToken : `${event.eventKey}:email`,
     ...(resendReceiptToken && { resendReceiptToken }),
   };
   const submit = async (): Promise<EmailDeliveryResult> => {
@@ -293,7 +293,7 @@ async function recurringEmailFallback(
         intervalWeeks: snapshot.recurrence.intervalWeeks,
         durationMonths: snapshot.recurrence.durationMonths,
         occurrences: snapshot.occurrences.map((occurrence) => new Date(occurrence.startTime)),
-        idempotencyKey: `${event.eventKey}:email`,
+        idempotencyKey: resendReceiptToken ? "appointment-email:" + resendReceiptToken : `${event.eventKey}:email`,
     ...(resendReceiptToken && { resendReceiptToken }),
       });
     } catch {
