@@ -1,3 +1,4 @@
+import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { NotificationOperations } from "@/components/admin/NotificationOperations";
 import { AppointmentReceiptLink } from "@/components/admin/AppointmentReceiptLink";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
@@ -1562,6 +1563,31 @@ export function AppointmentDetailsDialog({
 
   if (!appointment) {
     return <Dialog open={open} onOpenChange={onOpenChange} />;
+  }
+  if (isLegacyAgendaBlock(appointment)) {
+    const starts = parseISO(appointment.startTime);
+    const ends = getWeeklyAppointmentEnd(appointment);
+    return <Dialog open={open} onOpenChange={(value) => { if (!isAppointmentMutationPending) onOpenChange(value); }}>
+      <DialogContent className="w-[calc(100vw-1rem)] max-w-md overflow-y-auto" mobileViewportAware>
+        <DialogHeader>
+          <DialogTitle>Bloqueio anterior</DialogTitle>
+          <DialogDescription>Período de indisponibilidade guardado no formato anterior da agenda.</DialogDescription>
+        </DialogHeader>
+        <div className="space-y-2 break-words text-sm">
+          <p className="font-semibold">{appointment.customerName}</p>
+          <p>{getBarberName(appointment.barberId)}</p>
+          <p>{format(starts, "dd/MM/yyyy 'às' HH:mm", { locale: pt })} — {format(ends, "dd/MM/yyyy 'às' HH:mm", { locale: pt })}</p>
+          <p>{appointment.status === "booked" ? "Bloqueio ativo" : "Bloqueio removido"}</p>
+        </div>
+        {appointment.status === "booked" && canCancelAppointment && appointment.canManage !== false && (
+          <ConfirmAction title="Remover bloqueio?" description="O horário volta a ficar disponível se não existirem outras restrições." confirmLabel="Remover" onConfirm={async () => {
+            onStatusChange(appointment.id, "cancelled", { onSuccess: () => onOpenChange(false) });
+          }}>
+            <Button disabled={isAppointmentMutationPending} variant="outline" className="text-destructive">Remover bloqueio</Button>
+          </ConfirmAction>
+        )}
+      </DialogContent>
+    </Dialog>;
   }
 
   const start = parseISO(appointment.startTime);
