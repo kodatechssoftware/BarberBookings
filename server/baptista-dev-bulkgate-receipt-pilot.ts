@@ -9,7 +9,7 @@ const configSchema = z.strictObject({
   attemptId: z.uuid(),
   eventId: z.number().int().positive(),
   locationId: z.number().int().positive(),
-  applicationId: z.literal("41506"),
+  applicationId: z.string().regex(/^\d{1,20}$/).refine(id => id !== "41506", "The earlier BulkGate application is excluded"),
   expiresAt: z.iso.datetime(),
 });
 

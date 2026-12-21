@@ -468,7 +468,7 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
 
     await t.test("one-event receipt pilot starts without sending credentials and reconciles only the pinned attempt", async () => {
       const secret = "ab".repeat(32);
-      const providerKey = "bulkgate-41506";
+      const providerKey = "bulkgate-99999";
       let sends = 0;
       const engine = createAppointmentSmsFallback(pool, createSimulatedSmsProvider(submission => {
         sends++;
@@ -487,7 +487,7 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       assert.equal(b.status, "accepted");
       await setPause(receiptPilotBusinessKey, true, providerKey);
 
-      const config = { eventId: first.eventId, attemptId: a.id, locationId: site.id, applicationId: "41506",
+      const config = { eventId: first.eventId, attemptId: a.id, locationId: site.id, applicationId: "99999",
         expiresAt: new Date(Date.now() + 60_000).toISOString() };
       const env = {
         APP_ENV: "development", RENDER_SERVICE_ID: "srv-d98c6juq1p3s7386f3fg", USE_MEMORY_STORAGE: "false",
@@ -500,6 +500,8 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
         BAPTISTA_DEV_BULKGATE_RECEIPT_PILOT: JSON.stringify(config),
       };
       assert.equal(prepareBaptistaDevBulkGateReceiptPilot(express(), pool, {}), undefined);
+      assert.throws(() => prepareBaptistaDevBulkGateReceiptPilot(express(), pool, { ...env,
+        BAPTISTA_DEV_BULKGATE_RECEIPT_PILOT: JSON.stringify({ ...config, applicationId: "41506" }) }));
       for (const unsafe of [{ APP_ENV: "production" }, { RENDER_SERVICE_ID: "srv-db7ln8qd0e5s73eauv60" },
         { NOTIFICATION_OUTBOX_WORKER_ENABLED: "true" }, { NOTIFICATION_BULKGATE_ENABLED: "true" },
         { NOTIFICATION_BULKGATE_APPLICATION_TOKEN: "unexpected" }, { RESEND_API_KEY: "unexpected" },
