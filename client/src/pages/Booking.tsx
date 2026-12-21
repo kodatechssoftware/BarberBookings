@@ -1290,13 +1290,17 @@ export default function Booking() {
               <BookingStepContent className="space-y-7 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-7 lg:space-y-0">
                 <div className="bg-card border border-white/10 rounded-xl p-6 space-y-4">
                   <h3 className="font-bold text-lg mb-4 border-b border-white/10 pb-2">Resumo da Marcação</h3>
+                  {activeLocation && <div className="min-w-0 rounded-lg bg-background/50 px-3 py-2 text-sm">
+                    <p className="font-medium break-words">{activeLocation.name}</p>
+                    <p className="text-xs text-gray-400 break-words">{activeLocation.address}</p>
+                  </div>}
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-400">Profissional:</span>
-                    <span className="font-medium">{selectedBarberLabel}</span>
+                    <span className="min-w-0 text-right font-medium break-words">{selectedBarberLabel}</span>
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-400">Serviço:</span>
-                    <span className="font-medium">{selectedService?.name}</span>
+                    <span className="min-w-0 text-right font-medium break-words">{selectedService?.name}</span>
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-400">Data e hora:</span>
@@ -1306,7 +1310,7 @@ export default function Booking() {
                   </div>
                   <div className="flex justify-between text-lg font-bold text-primary pt-2 border-t border-white/10">
                     <span>Total:</span>
-                    <span>{selectedService && (selectedService.price / 100).toFixed(2)}€</span>
+                    <span>{selectedService && new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(selectedService.price / 100)}</span>
                   </div>
                 </div>
 
