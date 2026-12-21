@@ -386,6 +386,33 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     }
     await adminPage.keyboard.press("Escape");
     await deliveredDialog.waitFor({ state: "hidden" });
+    // Model an enrolled acceptance that has exceeded the reconciliation window.
+    // The test changes only the disposable PostgreSQL fixture.
+    const providerId = randomUUID();
+    await db.query(`
+      UPDATE appointment_notification_events SET email_provider_message_id=$2,
+        resend_receipt_token=gen_random_uuid(), email_attempted_at=now() AT TIME ZONE 'UTC' - interval '11 minutes'
+      WHERE id=$1
+    `, [email.event_id, providerId]);
+    await db.query(`
+      INSERT INTO appointment_resend_email_receipts (receipt_key,event_id,provider_message_id,status,occurred_at)
+      VALUES ('qa-alert-accepted',$1,$2,'accepted',clock_timestamp()-interval '11 minutes')
+    `, [email.event_id, providerId]);
+    const alertContext = await newIsolatedContext();
+    const alertLogin = await alertContext.request.post("/api/admin/login", { data: { username: "admin", password } });
+    assert.equal(alertLogin.status(), 200, await alertLogin.text());
+    const alertPage = await alertContext.newPage();
+    await alertPage.clock.install();
+    await alertPage.goto("/admin");
+    await alertPage.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await alertPage.getByRole("button", { name: "Próximas" }).click();
+    const alertBooking = alertPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 2,/ });
+    const badge = alertBooking.getByTestId(`appointment-${c}-whatsapp-failure`);
+    await badge.waitFor({ state: "visible" });
+    if (capture) for (const width of [390, 1366]) {
+      await alertPage.setViewportSize({ width, height: 900 });
+      await alertBooking.screenshot({ path: path.join(capture, `resend-alert-before-${width}.png`), animations: "disabled" });
+    }
     const fallbackBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 2,/ });
     await fallbackBooking.click();
     const fallbackDialog = adminPage.getByRole("dialog");
@@ -399,19 +426,23 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     const section = fallbackDialog.locator("summary", { hasText: "Histórico de comunicações e preferências" });
     await section.click();
     await fallbackDialog.getByText("Confirmação da marcação · Revisão atual", { exact: true }).click();
-    await fallbackDialog.getByText(/Email · Aceite pelo fornecedor$/).waitFor();
+    await fallbackDialog.getByText(/Email · Aceite pelo fornecedor$/).first().waitFor();
     assert.equal(historyReads, 1);
 
     // In this disposable database, model the evidence that the authenticated webhook persists.
-    const providerId = randomUUID();
-    await db.query(`
-      UPDATE appointment_notification_events SET email_provider_message_id=$2, resend_receipt_token=gen_random_uuid()
-      WHERE id=$1
-    `, [email.event_id, providerId]);
     await db.query(`
       INSERT INTO appointment_resend_email_receipts (receipt_key,event_id,provider_message_id,status,occurred_at)
       VALUES ('qa-fresh-email-delivery',$1,$2,'delivered',clock_timestamp())
     `, [email.event_id, providerId]);
+    const alertRefresh = alertPage.waitForResponse(response => new URL(response.url()).pathname === "/api/appointments" && response.ok());
+    await alertPage.clock.fastForward(30_001);
+    await alertRefresh;
+    await badge.waitFor({ state: "hidden" });
+    await alertBooking.waitFor({ state: "visible" });
+    if (capture) for (const width of [390, 1366]) {
+      await alertPage.setViewportSize({ width, height: 900 });
+      await alertBooking.screenshot({ path: path.join(capture, `resend-alert-after-${width}.png`), animations: "disabled" });
+    }
     await adminPage.clock.fastForward(30_001);
     await fallbackDialog.getByText(/Email · Entregue$/).waitFor();
     assert.equal(historyReads, 2, "a new receipt updates the open history with one read");
@@ -420,6 +451,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await adminPage.clock.fastForward(30_001);
     await agendaRefresh;
     assert.equal(historyReads, 2, "collapsed history makes no periodic request");
+    await alertContext.close();
 
     assert.equal(await fallbackDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     await adminPage.keyboard.press("Escape");

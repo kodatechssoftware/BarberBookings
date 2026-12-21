@@ -1,4 +1,4 @@
-import { resendAppointmentReceiptTag } from "./appointment-resend-webhook";
+import { appointmentResendTags } from "./appointment-resend-webhook";
 ﻿import { Resend } from "resend";
 import "dotenv/config";
 import type { CommunicationsCopy } from "@shared/business/copy/types";
@@ -439,7 +439,7 @@ export async function sendRecurringBookingConfirmation(
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -517,7 +517,7 @@ export async function sendAppointmentReminder(params: SendReminderParams): Promi
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -621,7 +621,7 @@ export async function sendBookingConfirmation(params: SendConfirmationParams): P
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -700,7 +700,7 @@ export async function sendBookingRescheduled(params: SendRescheduleParams): Prom
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -774,7 +774,7 @@ export async function sendBookingUpdated(params: SendUpdatedParams): Promise<Ema
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -840,7 +840,7 @@ export async function sendBookingCancellationConfirmation(
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);

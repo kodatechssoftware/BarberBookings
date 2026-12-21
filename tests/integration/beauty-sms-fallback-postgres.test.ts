@@ -185,7 +185,7 @@ test("Beauty SMS pilot uses PostgreSQL, fake providers and the existing outbox",
       const emailId = randomUUID();
       await pilot.setPreference(row.locationId, row.phone, true);
       const env = {
-        RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true",
+        RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true", RESEND_APPOINTMENT_INSTALLATION: "qa-dev",
         RESEND_APPOINTMENT_WEBHOOK_SECRET: "whsec_" + randomBytes(32).toString("base64"),
       };
       await processMetaLateFailureEmailFallback(row.eventId, {
