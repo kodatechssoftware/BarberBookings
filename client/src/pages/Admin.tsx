@@ -1,3 +1,4 @@
+import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "wouter";
 import { type AppointmentPaymentMethod, type AppointmentStatus, useAppointments, useUpdateAppointmentStatus } from "@/hooks/use-appointments";
@@ -338,14 +339,7 @@ function formatCents(value: number) {
 }
 
 function isOperationalAdminAppointment(appointment: AdminAppointment) {
-  const name = appointment.customerName.trim().toUpperCase();
-  return ![
-    "BLOQUEIO MANUAL",
-    "AUSÊNCIA",
-    "AUSENCIA",
-    "FÉRIAS",
-    "FERIAS",
-  ].some((marker) => name.includes(marker)) && !name.startsWith("RECORRENTE:");
+  return !isLegacyAgendaBlock(appointment);
 }
 
 function getAdminAppointmentEnd(appointment: AdminAppointment) {
@@ -2813,12 +2807,15 @@ export default function Admin() {
   }, [activeBarbers, barbers, selectedBarberFilter, user]);
   const weeklyAgendaBarberOptions = activeBarberColumns;
 
-  const dayAppointmentSummary = useMemo(() => ({
-    total: appointmentList.length,
-    booked: appointmentList.filter((appointment) => appointment.status === "booked").length,
-    completed: appointmentList.filter((appointment) => appointment.status === "completed").length,
-    risk: appointmentList.filter((appointment) => appointment.status === "no_show" || appointment.status === "late_cancelled").length,
-  }), [appointmentList]);
+  const dayAppointmentSummary = useMemo(() => {
+    const operational = appointmentList.filter(isOperationalAdminAppointment);
+    return {
+      total: operational.length,
+      booked: operational.filter((appointment) => appointment.status === "booked").length,
+      completed: operational.filter((appointment) => appointment.status === "completed").length,
+      risk: operational.filter((appointment) => appointment.status === "no_show" || appointment.status === "late_cancelled").length,
+    };
+  }, [appointmentList]);
 
   useEffect(() => {
     const handleUnauthorized = () => {
