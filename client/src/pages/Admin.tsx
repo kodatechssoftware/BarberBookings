@@ -1,5 +1,6 @@
+import { Megaphone } from "lucide-react";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
-import { Children, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { Children, lazy, Suspense, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Link } from "wouter";
 import {
   type AppointmentPaymentMethod,
@@ -154,6 +155,8 @@ type AdminUser = {
   consultationMode?: boolean;
   consultationLocationIds?: number[];
 };
+const AvailabilityPromotionTab = lazy(() => import("@/components/admin/AvailabilityPromotionTab"));
+
 type AdminAppointment = {
   id: number;
   locationId?: number;
@@ -1805,6 +1808,7 @@ export default function Admin() {
   const canUseOwnOrTeamReports = canExportTeamReports
     || (canExportOwnReports && Boolean(operationalProfessionalId));
   const canMoveAppointments = canManageOwnAppointments || canManageTeamAppointments;
+  const canPromoteAvailability = user?.role === "admin" && canViewTeamAgenda && canViewCatalog && !user.consultationMode;
   const usesOwnOperationalView = Boolean(
     operationalProfessionalId && !canManageTeamAppointments,
   );
@@ -4294,6 +4298,7 @@ export default function Admin() {
   const adminAreaLabels: Record<string, string> = {
     dashboard: "Agenda", appointments: "Marcações", "appointment-requests": "Pedidos",
     "salon-management": "Gestão do salão",
+    "promote-availability": "Divulgar vagas",
     barbers: adminCopy.team.tabLabel, services: adminCopy.services.tabLabel,
     extras: adminCopy.extras.tabLabel, "internal-costs": adminCopy.internalCosts.tabLabel,
     blacklist: "Bloqueados", reports: adminCopy.reports.tabLabel, settings: adminCopy.schedules.tabLabel,
@@ -4301,7 +4306,7 @@ export default function Admin() {
     users: "Utilizadores", features: "Funcionalidades",
   };
   const activeTabIsDaily = ["dashboard", "appointments", "appointment-requests"].includes(activeTab);
-  const hasSecondaryAdminAreas = (organizeBeautyNavigation && canUseOwnOrTeamFinance) || canOpenTeamManagement || canOpenCatalogManagement || canManageExtras || canManageExpenses
+  const hasSecondaryAdminAreas = canPromoteAvailability || (organizeBeautyNavigation && canUseOwnOrTeamFinance) || canOpenTeamManagement || canOpenCatalogManagement || canManageExtras || canManageExpenses
     || canBlockCustomers || canUseOwnOrTeamReports || canManageShopHours
     || (canManageLocations && (multiLocationConfig?.enabled || canManageSingleBeautyLocation))
     || (usesCanonicalAuth && canManageUsers) || (canManageBeautyV2Features && !!notificationLocationId);
@@ -4997,6 +5002,7 @@ export default function Admin() {
             </AdminTabGroup>
             <AdminTabGroup title="Gestão" grouped={organizeBeautyNavigation} className={adminMenuOpen ? undefined : "hidden md:block"} secondary>
             {organizeBeautyNavigation && canUseOwnOrTeamFinance && <TabsTrigger value="salon-management" className={adminTabTriggerClass}><TrendingUp className="w-4 h-4" /> {adminAreaLabels["salon-management"]}</TabsTrigger>}
+            {canPromoteAvailability && <TabsTrigger value="promote-availability" className={adminTabTriggerClass}><Megaphone className="w-4 h-4" /> Divulgar vagas</TabsTrigger>}
             {canOpenTeamManagement && <TabsTrigger value="barbers" className={adminTabTriggerClass}><Users className="w-4 h-4" /> {adminAreaLabels.barbers}</TabsTrigger>}
             {canOpenCatalogManagement && <TabsTrigger value="services" className={adminTabTriggerClass}><ServiceIcon className="w-4 h-4" /> {adminAreaLabels.services}</TabsTrigger>}
             {canManageExtras && <TabsTrigger value="extras" className={adminTabTriggerClass}><Sparkles className="w-4 h-4" /> {adminAreaLabels.extras}</TabsTrigger>}
@@ -5155,6 +5161,9 @@ export default function Admin() {
             </TabsContent>
           )}
 
+          {canPromoteAvailability && <TabsContent value="promote-availability" className="outline-none">
+            <Suspense fallback={<div role="status" className="p-6 text-sm text-muted-foreground">A carregar divulgação de vagas…</div>}><AvailabilityPromotionTab key={activeLocation?.id ?? "no-location"} location={activeLocation} barbers={barbers} services={services} availabilityRows={allAvailabilityRows} shopAvailabilityRows={shopAvailabilityRows as ShopAvailabilityRow[] | undefined} hasAvailabilityInputError={isBarbersError || isServicesError} bookingSlotIntervalMinutes={multiLocationConfig?.bookingSlotIntervalMinutes} requestBooking={Boolean(beautyV2Features?.appointmentRequests || beautyV2Features?.appointmentRequestsAvailable)} /></Suspense>
+          </TabsContent>}
           <TabsContent value="barbers" className="outline-none">
             <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>

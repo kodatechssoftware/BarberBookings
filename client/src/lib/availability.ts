@@ -345,3 +345,17 @@ export function findFirstAvailableDate({
   }
   return null;
 }
+
+export function getPromotionAvailableTimes(
+  services: readonly ServiceOption[],
+  input: Omit<Parameters<typeof getAvailableTimeSlots>[0], "selectedService">,
+) {
+  const availability = { ...input, now: input.now ?? new Date() };
+  const times = new Set<string>();
+  for (const service of services) {
+    for (const slot of getAvailableTimeSlots({ ...availability, selectedService: service })) {
+      if (slot.available) times.add(slot.time);
+    }
+  }
+  return Array.from(times).sort();
+}

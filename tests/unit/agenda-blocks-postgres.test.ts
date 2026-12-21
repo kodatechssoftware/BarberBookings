@@ -166,7 +166,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         .filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
       const app = spawn(process.execPath, ["--import","tsx","server/index.ts"], {
         env: { ...safeEnv, DATABASE_URL: databaseUrl, DATABASE_SCHEMA: "public", TZ: "UTC", NODE_ENV: "development", APP_ENV: "development",
-          BUSINESS_VERTICAL: "beauty", BUSINESS_THEME: "beauty-clean", AUTH_RUNTIME_MODE: "canonical",
+          BUSINESS_VERTICAL: "beauty", BUSINESS_THEME: "beauty-clean", AUTH_RUNTIME_MODE: "canonical", BEAUTY_V2_FEATURES_ENABLED: "true",
           MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", USE_MEMORY_STORAGE: "false",
           PORT: String(httpPort), PUBLIC_URL: base, PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
           PUBLIC_BOOKING_RECOVERY_MODE: "optional", SESSION_SECRET: "local-agenda-isolation-test-secret-only",
@@ -237,6 +237,31 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const publicHours = await fetch(base + "/api/shop/availability?includeSpecialHours=true", { headers: { "X-Location-Id": String(main) } });
         assert.equal(publicHours.status, 200);
         assert.ok((await publicHours.json()).some((row: { dateKey?: string; startTime: string }) => row.dateKey === day && row.startTime === "09:00"));
+        // Verify that a legacy absence continues to occupy the schedule, can be removed
+        // without communication events, and releases a slot.
+        const legacy=(await db.query("INSERT INTO appointments(location_id,barber_id,start_time,duration_minutes,customer_name,customer_phone,cancel_token) VALUES($1,$2,$3,30,'Reunião QA antiga','',$4) RETURNING id",[main,professional,day+"T10:00:00",randomUUID()])).rows[0].id;
+        const eventsBefore=(await db.query("SELECT count(*)::int n FROM appointment_notification_events")).rows[0].n;
+        const legacyBusy=await page.request.get("/api/appointments/public?date="+day,{headers:{"X-Location-Id":String(main)}});
+        assert.ok((await legacyBusy.json()).some((row:{id:number})=>row.id===legacy));
+        const invalidLegacy=await page.request.patch("/api/appointments/"+legacy+"/status",{headers:{"X-Location-Id":String(main)},data:{status:"no_show",expectedStatus:"booked"}});
+        assert.equal(invalidLegacy.status(),400);
+        const removeLegacy=await page.request.patch("/api/appointments/"+legacy+"/status",{headers:{"X-Location-Id":String(main)},data:{status:"cancelled",expectedStatus:"booked"}});
+        assert.equal(removeLegacy.status(),200,await removeLegacy.text());
+        assert.equal((await db.query("SELECT count(*)::int n FROM appointment_notification_events")).rows[0].n,eventsBefore);
+        assert.equal((await db.query("SELECT status FROM appointments WHERE id=$1",[legacy])).rows[0].status,"cancelled");
+        const released=await page.request.get("/api/appointments/public?date="+day,{headers:{"X-Location-Id":String(main)}});
+        assert.ok(!(await released.json()).some((row:{id:number})=>row.id===legacy));
+        // Hold the real booking detail open while a different session blocks the selected time.
+        const bookingPage=await context.newPage();
+        const slug=(await db.query("SELECT slug FROM locations WHERE id=$1",[main])).rows[0].slug;
+        await bookingPage.goto("/booking?location="+slug+"&barberId="+professional+"&serviceId="+service+"&date="+day+"&time=11:00");
+        await bookingPage.getByRole("checkbox",{name:/Quero receber confirmações/}).waitFor();
+        assert.equal(await bookingPage.getByRole("checkbox",{name:/Quero receber confirmações/}).isChecked(),false);
+        const liveBlock=await createAgendaBlock(db,main,interval(professional,day+"T11:00:00Z",day+"T11:30:00Z"));
+        await bookingPage.getByText(/deixou de estar disponível/).first().waitFor({timeout:25_000});
+        assert.ok(await bookingPage.getByRole("region",{name:"Alternativas próximas"}).count() || await bookingPage.getByLabel("Alternativas próximas").count());
+        await removeAgendaBlock(db,main,liveBlock.id,liveBlock.revision);
+        await bookingPage.close();
         const booked = await fetch(base + "/api/appointments", { method: "POST",
           headers: { "Content-Type": "application/json", "X-Location-Id": String(main), Origin: base },
           body: JSON.stringify({ barberId: professional, serviceId: service, startTime: day + "T12:00:00Z",
@@ -244,12 +269,43 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         assert.equal(booked.status, 201, await booked.clone().text());
         const bookingResponse = await booked.json();
         assert.ok(bookingResponse.id);
+        assert.equal(bookingResponse.whatsappOptIn, false);
+        assert.equal(bookingResponse.whatsappOptInAt, null);
         const restore = await page.request.patch(`/api/admin/special-hours/${(await listSpecialHours(db, main, day))[0].id}`, {
           headers: { "X-Location-Id": String(main) },
           data: { revision: 1, periods: null },
         });
         assert.equal(restore.status(), 409);
         await db.query("UPDATE appointments SET status='cancelled' WHERE id=$1", [bookingResponse.id]);
+        // The new Beauty Stories editor must validate against the real request engine.
+        await db.query("UPDATE locations SET logo_url='/images/beauty-logo.svg' WHERE id=$1",[main]);
+        await db.query("INSERT INTO business_feature_settings(feature_name,location_id,enabled) VALUES('appointmentRequests',$1,true) ON CONFLICT (feature_name,location_id) WHERE location_id IS NOT NULL DO UPDATE SET enabled=true",[main]);
+        await page.setViewportSize({width:1366,height:900});
+        await page.reload();
+        const browserErrors:string[]=[]; page.on("pageerror",error=>browserErrors.push(error.message));
+        await page.getByRole("tab",{name:"Divulgar vagas"}).click();
+        try { await page.getByRole("button",{name:"Escolher data"}).click({timeout:12_000}); } catch(error) { throw new Error(JSON.stringify({errors:browserErrors,body:(await page.locator("body").innerText()).slice(0,3500),server:output.slice(-1200)}),{cause:error}); }
+        const calendar=page.locator(".rdp").last();
+        if (new Date(day+"T12:00:00Z").getUTCMonth()!==new Date().getUTCMonth()) await calendar.getByRole("button",{name:/next month/i}).click();
+        await calendar.locator('button[role="gridcell"]:not(.day-outside):not([disabled])').filter({hasText:new RegExp("^"+Number(day.slice(-2))+"$")}).click();
+        const slots=page.getByLabel("Vagas disponíveis").getByRole("checkbox");
+        await slots.first().waitFor();
+        if(!(await slots.first().isChecked())) await slots.first().click();
+        for(let i=1;i<await slots.count();i++) if(await slots.nth(i).isChecked()) await slots.nth(i).click();
+        const validation=page.waitForResponse(response=>response.url().endsWith("/api/appointment-requests/availability") && response.request().method()==="POST");
+        const downloadPromise=page.waitForEvent("download",{timeout:20_000});
+        await page.getByRole("button",{name:"Descarregar PNG"}).click();
+        assert.equal((await validation).status(),200);
+        const download=await downloadPromise;
+        assert.equal(await download.failure(),null);
+        const png=await (await import("node:fs/promises")).readFile((await download.path())!);
+        assert.equal(png.readUInt32BE(16),1080);assert.equal(png.readUInt32BE(20),1920);
+        if(process.env.STORY_QA_PNG) await download.saveAs(process.env.STORY_QA_PNG);
+        await page.setViewportSize({width:320,height:780});
+        assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
+        await page.setViewportSize({width:1366,height:900});
+        await page.getByRole("tab",{name:"Agenda",exact:true}).click();
+        await page.getByRole("button",{name:"Gerir horários",exact:true}).click();
         page.once("dialog", (confirmation) => confirmation.accept());
         await page.getByRole("listitem").filter({ hasText: day.split("-").reverse().join("/") + " · Estabelecimento" }).getByRole("button", { name: "Repor semanal" }).click();
         await page.getByText(day.split("-").reverse().join("/") + " · Estabelecimento", { exact: true }).waitFor({ state: "detached" });
