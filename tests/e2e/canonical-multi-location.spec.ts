@@ -908,7 +908,7 @@ test("two-location User and global Administrator see both contexts without mixed
   });
   expect(login.ok(), await login.text()).toBe(true);
   await page.addInitScript((locationId) => {
-    localStorage.setItem("barberbookings:location-id", String(locationId));
+    localStorage.setItem("barberbookings:admin-location-id", String(locationId));
   }, locationA.id);
   await page.goto("/admin");
   await expect(page.getByLabel("Estabelecimento em gestão")).toContainText(locationA.name);

@@ -31,7 +31,7 @@ import {
   isClockTimeAligned,
 } from "@shared/booking-slot-interval";
 import { useLocations } from "@/hooks/use-locations";
-import { setActiveLocationId } from "@/lib/location-context";
+import { getActiveLocationId, setActiveLocationId } from "@/lib/location-context";
 import {
   formatPublicBookingMonthOpeningNotice,
   getPublicBookingMonthOpeningNotice,
@@ -322,11 +322,12 @@ function LegacyBooking() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
-  const [selectedLocationId, setSelectedLocationId] = useState<number | null>(null);
+  const [selectedLocationId, setSelectedLocationId] = useState<number | null>(() => getActiveLocationId());
   const activeLocation = locations.find((location) => location.id === selectedLocationId);
   const hasMultipleLocations = locations.length > 1;
 
   useEffect(() => {
+    if (loadingLocations || locationsError) return;
     if (locations.length === 1) {
       const [onlyLocation] = locations;
       if (selectedLocationId !== onlyLocation.id) {
@@ -342,7 +343,7 @@ function LegacyBooking() {
     setSelectedServiceId(null);
     setSelectedTime(null);
     setStep(1);
-  }, [locations, selectedLocationId]);
+  }, [loadingLocations, locationsError, locations, selectedLocationId]);
 
   const selectBookingLocation = (locationId: number | null) => {
     setSelectedBarberId(null);

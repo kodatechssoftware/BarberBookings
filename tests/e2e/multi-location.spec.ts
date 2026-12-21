@@ -962,8 +962,8 @@ test("[multi-location] horário semanal por loja: UI, cache, público, manual e 
   await page.getByRole("button", { name: `Horário de ${barber.name} nesta loja` }).click();
   await delayed;
   await page.evaluate((id) => {
-    localStorage.setItem("barberbookings:location-id", String(id));
-    window.dispatchEvent(new StorageEvent("storage", { key: "barberbookings:location-id", newValue: String(id) }));
+    localStorage.setItem("barberbookings:admin-location-id", String(id));
+    window.dispatchEvent(new StorageEvent("storage", { key: "barberbookings:admin-location-id", newValue: String(id) }));
   }, shopB.id);
   await expect(dialog).not.toBeVisible();
   await expect(page.getByLabel("Loja em gestão")).toContainText(shopB.name);
@@ -1024,7 +1024,7 @@ test("[multi-location] horário semanal por loja: UI, cache, público, manual e 
   for (const [index, shop] of [shopA, shopB].entries()) {
     const day = new Date(monday);
     day.setDate(day.getDate() + (index === 0 ? 0 : 3));
-    await page.evaluate((id) => localStorage.setItem("barberbookings:location-id", String(id)), shop.id);
+    await page.evaluate(() => localStorage.removeItem("barberbookings:location-id"));
     await page.goto(`/book?barberId=${barber.id}&serviceId=${services[index].id}&date=${dateKey(day)}`);
     await expect(page.getByRole("heading", { name: "Onde quer marcar?" })).toBeVisible();
     await page.getByRole("button", { name: shop.name }).click();
@@ -1754,9 +1754,9 @@ test("[multi-location] o mesmo serviço usa preço e duração efetivos por loja
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/admin");
   await page.evaluate((locationId) => {
-    localStorage.setItem("barberbookings:location-id", String(locationId));
+    localStorage.setItem("barberbookings:admin-location-id", String(locationId));
     window.dispatchEvent(new StorageEvent("storage", {
-      key: "barberbookings:location-id",
+      key: "barberbookings:admin-location-id",
       newValue: String(locationId),
     }));
   }, shopB.id);
@@ -2351,4 +2351,42 @@ test("[multi-location] blacklist blocks and cancels only inside the selected sho
     },
   });
   expect(bookingA.status()).toBe(403);
+});
+
+
+test("[multi-location] keeps public booking and Admin location preferences independent", async ({ page, request }) => {
+  const [main, second] = await ensureLocations(request, 2);
+  if (!second.isActive) {
+    const activated = await request.patch(`/api/admin/locations/${second.id}`, { data: { isActive: true } });
+    expect(activated.ok(), await activated.text()).toBe(true);
+  }
+
+  await page.goto("/");
+  const publicSecond = page.locator("#location").getByRole("button", { name: new RegExp(second.name) });
+  await publicSecond.click();
+  await expect(publicSecond).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/book");
+  await expect(page.getByText(second.name, { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mudar loja" })).toBeVisible();
+
+  await loginAdmin(page.request);
+  await page.goto("/admin");
+  const managed = page.locator("#managed-location");
+  await expect(managed).toContainText(main.name);
+  await managed.click();
+  await page.getByRole("option", { name: second.name, exact: true }).click();
+  await expect(managed).toContainText(second.name);
+
+  await page.goto("/");
+  const publicMain = page.locator("#location").getByRole("button", { name: new RegExp(main.name) });
+  await publicMain.click();
+  await expect(publicMain).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/book");
+  await expect(page.getByText(main.name, { exact: true }).first()).toBeVisible();
+  expect(await page.evaluate(() => ({
+    public: localStorage.getItem("barberbookings:location-id"),
+    admin: localStorage.getItem("barberbookings:admin-location-id"),
+  }))).toEqual({ public: String(main.id), admin: String(second.id) });
+  await page.goto("/admin");
+  await expect(managed).toContainText(second.name);
 });

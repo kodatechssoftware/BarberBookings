@@ -32,7 +32,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiFetch } from "@/lib/api";
 import { appointmentReceiptHref, appointmentReceiptPath, type AppointmentReceiptLink } from "@shared/appointment-receipts";
 import { apiRequest } from "@/lib/queryClient";
-import { locationHeaders, setActiveLocationId } from "@/lib/location-context";
+import { getActiveLocationId, locationHeaders, setActiveLocationId } from "@/lib/location-context";
 import { canBarberPerformService } from "@/lib/availability";
 import { cn } from "@/lib/utils";
 import { formatAppointmentDuration } from "@/lib/appointment-duration";
@@ -153,7 +153,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     const parsed = value ? Number(value) : NaN;
     return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
   }, []);
-  const [locationId, setLocationId] = useState<number | null>(null);
+  const [locationId, setLocationId] = useState<number | null>(() => getActiveLocationId());
   const [selections, setSelections] = useState<Selection[]>([]);
   const [date, setDate] = useState<Date | undefined>(startOfToday());
   const [startTime, setStartTime] = useState<string | null>(null);
@@ -175,20 +175,23 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState<{ receipt?: AppointmentReceiptLink } | null>(null);
   const idempotencyKey = useRef(crypto.randomUUID());
-  const { data: locations = [], isLoading: loadingLocations } = useLocations({ purpose: "booking" });
+  const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
   const activeLocation = locations.find((location) => location.id === locationId);
-  const { data: locationFeatures } = useBeautyV2Features({ enabled: locationId !== null, locationId });
+  const { data: locationFeatures } = useBeautyV2Features({ enabled: Boolean(activeLocation), locationId });
   const effectiveFeatures = locationFeatures ?? features;
 
   useEffect(() => {
-    if (locations.length === 1 && locationId !== locations[0].id) {
-      setLocationId(locations[0].id);
-      setActiveLocationId(locations[0].id);
-    }
-  }, [locationId, locations]);
+    if (loadingLocations || locationsError) return;
+    const next = locations.length === 1 ? locations[0].id
+      : locations.some((location) => location.id === locationId) ? locationId : null;
+    if (next === locationId) return;
+    setLocationId(next);
+    setActiveLocationId(next);
+    setSelections([]);
+  }, [loadingLocations, locationsError, locationId, locations]);
 
-  const { data: services = [], isLoading: loadingServices } = useServices({ enabled: Boolean(locationId), locationId: locationId ?? undefined });
-  const { data: barbers = [], isLoading: loadingBarbers } = useBarbers({ enabled: Boolean(locationId), locationId: locationId ?? undefined });
+  const { data: services = [], isLoading: loadingServices } = useServices({ enabled: Boolean(activeLocation), locationId: locationId ?? undefined });
+  const { data: barbers = [], isLoading: loadingBarbers } = useBarbers({ enabled: Boolean(activeLocation), locationId: locationId ?? undefined });
   const { data: bookingWindow } = usePublicBookingWindow();
   const visibleServices = services.filter((service) => service.isVisible);
   const visibleBarbers = barbers.filter((barber) => barber.isVisible);
@@ -205,7 +208,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     ? (partialAvailable && (staggeredStarts || !sameStartAvailable) ? "partial" : "parallel")
     : executionMode === "separated" && separatedContext === executionContextKey ? "separated" : "sequential";
   const individualStarts = requestedExecutionMode === "separated" || requestedExecutionMode === "partial";
-  const previewEnabled = Boolean(locationId && dateKey && selections.length > 0 && completeSelections.length === selections.length);
+  const previewEnabled = Boolean(activeLocation && dateKey && selections.length > 0 && completeSelections.length === selections.length);
   const { data: preview, isFetching: loadingPreview, isError: previewError } = useQuery<AvailabilityPreview>({
     queryKey: ["/api/appointment-requests/availability", dateKey, selectionKey, requestedExecutionMode, { locationId }],
     enabled: previewEnabled,

@@ -33,6 +33,15 @@ export function buildApiUrl(
   return toApiUrl(buildUrl(path, params));
 }
 
+function isPublicBookingPage() {
+  if (typeof window === "undefined") return false;
+  const pathname = window.location.pathname;
+  return pathname === "/" || pathname === "/book" || pathname === "/booking"
+    || pathname === "/equipa" || pathname.startsWith("/equipa/")
+    || pathname.startsWith("/cancel/") || pathname.startsWith("/reschedule/")
+    || pathname === "/appointment-request/proposal" || pathname === "/consultar-marcacao";
+}
+
 export async function apiFetch(path: string, init?: RequestInit) {
   const relativePath = path.startsWith("http")
     ? new URL(path).pathname
@@ -45,7 +54,9 @@ export async function apiFetch(path: string, init?: RequestInit) {
   const response = await fetch(toApiUrl(path), {
     ...init,
     headers,
-    credentials: init?.credentials ?? "include",
+    // The same browser may be signed into a restricted administrative location.
+    // Public booking and its catalogue use the public authorization context.
+    credentials: init?.credentials ?? (isPublicBookingPage() && !AUTH_PROBE_PATHS.has(relativePath) ? "omit" : "include"),
   });
 
   if (
