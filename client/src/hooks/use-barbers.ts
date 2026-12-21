@@ -56,13 +56,14 @@ export function useBarber(id: number) {
   });
 }
 
-export function useBarberAvailability(options?: { locationId?: number; enabled?: boolean; includeSpecialHours?: boolean }) {
+export function useBarberAvailability(options?: { locationId?: number; enabled?: boolean; includeSpecialHours?: boolean; refetchInterval?: number | false }) {
   const activeLocationId = useActiveLocationId();
   const scope = getLocationScope();
   const locationId = options?.locationId ?? activeLocationId;
   return useQuery({
     queryKey: ["/api/barbers/availability", { locationId, scope, includeSpecialHours: Boolean(options?.includeSpecialHours) }],
     enabled: options?.enabled ?? true,
+    refetchInterval: options?.refetchInterval,
     queryFn: async () => {
       const res = await apiFetch(options?.includeSpecialHours ? "/api/barbers/availability?includeSpecialHours=true" : "/api/barbers/availability", { headers: locationHeaders(locationId), credentials: scope === "public" ? "omit" : "include" });
       if (!res.ok) throw new Error("Failed to fetch barber availability");
@@ -71,7 +72,7 @@ export function useBarberAvailability(options?: { locationId?: number; enabled?:
   });
 }
 
-export function useShopAvailability(options?: { locationId?: number | null; enabled?: boolean; includeSpecialHours?: boolean }) {
+export function useShopAvailability(options?: { locationId?: number | null; enabled?: boolean; includeSpecialHours?: boolean; refetchInterval?: number | false }) {
   const activeLocationId = useActiveLocationId();
   const scope = getLocationScope();
   // Explicit null selects the default location, even when another location is stored.
@@ -79,6 +80,7 @@ export function useShopAvailability(options?: { locationId?: number | null; enab
   return useQuery({
     queryKey: ["/api/shop/availability", { locationId, scope, includeSpecialHours: Boolean(options?.includeSpecialHours) }],
     enabled: options?.enabled ?? true,
+    refetchInterval: options?.refetchInterval,
     queryFn: async () => {
       const preloaded = scope === "public" && options?.includeSpecialHours ? takeHomeDataPreload<unknown>("availability", locationId) : undefined;
       if (preloaded) return preloaded;

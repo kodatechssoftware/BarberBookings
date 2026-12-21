@@ -2522,6 +2522,12 @@ export async function registerRoutes(
     res.json({
       ...MULTI_LOCATION_CONFIG,
       bookingSlotIntervalMinutes,
+      cancellationPolicyHours: CANCELLATION_POLICY_HOURS,
+      lateArrivalPolicy: process.env.BOOKING_LATE_ARRIVAL_POLICY?.trim().slice(0, 500) || null,
+      privacyPolicyUrl: (() => {
+        try { const url = new URL(process.env.BOOKING_PRIVACY_POLICY_URL || ""); return url.protocol === "https:" && !url.username && !url.password ? url.href : null; }
+        catch { return null; }
+      })(),
     });
   });
 
@@ -7006,7 +7012,7 @@ export async function registerRoutes(
         barberId: finalBarberId,
         customerPhone: normalizedCustomerPhone,
         customerEmail: normalizedCustomerEmail || null,
-        whatsappOptIn: true,
+        whatsappOptIn: input.whatsappOptIn ?? false,
         cancelToken,
         durationMinutes: requestedDuration,
         serviceNameSnapshot: requestedServiceTerms.name,
@@ -7035,7 +7041,7 @@ export async function registerRoutes(
           appointmentProfessionalIds: [finalBarberId],
           serviceId: input.serviceId,
           startTime: appointment.startTime,
-          whatsappOptInSource: "public_booking",
+          whatsappOptInSource: input.whatsappOptIn ? "public_booking" : null,
         },
       });
 

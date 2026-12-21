@@ -504,10 +504,11 @@ test.describe("public booking flow", () => {
     await page.getByPlaceholder("912 345 678").fill("912695760");
     await page.getByPlaceholder("exemplo@email.com").fill("fluxo-ui@example.com");
     await expect(page.getByText(
-      "Este número será utilizado para enviar confirmações e atualizações da marcação via WhatsApp.",
+      "Este número permite ao estabelecimento contactar consigo sobre a marcação.",
     )).toBeVisible();
     await expect(page.getByText(/O indicativo é adicionado automaticamente/)).toHaveCount(0);
-    await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).not.toBeChecked();
+    await page.getByRole("checkbox", { name: /WhatsApp/i }).check();
     await page.getByRole("button", { name: "Confirmar" }).click();
 
     const createResponse = await createResponsePromise;
@@ -539,18 +540,18 @@ test.describe("public booking flow", () => {
     await expect(page.getByText(/já se encontra cancelada/i)).toBeVisible();
   });
 
-  test("shows the WhatsApp notice without a checkbox and keeps email optional", async ({ page }) => {
+  test("offers optional WhatsApp consent and keeps email optional", async ({ page }) => {
     const bookingDate = dateKeyFromIso(futureThursdayIso(39, 15, 30));
     await page.goto(`/book?barberId=1&serviceId=1&date=${bookingDate}&time=15:30`);
 
     await expect(page.getByText(
-      "Este email será utilizado como alternativa para receber confirmações e atualizações da marcação caso o envio por WhatsApp não seja possível.",
+      "Pode indicar email para receber informações sobre a marcação.",
     )).toBeVisible();
     await expect(page.getByText(
-      "Este número será utilizado para enviar confirmações e atualizações da marcação via WhatsApp.",
+      "Este número permite ao estabelecimento contactar consigo sobre a marcação.",
     )).toBeVisible();
     await expect(page.getByText(/O indicativo é adicionado automaticamente/)).toHaveCount(0);
-    await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).not.toBeChecked();
 
     let submittedBooking: Record<string, unknown> | undefined;
     await page.route("**/api/appointments", async (route) => {
@@ -568,13 +569,13 @@ test.describe("public booking flow", () => {
     await page.getByRole("button", { name: "Confirmar" }).click();
 
     await expect(page.getByRole("heading", { name: "Marcação Confirmada!" })).toBeVisible();
-    expect(submittedBooking).toMatchObject({ whatsappOptIn: true, customerPhone: "+351912695761" });
+    expect(submittedBooking).toMatchObject({ whatsappOptIn: false, customerPhone: "+351912695761" });
     expect(submittedBooking).not.toHaveProperty("customerEmail");
     await expect(page.getByText("A confirmação e os detalhes da sua marcação serão enviados para o contacto indicado.")).toBeVisible();
     await expect(page.getByText("Se não receber a confirmação nos próximos minutos, contacte diretamente a barbearia.")).toBeVisible();
   });
 
-  test("automatically persists public WhatsApp opt-in without requiring email", async ({ request }) => {
+  test("persists a public booking without WhatsApp opt-in or email", async ({ request }) => {
     const [barbersResponse, servicesResponse] = await Promise.all([
       request.get("/api/barbers"),
       request.get("/api/services"),
@@ -608,8 +609,8 @@ test.describe("public booking flow", () => {
     });
     expect(createResponse.status(), await createResponse.text()).toBe(201);
     const appointment = await createResponse.json();
-    expect(appointment.whatsappOptIn).toBe(true);
-    expect(appointment.whatsappOptInAt).toBeTruthy();
+    expect(appointment.whatsappOptIn).toBe(false);
+    expect(appointment.whatsappOptInAt).toBeNull();
     expect(appointment.customerEmail).toBeNull();
     expect(appointment.status).toBe("booked");
 
@@ -620,7 +621,7 @@ test.describe("public booking flow", () => {
         log.action === "appointment.created_online" && log.entityId === appointment.id,
       );
       return entry ? JSON.parse(entry.metadata || "{}").whatsappOptInSource : undefined;
-    }).toBe("public_booking");
+    }).toBeNull();
 
     const cleanupResponse = await request.post(`/api/appointments/cancel/${appointment.cancelToken}`);
     expect(cleanupResponse.ok(), await cleanupResponse.text()).toBe(true);

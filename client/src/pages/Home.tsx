@@ -1,3 +1,4 @@
+import { professionalBookingHref } from "@/lib/public-booking-link";
 import { normalizeSupportedPhone } from "@shared/phone-countries";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
@@ -467,6 +468,7 @@ export default function Home() {
                           <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-primary">{barber.specialty}</p>
                           {barber.bio && <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-gray-400">{barber.bio}</p>}
                           {profile?.services.length ? <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-gray-500">{profile.services.map((service) => service.name).join(" · ")}</p> : null}
+                          {!profile && <Link href={professionalBookingHref(barber.id, selectedLocation.slug)} className="relative z-10 mt-3 inline-flex min-h-10 items-center text-sm font-semibold text-primary underline-offset-4 hover:underline">Marcar com {barber.name.split(" ")[0]}</Link>}
                         </div>
                       </div>
                     </div>

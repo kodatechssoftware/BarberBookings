@@ -1,3 +1,4 @@
+import { professionalBookingHref } from "@/lib/public-booking-link";
 import { useEffect } from "react";
 import { ArrowLeft, Award, CalendarDays, Clock, ExternalLink, Quote, Sparkles } from "lucide-react";
 import { Link } from "wouter";
@@ -132,7 +133,7 @@ export default function TeamProfile({ slug }: { slug: string }) {
 
             {profile.services.length > 0 ? (
               <Button asChild variant="gold" size="lg" className="mt-8 w-full shadow-lg shadow-primary/10 sm:mt-9 sm:w-auto">
-                <Link href={`/booking?barberId=${profile.professionalId}`}>
+                <Link href={professionalBookingHref(profile.professionalId, locations.find((location) => location.id === locationId)?.slug)}>
                   <CalendarDays className="mr-2 h-5 w-5" aria-hidden="true" />
                   Pedir marcação com {profile.name.split(" ")[0]}
                 </Link>

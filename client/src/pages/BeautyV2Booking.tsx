@@ -1,3 +1,6 @@
+import { BookingPolicies } from "@/components/BookingPolicies";
+import { useRuntimeConfig } from "@/hooks/use-runtime-config";
+import { normalizePublicBookingLocationSlug } from "@/lib/public-booking-link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, parseISO, startOfToday } from "date-fns";
@@ -153,7 +156,11 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     const parsed = value ? Number(value) : NaN;
     return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
   }, []);
-  const [locationId, setLocationId] = useState<number | null>(() => getActiveLocationId());
+  const [locationId, setLocationId] = useState<number | null>(() => new URLSearchParams(window.location.search).has("location") ? null : getActiveLocationId());
+  const requestedLocationSlug = useMemo(() => normalizePublicBookingLocationSlug(new URLSearchParams(window.location.search).get("location")), []);
+  const appliedLocationLink = useRef(false);
+  const { data: runtimeConfig } = useRuntimeConfig();
+  const [lostSlot, setLostSlot] = useState<string | null>(null);
   const [selections, setSelections] = useState<Selection[]>([]);
   const [date, setDate] = useState<Date | undefined>(startOfToday());
   const [startTime, setStartTime] = useState<string | null>(null);
@@ -173,6 +180,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(DEFAULT_PHONE_COUNTRY.code);
   const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [pendingRequest, setPendingRequest] = useState<{locationId:number;body:Record<string,unknown>} | null>(null);
   const [submitted, setSubmitted] = useState<{ receipt?: AppointmentReceiptLink } | null>(null);
   const idempotencyKey = useRef(crypto.randomUUID());
   const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
@@ -182,13 +190,18 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
 
   useEffect(() => {
     if (loadingLocations || locationsError) return;
+    if (locations.length && !appliedLocationLink.current) {
+      appliedLocationLink.current = true;
+      const linked = locations.find((location) => location.slug === requestedLocationSlug);
+      if (linked) { setLocationId(linked.id); setActiveLocationId(linked.id); return; }
+    }
     const next = locations.length === 1 ? locations[0].id
       : locations.some((location) => location.id === locationId) ? locationId : null;
     if (next === locationId) return;
     setLocationId(next);
     setActiveLocationId(next);
     setSelections([]);
-  }, [loadingLocations, locationsError, locationId, locations]);
+  }, [loadingLocations, locationsError, locationId, locations, requestedLocationSlug]);
 
   const { data: services = [], isLoading: loadingServices } = useServices({ enabled: Boolean(activeLocation), locationId: locationId ?? undefined });
   const { data: barbers = [], isLoading: loadingBarbers } = useBarbers({ enabled: Boolean(activeLocation), locationId: locationId ?? undefined });
@@ -209,9 +222,10 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     : executionMode === "separated" && separatedContext === executionContextKey ? "separated" : "sequential";
   const individualStarts = requestedExecutionMode === "separated" || requestedExecutionMode === "partial";
   const previewEnabled = Boolean(activeLocation && dateKey && selections.length > 0 && completeSelections.length === selections.length);
-  const { data: preview, isFetching: loadingPreview, isError: previewError } = useQuery<AvailabilityPreview>({
+  const { data: preview, isFetching: loadingPreview, isError: previewError, refetch: refreshPreview } = useQuery<AvailabilityPreview>({
     queryKey: ["/api/appointment-requests/availability", dateKey, selectionKey, requestedExecutionMode, { locationId }],
     enabled: previewEnabled,
+    refetchInterval: 15_000,
     queryFn: async () => {
       const response = await apiFetch("/api/appointment-requests/availability", {
         method: "POST",
@@ -253,6 +267,12 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   } : undefined;
   const separatedStarts = selectedSeparatedServiceStarts(separatedPreview, segmentStarts);
   const selectedStart = individualStarts ? separatedStarts?.[0] ?? null : preview?.starts.find((candidate) => candidate === startTime) ?? null;
+  useEffect(() => {
+    if (!preview || loadingPreview || previewError || submitting || pendingRequest || submitted || selectedStart) return;
+    const previous = individualStarts && segmentStarts.length === preview.segments.length ? segmentStarts[0] : startTime;
+    if (!previous) return;
+    setLostSlot(previous); setStartTime(null); setSegmentStarts([]);
+  }, [preview, loadingPreview, previewError, submitting, pendingRequest, submitted, selectedStart, individualStarts, segmentStarts, startTime]);
   const previewStages = useMemo(() => {
     const grouped = new Map<number, AvailabilityPreview["segments"]>();
     for (const segment of preview?.segments ?? []) {
@@ -265,7 +285,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const hasParallelStage = previewStages.some(([, segments]) => segments.length > 1);
   const canAddService = effectiveFeatures.multiServiceAppointments && selections.length < 12;
   const canChooseTime = selections.length > 0 && completeSelections.length === selections.length;
-  const showContactStep = Boolean(selectedStart || name || email || phone || whatsappOptIn);
+  const showContactStep = Boolean(selectedStart || name || email || phone || whatsappOptIn || pendingRequest);
   const selectedIds = new Set(selections.map((selection) => selection.serviceId));
   const isDateAllowed = (candidate: Date) => Boolean(bookingWindow
     && format(candidate, "yyyy-MM-dd") >= bookingWindow.today
@@ -284,7 +304,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   };
 
   const submit = async () => {
-    if (!locationId || !selectedStart || completeSelections.length !== selections.length || !name.trim() || !isValidPhoneForCountry(phone, phoneCountry)) {
+    if (!pendingRequest && (!locationId || !selectedStart || completeSelections.length !== selections.length || !name.trim() || !isValidPhoneForCountry(phone, phoneCountry))) {
       toast({
         title: requestCopy.validationTitle,
         description: requestCopy.validationDescription,
@@ -294,7 +314,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     }
     setSubmitting(true);
     try {
-      const response = await apiRequest("POST", "/api/appointment-requests", {
+      const attempt = pendingRequest ?? { locationId: locationId!, body: {
         startTime: selectedStart,
         customerName: name.trim(),
         customerEmail: email.trim() || null,
@@ -304,10 +324,19 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         executionMode: requestedExecutionMode,
         services: completeSelections,
         ...(separatedStarts ? { segmentStarts: separatedStarts } : {}),
-      }, { headers: locationHeaders(locationId) });
+      }};
+      setPendingRequest(attempt);
+      const response = await apiRequest("POST", "/api/appointment-requests", attempt.body, { headers: locationHeaders(attempt.locationId) });
       const result = await response.json();
+      setPendingRequest(null);
       setSubmitted({ receipt: result.receipt });
     } catch (error) {
+      const code = (error as { code?: string })?.code;
+      const status = (error as {status?:number})?.status;
+      if(!pendingRequest && status && status>=400 && status<500 && code!=="APPOINTMENT_REQUEST_IDEMPOTENCY_CONFLICT") setPendingRequest(null);
+      if (!pendingRequest && (code === "APPOINTMENT_REQUEST_TIME_UNAVAILABLE" || code === "MULTI_SERVICE_APPOINTMENT_CONFLICT")) {
+        setLostSlot(selectedStart); setStartTime(null); setSegmentStarts([]); void refreshPreview();
+      }
       toast({
         title: requestCopy.submitErrorTitle,
         description: publicSubmissionError(error),
@@ -576,7 +605,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               </div>
             </div>
             <div className="rounded-2xl border border-border bg-background p-3 sm:p-4" aria-live="polite">
-              {loadingPreview ? <div className="flex min-h-24 flex-col items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
+              {loadingPreview && !preview ? <div className="flex min-h-24 flex-col items-center justify-center gap-2 text-sm text-muted-foreground" role="status">
                 <Loader2 className="h-6 w-6 animate-spin text-primary" /> {requestCopy.schedule.loading}
               </div> : previewError ? <PanelMessage
                 icon={<AlertCircle className="h-5 w-5" />}
@@ -602,6 +631,9 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 >{new Intl.DateTimeFormat("pt-PT", { timeZone: preview.timeZone, hour: "2-digit", minute: "2-digit" }).format(parseISO(instant))}</button>;
               })}</div>}
             </div>
+            {lostSlot && !selectedStart && <div role="status" className="space-y-2 rounded-xl border border-amber-500/30 p-3 text-sm text-foreground"><p>O horário selecionado deixou de estar disponível. Escolha um dos horários apresentados ou outra data.</p>
+              {!individualStarts && preview && <div className="flex flex-wrap gap-2">{[...preview.starts].sort((a,b)=>Math.abs(Date.parse(a)-Date.parse(lostSlot))-Math.abs(Date.parse(b)-Date.parse(lostSlot))).slice(0,3).map(instant=><Button key={instant} size="sm" variant="outline" onClick={()=>{setStartTime(instant);setLostSlot(null);}}>{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(instant)).replace(":","h")}</Button>)}</div>}
+            </div>}
             {activeLocation && selectedStart && <div className="rounded-xl border border-border px-4 py-2 text-sm" aria-label="Estabelecimento selecionado"><p className="font-semibold break-words">{activeLocation.name}</p><p className="text-muted-foreground break-words">{activeLocation.address}</p></div>}
             {preview && !individualStarts && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
               <span>{requestCopy.schedule.totalDuration}: <strong>{formatAppointmentDuration(preview.durationMinutes)}</strong></span>
@@ -661,21 +693,23 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             </span>
           </span>
         </label>
+        <div className="mt-4"><BookingPolicies config={runtimeConfig} request /></div>
       </section>
 
       {showContactStep && <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center">
         <div className="space-y-1">
           <p className="text-sm font-medium leading-relaxed text-foreground">{requestReviewText(selections.length)}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">{requestCopy.approvalNotice}</p>
+          {pendingRequest && <p role="status" className="text-sm font-medium text-foreground">O resultado do pedido anterior está por confirmar. Consulte primeiro esse pedido. Se continuar sem confirmação, contacte o estabelecimento.</p>}
         </div>
         <Button
           className="beauty-booking-submit h-11 w-full px-6 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-secondary disabled:text-foreground disabled:opacity-100 sm:w-auto"
-          disabled={submitting || !selectedStart}
+          disabled={submitting || (!selectedStart && !pendingRequest)}
           onClick={submit}
         >
           {submitting
             ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{requestCopy.submitting}</>
-            : <><Scissors className="mr-2 h-4 w-4" />{requestCopy.submit}</>}
+            : <><Scissors className="mr-2 h-4 w-4" />{pendingRequest ? "Consultar pedido anterior" : requestCopy.submit}</>}
         </Button>
       </div>}
     </main>

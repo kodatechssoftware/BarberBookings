@@ -1675,7 +1675,7 @@ test("all Beauty v2 modules coexist with clickable team cards and a responsive c
   }
 
   await page.getByRole("link", { name: /Pedir marcação com Mariana/ }).click();
-  await expect(page).toHaveURL(/\/booking\?barberId=21$/);
+  await expect(page).toHaveURL(/\/booking\?barberId=21&location=[a-z0-9-]+$/);
   await page.getByRole("button", { name: /Manicure/ }).click();
   await expect(page.getByRole("combobox", { name: /Profissional para Manicure/ })).toContainText("Ana");
 });
