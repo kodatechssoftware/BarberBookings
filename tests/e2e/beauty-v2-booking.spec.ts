@@ -2487,3 +2487,32 @@ test("Beauty Admin configuration fits mobile with a large catalogue and keeps ot
   await expect(catalogue.getByRole("columnheader", { name: "Marcação online" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("catalogo-desktop.png"), animations: "disabled" });
 });
+
+test("Beauty keeps the Agenda operational and moves the business summary into salon management", async ({ page }) => {
+  const login = await page.request.post("/api/admin/login", {
+    data: { username: "admin", password: "Playwright-Beauty-v2-Admin-2026!" },
+  });
+  expect(login.ok(), await login.text()).toBe(true);
+  await page.setViewportSize({ width: 1366, height: 900 });
+  let dashboardRequests = 0;
+  page.on("request", (request) => {
+    if (new URL(request.url()).pathname === "/api/admin/dashboard") dashboardRequests++;
+  });
+  await page.goto("/admin");
+  await expect(page.getByTestId("weekly-agenda")).toBeVisible();
+  expect(dashboardRequests).toBe(0);
+  await expect(page.getByRole("heading", { name: "Dashboard de negócio" })).toHaveCount(0);
+
+  await page.getByRole("tab", { name: "Gestão do salão" }).click();
+  await expect(page.getByRole("heading", { name: "Dashboard de negócio" })).toBeVisible();
+  await expect(page.getByTestId("dashboard-payment-breakdown")).toBeVisible();
+  await expect(page.getByTestId("weekly-agenda")).not.toBeVisible();
+  expect(dashboardRequests).toBeGreaterThan(0);
+
+  await page.setViewportSize({ width: 320, height: 780 });
+  await expect(page.getByText("Gestão do salão", { exact: true }).filter({ visible: true }).first()).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
+  await page.getByRole("tab", { name: "Agenda", exact: true }).click();
+  await expect(page.getByTestId("weekly-agenda").filter({ visible: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Dashboard de negócio" })).not.toBeVisible();
+});

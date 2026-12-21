@@ -1961,7 +1961,8 @@ export default function Admin() {
   const { data: shopAvailabilityRows } = useShopAvailability();
   const { data: dashboardData, isLoading: isLoadingDashboard } = useQuery<DashboardData>({
     queryKey: ["/api/admin/dashboard", dashboardDays, dashboardBarberFilter, user?.role, user?.professionalId ?? user?.id, { locationId: activeLocationId }],
-    enabled: user?.authorized === true && canUseOwnOrTeamFinance && !isLoadingAgenda,
+    enabled: user?.authorized === true && canUseOwnOrTeamFinance
+      && (organizeBeautyNavigation ? activeTab === "salon-management" : !isLoadingAgenda),
     queryFn: async () => {
       const params = new URLSearchParams({ days: dashboardDays });
       if (dashboardBarberFilter !== "all") {
@@ -4290,6 +4291,7 @@ export default function Admin() {
 
   const adminAreaLabels: Record<string, string> = {
     dashboard: "Agenda", appointments: "Marcações", "appointment-requests": "Pedidos",
+    "salon-management": "Gestão do salão",
     barbers: adminCopy.team.tabLabel, services: adminCopy.services.tabLabel,
     extras: adminCopy.extras.tabLabel, "internal-costs": adminCopy.internalCosts.tabLabel,
     blacklist: "Bloqueados", reports: adminCopy.reports.tabLabel, settings: adminCopy.schedules.tabLabel,
@@ -4297,11 +4299,62 @@ export default function Admin() {
     users: "Utilizadores", features: "Funcionalidades",
   };
   const activeTabIsDaily = ["dashboard", "appointments", "appointment-requests"].includes(activeTab);
-  const hasSecondaryAdminAreas = canOpenTeamManagement || canOpenCatalogManagement || canManageExtras || canManageExpenses
+  const hasSecondaryAdminAreas = (organizeBeautyNavigation && canUseOwnOrTeamFinance) || canOpenTeamManagement || canOpenCatalogManagement || canManageExtras || canManageExpenses
     || canBlockCustomers || canUseOwnOrTeamReports || canManageShopHours
     || (canManageLocations && (multiLocationConfig?.enabled || canManageSingleBeautyLocation))
     || (usesCanonicalAuth && canManageUsers) || (canManageBeautyV2Features && !!notificationLocationId);
 
+  const renderBusinessOverview = () => (
+    <>
+      <div ref={businessDashboardRef} className="scroll-mt-24 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <h2 className="text-xl font-bold text-white">{adminCopy.dashboard.sectionTitle}</h2>
+          <p className="text-sm text-gray-400">
+            {adminCopy.dashboard.sectionDescription}
+          </p>
+        </div>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Select value={dashboardDays} onValueChange={handleDashboardDaysChange}>
+            <SelectTrigger aria-label={adminCopy.dashboard.periodPlaceholder} className="h-11 border-white/10 bg-card text-white sm:w-[170px]">
+              <SelectValue placeholder={adminCopy.dashboard.periodPlaceholder} />
+            </SelectTrigger>
+            <SelectContent className="bg-card border-white/10 text-white">
+              <SelectItem value="7">{adminCopy.dashboard.last7Days}</SelectItem>
+              <SelectItem value="30">{adminCopy.dashboard.last30Days}</SelectItem>
+              <SelectItem value="90">{adminCopy.dashboard.last90Days}</SelectItem>
+            </SelectContent>
+          </Select>
+          {canViewTeamFinance ? (
+            <Select value={dashboardBarberFilter} onValueChange={handleDashboardBarberChange}>
+              <SelectTrigger aria-label={adminCopy.dashboard.professionalFilterPlaceholder} className="h-11 border-white/10 bg-card text-white sm:w-[190px]">
+                <SelectValue placeholder={adminCopy.dashboard.professionalFilterPlaceholder} />
+              </SelectTrigger>
+              <SelectContent className="bg-card border-white/10 text-white">
+                <SelectItem value="all">{adminCopy.dashboard.allProfessionals}</SelectItem>
+                {activeBarbers.map((barber) => (
+                  <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <div className="flex h-11 items-center rounded-md border border-white/10 bg-card px-3 text-sm font-semibold text-primary">
+              {user.name}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {isLoadingDashboard || !dashboardData ? (
+        <Card className="border-white/10 bg-card text-white">
+          <CardContent className="flex min-h-[260px] items-center justify-center">
+            <Loader2 className="h-8 w-8 animate-spin text-primary" />
+          </CardContent>
+        </Card>
+      ) : (
+        <SimpleBusinessDashboard data={dashboardData} />
+      )}
+    </>
+  );
   return (
     <div className="admin-shell min-h-screen overflow-x-hidden bg-background text-foreground font-body p-4 md:p-8">
       <div className="container mx-auto max-w-full overflow-x-hidden">
@@ -4941,6 +4994,7 @@ export default function Admin() {
             </TabsTrigger>}
             </AdminTabGroup>
             <AdminTabGroup title="Gestão" grouped={organizeBeautyNavigation} className={adminMenuOpen ? undefined : "hidden md:block"} secondary>
+            {organizeBeautyNavigation && canUseOwnOrTeamFinance && <TabsTrigger value="salon-management" className={adminTabTriggerClass}><TrendingUp className="w-4 h-4" /> {adminAreaLabels["salon-management"]}</TabsTrigger>}
             {canOpenTeamManagement && <TabsTrigger value="barbers" className={adminTabTriggerClass}><Users className="w-4 h-4" /> {adminAreaLabels.barbers}</TabsTrigger>}
             {canOpenCatalogManagement && <TabsTrigger value="services" className={adminTabTriggerClass}><ServiceIcon className="w-4 h-4" /> {adminAreaLabels.services}</TabsTrigger>}
             {canManageExtras && <TabsTrigger value="extras" className={adminTabTriggerClass}><Sparkles className="w-4 h-4" /> {adminAreaLabels.extras}</TabsTrigger>}
@@ -4976,7 +5030,7 @@ export default function Admin() {
               summary={todaySummary}
               getBarberName={getBarberName}
               getServiceName={getAppointmentServiceName}
-              showFinancialSummary={canViewTeamFinance}
+              showFinancialSummary={canViewTeamFinance && !organizeBeautyNavigation}
             />
 
             <WeeklyAgenda
@@ -5017,58 +5071,22 @@ export default function Admin() {
               <AuditLogPanel logs={auditLogs} isLoading={isLoadingAuditLogs || (isLoadingAgenda && !auditLogs)} copy={adminCopy.audit} />
             )}
 
-            {canUseOwnOrTeamFinance && (
-              <>
-            <div ref={businessDashboardRef} className="scroll-mt-24 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
-              <div>
-                <h2 className="text-xl font-bold text-white">{adminCopy.dashboard.sectionTitle}</h2>
-                <p className="text-sm text-gray-400">
-                  {adminCopy.dashboard.sectionDescription}
-                </p>
-              </div>
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Select value={dashboardDays} onValueChange={handleDashboardDaysChange}>
-                  <SelectTrigger aria-label={adminCopy.dashboard.periodPlaceholder} className="h-11 border-white/10 bg-card text-white sm:w-[170px]">
-                    <SelectValue placeholder={adminCopy.dashboard.periodPlaceholder} />
-                  </SelectTrigger>
-                  <SelectContent className="bg-card border-white/10 text-white">
-                    <SelectItem value="7">{adminCopy.dashboard.last7Days}</SelectItem>
-                    <SelectItem value="30">{adminCopy.dashboard.last30Days}</SelectItem>
-                    <SelectItem value="90">{adminCopy.dashboard.last90Days}</SelectItem>
-                  </SelectContent>
-                </Select>
-                {canViewTeamFinance ? (
-                  <Select value={dashboardBarberFilter} onValueChange={handleDashboardBarberChange}>
-                    <SelectTrigger aria-label={adminCopy.dashboard.professionalFilterPlaceholder} className="h-11 border-white/10 bg-card text-white sm:w-[190px]">
-                      <SelectValue placeholder={adminCopy.dashboard.professionalFilterPlaceholder} />
-                    </SelectTrigger>
-                    <SelectContent className="bg-card border-white/10 text-white">
-                      <SelectItem value="all">{adminCopy.dashboard.allProfessionals}</SelectItem>
-                      {activeBarbers.map((barber) => (
-                        <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                ) : (
-                  <div className="flex h-11 items-center rounded-md border border-white/10 bg-card px-3 text-sm font-semibold text-primary">
-                    {user.name}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {isLoadingDashboard || !dashboardData ? (
-              <Card className="border-white/10 bg-card text-white">
-                <CardContent className="flex min-h-[260px] items-center justify-center">
-                  <Loader2 className="h-8 w-8 animate-spin text-primary" />
-                </CardContent>
-              </Card>
-            ) : (
-              <SimpleBusinessDashboard data={dashboardData} />
-            )}
-              </>
-            )}
+            {!organizeBeautyNavigation && canUseOwnOrTeamFinance && renderBusinessOverview()}
           </TabsContent>
+
+          {organizeBeautyNavigation && canUseOwnOrTeamFinance && (
+            <TabsContent value="salon-management" className="space-y-6 outline-none">
+              {canViewTeamFinance && (
+                <Card className="border-white/10 bg-card text-white">
+                  <CardContent className="p-4">
+                    <p className="text-sm text-gray-400">{adminCopy.dashboard.projectedRevenue} · {adminCopy.dashboard.today}</p>
+                    <p className="mt-1 text-xl font-bold text-primary">{formatCents(todaySummary.projectedRevenueCents)}</p>
+                  </CardContent>
+                </Card>
+              )}
+              {renderBusinessOverview()}
+            </TabsContent>
+          )}
 
           <TabsContent value="appointments" className="space-y-6 outline-none">
             <AppointmentsTab
