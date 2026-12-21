@@ -7,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
+import { getPortugueseHoliday } from "@shared/portuguese-holidays";
 import type { AppointmentStatus } from "@/hooks/use-appointments";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import { useBusinessBranding } from "@/business/use-business-branding";
@@ -98,6 +99,11 @@ export type WeeklyAgendaBarber = {
   name: string;
   color?: string | null;
 };
+
+function HolidayLabel({ date }: { date: Date }) {
+  const holiday = getPortugueseHoliday(getDateKey(date));
+  return holiday ? <span className="block whitespace-normal text-[10px] font-medium leading-tight text-amber-300" title={holiday}>Feriado · {holiday}</span> : null;
+}
 
 function getDateKey(date: Date) {
   return format(date, "yyyy-MM-dd");
@@ -967,6 +973,7 @@ export function WeeklyAgenda({
                         <div>
                           <p className="font-bold text-white">{format(day, "EEEE", { locale: pt })}</p>
                           <p className="text-xs text-gray-500">{format(day, "dd/MM/yyyy")}</p>
+                          <HolidayLabel date={day} />
                         </div>
                         <div className="flex items-center gap-2">
                           {canCreateManualAppointment && (
@@ -1048,6 +1055,7 @@ export function WeeklyAgenda({
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-white">{format(day, "EEE", { locale: pt })}</p>
                             <p className="text-xs text-gray-500">{format(day, "dd/MM")}</p>
+                          <HolidayLabel date={day} />
                           </div>
                           <span
                             className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-bold uppercase text-gray-200"
@@ -1083,6 +1091,7 @@ export function WeeklyAgenda({
                       <p className="text-xs uppercase tracking-widest text-primary">Vista diária</p>
                       <h3 className="text-lg font-bold text-white">
                         {format(selectedDay, "EEEE, dd/MM/yyyy", { locale: pt })}
+                        <HolidayLabel date={selectedDay} />
                       </h3>
                     </div>
                     <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-semibold uppercase tracking-wide text-gray-300">
@@ -1271,6 +1280,7 @@ export function WeeklyAgenda({
                       <div key={getDateKey(day)} className="border-b border-white/10 px-3 pb-3 text-center">
                         <p className="text-sm font-bold text-white">{format(day, "EEE", { locale: pt })}</p>
                         <p className="text-xs text-gray-500">{format(day, "dd/MM")}</p>
+                          <HolidayLabel date={day} />
                         <span className="mt-2 inline-flex h-6 items-center whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
                           {getDailyAppointmentLabel(countAgendaAppointments(appointmentsByDay.get(getDateKey(day)) || []))}
                         </span>
