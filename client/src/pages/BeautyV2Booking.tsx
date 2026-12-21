@@ -602,6 +602,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 >{new Intl.DateTimeFormat("pt-PT", { timeZone: preview.timeZone, hour: "2-digit", minute: "2-digit" }).format(parseISO(instant))}</button>;
               })}</div>}
             </div>
+            {activeLocation && selectedStart && <div className="rounded-xl border border-border px-4 py-2 text-sm" aria-label="Estabelecimento selecionado"><p className="font-semibold break-words">{activeLocation.name}</p><p className="text-muted-foreground break-words">{activeLocation.address}</p></div>}
             {preview && !individualStarts && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
               <span>{requestCopy.schedule.totalDuration}: <strong>{formatAppointmentDuration(preview.durationMinutes)}</strong></span>
               <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>

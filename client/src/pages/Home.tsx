@@ -1,10 +1,11 @@
+import { normalizeSupportedPhone } from "@shared/phone-countries";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { ChevronRight, Clock, ExternalLink, MapPin } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button-custom";
 import { cn } from "@/lib/utils";
-import { periodsForShop } from "@/lib/availability";
+import { periodsForShop, dateKeyInTimeZone } from "@/lib/availability";
 import { preloadAdminPage, preloadBookingPage } from "@/lib/page-preloads";
 import { useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
@@ -165,6 +166,9 @@ export default function Home() {
     () => new Map(publicTeamProfiles.map((profile) => [profile.professionalId, profile])),
     [publicTeamProfiles],
   );
+  const selectedContactPhone = normalizeSupportedPhone(selectedLocation.phone);
+  const selectedContactEmail = selectedLocation.email?.trim();
+  const canEmailLocation = Boolean(selectedContactEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(selectedContactEmail));
   const selectedMapLinks = resolveLocationMapLinks(selectedLocation);
   const selectedMapKey = `${selectedLocation.id}:${selectedMapLinks.mapEmbedUrl}`;
 
@@ -579,8 +583,14 @@ export default function Home() {
         <div className="container mx-auto flex flex-col items-center gap-5 px-4 text-center">
           <img src={shopBranding.horizontalLogoUrl} alt={shopBranding.name} className="home-footer-logo h-10 w-10 rounded-full object-contain" />
           <p className="text-sm text-gray-500">
-            © 2026 {shopBranding.name}. {businessConfig.vertical === "beauty" ? selectedLocation.address : shopBranding.address}.
+            © 2026 {shopBranding.name}. {selectedLocation.address}.
           </p>
+          {(selectedContactPhone || canEmailLocation) && (
+            <div className="flex min-w-0 flex-wrap justify-center gap-x-4 gap-y-2 text-sm" aria-label="Contactos do estabelecimento">
+              {selectedContactPhone && <a className="underline underline-offset-4 text-primary" href={`tel:${selectedContactPhone}`}>{selectedLocation.phone}</a>}
+              {canEmailLocation && selectedContactEmail && <a className="break-all underline underline-offset-4 text-primary" href={`mailto:${encodeURIComponent(selectedContactEmail).replace("%40", "@")}`}>{selectedContactEmail}</a>}
+            </div>
+          )}
           <div className="flex flex-wrap justify-center gap-5 text-sm">
             {instagramUrl && (
               <a href={instagramUrl} target="_blank" rel="noreferrer" className="text-gray-400 hover:text-primary">
