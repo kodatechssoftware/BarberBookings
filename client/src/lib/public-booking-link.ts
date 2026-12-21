@@ -45,3 +45,10 @@ export function formatPublicBookingLabel(bookingUrl: string) {
   }
 }
 
+
+export function professionalBookingHref(professionalId: number, locationSlug?: string | null) {
+  const params = new URLSearchParams({ barberId: String(professionalId) });
+  const slug = normalizePublicBookingLocationSlug(locationSlug);
+  if (slug) params.set("location", slug);
+  return "/booking?" + params.toString();
+}

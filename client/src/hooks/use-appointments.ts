@@ -173,7 +173,7 @@ export function useCreateAppointment(options?: { locationId?: number }) {
       if (!res.ok) {
         const err = await res.json();
         if (res.status === 409) {
-          throw new Error(err.message || "Este horário já está reservado.");
+          throw Object.assign(new Error(err.message || "Este horário já está reservado."), { status: 409 });
         }
         throw new Error(err.message || "Falha ao criar marcação");
       }

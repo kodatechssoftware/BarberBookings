@@ -1,3 +1,4 @@
+import { BookingPolicies } from "@/components/BookingPolicies";
 import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/use-barbers";
@@ -309,6 +310,8 @@ export default function Booking() {
   const [selectedPhoneCountry, setSelectedPhoneCountry] = useState<PhoneCountryCode>(initialPreference.phoneCountryCode);
   const [showTimeError, setShowTimeError] = useState(false);
   const [customerDetails, setCustomerDetails] = useState(initialPreference.customerDetails);
+  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
+  const [lostSlot, setLostSlot] = useState<string | null>(null);
   const [customerTouched, setCustomerTouched] = useState<Record<CustomerField, boolean>>({
     name: false,
     phone: false,
@@ -317,7 +320,7 @@ export default function Booking() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
-  const [selectedLocationId, setSelectedLocationId] = useState<number | null>(() => getActiveLocationId());
+  const [selectedLocationId, setSelectedLocationId] = useState<number | null>(() => new URLSearchParams(window.location.search).has("location") ? null : getActiveLocationId());
   const requestedLocationSlug = useMemo(
     () => normalizePublicBookingLocationSlug(typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("location")),
     [],
@@ -382,12 +385,12 @@ export default function Booking() {
     data: availabilityRows,
     isLoading: loadingAvailability,
     isError: availabilityError,
-  } = useBarberAvailability({ includeSpecialHours: true, locationId: activeLocation?.id, enabled: canLoadLocationData });
+  } = useBarberAvailability({ includeSpecialHours: true, locationId: activeLocation?.id, enabled: canLoadLocationData, refetchInterval: step >= 3 && step <= 4 ? 30_000 : false });
   const {
     data: shopAvailabilityRows,
     isLoading: loadingShopAvailability,
     isError: shopAvailabilityError,
-  } = useShopAvailability({ includeSpecialHours: true, locationId: activeLocation?.id ?? null, enabled: canLoadLocationData });
+  } = useShopAvailability({ includeSpecialHours: true, locationId: activeLocation?.id ?? null, enabled: canLoadLocationData, refetchInterval: step >= 3 && step <= 4 ? 30_000 : false });
   const { data: publicBookingWindow, isLoading: loadingPublicBookingWindow } = usePublicBookingWindow();
   const {
     data: runtimeConfig,
@@ -486,12 +489,14 @@ export default function Booking() {
     data: bookingWindowAppointments,
     isLoading: loadingBookingWindowAppointments,
     isError: bookingWindowAppointmentsError,
+    refetch: refetchBookingWindowAppointments,
   } = usePublicAppointments({
     locationId: activeLocation?.id,
     barberId: selectedBarberId === 0 ? undefined : selectedBarberId?.toString(),
     startDate: publicBookingWindow?.today,
     endDate: publicBookingWindow?.maxDate,
     enabled: step === 3 && selectedBarberId !== null && Boolean(selectedServiceId && publicBookingWindow),
+    refetchInterval: 30_000,
   });
 
   // Keep the small daily request as the fast path until the complete booking
@@ -500,24 +505,23 @@ export default function Booking() {
     data: selectedDateAppointments,
     isLoading: loadingSelectedDateAppointments,
     isError: selectedDateAppointmentsError,
+    refetch: refetchSelectedDateAppointments,
   } = usePublicAppointments({
     locationId: activeLocation?.id,
     barberId: selectedBarberId === 0 ? undefined : selectedBarberId?.toString(),
     date: selectedDate && isPublicDateAllowed(selectedDate) ? format(selectedDate, "yyyy-MM-dd") : undefined,
-    enabled: step === 3
-      && bookingWindowAppointments === undefined
+    enabled: (step === 3 || step === 4)
+      && Boolean(activeLocation)
+      && (bookingWindowAppointments === undefined || Boolean(selectedTime) || step === 4)
       && selectedBarberId !== null
       && Boolean(selectedServiceId && selectedDate && isPublicDateAllowed(selectedDate)),
+    refetchInterval: 15_000,
   });
-  const existingAppointments = useMemo(() => {
-    if (bookingWindowAppointments === undefined || !selectedDate) return selectedDateAppointments;
-    const selectedDateKey = format(selectedDate, "yyyy-MM-dd");
-    return bookingWindowAppointments.filter((appointment) =>
-      dateKeyInTimeZone(new Date(appointment.startTime), locationTimeZone) === selectedDateKey,
-    );
-  }, [bookingWindowAppointments, locationTimeZone, selectedDate, selectedDateAppointments]);
-  const loadingAppointments = bookingWindowAppointments === undefined && loadingSelectedDateAppointments;
-  const appointmentsError = bookingWindowAppointments === undefined && selectedDateAppointmentsError;
+  // Keep the live daily query active while the customer enters contact details.
+  // Retain full periods from the range response: an absence may start on a prior day.
+  const existingAppointments = (selectedTime || step === 4) ? selectedDateAppointments ?? bookingWindowAppointments : bookingWindowAppointments ?? selectedDateAppointments;
+  const loadingAppointments = selectedDateAppointments === undefined && bookingWindowAppointments === undefined && loadingSelectedDateAppointments;
+  const appointmentsError = selectedDateAppointmentsError;
 
   useEffect(() => {
     if (!publicBookingWindow || !selectedDate || isPublicDateAllowed(selectedDate)) return;
@@ -587,6 +591,22 @@ export default function Booking() {
       slotIntervalMinutes: bookingSlotIntervalMinutes,
     });
   }, [availabilityRows, bookingSlotIntervalMinutes, existingAppointments, locationTimeZone, runtimeConfig, selectedBarberId, selectedDate, selectedService, shopAvailabilityRows, visibleBarbers]);
+  const refreshSelectedAvailability = () => {
+    void refetchSelectedDateAppointments();
+    void refetchBookingWindowAppointments();
+  };
+  const selectedSlotAvailable = timeSlots.some((slot) => slot.available && slot.time === selectedTime);
+  useEffect(() => {
+    if (step < 3 || step > 4 || !selectedTime || !existingAppointments || !availabilityRows || !shopAvailabilityRows
+      || !runtimeConfig || !selectedService || !barbers || !services || appointmentsError || createAppointment.isPending || recovery.busy || recovery.unresolved || recovery.outcome || selectedSlotAvailable) return;
+    setLostSlot(selectedTime);
+    setSelectedTime(null);
+    setStep(3);
+  }, [step, selectedTime, existingAppointments, availabilityRows, shopAvailabilityRows, runtimeConfig, appointmentsError, createAppointment.isPending, selectedSlotAvailable, recovery.busy, recovery.unresolved, recovery.outcome]);
+  const nearbySlots = lostSlot ? timeSlots.filter((slot) => slot.available).sort((a,b) => {
+    const minutes = (time: string) => Number(time.slice(0,2))*60 + Number(time.slice(3,5));
+    return Math.abs(minutes(a.time)-minutes(lostSlot))-Math.abs(minutes(b.time)-minutes(lostSlot));
+  }).slice(0,3) : [];
   const shopAvailabilityForCalendar = useMemo(
     () => (shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? [],
     [shopAvailabilityRows],
@@ -689,6 +709,7 @@ export default function Booking() {
     if (firstAvailableDate === undefined) return;
     completedInitialAvailabilityKey.current = initialAvailabilitySelectionKey;
     failedInitialAvailabilityKey.current = null;
+    if (lostSlot && selectedDate && isPublicDateAllowed(selectedDate)) return;
     setSelectedDate(firstAvailableDate ?? undefined);
     if (firstAvailableDate) setVisibleCalendarMonth(firstAvailableDate);
     else if (bookingWindowStart) setVisibleCalendarMonth(bookingWindowStart);
@@ -761,7 +782,7 @@ export default function Booking() {
         customerName,
         customerEmail: customerEmail || undefined,
         customerPhone: normalizedPhone,
-        whatsappOptIn: true,
+        whatsappOptIn,
       };
       await recovery.submit(input, async () => {
         await createAppointment.mutateAsync(input);
@@ -769,6 +790,7 @@ export default function Booking() {
         setStep(5);
       });
     } catch (error: any) {
+      if (error?.status === 409) { setLostSlot(selectedTime); setSelectedTime(null); setStep(3); refreshSelectedAvailability(); }
       toast({ 
         title: "Erro na marcação", 
         description: error.message || "Tente novamente mais tarde.", 
@@ -899,7 +921,7 @@ export default function Booking() {
             Obrigado, {customerDetails.name}. O seu horário está reservado para {format(selectedDate!, "dd 'de' MMMM", { locale: pt })} às {selectedTime}h.
           </p>
           <p className="mb-3 text-sm text-gray-500">
-            A confirmação e os detalhes da sua marcação serão enviados para o contacto indicado.
+            A marcação foi registada. Se indicou um canal de comunicação, poderá receber a confirmação por esse canal.
           </p>
           <p className="mb-8 text-sm leading-relaxed text-muted-foreground">{bookingConfirmationNotice}</p>
 
@@ -925,7 +947,7 @@ export default function Booking() {
       {(recovery.outcome?.state === "rejected" || recovery.outcome?.state === "expired") && (
         <aside role="status" className="space-y-2 border-b border-border bg-card px-4 py-4 text-center text-sm">
           <p>{recovery.outcome.state === "rejected" ? recovery.outcome.message : "A tentativa expirou sem criar uma marcação."}</p>
-          <Button variant="outline" onClick={() => { recovery.reset(); setStep(selectedDate && selectedServiceId ? 3 : 1); }}>
+          <Button variant="outline" onClick={() => { const conflict = recovery.outcome?.state === "rejected" && recovery.outcome.status === 409; if (conflict) { setLostSlot(selectedTime); setSelectedTime(null); refreshSelectedAvailability(); } recovery.reset(); setStep(selectedDate && selectedServiceId ? 3 : 1); }}>
             Voltar a escolher horário
           </Button>
         </aside>
@@ -1216,6 +1238,10 @@ export default function Booking() {
                     "bg-card border rounded-xl p-4 md:p-6 min-h-[200px] transition-all duration-300",
                     showTimeError ? "border-red-500 shadow-[0_0_15px_rgba(239,68,68,0.2)]" : "border-white/5"
                   )}>
+                        {lostSlot && <div role="status" className="mb-4 space-y-2 rounded-lg border border-amber-500/30 bg-card p-3 text-sm text-foreground">
+                          <p>O horário das {lostSlot.replace(":", "h")} deixou de estar disponível. Escolha outro horário.</p>
+                          {nearbySlots.length > 0 ? <div className="flex flex-wrap gap-2" aria-label="Alternativas próximas">{nearbySlots.map(({time}) => <Button key={time} size="sm" variant="outline" onClick={() => { setSelectedTime(time); setLostSlot(null); }}>{time.replace(":", "h")}</Button>)}</div> : firstAvailableDate && selectedDate && format(firstAvailableDate,"yyyy-MM-dd")!==format(selectedDate,"yyyy-MM-dd") && <Button size="sm" variant="outline" onClick={() => { setSelectedDate(firstAvailableDate); setVisibleCalendarMonth(firstAvailableDate); setLostSlot(null); }}>Consultar vagas de {format(firstAvailableDate,"dd/MM")}</Button>}
+                        </div>}
                     {loadingSelectedDateAvailability ? (
                       <div className="flex justify-center mt-10">
                         <Loader2 className="w-6 h-6 animate-spin text-primary" />
@@ -1255,6 +1281,7 @@ export default function Booking() {
                               disabled={!available}
                               onClick={() => {
                                 setSelectedTime(prev => prev === time ? null : time);
+                                setLostSlot(null);
                                 setShowTimeError(false);
                               }}
                               className={cn(
@@ -1309,6 +1336,7 @@ export default function Booking() {
                       {selectedDate && format(selectedDate, "dd/MM/yyyy")} às {selectedTime}h
                     </span>
                   </div>
+                  <div className="flex justify-between text-sm"><span className="text-gray-400">Duração:</span><span className="font-medium">{selectedService?.duration} min</span></div>
                   <div className="flex justify-between text-lg font-bold text-primary pt-2 border-t border-white/10">
                     <span>Total:</span>
                     <span>{selectedService && new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(selectedService.price / 100)}</span>
@@ -1360,7 +1388,7 @@ export default function Booking() {
                       className="h-12"
                     />
                     <p id="phone-whatsapp-notice" className="text-xs leading-relaxed text-gray-400">
-                      Este número será utilizado para enviar confirmações e atualizações da marcação via WhatsApp.
+                      Este número permite ao estabelecimento contactar consigo sobre a marcação.
                     </p>
                     {showCustomerError("phone") && (
                       <p id="phone-error" className="text-xs font-medium text-red-400">
@@ -1393,10 +1421,15 @@ export default function Booking() {
                       </p>
                     ) : (
                       <p id="email-help" className="text-xs leading-relaxed text-gray-400">
-                        Este email será utilizado como alternativa para receber confirmações e atualizações da marcação caso o envio por WhatsApp não seja possível.
+                        Pode indicar email para receber informações sobre a marcação.
                       </p>
                     )}
                   </div>
+                  <label className="flex items-start gap-3 rounded-xl border border-border p-3 text-sm text-foreground">
+                    <input type="checkbox" className="mt-1 h-4 w-4 accent-primary" checked={whatsappOptIn} onChange={(event) => setWhatsappOptIn(event.target.checked)} />
+                    <span>Quero receber confirmações, lembretes e alterações da marcação por WhatsApp. <span className="block text-xs text-muted-foreground">Opcional. A marcação pode ser concluída sem esta autorização.</span></span>
+                  </label>
+                  <BookingPolicies config={runtimeConfig} />
                 </div>
               </BookingStepContent>
             )}

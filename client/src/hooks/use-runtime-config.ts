@@ -7,6 +7,9 @@ export type PublicRuntimeConfig = {
   maxLocations: number;
   publicUrl?: string;
   bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
+  cancellationPolicyHours?: number;
+  lateArrivalPolicy?: string | null;
+  privacyPolicyUrl?: string | null;
   recurringExpensesEnabled: boolean;
   singleLocationManagementEnabled?: boolean;
 };
