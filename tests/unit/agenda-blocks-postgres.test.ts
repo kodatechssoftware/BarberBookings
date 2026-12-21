@@ -208,6 +208,31 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const publicHours = await fetch(base + "/api/shop/availability?includeSpecialHours=true", { headers: { "X-Location-Id": String(main) } });
         assert.equal(publicHours.status, 200);
         assert.ok((await publicHours.json()).some((row: { dateKey?: string; startTime: string }) => row.dateKey === day && row.startTime === "09:00"));
+        // Verify that a legacy absence continues to occupy the schedule, can be removed
+        // without communication events, and releases a slot.
+        const legacy=(await db.query("INSERT INTO appointments(location_id,barber_id,start_time,duration_minutes,customer_name,customer_phone,cancel_token) VALUES($1,$2,$3,30,'Reunião QA antiga','',$4) RETURNING id",[main,professional,day+"T10:00:00",randomUUID()])).rows[0].id;
+        const eventsBefore=(await db.query("SELECT count(*)::int n FROM appointment_notification_events")).rows[0].n;
+        const legacyBusy=await page.request.get("/api/appointments/public?date="+day,{headers:{"X-Location-Id":String(main)}});
+        assert.ok((await legacyBusy.json()).some((row:{id:number})=>row.id===legacy));
+        const invalidLegacy=await page.request.patch("/api/appointments/"+legacy+"/status",{headers:{"X-Location-Id":String(main)},data:{status:"no_show",expectedStatus:"booked"}});
+        assert.equal(invalidLegacy.status(),400);
+        const removeLegacy=await page.request.patch("/api/appointments/"+legacy+"/status",{headers:{"X-Location-Id":String(main)},data:{status:"cancelled",expectedStatus:"booked"}});
+        assert.equal(removeLegacy.status(),200,await removeLegacy.text());
+        assert.equal((await db.query("SELECT count(*)::int n FROM appointment_notification_events")).rows[0].n,eventsBefore);
+        assert.equal((await db.query("SELECT status FROM appointments WHERE id=$1",[legacy])).rows[0].status,"cancelled");
+        const released=await page.request.get("/api/appointments/public?date="+day,{headers:{"X-Location-Id":String(main)}});
+        assert.ok(!(await released.json()).some((row:{id:number})=>row.id===legacy));
+        // Hold the real booking detail open while a different session blocks the selected time.
+        const bookingPage=await context.newPage();
+        const slug=(await db.query("SELECT slug FROM locations WHERE id=$1",[main])).rows[0].slug;
+        await bookingPage.goto("/booking?location="+slug+"&barberId="+professional+"&serviceId="+service+"&date="+day+"&time=11:00");
+        await bookingPage.getByRole("checkbox",{name:/Quero receber confirmações/}).waitFor();
+        assert.equal(await bookingPage.getByRole("checkbox",{name:/Quero receber confirmações/}).isChecked(),false);
+        const liveBlock=await createAgendaBlock(db,main,interval(professional,day+"T11:00:00Z",day+"T11:30:00Z"));
+        await bookingPage.getByText(/deixou de estar disponível/).first().waitFor({timeout:25_000});
+        assert.ok(await bookingPage.getByRole("region",{name:"Alternativas próximas"}).count() || await bookingPage.getByLabel("Alternativas próximas").count());
+        await removeAgendaBlock(db,main,liveBlock.id,liveBlock.revision);
+        await bookingPage.close();
         const booked = await fetch(base + "/api/appointments", { method: "POST",
           headers: { "Content-Type": "application/json", "X-Location-Id": String(main), Origin: base },
           body: JSON.stringify({ barberId: professional, serviceId: service, startTime: day + "T12:00:00Z",
@@ -215,12 +240,27 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         assert.equal(booked.status, 201, await booked.clone().text());
         const bookingResponse = await booked.json();
         assert.ok(bookingResponse.id);
+        assert.equal(bookingResponse.whatsappOptIn, false);
+        assert.equal(bookingResponse.whatsappOptInAt, null);
         const restore = await page.request.patch(`/api/admin/special-hours/${(await listSpecialHours(db, main, day))[0].id}`, {
           headers: { "X-Location-Id": String(main) },
           data: { revision: 1, periods: null },
         });
         assert.equal(restore.status(), 409);
         await db.query("UPDATE appointments SET status='cancelled' WHERE id=$1", [bookingResponse.id]);
+        const protectedSelection={barberId:professional,serviceId:service,startTime:day+"T13:30:00Z"};
+        const protectedHeaders={"Content-Type":"application/json","X-Location-Id":String(main),Origin:base};
+        const admission=await fetch(base+"/api/public-booking/attempts",{method:"POST",headers:protectedHeaders,body:JSON.stringify(protectedSelection)});
+        assert.equal(admission.status,201,await admission.clone().text());
+        const attemptToken=(await admission.json()).token;
+        const protectedInput={...protectedSelection,customerName:"QA sem WhatsApp",customerPhone:"+447700900502",whatsappOptIn:false};
+        const confirm=()=>fetch(base+"/api/public-booking/confirm",{method:"POST",headers:{...protectedHeaders,"X-Booking-Attempt":attemptToken},body:JSON.stringify(protectedInput)});
+        const confirmed=await confirm();assert.equal(confirmed.status,201,await confirmed.clone().text());
+        const receipt=await confirmed.json();assert.equal(receipt.state,"confirmed");
+        assert.deepEqual(await (await confirm()).json(),receipt);
+        const persisted=(await db.query("SELECT whatsapp_opt_in,whatsapp_opt_in_at FROM appointments WHERE id=$1",[receipt.receipt.id])).rows[0];
+        assert.deepEqual(persisted,{whatsapp_opt_in:false,whatsapp_opt_in_at:null});
+        await db.query("UPDATE appointments SET status='cancelled' WHERE id=$1",[receipt.receipt.id]);
         page.once("dialog", (confirmation) => confirmation.accept());
         await page.getByRole("listitem").filter({ hasText: day.split("-").reverse().join("/") + " · Estabelecimento" }).getByRole("button", { name: "Repor semanal" }).click();
         await page.getByText(day.split("-").reverse().join("/") + " · Estabelecimento", { exact: true }).waitFor({ state: "detached" });

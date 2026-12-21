@@ -1,3 +1,5 @@
+import { apiFetch } from "@/lib/api";
+import { locationHeaders } from "@/lib/location-context";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertCircle,
@@ -49,7 +51,7 @@ import { resolvePublicBookingUrl } from "@/lib/public-booking-link";
 import { queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import type { ShopLocation } from "@shared/locations";
-import type { BookingSlotIntervalMinutes } from "@shared/booking-slot-interval";
+import { SUPPORTED_BOOKING_SLOT_INTERVAL_MINUTES, type BookingSlotIntervalMinutes } from "@shared/booking-slot-interval";
 import AvailabilitySocialCustomizer from "@/components/admin/AvailabilitySocialCustomizer";
 
 const MAX_SELECTED_SLOTS = 8;
@@ -162,6 +164,9 @@ export default function AvailabilityPromotionTab({
   const [isInstagramPreparationOpen, setIsInstagramPreparationOpen] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
   const [storyDownloaded, setStoryDownloaded] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState("");
+  const exportLock = useRef(false);
   const {
     settings: visualSettings,
     backgroundImageUrl,
@@ -307,7 +312,9 @@ export default function AvailabilityPromotionTab({
   const currentPreview = preview?.input === imageInput ? preview : undefined;
   const isRendering = !currentPreview;
   const renderError = currentPreview?.error;
-  const imageActionsDisabled = !hasAvailability || selectedAvailableSlots.length === 0 || isRendering || Boolean(renderError);
+  const imageActionsDisabled = !hasAvailability || selectedAvailableSlots.length === 0 || isRendering || isFetchingAppointments || exporting || Boolean(renderError);
+  const currentImage = useRef(imageInput);
+  currentImage.current = imageInput;
 
   useEffect(() => setLinkCopied(false), [publicBookingUrl]);
 
@@ -352,6 +359,7 @@ export default function AvailabilityPromotionTab({
   };
 
   const toggleSlot = (slot: string) => {
+    setExportError("");
     setSelectedSlots((current) => {
       if (current.includes(slot)) return current.filter((value) => value !== slot);
       if (current.length >= MAX_SELECTED_SLOTS) {
@@ -362,7 +370,7 @@ export default function AvailabilityPromotionTab({
     });
   };
 
-  const refreshAvailability = async () => {
+  const refreshAvailability = async (notify = true) => {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ["/api/barbers"] }),
       queryClient.invalidateQueries({ queryKey: ["/api/services"] }),
@@ -373,23 +381,61 @@ export default function AvailabilityPromotionTab({
       queryClient.invalidateQueries({ queryKey: ["/api/multi-location/config"] }),
       ...(canQueryAvailability ? [refetchAppointments()] : []),
     ]);
-    toast({ title: "Vagas atualizadas", description: "A disponibilidade foi consultada novamente." });
+    if (notify) toast({ title: "Vagas atualizadas", description: "A disponibilidade foi consultada novamente." });
   };
 
   const getPng = async () => {
     const canvas = canvasRef.current;
-    if (imageActionsDisabled || !selectedDate || !canvas) throw new Error("A pré-visualização ainda não está pronta.");
-    const assertSlotsInFuture = () => {
-      const now = Date.now();
-      if (selectedAvailableSlots.some((slot) => calendarTimeInTimeZone(selectedDate, slot, timeZone).getTime() <= now)) {
-        setLastSlotExpiry(now);
+    if (imageActionsDisabled || !selectedDate || !canvas || !locationId || exportLock.current) throw new Error("A pré-visualização ainda não está pronta.");
+    const expected = imageInput;
+    exportLock.current = true;
+    setExporting(true);
+    setExportError("");
+    const assertCurrent = () => {
+      if (currentImage.current !== expected || canvasRef.current !== canvas) throw new Error("A seleção mudou. Reveja a pré-visualização.");
+      if (expected.slots.some((slot) => calendarTimeInTimeZone(selectedDate, slot, timeZone).getTime() <= Date.now())) {
+        setLastSlotExpiry(Date.now());
         throw new Error("Um dos horários selecionados já passou. Selecione outra vaga.");
       }
     };
-    assertSlotsInFuture();
-    const png = await availabilityCanvasToPng(canvas);
-    assertSlotsInFuture();
-    return png;
+    try {
+      assertCurrent();
+      const fetchCurrent = async (endpoint: string) => {
+        const response = await apiFetch(endpoint, { cache: "no-store", headers: locationHeaders(locationId) });
+        if (!response.ok) throw new Error("Não foi possível confirmar as vagas agora. Tente atualizar.");
+        return response.json();
+      };
+      const params = new URLSearchParams({ startDate: addCalendarDays(selectedDateKey, -1), endDate: addCalendarDays(selectedDateKey, 1) });
+      if (selectedBarberId !== "all") params.set("barberId", selectedBarberId);
+      const [freshBarbers, freshServices, freshAvailability, freshShop, busy, freshWindow, config] = await Promise.all([
+        fetchCurrent("/api/barbers?avatarMode=reference") as Promise<PromotionBarber[]>,
+        fetchCurrent("/api/services") as Promise<PromotionService[]>,
+        fetchCurrent("/api/barbers/availability?includeSpecialHours=true") as Promise<AvailabilityRow[]>,
+        fetchCurrent("/api/shop/availability?includeSpecialHours=true") as Promise<ShopAvailabilityRow[]>,
+        fetchCurrent("/api/appointments/public?" + params),
+        fetchCurrent("/api/public-booking-window"),
+        fetchCurrent("/api/multi-location/config"),
+      ]);
+      assertCurrent();
+      if (!SUPPORTED_BOOKING_SLOT_INTERVAL_MINUTES.includes(config.bookingSlotIntervalMinutes) || typeof freshWindow.today !== "string" || typeof freshWindow.maxDate !== "string") throw new Error("Não foi possível confirmar as regras atuais de reserva.");
+      const freshCandidates = freshServices.filter((service) => service.isVisible !== false && service.isActive !== false
+        && Number(service.duration) > 0 && (selectedServiceId === GENERIC_SERVICE || String(service.id) === selectedServiceId));
+      const valid = selectedDateKey < freshWindow.today || selectedDateKey > freshWindow.maxDate || selectedDateKey < dateKeyInTimeZone(new Date(),timeZone) ? [] : getPromotionAvailableTimes(freshCandidates.map((service) => ({
+        id: service.id, duration: Number(service.duration), bufferBeforeMinutes: service.bufferBeforeMinutes, bufferAfterMinutes: service.bufferAfterMinutes,
+      })), { selectedDate, selectedBarberId: selectedBarberId === "all" ? 0 : Number(selectedBarberId), visibleBarbers: freshBarbers.filter((barber) => barber.isVisible !== false),
+        availabilityRows: freshAvailability, shopAvailabilityRows: freshShop, existingAppointments: busy, timeZone, now: new Date(), slotIntervalMinutes: config.bookingSlotIntervalMinutes });
+      if (expected.slots.some((slot) => !valid.includes(slot))) {
+        setSelectedSlots((current) => current.filter((slot) => valid.includes(slot)));
+        void refreshAvailability(false);
+        throw new Error("Uma das vagas deixou de estar disponível. Reveja a seleção antes de descarregar.");
+      }
+      const png = await availabilityCanvasToPng(canvas);
+      assertCurrent();
+      return png;
+    } catch (error) {
+      setExportError(error instanceof Error ? error.message : "Não foi possível validar a imagem.");
+      throw error;
+    } finally { exportLock.current = false; setExporting(false); }
   };
 
   const fileName = `${sanitizeAvailabilitySocialFileName(businessName)}-vagas-${selectedDateKey || "data"}-${imageFormat}.png`;
@@ -572,7 +618,7 @@ export default function AvailabilityPromotionTab({
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="promotion-service">Serviço (opcional)</Label>
-                  <Select value={selectedServiceId} onValueChange={setSelectedServiceId}>
+                  <Select value={selectedServiceId} onValueChange={(value) => { hasInitializedSlots.current = true; setSelectedSlots([]); setSelectedServiceId(value); }}>
                     <SelectTrigger id="promotion-service"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value={GENERIC_SERVICE}>Sem serviço específico</SelectItem>
@@ -583,7 +629,7 @@ export default function AvailabilityPromotionTab({
                 </div>
                 <div className="space-y-2">
                   <Label htmlFor="promotion-barber">Profissional</Label>
-                  <Select value={selectedBarberId} onValueChange={setSelectedBarberId}>
+                  <Select value={selectedBarberId} onValueChange={(value) => { hasInitializedSlots.current = true; setSelectedSlots([]); setSelectedBarberId(value); }}>
                     <SelectTrigger id="promotion-barber"><SelectValue /></SelectTrigger>
                     <SelectContent>
                       <SelectItem value="all">Todos os barbeiros</SelectItem>
@@ -601,7 +647,7 @@ export default function AvailabilityPromotionTab({
                       {updatedAtLabel ? `Consulta atualizada às ${updatedAtLabel}.` : "A consultar disponibilidade atual…"} Selecione até {MAX_SELECTED_SLOTS}.
                     </p>
                   </div>
-                  <Button type="button" variant="outline" size="sm" onClick={refreshAvailability} disabled={(!canQueryAvailability && !hasAvailabilityError) || isFetchingAppointments}>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void refreshAvailability()} disabled={(!canQueryAvailability && !hasAvailabilityError) || isFetchingAppointments}>
                     <RefreshCw className={cn("mr-2 h-4 w-4", isFetchingAppointments && "animate-spin")} /> Atualizar vagas
                   </Button>
                 </div>
@@ -707,6 +753,7 @@ export default function AvailabilityPromotionTab({
                 data-location-logo-url={logoUrl}
                 className="block h-auto w-full"
               />
+              {exportError && <p role="alert" className="mt-3 rounded-lg border border-destructive/30 p-3 text-sm text-foreground">{exportError}</p>}
               {(isRendering || isAvailabilitySelectionPending) && (
                 <div className="absolute inset-0 flex items-center justify-center gap-2 bg-black/50 text-sm font-medium text-white">
                   <Loader2 className="h-7 w-7 animate-spin text-primary" />

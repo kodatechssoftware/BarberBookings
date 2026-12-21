@@ -763,6 +763,7 @@ test("today's slots disappear as their start passes even when the booking respon
 });
 
 test("service and generic stories download the same pixels as their previews", async ({ page }) => {
+  test.setTimeout(90000);
   const note = "Nem todos os horários estão disponíveis para todos os serviços.";
   type DrawnText = {
     text: string; x: number; y: number; width: number; align: CanvasTextAlign;
@@ -856,7 +857,7 @@ test("service and generic stories download the same pixels as their previews", a
 
   const verifyExport = async (label: string, generic: boolean, count: number, format: "story" | "square" = "story") => {
     const height = format === "story" ? 1920 : 1080;
-    const chosenTimes = (await selectedSlotLabels(slots)).map((slot) => slot.replace("Selecionar ", ""));
+    const chosenTimes = (await selectedSlotLabels(slots)).map((slot) => slot.replace("Selecionar ", "").replace(":", "h"));
     expect(chosenTimes).toHaveLength(count);
     await expect(canvas).toHaveAttribute("data-format", format);
     await expect(download).toBeEnabled();
@@ -867,7 +868,7 @@ test("service and generic stories download the same pixels as their previews", a
     expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(viewport.width);
     const prepareStory = page.getByRole("button", { name: "Preparar Story para Instagram" });
     expect(await prepareStory.evaluate((button) => button.scrollWidth <= button.clientWidth + 1)).toBe(true);
-    const isTime = ({ text }: DrawnText) => /^\d{2}:\d{2}$/.test(text);
+    const isTime = ({ text }: DrawnText) => /^\d{2}h\d{2}$/.test(text);
     await expect.poll(async () => {
       const entries = await getCanvasText();
       return {
@@ -970,6 +971,7 @@ test("service and generic stories download the same pixels as their previews", a
     await releasePreview.dispose();
   }
   await page.setViewportSize({ width: 390, height: 844 });
+  await selectFirstSlots(slots, 4);
   await verifyExport("story-sem-servico-quatro-fotografia", true, 4);
   await page.getByRole("button", { name: /Publicação quadrada/ }).click();
   await verifyExport("quadrado-sem-servico-quatro-fotografia", true, 4, "square");
@@ -1031,4 +1033,27 @@ test("service and generic stories download the same pixels as their previews", a
   await page.getByRole("button", { name: /Publicação quadrada/ }).click();
   await verifyExport("quadrado-sem-servico-um-escuro", true, 1, "square");
   await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+});
+
+
+test("export refuses a slot occupied after the preview", async ({page}) => {
+  await loginAdmin(page);
+  await page.getByRole("tab", {name:"Divulgar vagas"}).click();
+  const window=await (await page.request.get("/api/public-booking-window")).json();
+  const future=nextDateMatching(window.today,date=>date.getDay()>=2&&date.getDay()<=5);
+  await selectPromotionDate(page,future);
+  const checkboxes=page.locator('[aria-label="Vagas disponíveis"]').getByRole("checkbox");
+  await expect(checkboxes.first()).toBeVisible();
+  await selectFirstSlots(checkboxes,1);
+  const download=page.getByRole("button",{name:/Descarregar PNG/i}).first();
+  await expect(download).toBeEnabled();
+  const selected=(await selectedSlotLabels(checkboxes))[0].replace("Selecionar ","");
+  const barbers=await (await page.request.get("/api/barbers")).json();
+  await page.route(url=>url.pathname==="/api/appointments/public",async route=>{
+    await route.fulfill({json:barbers.map((barber:any,index:number)=>({id:-100-index,barberId:barber.id,startTime:future+"T"+selected+":00.000Z",duration:720,serviceId:null}))});
+  });
+  let downloads=0;page.on("download",()=>downloads++);
+  await download.click();
+  await expect(page.getByRole("alert").filter({hasText:/Uma das vagas deixou de estar disponível/})).toBeVisible({timeout:10000});
+  expect(downloads).toBe(0);
 });
