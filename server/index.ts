@@ -1,3 +1,4 @@
+import { prepareBeautyDevBulkGateReceiptPilot } from "./beauty-dev-bulkgate-receipt-pilot";
 import { registerAppointmentResendWebhook } from "./appointment-resend-webhook";
 import { prepareBulkGateSmsRuntime } from "./sms-bulkgate-runtime";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
@@ -137,6 +138,7 @@ app.use((req, res, next) => {
 });
 
 registerAppointmentResendWebhook(app, pool);
+const startReceiptPilot = prepareBeautyDevBulkGateReceiptPilot(app, pool);
 const bulkGateRuntime = prepareBulkGateSmsRuntime(app, pool, "BeautySalon");
 
 app.use(
@@ -239,6 +241,7 @@ finishHttpConfiguration();
     log(`repaired ${repairedEncodingRows} text value(s) with legacy encoding artifacts`);
   }
   const server = await startupTimings.measure("registerRoutes", () => registerRoutes(app, httpServer));
+  await startReceiptPilot?.();
   const recurringExpenseWorkerEnabled = resolvedBusinessConfig.features.recurringExpenses
     && process.env.USE_MEMORY_STORAGE !== "true";
   const appointmentRequestExpirationWorkerEnabled = resolvedBusinessConfig.vertical === "beauty"

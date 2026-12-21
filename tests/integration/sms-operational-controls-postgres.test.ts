@@ -405,6 +405,7 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
         assert.equal((await attempt(event.eventId)).provider_message_id, "fixture-bulk-message");
         assert.equal((await attempt(event.eventId)).provider_part_id, "fixture-bulk-part");
         await reconcileBulkGateDeliveryReports(pool, { ...scope, locationIds: [otherSite.id] }, engine);
+        await reconcileBulkGateDeliveryReports(pool, { ...scope, eventId: 2147483647, attemptId: randomUUID() }, engine);
         assert.equal((await attempt(event.eventId)).status, "accepted");
         await Promise.all([reconcileBulkGateDeliveryReports(pool, scope, engine), reconcileBulkGateDeliveryReports(pool, scope, engine)]);
         assert.equal((await post(report("3").replace("0.425", "unavailable"), secret)).status, 200);
