@@ -34,7 +34,7 @@ import {
 } from "@shared/booking-slot-interval";
 import { useBookingRecovery } from "@/hooks/use-booking-recovery";
 import { useLocations } from "@/hooks/use-locations";
-import { setActiveLocationId } from "@/lib/location-context";
+import { getActiveLocationId, setActiveLocationId } from "@/lib/location-context";
 import {
   formatPublicBookingMonthOpeningNotice,
   getPublicBookingMonthOpeningNotice,
@@ -317,7 +317,7 @@ export default function Booking() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
   const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
-  const [selectedLocationId, setSelectedLocationId] = useState<number | null>(null);
+  const [selectedLocationId, setSelectedLocationId] = useState<number | null>(() => getActiveLocationId());
   const requestedLocationSlug = useMemo(
     () => normalizePublicBookingLocationSlug(typeof window === "undefined" ? "" : new URLSearchParams(window.location.search).get("location")),
     [],
@@ -327,6 +327,7 @@ export default function Booking() {
   const hasMultipleLocations = locations.length > 1;
 
   useEffect(() => {
+    if (loadingLocations || locationsError) return;
     if (locations.length > 0 && !hasAppliedRequestedLocation.current) {
       hasAppliedRequestedLocation.current = true;
       const requestedLocation = requestedLocationSlug
@@ -353,7 +354,7 @@ export default function Booking() {
     setSelectedServiceId(null);
     setSelectedTime(null);
     setStep(1);
-  }, [locations, requestedLocationSlug, selectedLocationId]);
+  }, [loadingLocations, locationsError, locations, requestedLocationSlug, selectedLocationId]);
 
   const selectBookingLocation = (locationId: number | null) => {
     setSelectedBarberId(null);
