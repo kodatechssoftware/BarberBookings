@@ -6,6 +6,8 @@ Na Baptista DEV, manter intacto o ledger de 25 migrations e aplicar apenas `0044
 
 Publicar inicialmente com `NOTIFICATION_BULKGATE_ENABLED=false` e `RESEND_APPOINTMENT_WEBHOOK_ENABLED=false`. Confirmar a substituição das instâncias, o booking, a Agenda, a fila e os canais existentes. Ativar cada fornecedor e webhook numa janela autorizada. O [procedimento Resend](./appointment-resend-delivery.md) descreve a assinatura, os eventos e o rollback.
 
+A publicação com ambos os flags desligados mantém os canais anteriormente configurados. A futura ativação Resend requer apenas o identificador `RESEND_APPOINTMENT_INSTALLATION`, o segredo do destino e a configuração do Gateway e do webhook existente, sem configuração BulkGate. O SMS tem configuração própria e pode ser preparado com o registo de submissões em pausa, mantendo a receção de recibos disponível, sem ativar o seguimento Resend. Em ambas as ativações, confirmar a janela de elegibilidade, o ledger, o isolamento e a referência de recuperação antes de ligar o canal. A ativação BulkGate continua condicionada à confirmação e ao cancelamento da transação retida, política de descarte, limites, cobrança e preflight de um piloto DLR autorizado.
+
 ## Configuração BulkGate
 
 - Usar aplicação API, credencial, remetente, carteira, limites e webhook próprios por negócio e ambiente. Confirmar o remetente português na conta e usar `Baptista` em `NOTIFICATION_BULKGATE_VERIFIED_SENDER`. Guardar `NOTIFICATION_BULKGATE_APPLICATION_ID` e `NOTIFICATION_BULKGATE_APPLICATION_TOKEN` no cofre. Preservar `NOTIFICATION_SMS_BUSINESS_KEY` e `NOTIFICATION_SMS_CONTACT_KEY`.

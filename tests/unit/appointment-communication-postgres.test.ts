@@ -201,7 +201,7 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       const enrolledDeps = {
         ...deps,
         enrollEmailReceipt: (id: number) => enrollAppointmentResendReceipt(pool, id, {
-          RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true",
+          RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true", RESEND_APPOINTMENT_INSTALLATION: "qa-dev",
           RESEND_APPOINTMENT_WEBHOOK_SECRET: "whsec_" + randomBytes(32).toString("base64"),
         }),
         sendConfirmationEmail: async ({ resendReceiptToken }: { resendReceiptToken?: string }) => {

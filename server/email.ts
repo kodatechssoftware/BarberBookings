@@ -1,4 +1,4 @@
-import { resendAppointmentReceiptTag } from "./appointment-resend-webhook";
+import { appointmentResendTags } from "./appointment-resend-webhook";
 ﻿import { Resend } from "resend";
 import "dotenv/config";
 import { getPublicBaseUrl } from "./public-url";
@@ -173,7 +173,7 @@ export async function sendRecurringBookingConfirmation(
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -247,7 +247,7 @@ export async function sendAppointmentReminder(params: SendReminderParams): Promi
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -322,7 +322,7 @@ export async function sendBookingConfirmation({
     const response = await resend.emails.send({
       from: emailFrom,
       to: customerEmail,
-      ...(resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: resendReceiptToken }] }),
+      ...(resendReceiptToken && { tags: appointmentResendTags(resendReceiptToken) }),
       subject: `Confirmação de marcação - ${locationName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
@@ -393,7 +393,7 @@ export async function sendBookingRescheduled({
     const response = await resend.emails.send({
       from: emailFrom,
       to: customerEmail,
-      ...(resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: resendReceiptToken }] }),
+      ...(resendReceiptToken && { tags: appointmentResendTags(resendReceiptToken) }),
       subject: `Marcação reagendada - ${locationName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
@@ -482,7 +482,7 @@ export async function sendBookingUpdated(params: SendUpdatedParams): Promise<Ema
     const response = await resend.emails.send({
       from: emailFrom,
       to: params.customerEmail,
-      ...(params.resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: params.resendReceiptToken }] }),
+      ...(params.resendReceiptToken && { tags: appointmentResendTags(params.resendReceiptToken) }),
       subject: content.subject,
       html: content.html,
     }, params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined);
@@ -521,7 +521,7 @@ export async function sendBookingCancellationConfirmation({
     const response = await resend.emails.send({
       from: emailFrom,
       to: customerEmail,
-      ...(resendReceiptToken && { tags: [{ name: resendAppointmentReceiptTag, value: resendReceiptToken }] }),
+      ...(resendReceiptToken && { tags: appointmentResendTags(resendReceiptToken) }),
       subject: `Cancelamento de marcação - ${locationName}`,
       html: `
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">

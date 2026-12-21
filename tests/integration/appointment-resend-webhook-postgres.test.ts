@@ -12,7 +12,26 @@ import pg from "pg";
 import { Resend } from "resend";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import { isResendDeliveryConfirmed, resendAppointmentNeedsAttention } from "../../shared/appointment-resend-delivery";
-import { enrollAppointmentResendReceipt, registerAppointmentResendWebhook, resendAppointmentWebhookPath } from "../../server/appointment-resend-webhook";
+import { appointmentResendTags, enrollAppointmentResendReceipt, registerAppointmentResendWebhook, resendAppointmentWebhookPath } from "../../server/appointment-resend-webhook";
+
+test("tracked production requires an explicit Gateway installation independently of SMS", () => {
+  const token = randomUUID();
+  const active = { APP_ENV: "production", RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true",
+    RESEND_APPOINTMENT_WEBHOOK_SECRET: "whsec_" + randomBytes(32).toString("base64"),
+    NOTIFICATION_BULKGATE_ENABLED: "false" };
+  const pool = { query: async () => { throw new Error("unexpected database access"); } } as unknown as pg.Pool;
+  assert.throws(() => registerAppointmentResendWebhook(express(), pool, active), /installation configuration/);
+  assert.throws(() => appointmentResendTags(token, { ...active, RESEND_APPOINTMENT_INSTALLATION: "wrong project" }), /installation configuration/);
+  const configured = { ...active, RESEND_APPOINTMENT_INSTALLATION: "qa-prod" };
+  registerAppointmentResendWebhook(express(), pool, configured);
+  assert.deepEqual(appointmentResendTags(token, configured), [
+    { name: "appointment_receipt", value: token }, { name: "appointment_installation", value: "qa-prod" },
+  ]);
+  assert.deepEqual(appointmentResendTags(token, { ...active, APP_ENV: "development" }), [
+    { name: "appointment_receipt", value: token },
+  ]);
+  registerAppointmentResendWebhook(express(), pool, { ...active, RESEND_APPOINTMENT_WEBHOOK_ENABLED: "false", NOTIFICATION_BULKGATE_ENABLED: "true" });
+});
 
 test("Resend authenticates raw receipts and reconciles only the enrolled appointment email", { timeout: 60_000 }, async () => {
   const listener = createServer().listen(0, "127.0.0.1");
@@ -28,7 +47,7 @@ test("Resend authenticates raw receipts and reconciles only the enrolled appoint
   const pool = new pg.Pool({ host: "127.0.0.1", port, user: "postgres", password, database: "postgres" });
   const key = randomBytes(32);
   const env = {
-    RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true",
+    RESEND_APPOINTMENT_WEBHOOK_ENABLED: "true", RESEND_APPOINTMENT_INSTALLATION: "qa-dev",
     RESEND_APPOINTMENT_WEBHOOK_SECRET: "whsec_" + key.toString("base64"),
   };
   const server = express();
@@ -155,7 +174,7 @@ test("email reconciliation windows separate absence of proof from a definitive f
   assert.equal(resendAppointmentNeedsAttention({ status: "delivered", lastSignalAt: null }, at(700_000), now), false);
 });
 
-test("the appointment send keeps its idempotency key and adds only an enrolled receipt tag", async (t) => {
+test("the appointment send keeps its idempotency key and adds scoped tags only when enrolled", async (t) => {
   const token = randomUUID();
   const emailId = randomUUID();
   t.mock.method(Resend.prototype, "post", async (path: string, body: unknown, options: unknown) => {
@@ -163,13 +182,15 @@ test("the appointment send keeps its idempotency key and adds only an enrolled r
     const submission = body as { tags?: unknown };
     const expected = (options as { idempotencyKey: string }).idempotencyKey;
     assert.deepEqual(submission.tags, expected === "appointment:12:confirmation:1:email"
-      ? [{ name: "appointment_receipt", value: token }] : undefined);
+      ? [{ name: "appointment_receipt", value: token }, { name: "appointment_installation", value: "qa-prod" }] : undefined);
     return { data: { id: emailId }, error: null, headers: null };
   });
   const previousKey = process.env.RESEND_API_KEY;
   const previousFrom = process.env.RESEND_FROM_EMAIL;
+  const previousInstallation = process.env.RESEND_APPOINTMENT_INSTALLATION;
   process.env.RESEND_API_KEY = "local-resend-sdk-mock";
   process.env.RESEND_FROM_EMAIL = "qa@example.test";
+  process.env.RESEND_APPOINTMENT_INSTALLATION = "qa-prod";
   try {
     const { sendBookingConfirmation } = await import("../../server/email");
     const common = {
@@ -182,6 +203,8 @@ test("the appointment send keeps its idempotency key and adds only an enrolled r
   } finally {
     if (previousKey === undefined) delete process.env.RESEND_API_KEY;
     else process.env.RESEND_API_KEY = previousKey;
+    if (previousInstallation === undefined) delete process.env.RESEND_APPOINTMENT_INSTALLATION;
+    else process.env.RESEND_APPOINTMENT_INSTALLATION = previousInstallation;
     if (previousFrom === undefined) delete process.env.RESEND_FROM_EMAIL;
     else process.env.RESEND_FROM_EMAIL = previousFrom;
   }

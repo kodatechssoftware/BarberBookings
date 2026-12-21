@@ -7,6 +7,24 @@ import { notificationTable } from "./notification-sms-profile";
 
 export const resendAppointmentWebhookPath = "/api/webhooks/email/resend";
 export const resendAppointmentReceiptTag = "appointment_receipt";
+export const resendAppointmentInstallationTag = "appointment_installation";
+
+function appointmentInstallation(env: NodeJS.ProcessEnv) {
+  const installation = env.RESEND_APPOINTMENT_INSTALLATION?.trim();
+  if ((installation && !/^[a-z0-9][a-z0-9-]{0,62}$/.test(installation))
+    || (env.RESEND_APPOINTMENT_WEBHOOK_ENABLED === "true" && env.APP_ENV !== "development" && !installation)) {
+    throw new Error("Invalid appointment email installation configuration");
+  }
+  return installation;
+}
+
+export function appointmentResendTags(token: string, env = process.env) {
+  const installation = appointmentInstallation(env);
+  return [
+    { name: resendAppointmentReceiptTag, value: token },
+    ...(installation ? [{ name: resendAppointmentInstallationTag, value: installation }] : []),
+  ];
+}
 const receiptStatus = {
   "email.sent": "accepted",
   "email.delivered": "delivered",
@@ -32,6 +50,7 @@ function settings(env: NodeJS.ProcessEnv) {
     || Buffer.from(encoded, "base64").length < 24 || env.USE_MEMORY_STORAGE === "true") {
     throw new Error("Invalid appointment email webhook configuration");
   }
+  appointmentInstallation(env);
   return secret;
 }
 
