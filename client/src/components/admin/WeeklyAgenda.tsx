@@ -1,3 +1,4 @@
+import { isLegacyAgendaBlock, countOperationalAgendaAppointments as countAgendaAppointments } from "@shared/legacy-agenda-block";
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -478,12 +479,16 @@ function formatAppointmentCount(count: number) {
   return `${count} ${count === 1 ? "marcação" : "marcações"}`;
 }
 
+function formatAgendaGroupCount(entries: WeeklyAgendaAppointment[]) {
+  return entries.some(isLegacyAgendaBlock) ? `${entries.length} períodos` : formatAppointmentCount(entries.length);
+}
+
 function getCompactBarberName(name?: string | null) {
   return name?.trim().split(/\s+/)[0] || "Barbeiro";
 }
 
-function getDailyAppointmentLabel(count: number) {
-  if (count === 0) return "Livre";
+function getDailyAppointmentLabel(count: number, hasBlocks = false) {
+  if (count === 0) return hasBlocks ? "Bloqueios" : "Livre";
   return `${count} no dia`;
 }
 
@@ -733,7 +738,7 @@ export function WeeklyAgenda({
     const service = appointment.serviceId ? servicesById.get(appointment.serviceId) : undefined;
     const color = normalizeBarberColor(barber?.color);
     const serviceBadge = getServiceBadge(service, appointment.serviceNameSnapshot);
-    const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
+    const appointmentLabel = `${isLegacyAgendaBlock(appointment) ? "Abrir bloqueio" : "Abrir detalhes da marcação de"} ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
 
     return (
       <button
@@ -763,7 +768,7 @@ export function WeeklyAgenda({
               <span className="min-w-0 truncate">{serviceBadge}</span>
             </span>
           </div>
-          <p className="mt-1 text-[11px] uppercase tracking-wide text-gray-500">{getStatusLabel(appointment.status)}</p>
+          <p className="mt-1 text-[11px] uppercase tracking-wide text-gray-500">{isLegacyAgendaBlock(appointment) ? (appointment.status === "booked" ? "Bloqueio" : "Bloqueio removido") : getStatusLabel(appointment.status)}</p>
         </div>
       </button>
     );
@@ -916,7 +921,7 @@ export function WeeklyAgenda({
                             </Button>
                           )}
                           <span className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-200">
-                            {getDailyAppointmentLabel(dayAppointments.length)}
+                            {getDailyAppointmentLabel(countAgendaAppointments(dayAppointments), dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0)}
                           </span>
                         </div>
                       </div>
@@ -927,7 +932,7 @@ export function WeeklyAgenda({
                               {group.appointments.length > 1 && (
                                 <div className="mb-2 flex items-center justify-between gap-2 px-1">
                                   <p className="text-xs font-bold text-white">
-                                    {group.slotKey} · {group.appointments.length} marcações
+                                    {group.slotKey} · {formatAgendaGroupCount(group.appointments)}
                                   </p>
                                   <div className="flex -space-x-1">
                                     {group.appointments.slice(0, 4).map((appointment) => {
@@ -990,11 +995,11 @@ export function WeeklyAgenda({
                             className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-bold uppercase text-gray-200"
                             data-testid={`weekly-agenda-day-count-${key}`}
                           >
-                            {dayAppointments.length}
+                            {countAgendaAppointments(dayAppointments)}
                           </span>
                         </div>
                         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                          {dayAppointments.length === 0 ? "Livre" : "Marcações"}
+                          {countAgendaAppointments(dayAppointments) === 0 ? (dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0 ? "Bloqueios" : "Livre") : "Marcações"}
                         </p>
                         <div className="mt-2 flex h-3 -space-x-1" aria-hidden={dayAppointments.length === 0}>
                           {dayAppointments.length > 0 &&
@@ -1025,7 +1030,7 @@ export function WeeklyAgenda({
                       </h3>
                     </div>
                     <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-semibold uppercase tracking-wide text-gray-300">
-                      {getDailyAppointmentLabel(selectedDayAppointments.length)}
+                      {getDailyAppointmentLabel(countAgendaAppointments(selectedDayAppointments), selectedDayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,selectedDay).length > 0)}
                     </span>
                   </div>
 
@@ -1142,7 +1147,7 @@ export function WeeklyAgenda({
                                   const serviceBadge = getServiceBadge(service, appointment.serviceNameSnapshot);
                                   const isCompact = height < 46 || laneWidth < 55;
                                   const isTiny = height < 32;
-                                  const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
+                                  const appointmentLabel = `${isLegacyAgendaBlock(appointment) ? "Abrir bloqueio" : "Abrir detalhes da marcação de"} ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
 
                                   return (
                                     <button
@@ -1211,7 +1216,7 @@ export function WeeklyAgenda({
                           <HolidayLabel date={day} />
                           <BlockDayLabel blocks={calendarBlocks} date={day} />
                         <span className="mt-2 inline-flex h-6 items-center whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
-                          {getDailyAppointmentLabel((appointmentsByDay.get(getDateKey(day)) || []).length)}
+                          {getDailyAppointmentLabel(countAgendaAppointments(appointmentsByDay.get(getDateKey(day)) || []), (appointmentsByDay.get(getDateKey(day)) || []).some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0)}
                         </span>
                       </div>
                     ))}
@@ -1296,13 +1301,13 @@ export function WeeklyAgenda({
                                 const representativeColor = hasMultipleAppointments
                                   ? startSummaryGroupColor
                                   : normalizeBarberColor(barbersById.get(firstAppointment.barberId)?.color);
-                                const groupLabel = `Ver ${formatAppointmentCount(group.appointments.length)} às ${formatAgendaMinutes(group.startMinutes)}`;
+                                const groupLabel = `Ver ${formatAgendaGroupCount(group.appointments)} às ${formatAgendaMinutes(group.startMinutes)}`;
                                 const timeRange = `${formatAgendaMinutes(group.startMinutes)}-${formatAgendaMinutes(group.endMinutes)}`;
                                 const isDetailedSummary = group.appointments.length <= 2;
                                 const summaryText =
                                   group.appointments.length === 1
                                     ? `${timeRange} · ${firstAppointment.customerName}`
-                                    : `${timeRange} · ${formatAppointmentCount(group.appointments.length)}`;
+                                    : `${timeRange} · ${formatAgendaGroupCount(group.appointments)}`;
 
                                 return (
                                   <button
@@ -1372,11 +1377,11 @@ export function WeeklyAgenda({
                             const representativeColor = hasMultipleAppointments
                               ? startSummaryGroupColor
                               : normalizeBarberColor(barbersById.get(firstAppointment.barberId)?.color);
-                            const groupLabel = `Ver ${formatAppointmentCount(group.appointments.length)} às ${format(start, "HH:mm")}`;
+                            const groupLabel = `Ver ${formatAgendaGroupCount(group.appointments)} às ${format(start, "HH:mm")}`;
                             const summaryText =
                               group.appointments.length === 1
                                 ? `${format(start, "HH:mm")} · ${firstAppointment.customerName}`
-                                : `${format(start, "HH:mm")} · ${formatAppointmentCount(group.appointments.length)}`;
+                                : `${format(start, "HH:mm")} · ${formatAgendaGroupCount(group.appointments)}`;
                             const isDoubleSummary = group.appointments.length === 2;
                             const laneIndex = group.laneIndex ?? 0;
                             const laneCount = group.laneCount ?? 1;
@@ -1472,7 +1477,7 @@ export function WeeklyAgenda({
                             const service = appointment.serviceId ? servicesById.get(appointment.serviceId) : undefined;
                             const color = normalizeBarberColor(barber?.color);
                             const serviceBadge = getServiceBadge(service, appointment.serviceNameSnapshot);
-                            const appointmentLabel = `Abrir detalhes da marcação de ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
+                            const appointmentLabel = `${isLegacyAgendaBlock(appointment) ? "Abrir bloqueio" : "Abrir detalhes da marcação de"} ${appointment.customerName}, ${format(start, "HH:mm")} a ${format(end, "HH:mm")}${hasCommunicationAlert(appointment) ? " · Falha de comunicação" : ""}`;
 
                             return (
                               <button
@@ -1540,7 +1545,7 @@ export function WeeklyAgenda({
           <DialogHeader>
             <DialogTitle>
               {selectedCrowdedGroup
-                ? `${format(parseISO(selectedCrowdedGroup.appointments[0].startTime), "HH:mm")} · ${formatAppointmentCount(selectedCrowdedGroup.appointments.length)}`
+                ? `${format(parseISO(selectedCrowdedGroup.appointments[0].startTime), "HH:mm")} · ${formatAgendaGroupCount(selectedCrowdedGroup.appointments)}`
                 : "Marcações"}
             </DialogTitle>
           </DialogHeader>
