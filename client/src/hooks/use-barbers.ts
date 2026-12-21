@@ -7,12 +7,13 @@ import { takeHomeDataPreload } from "@/lib/home-data-preload";
 
 export function useBarbers(options?: { enabled?: boolean; includeHidden?: boolean; locationId?: number }) {
   const activeLocationId = useActiveLocationId();
+  const scope = getLocationScope();
   const locationId = options?.locationId ?? activeLocationId;
   return useQuery({
-    queryKey: [api.barbers.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope: getLocationScope() }],
+    queryKey: [api.barbers.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope }],
     enabled: options?.enabled ?? true,
     queryFn: async () => {
-      const preloaded = getLocationScope() === "public" && !options?.includeHidden
+      const preloaded = scope === "public" && !options?.includeHidden
         ? takeHomeDataPreload<unknown>("barbers", locationId)
         : undefined;
       const url = options?.includeHidden
@@ -23,6 +24,7 @@ export function useBarbers(options?: { enabled?: boolean; includeHidden?: boolea
         : await apiFetch(url, {
             cache: "no-store",
             headers: { "Cache-Control": "no-cache", ...locationHeaders(locationId) },
+            credentials: scope === "public" ? "omit" : "include",
           }).then(async (res) => {
             if (!res.ok) throw new Error("Failed to fetch barbers");
             return res.json();
@@ -40,11 +42,12 @@ export function useBarbers(options?: { enabled?: boolean; includeHidden?: boolea
 
 export function useBarber(id: number) {
   const locationId = useActiveLocationId();
+  const scope = getLocationScope();
   return useQuery({
-    queryKey: [api.barbers.get.path, id, { locationId, scope: getLocationScope() }],
+    queryKey: [api.barbers.get.path, id, { locationId, scope }],
     queryFn: async () => {
       const url = buildUrl(api.barbers.get.path, { id });
-      const res = await apiFetch(url, { headers: locationHeaders(locationId) });
+      const res = await apiFetch(url, { headers: locationHeaders(locationId), credentials: scope === "public" ? "omit" : "include" });
       if (res.status === 404) return null;
       if (!res.ok) throw new Error("Failed to fetch barber");
       return api.barbers.get.responses[200].parse(await res.json());
@@ -53,31 +56,33 @@ export function useBarber(id: number) {
   });
 }
 
-export function useBarberAvailability(options?: { locationId?: number; enabled?: boolean }) {
+export function useBarberAvailability(options?: { locationId?: number; enabled?: boolean; includeSpecialHours?: boolean }) {
   const activeLocationId = useActiveLocationId();
+  const scope = getLocationScope();
   const locationId = options?.locationId ?? activeLocationId;
   return useQuery({
-    queryKey: ["/api/barbers/availability", { locationId, scope: getLocationScope() }],
+    queryKey: ["/api/barbers/availability", { locationId, scope, includeSpecialHours: Boolean(options?.includeSpecialHours) }],
     enabled: options?.enabled ?? true,
     queryFn: async () => {
-      const res = await apiFetch("/api/barbers/availability", { headers: locationHeaders(locationId) });
+      const res = await apiFetch(options?.includeSpecialHours ? "/api/barbers/availability?includeSpecialHours=true" : "/api/barbers/availability", { headers: locationHeaders(locationId), credentials: scope === "public" ? "omit" : "include" });
       if (!res.ok) throw new Error("Failed to fetch barber availability");
       return res.json();
     },
   });
 }
 
-export function useShopAvailability(options?: { locationId?: number | null; enabled?: boolean }) {
+export function useShopAvailability(options?: { locationId?: number | null; enabled?: boolean; includeSpecialHours?: boolean }) {
   const activeLocationId = useActiveLocationId();
+  const scope = getLocationScope();
   // Explicit null selects the default location, even when another location is stored.
   const locationId = options?.locationId === null ? null : (options?.locationId ?? activeLocationId);
   return useQuery({
-    queryKey: ["/api/shop/availability", { locationId, scope: getLocationScope() }],
+    queryKey: ["/api/shop/availability", { locationId, scope, includeSpecialHours: Boolean(options?.includeSpecialHours) }],
     enabled: options?.enabled ?? true,
     queryFn: async () => {
-      const preloaded = getLocationScope() === "public" ? takeHomeDataPreload<unknown>("availability", locationId) : undefined;
+      const preloaded = scope === "public" && options?.includeSpecialHours ? takeHomeDataPreload<unknown>("availability", locationId) : undefined;
       if (preloaded) return preloaded;
-      const res = await apiFetch("/api/shop/availability", { headers: locationHeaders(locationId) });
+      const res = await apiFetch(options?.includeSpecialHours ? "/api/shop/availability?includeSpecialHours=true" : "/api/shop/availability", { headers: locationHeaders(locationId), credentials: scope === "public" ? "omit" : "include" });
       if (!res.ok) throw new Error("Failed to fetch shop availability");
       return res.json();
     },

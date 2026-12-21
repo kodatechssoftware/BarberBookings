@@ -372,6 +372,7 @@ function EditAppointmentDialog({
       const fitsSchedule = getEffectivePeriodsForBarber({
         barberId: barber.id,
         dayOfWeek: requestedStartTime.getDay(),
+        dateKey: dateValue,
         shopAvailabilityRows: shopAvailabilityRows ?? [],
         availabilityRows: availabilityRows ?? [],
       }).some((period) => startMinutes - selectedBufferBefore >= period.start
@@ -414,6 +415,7 @@ function EditAppointmentDialog({
   const selectedFitsSchedule = selectedBarber ? getEffectivePeriodsForBarber({
     barberId: selectedBarber.id,
     dayOfWeek: requestedStartTime.getDay(),
+        dateKey: dateValue,
     shopAvailabilityRows: shopAvailabilityRows ?? [],
     availabilityRows: availabilityRows ?? [],
   }).some((period) =>

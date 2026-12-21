@@ -1,3 +1,5 @@
+import { listSpecialHours } from "./special-hours";
+import type { SpecialHours } from "@shared/special-hours";
 import type { Pool, PoolClient } from "pg";
 import { pool as applicationPool } from "./db";
 import { parseBeautyV2MasterSwitch } from "@shared/business/v2-features";
@@ -537,6 +539,7 @@ async function resolveWorkingPeriods(
   cached?: {
     shopRows: Array<{ day_of_week: number; start_time: string; end_time: string; is_open: boolean }>;
     barberRows: Array<{ barber_id: number; day_of_week: number; start_time: string; end_time: string; is_working: boolean }>;
+    specialRows?: SpecialHours[];
   },
 ) {
   const barberIds = Array.from(new Set(plan.segments.map((segment) => segment.barberId)));
@@ -563,15 +566,20 @@ async function resolveWorkingPeriods(
   for (const segment of plan.segments) {
     const local = getCalendarDateTimeParts(segment.operationalStart, timeZone);
     const weekday = new Date(Date.UTC(local.year, local.month - 1, local.day)).getUTCDay();
-    const shopPeriods = shopResult.rows.length === 0
+    const dateKey = [String(local.year), String(local.month).padStart(2, "0"), String(local.day).padStart(2, "0")].join("-");
+    const special = cached?.specialRows ?? await listSpecialHours(client, locationId, dateKey);
+    const shopOverride = special.find((row) => row.date === dateKey && row.barberId === null);
+    const professionalOverride = special.find((row) => row.date === dateKey && row.barberId === segment.barberId);
+    const toRows = (row: SpecialHours) => row.periods.map((period) => ({ start_time: period.startTime, end_time: period.endTime }));
+    const shopPeriods = shopOverride ? rowsToPeriods(toRows(shopOverride)) : shopResult.rows.length === 0
       ? defaultWorkingPeriods(weekday)
       : rowsToPeriods(shopResult.rows.filter((row) => row.day_of_week === weekday && row.is_open));
     const professionalRows = barberResult.rows.filter((row) => row.barber_id === segment.barberId);
-    const professionalPeriods = professionalRows.length === 0
+    const professionalPeriods = !professionalOverride && professionalRows.length === 0
       ? shopPeriods
       : intersectPeriods(
           shopPeriods,
-          rowsToPeriods(professionalRows.filter((row) => row.day_of_week === weekday && row.is_working)),
+          rowsToPeriods(professionalOverride ? toRows(professionalOverride) : professionalRows.filter((row) => row.day_of_week === weekday && row.is_working)),
         );
     periods.set(`${segment.barberId}:${weekday}`, professionalPeriods);
   }
@@ -683,7 +691,12 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
       WHERE barber_id = ANY($1::int[])
         AND start_time < $3 AND end_time > $2
         AND ($4::int IS NULL OR appointment_id <> $4)
-    `, [barberIds, bounds.start, bounds.endExclusive, input.excludeAppointmentId ?? null]);
+      UNION ALL
+      SELECT p.barber_id, b.start_time, b.end_time
+      FROM ${table("agenda_blocks")} b CROSS JOIN unnest($1::int[]) AS p(barber_id)
+      WHERE (b.barber_id = p.barber_id OR (b.barber_id IS NULL AND b.location_id = $5))
+        AND b.start_time < $3 AND b.end_time > $2
+    `, [barberIds, bounds.start, bounds.endExclusive, input.excludeAppointmentId ?? null, input.locationId]);
     const shopAvailability = await client.query<{
       day_of_week: number; start_time: string; end_time: string; is_open: boolean;
     }>(`
@@ -700,6 +713,7 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
       WHERE location_id = $1 AND barber_id = ANY($2::int[])
       ORDER BY barber_id, day_of_week, start_time, end_time
     `, [input.locationId, barberIds]);
+    const specialRows = await listSpecialHours(client, input.locationId, input.date);
     const availabilityTerms = individualStarts
       ? sequentialTerms.map((term) => [{ ...term, executionStage: 0 }])
       : [terms];
@@ -725,6 +739,7 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
           const periods = await resolveWorkingPeriods(client, plan, input.locationId, timeZone, table, {
             shopRows: shopAvailability.rows,
             barberRows: professionalAvailability.rows,
+          specialRows,
           });
           assertMultiServicePlanFitsWorkingPeriods(plan, timeZone, periods);
         } catch (error) {
@@ -862,12 +877,17 @@ export async function validateMultiServiceAppointmentAvailabilityInTransaction(
       FROM ${table("appointment_occupancy_periods")}
       WHERE barber_id = $1 AND start_time < $2 AND end_time > $3
         AND ($4::int IS NULL OR appointment_id <> $4)
+      UNION ALL
+      SELECT 0 FROM ${table("agenda_blocks")} b
+      WHERE (b.barber_id = $1 OR (b.barber_id IS NULL AND b.location_id = $5))
+        AND b.start_time < $2 AND b.end_time > $3
       LIMIT 1
     `, [
       period.barberId,
       utcTimestamp(period.endTime),
       utcTimestamp(period.startTime),
       input.excludeAppointmentId ?? null,
+      input.locationId,
     ]);
     if (conflict.rowCount) throw new MultiServiceConflictError();
   }
@@ -1255,7 +1275,12 @@ export async function previewMultiServiceRescheduleAvailabilityWithPool(
         WHERE barber_id = ANY($1::int[])
           AND appointment_id <> $2
           AND start_time < $4 AND end_time > $3
-      `, [barberIds, input.appointmentId, bounds.start, bounds.endExclusive]),
+        UNION ALL
+        SELECT p.barber_id, b.start_time, b.end_time
+        FROM ${context.table("agenda_blocks")} b CROSS JOIN unnest($1::int[]) AS p(barber_id)
+        WHERE (b.barber_id = p.barber_id OR (b.barber_id IS NULL AND b.location_id = $5))
+          AND b.start_time < $4 AND b.end_time > $3
+      `, [barberIds, input.appointmentId, bounds.start, bounds.endExclusive, input.locationId]),
       client.query<{ day_of_week: number; start_time: string; end_time: string; is_open: boolean }>(`
         SELECT day_of_week, start_time, end_time, is_open
         FROM ${context.table("shop_availability")}
@@ -1269,6 +1294,7 @@ export async function previewMultiServiceRescheduleAvailabilityWithPool(
         ORDER BY barber_id, day_of_week, start_time, end_time
       `, [input.locationId, barberIds]),
     ]);
+    const specialRows = await listSpecialHours(client, input.locationId, input.date);
     const starts: string[] = [];
     const now = input.now ?? options.now?.() ?? new Date();
     for (let minute = 0; minute < 24 * 60; minute += input.slotIntervalMinutes) {
@@ -1289,6 +1315,7 @@ export async function previewMultiServiceRescheduleAvailabilityWithPool(
         const periods = await resolveWorkingPeriods(client, plan, input.locationId, timeZone, context.table, {
           shopRows: shopAvailability.rows,
           barberRows: professionalAvailability.rows,
+          specialRows,
         });
         assertMultiServicePlanFitsWorkingPeriods(plan, timeZone, periods);
       } catch (error) {

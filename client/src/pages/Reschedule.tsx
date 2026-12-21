@@ -61,11 +61,11 @@ export default function Reschedule() {
 
   const { data: appointment, isLoading: loadingAppointment, isError: appointmentLoadError } = useAppointmentByToken(token);
   const isMultiServiceAppointment = (appointment?.serviceSegments?.length ?? 0) >= 2;
-  const { data: availabilityRows, isLoading: loadingAvailability } = useBarberAvailability({
+  const { data: availabilityRows, isLoading: loadingAvailability } = useBarberAvailability({ includeSpecialHours: true,
     locationId: appointment?.locationId,
     enabled: Boolean(appointment && !isMultiServiceAppointment),
   });
-  const { data: shopAvailabilityRows, isLoading: loadingShopAvailability } = useShopAvailability({
+  const { data: shopAvailabilityRows, isLoading: loadingShopAvailability } = useShopAvailability({ includeSpecialHours: true,
     locationId: appointment?.locationId,
     enabled: Boolean(appointment && !isMultiServiceAppointment),
   });
