@@ -11,3 +11,7 @@ export function isLegacyAgendaBlock(appointment: {
     && appointment.servicePriceCentsSnapshot == null && !appointment.customerPhone?.trim()
     && !appointment.customerEmail?.trim();
 }
+
+export function countOperationalAgendaAppointments(entries: Array<Parameters<typeof isLegacyAgendaBlock>[0] & { id: number }>) {
+  return new Set(entries.filter((entry) => !isLegacyAgendaBlock(entry)).map(({ id }) => id)).size;
+}
