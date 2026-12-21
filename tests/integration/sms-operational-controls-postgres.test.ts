@@ -18,6 +18,7 @@ import { bulkGatePilotDatabaseMarker, createBulkGatePilotProvider } from "../../
 import { createBulkGateSmsProvider, interpretBulkGateSmsResponse } from "../../server/sms-bulkgate";
 import { bulkGateDeliveryPath, reconcileBulkGateDeliveryReports, registerBaptistaDevBulkGateProbe } from "../../server/sms-bulkgate-delivery";
 import { prepareBulkGateSmsRuntime } from "../../server/sms-bulkgate-runtime";
+import { prepareBaptistaDevBulkGateReceiptPilot, receiptPilotBusinessKey } from "../../server/baptista-dev-bulkgate-receipt-pilot";
 import { readNotificationTimeline } from "../../server/notification-operations";
 import { runSchemaMigrations } from "../../server/migrations";
 import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
@@ -465,6 +466,79 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       }
     });
 
+    await t.test("one-event receipt pilot starts without sending credentials and reconciles only the pinned attempt", async () => {
+      const secret = "ab".repeat(32);
+      const providerKey = "bulkgate-41506";
+      let sends = 0;
+      const engine = createAppointmentSmsFallback(pool, createSimulatedSmsProvider(submission => {
+        sends++;
+        return { status: "accepted", messageId: "qa-message-" + submission.attemptId, partId: "qa-part-" + submission.attemptId };
+      }), { ...policy, businessKey: receiptPilotBusinessKey, providerKey, limits: {
+        monthlySegments: 2, monthlyBudgetEurMicros: 34_000, segmentCostEurMicros: 17_000, dailyPerContact: 1,
+      } });
+      await setPause(receiptPilotBusinessKey, false, providerKey);
+      const first = await fixture(engine, site.id, "failed", "+351919000010");
+      const second = await fixture(engine, site.id, "failed", "+351919000011");
+      await engine.canContinueToEmail(first.eventId);
+      await engine.canContinueToEmail(second.eventId);
+      const a = await attempt(first.eventId);
+      const b = await attempt(second.eventId);
+      assert.equal(a.status, "accepted");
+      assert.equal(b.status, "accepted");
+      await setPause(receiptPilotBusinessKey, true, providerKey);
+
+      const config = { eventId: first.eventId, attemptId: a.id, locationId: site.id, applicationId: "41506",
+        expiresAt: new Date(Date.now() + 60_000).toISOString() };
+      const env = {
+        APP_ENV: "development", RENDER_SERVICE_ID: "srv-d98c6juq1p3s7386f3fg", USE_MEMORY_STORAGE: "false",
+        NOTIFICATION_OUTBOX_WORKER_ENABLED: "false", APPOINTMENT_REMINDERS_ENABLED: "false",
+        WHATSAPP_NOTIFICATIONS_ENABLED: "false", META_WHATSAPP_WEBHOOK_ENABLED: "false",
+        META_WHATSAPP_INBOUND_AUTO_REPLY_ENABLED: "false", META_WHATSAPP_RECURRING_NOTIFICATIONS_ENABLED: "false",
+        NOTIFICATION_BULKGATE_ENABLED: "false", RESEND_APPOINTMENT_WEBHOOK_ENABLED: "false",
+        BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "false", NOTIFICATION_BULKGATE_GATEWAY_SECRET: secret,
+        NOTIFICATION_SMS_CONTACT_KEY: policy.contactKeySecret,
+        BAPTISTA_DEV_BULKGATE_RECEIPT_PILOT: JSON.stringify(config),
+      };
+      assert.equal(prepareBaptistaDevBulkGateReceiptPilot(express(), pool, {}), undefined);
+      for (const unsafe of [{ APP_ENV: "production" }, { RENDER_SERVICE_ID: "srv-db7ln8qd0e5s73eauv60" },
+        { NOTIFICATION_OUTBOX_WORKER_ENABLED: "true" }, { NOTIFICATION_BULKGATE_ENABLED: "true" },
+        { NOTIFICATION_BULKGATE_APPLICATION_TOKEN: "unexpected" }, { RESEND_API_KEY: "unexpected" },
+        { META_WHATSAPP_WEBHOOK_ENABLED: "true" }, { APPOINTMENT_REMINDERS_ENABLED: "true" },
+        { BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "true" }]) {
+        assert.throws(() => prepareBaptistaDevBulkGateReceiptPilot(express(), pool, { ...env, ...unsafe }), /isolated/);
+      }
+      const app = express();
+      const start = prepareBaptistaDevBulkGateReceiptPilot(app, pool, env);
+      assert.ok(start);
+      const stop = start();
+      const http = app.listen(0, "127.0.0.1");
+      await once(http, "listening");
+      try {
+        const url = "http://127.0.0.1:" + (http.address() as { port: number }).port + bulkGateDeliveryPath;
+        const body = JSON.stringify([a, b].map(row => ({ status: "1", smsID: row.provider_part_id, price: "0.425", date: null })));
+        const stamp = String(Math.floor(Date.now() / 1000));
+        const signature = createHmac("sha256", secret).update("bulkgate-dlr:v1:" + providerKey + ":" + stamp + ":" + body).digest("hex");
+        const post = (sig: string) => fetch(url, { method: "POST", body, headers: {
+          "Content-Type": "application/json", "X-KodaTechs-DLR-Timestamp": stamp, "X-KodaTechs-DLR-Signature": sig,
+        } });
+        assert.equal((await post("")).status, 401);
+        assert.equal((await post(signature)).status, 200);
+        assert.equal((await post(signature)).status, 200);
+        for (let i = 0; i < 50 && (await attempt(first.eventId)).status !== "delivered"; i++) {
+          await new Promise(resolve => setTimeout(resolve, 100));
+        }
+        assert.equal((await attempt(first.eventId)).status, "delivered");
+        assert.equal((await attempt(second.eventId)).status, "accepted");
+        const { rows } = await pool.query("SELECT provider_part_id,reconciled_at FROM appointment_bulkgate_reports WHERE business_key=$1", [receiptPilotBusinessKey]);
+        assert.equal(rows.length, 2);
+        assert.ok(rows.find(row => row.provider_part_id === a.provider_part_id)?.reconciled_at);
+        assert.equal(rows.find(row => row.provider_part_id === b.provider_part_id)?.reconciled_at, null);
+        assert.equal(sends, 2);
+      } finally {
+        await stop();
+        await new Promise<void>((resolve, reject) => http.close(error => error ? reject(error) : resolve()));
+      }
+    });
     async function readInternalAlertConditions(businessKey: string) {
       const sql = await readFile("script/notification-sms-internal-usage.sql", "utf8");
       const alerts = sql.match(/SELECT business_key, provider, reason AS condition,[\s\S]+?ORDER BY provider, reason;/)?.[0];

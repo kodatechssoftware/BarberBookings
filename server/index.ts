@@ -1,3 +1,4 @@
+import { prepareBaptistaDevBulkGateReceiptPilot } from "./baptista-dev-bulkgate-receipt-pilot";
 import { registerAppointmentResendWebhook } from "./appointment-resend-webhook";
 import { prepareBulkGateSmsRuntime } from "./sms-bulkgate-runtime";
 import { registerBaptistaDevBulkGateProbe } from "./sms-bulkgate-delivery";
@@ -136,6 +137,7 @@ app.use((req, res, next) => {
 
 registerAppointmentResendWebhook(app, pool);
 registerBaptistaDevBulkGateProbe(app);
+const startReceiptPilot = prepareBaptistaDevBulkGateReceiptPilot(app, pool);
 const bulkGateRuntime = prepareBulkGateSmsRuntime(app, pool, "Baptista");
 
 app.use(
@@ -245,6 +247,7 @@ finishHttpConfiguration();
   const stopRecurringExpenses = recurringExpenseWorkerEnabled
     ? startRecurringExpenseMaterializationWorker(undefined, undefined, false)
     : async () => {};
+  const stopReceiptPilot = startReceiptPilot?.();
   finishWorkers();
 
   const finishFinalHttpConfiguration = startupTimings.start("http-final-configuration");
@@ -323,7 +326,7 @@ finishHttpConfiguration();
         httpServer.closeIdleConnections();
       });
       // Finish the active HTTP requests and any job already claimed before closing PostgreSQL.
-      await Promise.all([httpDrained, stopNotifications(), stopRecurringExpenses()]);
+      await Promise.all([httpDrained, stopNotifications(), stopRecurringExpenses(), stopReceiptPilot?.()]);
       await pool.end();
       log("shutdown completed");
       process.exit(0);
