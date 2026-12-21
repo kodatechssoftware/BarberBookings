@@ -31,7 +31,7 @@ function request(path: string, locationId: number | null): Promise<HomeDataPrelo
   }
 
   return fetch(apiUrl(path), {
-    credentials: "include",
+    credentials: "omit",
     cache: path === HOME_PATHS.services || path === HOME_PATHS.barbers ? "no-store" : "default",
     headers,
   }).then(async (response) => {

@@ -1278,3 +1278,40 @@ test("[multi-location] isolates the Extras catalogue and rejects cross-location 
   expect(missingLocation.status(), await missingLocation.text()).toBe(400);
   expect(await missingLocation.json()).toMatchObject({ code: "LOCATION_REQUIRED" });
 });
+
+test("[multi-location] keeps public booking and Admin location preferences independent", async ({ page, request }) => {
+  const [main, second] = await ensureLocations(request, 2);
+  if (!second.isActive) {
+    const activated = await request.patch(`/api/admin/locations/${second.id}`, { data: { isActive: true } });
+    expect(activated.ok(), await activated.text()).toBe(true);
+  }
+
+  await page.goto("/");
+  const publicSecond = page.locator("#location").getByRole("button", { name: new RegExp(second.name) });
+  await publicSecond.click();
+  await expect(publicSecond).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/book");
+  await expect(page.getByText(second.name, { exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "Mudar loja" })).toBeVisible();
+
+  await loginAdmin(page.request);
+  await page.goto("/admin");
+  const managed = page.locator("#managed-location");
+  await expect(managed).toContainText(main.name);
+  await managed.click();
+  await page.getByRole("option", { name: second.name, exact: true }).click();
+  await expect(managed).toContainText(second.name);
+
+  await page.goto("/");
+  const publicMain = page.locator("#location").getByRole("button", { name: new RegExp(main.name) });
+  await publicMain.click();
+  await expect(publicMain).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/book");
+  await expect(page.getByText(main.name, { exact: true }).first()).toBeVisible();
+  expect(await page.evaluate(() => ({
+    public: localStorage.getItem("barberbookings:location-id"),
+    admin: localStorage.getItem("barberbookings:admin-location-id"),
+  }))).toEqual({ public: String(main.id), admin: String(second.id) });
+  await page.goto("/admin");
+  await expect(managed).toContainText(second.name);
+});

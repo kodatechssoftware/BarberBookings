@@ -2,16 +2,16 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "@/lib/client-api-contract";
 import type { CreateBarberRequest } from "@shared/routes";
 import { apiFetch, toApiUrl } from "@/lib/api";
-import { locationHeaders, useActiveLocationId } from "@/lib/location-context";
+import { getLocationScope, locationHeaders, useActiveLocationId } from "@/lib/location-context";
 import { takeHomeDataPreload } from "@/lib/home-data-preload";
 
 export function useBarbers(options?: { enabled?: boolean; includeHidden?: boolean }) {
   const locationId = useActiveLocationId();
   return useQuery({
-    queryKey: [api.barbers.list.path, { includeHidden: options?.includeHidden ?? false, locationId }],
+    queryKey: [api.barbers.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope: getLocationScope() }],
     enabled: options?.enabled ?? true,
     queryFn: async () => {
-      const preloaded = !options?.includeHidden
+      const preloaded = getLocationScope() === "public" && !options?.includeHidden
         ? takeHomeDataPreload<unknown>("barbers", locationId)
         : undefined;
       const url = options?.includeHidden
@@ -40,7 +40,7 @@ export function useBarbers(options?: { enabled?: boolean; includeHidden?: boolea
 export function useBarber(id: number) {
   const locationId = useActiveLocationId();
   return useQuery({
-    queryKey: [api.barbers.get.path, id, { locationId }],
+    queryKey: [api.barbers.get.path, id, { locationId, scope: getLocationScope() }],
     queryFn: async () => {
       const url = buildUrl(api.barbers.get.path, { id });
       const res = await apiFetch(url, { headers: locationHeaders(locationId) });
@@ -56,7 +56,7 @@ export function useBarberAvailability(options?: { locationId?: number; enabled?:
   const activeLocationId = useActiveLocationId();
   const locationId = options?.locationId ?? activeLocationId;
   return useQuery({
-    queryKey: ["/api/barbers/availability", { locationId }],
+    queryKey: ["/api/barbers/availability", { locationId, scope: getLocationScope() }],
     enabled: options?.enabled ?? true,
     queryFn: async () => {
       const res = await apiFetch("/api/barbers/availability", { headers: locationHeaders(locationId) });
@@ -71,10 +71,10 @@ export function useShopAvailability(options?: { locationId?: number | null; enab
   // Explicit null selects the default location, even when another location is stored.
   const locationId = options?.locationId === null ? null : (options?.locationId ?? activeLocationId);
   return useQuery({
-    queryKey: ["/api/shop/availability", { locationId }],
+    queryKey: ["/api/shop/availability", { locationId, scope: getLocationScope() }],
     enabled: options?.enabled ?? true,
     queryFn: async () => {
-      const preloaded = takeHomeDataPreload<unknown>("availability", locationId);
+      const preloaded = getLocationScope() === "public" ? takeHomeDataPreload<unknown>("availability", locationId) : undefined;
       if (preloaded) return preloaded;
       const res = await apiFetch("/api/shop/availability", { headers: locationHeaders(locationId) });
       if (!res.ok) throw new Error("Failed to fetch shop availability");
