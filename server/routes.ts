@@ -1,3 +1,4 @@
+import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { withSmsStatuses } from "./notification-sms-status";
 import { withAppointmentResendStatuses } from "./appointment-resend-status";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
@@ -1794,14 +1795,7 @@ function hasAppointmentConflict(
 }
 
 function isOperationalAppointment(appointment: Appointment) {
-  const name = appointment.customerName.trim().toUpperCase();
-  return ![
-    "BLOQUEIO MANUAL",
-    "AUSÊNCIA",
-    "AUSENCIA",
-    "FÉRIAS",
-    "FERIAS",
-  ].some((marker) => name.includes(marker)) && !name.startsWith("RECORRENTE:");
+  return !isLegacyAgendaBlock(appointment);
 }
 
 function getOverlappingBookedAppointments(
@@ -6430,6 +6424,10 @@ export async function registerRoutes(
         }] : []),
       ])) return;
 
+      const legacyBlock = isLegacyAgendaBlock(currentApp);
+      if (legacyBlock && (status !== "cancelled" || currentApp.status !== "booked")) {
+        return res.status(400).json({ message: "Um bloqueio antigo apenas pode ser removido da agenda." });
+      }
       if (status === "completed" || status === "no_show") {
         const serviceDurations = new Map(
           (await loadLocationServiceCatalogue(currentApp.locationId, true))
@@ -6449,12 +6447,14 @@ export async function registerRoutes(
       }
 
       const isCancellation = status === "cancelled" || status === "late_cancelled";
-      const cancellationResult = appointmentNotificationEventsEnabled && isCancellation
+      const cancellationResult = appointmentNotificationEventsEnabled && isCancellation && !legacyBlock
         ? await storage.cancelAppointment(appointmentId, "booked", status)
         : null;
       const updated = cancellationResult?.appointment || (
-        !appointmentNotificationEventsEnabled || !isCancellation
-          ? expectedStatus === undefined
+        !appointmentNotificationEventsEnabled || !isCancellation || legacyBlock
+          ? legacyBlock
+            ? await storage.updateAppointmentStatusIfCurrent(appointmentId, "booked", "cancelled", "pending")
+            : expectedStatus === undefined
             ? await storage.updateAppointmentStatus(appointmentId, status, paymentMethod)
             : await storage.updateAppointmentStatusIfCurrent(appointmentId, expectedStatus, status, paymentMethod)
           : undefined
