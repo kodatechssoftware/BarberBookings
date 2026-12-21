@@ -6,7 +6,7 @@ import type {
 const HOME_PATHS: Record<HomeDataPreloadKey, string> = {
   services: "/api/services",
   barbers: "/api/barbers?avatarMode=reference",
-  availability: "/api/shop/availability",
+  availability: "/api/shop/availability?includeSpecialHours=true",
 };
 
 function activeLocationId() {

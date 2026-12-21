@@ -5,13 +5,15 @@ import { apiFetch } from "@/lib/api";
 import { getLocationScope, locationHeaders, useActiveLocationId } from "@/lib/location-context";
 import { takeHomeDataPreload } from "@/lib/home-data-preload";
 
-export function useServices(options?: { enabled?: boolean; includeHidden?: boolean }) {
-  const locationId = useActiveLocationId();
+export function useServices(options?: { enabled?: boolean; includeHidden?: boolean; locationId?: number }) {
+  const activeLocationId = useActiveLocationId();
+  const scope = getLocationScope();
+  const locationId = options?.locationId ?? activeLocationId;
   return useQuery({
-    queryKey: [api.services.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope: getLocationScope() }],
+    queryKey: [api.services.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope }],
     enabled: options?.enabled ?? true,
     queryFn: async () => {
-      const preloaded = getLocationScope() === "public" && !options?.includeHidden
+      const preloaded = scope === "public" && !options?.includeHidden
         ? takeHomeDataPreload<unknown>("services", locationId)
         : undefined;
       if (preloaded) return api.services.list.responses[200].parse(await preloaded);
@@ -21,6 +23,7 @@ export function useServices(options?: { enabled?: boolean; includeHidden?: boole
       const res = await apiFetch(url, {
         cache: "no-store",
         headers: { "Cache-Control": "no-cache", ...locationHeaders(locationId) },
+            credentials: scope === "public" ? "omit" : "include",
       });
       if (!res.ok) throw new Error("Failed to fetch services");
       return api.services.list.responses[200].parse(await res.json());

@@ -37,6 +37,8 @@ import { BookingMaintenanceSettings } from "@/components/BookingMaintenanceSetti
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AppointmentsTab, blockTimeOptions, type AppointmentBlockData, type AppointmentStatusFilter, type AppointmentViewMode } from "@/components/admin/AppointmentsTab";
 import { AppointmentBlockDialog } from "@/components/admin/AppointmentBlockDialog";
+import { AgendaBlocksManager, useAgendaBlocks, type AgendaBlockRequest } from "@/components/admin/AgendaBlocksManager";
+import { SpecialHoursManager } from "@/components/admin/SpecialHoursManager";
 import { CustomerHistoryCommunication } from "@/components/admin/AppointmentCommunicationPanel";
 import {
   AppointmentDetailsDialog,
@@ -1569,11 +1571,12 @@ export default function Admin() {
   }, [activeLocationId]);
   const { data: availableLocations = [] } = useQuery<ShopLocation[]>({
     queryKey: ["/api/account/locations"],
-    enabled: user?.authorized === true && multiLocationConfig?.enabled === true,
+    enabled: user?.authorized === true,
   });
   const activeLocation = availableLocations.find((location) => location.id === activeLocationId)
     ?? availableLocations.find((location) => location.isDefault)
     ?? availableLocations[0];
+  const agendaBlocksQuery = useAgendaBlocks(activeLocation?.id, user?.authorized === true);
   useEffect(() => {
     if (!multiLocationConfig?.enabled || !activeLocation) return;
     if (availableLocations.some((location) => location.id === activeLocationId)) return;
@@ -1589,11 +1592,8 @@ export default function Admin() {
     () => new Set(communicationAlerts.data?.map(({ appointmentId }) => appointmentId)),
     [communicationAlerts.data],
   );
-  const { data: allAvailabilityRows } = useQuery<any[]>({
-    queryKey: ["/api/barbers/availability", { locationId: activeLocationId }],
-    enabled: user?.authorized === true,
-  });
-  const { data: shopAvailabilityRows } = useShopAvailability();
+  const { data: allAvailabilityRows } = useBarberAvailability({ enabled: user?.authorized === true, includeSpecialHours: true });
+  const { data: shopAvailabilityRows } = useShopAvailability({ includeSpecialHours: true });
   const { data: dashboardData, isLoading: isLoadingDashboard } = useQuery<DashboardData>({
     queryKey: ["/api/admin/dashboard", dashboardDays, dashboardBarberFilter, user?.role, user?.id, { locationId: activeLocationId }],
     enabled: user?.authorized === true && user.role === "admin" && !isLoadingAgenda,
@@ -1731,6 +1731,7 @@ export default function Admin() {
   const [pendingAppointmentAction, setPendingAppointmentAction] = useState<AppointmentMutationPendingAction | null>(null);
   const { toast } = useToast();
 
+  const [agendaBlockRequest, setAgendaBlockRequest] = useState<AgendaBlockRequest | null>(null);
   const [isBlocking, setIsBlocking] = useState(false);
   const blockSubmissionRef = useRef(false);
   const [isSubmittingBlock, setIsSubmittingBlock] = useState(false);
@@ -2148,7 +2149,7 @@ export default function Admin() {
 
   useEffect(() => {
     if (shopAvailabilityRows) {
-      setShopAvailabilityForm(availabilityRowsToForm(shopAvailabilityRows, "isOpen"));
+      setShopAvailabilityForm(availabilityRowsToForm(shopAvailabilityRows.filter((row: ShopAvailabilityRow) => !row.dateKey), "isOpen"));
     }
   }, [shopAvailabilityRows]);
 
@@ -2248,7 +2249,7 @@ export default function Admin() {
   };
 
   const openExceptionDialog = (barberId?: string, date?: Date, time?: string) => {
-    openScheduleBlockDialog("exception", barberId, date, time);
+    if (activeLocation?.id) setAgendaBlockRequest({ locationId: activeLocation.id, barberId, date, time });
   };
 
   const getAgendaSelectedBarberId = () => {
@@ -2507,6 +2508,7 @@ export default function Admin() {
     const fitsSchedule = getEffectivePeriodsForBarber({
       barberId,
       dayOfWeek,
+      dateKey: format(appointmentStart, "yyyy-MM-dd"),
       shopAvailabilityRows: (shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? [],
       availabilityRows: (allAvailabilityRows as AvailabilityRow[] | undefined) ?? [],
     }).some((period) => startMinutes >= period.start && endMinutes <= period.end);
@@ -2845,6 +2847,7 @@ export default function Admin() {
     const day = date.getDay();
     return periodsForShop({
       dayOfWeek: day,
+      dateKey: format(date, "yyyy-MM-dd"),
       shopAvailabilityRows: (shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? [],
     }).length === 0;
   };
@@ -2859,11 +2862,13 @@ export default function Admin() {
       ? getEffectivePeriodsForBarber({
           barberId: Number(barberId),
           dayOfWeek: day,
+          dateKey: format(date, "yyyy-MM-dd"),
           shopAvailabilityRows: (shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? [],
           availabilityRows: (allAvailabilityRows as AvailabilityRow[] | undefined) ?? [],
         })
       : periodsForShop({
           dayOfWeek: day,
+          dateKey: format(date, "yyyy-MM-dd"),
           shopAvailabilityRows: (shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? [],
         });
 
@@ -3963,7 +3968,29 @@ export default function Admin() {
               showFinancialSummary={user.role === "admin"}
             />
 
+            {activeLocation?.id && <AgendaBlocksManager
+              key={"blocks-" + activeLocation.id}
+              locationId={activeLocation.id}
+              timeZone={activeLocation.timezone || "Europe/Lisbon"}
+              professionals={activeBarbers}
+              canCloseShop={user.role === "admin"}
+              canBlockTeam={user.role === "admin"}
+              blocks={agendaBlocksQuery.data ?? []}
+              isLoading={agendaBlocksQuery.isLoading}
+              isError={agendaBlocksQuery.isError}
+              createRequest={agendaBlockRequest}
+              onCloseRequest={() => setAgendaBlockRequest(null)}
+            />}
+            {activeLocation?.id && user.role === "admin" && <SpecialHoursManager
+              key={"special-hours-" + activeLocation.id}
+              locationId={activeLocation.id}
+              timeZone={activeLocation.timezone || "Europe/Lisbon"}
+              professionals={activeBarbers}
+              canManageShop={true}
+              canManageTeam={true}
+            />}
             <WeeklyAgenda
+              calendarBlocks={agendaBlocksQuery.data ?? []}
               appointments={filteredAgendaAppointmentList}
               communicationAlertIds={communicationAlertIds}
               barbers={weeklyAgendaBarberOptions}
@@ -3973,6 +4000,8 @@ export default function Admin() {
               selectedStatusFilter={selectedAgendaStatusFilter}
               canFilterBarbers={user.role === "admin"}
               canManageSchedule={user.role === "admin"}
+              canCreateManualAppointment={user.role === "admin"}
+              canBlockTime={user.role === "admin"}
               onBarberFilterChange={setSelectedBarberFilter}
               onStatusFilterChange={setSelectedAgendaStatusFilter}
               onException={openAgendaExceptionDialog}

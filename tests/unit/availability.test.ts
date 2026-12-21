@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   calendarTimeInTimeZone,
   findFirstAvailableDate,
+  getEffectivePeriodsForBarber,
   hasAppointmentIntervalConflict,
   type ShopAvailabilityRow,
 } from "../../client/src/lib/availability";
@@ -111,4 +112,27 @@ test("accepts the public duration contract and blocks appointments without an ex
     startTime: calendarTimeInTimeZone(date(2026, 3, 30), "09:30", timeZone),
     durationMinutes: 30,
   }), true);
+});
+
+
+test("date-specific shop and professional schedules open a Sunday without changing the weekly schedule", () => {
+  const specialShop = [{ dateKey: "2026-12-27", dayOfWeek: 0, startTime: "09:00", endTime: "12:00", isOpen: true }];
+  const specialProfessional = [{ dateKey: "2026-12-27", barberId: 1, dayOfWeek: 0, startTime: "10:00", endTime: "11:00", isWorking: true }];
+  const input = { barberId: 1, dayOfWeek: 0, shopAvailabilityRows: specialShop, availabilityRows: specialProfessional };
+  assert.deepEqual(getEffectivePeriodsForBarber({ ...input, dateKey: "2026-12-27" }), [{ start: 600, end: 660 }]);
+  assert.deepEqual(getEffectivePeriodsForBarber({ ...input, dateKey: "2027-01-03" }), []);
+  assert.deepEqual(getEffectivePeriodsForBarber({ ...input, dateKey: "2026-12-26", dayOfWeek: 6 }), [
+    { start: 540, end: 780 }, { start: 840, end: 1140 },
+  ]);
+});
+
+
+test("shop closures subtract time from the effective weekly or special opening hours", () => {
+  const opening: ShopAvailabilityRow[] = [{ dateKey: "2026-12-27", dayOfWeek: 0, startTime: "09:00", endTime: "18:00", isOpen: true }];
+  const closure: ShopAvailabilityRow = { dateKey: "2026-12-27", dayOfWeek: 0, startTime: "12:00", endTime: "14:00", isOpen: false, closure: true };
+  const effective = getEffectivePeriodsForBarber({ barberId: 1, dayOfWeek: 0, dateKey: closure.dateKey,
+    shopAvailabilityRows: [...opening, closure], availabilityRows: [] });
+  assert.deepEqual(effective, [{ start: 540, end: 720 }, { start: 840, end: 1080 }]);
+  assert.deepEqual(getEffectivePeriodsForBarber({ barberId: 1, dayOfWeek: 0, dateKey: closure.dateKey,
+    shopAvailabilityRows: [...opening, { ...closure, startTime: "00:00", endTime: "24:00" }], availabilityRows: [] }), []);
 });

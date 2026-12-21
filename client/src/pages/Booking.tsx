@@ -382,12 +382,12 @@ export default function Booking() {
     data: availabilityRows,
     isLoading: loadingAvailability,
     isError: availabilityError,
-  } = useBarberAvailability({ locationId: activeLocation?.id, enabled: canLoadLocationData });
+  } = useBarberAvailability({ includeSpecialHours: true, locationId: activeLocation?.id, enabled: canLoadLocationData });
   const {
     data: shopAvailabilityRows,
     isLoading: loadingShopAvailability,
     isError: shopAvailabilityError,
-  } = useShopAvailability({ locationId: activeLocation?.id ?? null, enabled: canLoadLocationData });
+  } = useShopAvailability({ includeSpecialHours: true, locationId: activeLocation?.id ?? null, enabled: canLoadLocationData });
   const { data: publicBookingWindow, isLoading: loadingPublicBookingWindow } = usePublicBookingWindow();
   const {
     data: runtimeConfig,
@@ -593,6 +593,7 @@ export default function Booking() {
   );
   const isShopClosedDate = (date: Date) => periodsForShop({
     dayOfWeek: date.getDay(),
+    dateKey: format(date, "yyyy-MM-dd"),
     shopAvailabilityRows: shopAvailabilityForCalendar,
   }).length === 0;
   const selectedDateIsShopClosed = selectedDate ? isShopClosedDate(selectedDate) : false;
@@ -608,7 +609,7 @@ export default function Booking() {
 
     eachDayOfInterval({ start: calendarStart, end: calendarEnd }).forEach((date) => {
       if (date < today || !isPublicDateAllowed(date)) return;
-      if (periodsForShop({ dayOfWeek: date.getDay(), shopAvailabilityRows: shopAvailabilityForCalendar }).length === 0) return;
+      if (periodsForShop({ dayOfWeek: date.getDay(), dateKey: format(date, "yyyy-MM-dd"), shopAvailabilityRows: shopAvailabilityForCalendar }).length === 0) return;
 
       const slots = getAvailableTimeSlots({
         selectedService,

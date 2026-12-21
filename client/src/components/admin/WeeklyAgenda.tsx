@@ -8,6 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { getPortugueseHoliday } from "@shared/portuguese-holidays";
+import type { AgendaBlock } from "@shared/agenda-blocks";
 import type { AppointmentStatus } from "@/hooks/use-appointments";
 import { shopBranding } from "@/lib/branding";
 import { CommunicationAlertMarker } from "./CommunicationAlerts";
@@ -80,6 +81,40 @@ export type WeeklyAgendaBarber = {
 function HolidayLabel({ date }: { date: Date }) {
   const holiday = getPortugueseHoliday(getDateKey(date));
   return holiday ? <span className="block whitespace-normal text-[10px] font-medium leading-tight text-amber-300" title={holiday}>Feriado · {holiday}</span> : null;
+}
+
+function blocksOnDay(blocks: AgendaBlock[], date: Date) {
+  const start = new Date(date);
+  start.setHours(0, 0, 0, 0);
+  const end = addDays(start, 1);
+  return blocks.filter((block) => new Date(block.startTime) < end && new Date(block.endTime) > start);
+}
+
+function BlockDayLabel({ blocks, date }: { blocks: AgendaBlock[]; date: Date }) {
+  const matches = blocksOnDay(blocks, date);
+  if (!matches.length) return null;
+  return <span className="block text-[10px] leading-tight text-orange-300">{matches.some((block) => block.barberId === null)
+    ? "Encerramento" : matches.length === 1 ? "1 bloqueio" : `${matches.length} bloqueios`}</span>;
+}
+
+function BlockBands({ blocks, day, startMinutes, endMinutes, barberId }: {
+  blocks: AgendaBlock[]; day: Date; startMinutes: number; endMinutes: number; barberId?: number;
+}) {
+  const midnight = new Date(day); midnight.setHours(0, 0, 0, 0);
+  return blocksOnDay(blocks, day).filter((block) => block.barberId === null || block.barberId === barberId)
+    .map((block) => {
+      const from = new Date(block.startTime);
+      const to = new Date(block.endTime);
+      const nextDay = addDays(midnight, 1);
+      const starts = Math.max(startMinutes, from < midnight ? 0 : from.getHours() * 60 + from.getMinutes());
+      const ends = Math.min(endMinutes, to >= nextDay ? 1440 : to.getHours() * 60 + to.getMinutes());
+      if (ends <= starts) return null;
+      return <div key={block.id} title={block.reason} data-testid="agenda-block-band"
+        className="pointer-events-none absolute inset-x-1 z-[1] overflow-hidden rounded border border-orange-400/40 bg-orange-400/15 p-1 text-[10px] text-orange-200"
+        style={{ top: getAgendaTopPx(starts, startMinutes), height: getAgendaHeightPx(starts, ends) }}>
+        {block.barberId === null ? "Encerrado" : "Bloqueado"} · {block.reason}
+      </div>;
+    });
 }
 
 function getDateKey(date: Date) {
@@ -514,6 +549,9 @@ export function WeeklyAgenda({
   selectedStatusFilter,
   canFilterBarbers,
   canManageSchedule,
+  canCreateManualAppointment = canManageSchedule,
+  calendarBlocks = [],
+  canBlockTime = canManageSchedule,
   onBarberFilterChange,
   onStatusFilterChange,
   onPreviousWeek,
@@ -536,12 +574,15 @@ export function WeeklyAgenda({
   selectedStatusFilter: AppointmentStatusFilter;
   canFilterBarbers: boolean;
   canManageSchedule?: boolean;
+  canCreateManualAppointment?: boolean;
+  calendarBlocks?: AgendaBlock[];
+  canBlockTime?: boolean;
   onBarberFilterChange: (value: string) => void;
   onStatusFilterChange: (value: AppointmentStatusFilter) => void;
   onPreviousWeek?: () => void;
   onNextWeek?: () => void;
   onToday?: () => void;
-  onException: () => void;
+  onException: (date?: Date) => void;
   onManualBooking: (date?: Date) => void;
   onCreateAtSlot: (date: Date, time: string, barberId?: number) => void;
   onMoveAppointment: (appointmentId: number, date: Date, time: string) => void;
@@ -784,12 +825,16 @@ export function WeeklyAgenda({
               </div>
               {canManageSchedule && (
                 <div className="grid grid-cols-2 gap-2 sm:flex">
-                  <Button type="button" variant="outline" className="h-10 gap-2 border-white/10" onClick={() => onException()}>
-                    <AlertTriangle className="h-4 w-4" /> Ausência
-                  </Button>
-                  <Button type="button" variant="gold" className="h-10 gap-2" onClick={() => onManualBooking(selectedDay)}>
-                    <Plus className="h-4 w-4" /> Marcação manual
-                  </Button>
+                  {canBlockTime && (
+                    <Button type="button" variant="outline" className="h-10 gap-2 border-white/10" onClick={() => onException(selectedDay)}>
+                      <AlertTriangle className="h-4 w-4" /> Ausência
+                    </Button>
+                  )}
+                  {canCreateManualAppointment && (
+                    <Button type="button" variant="gold" className="h-10 gap-2" onClick={() => onManualBooking(selectedDay)}>
+                      <Plus className="h-4 w-4" /> Marcação manual
+                    </Button>
+                  )}
                 </div>
               )}
             </div>
@@ -856,6 +901,7 @@ export function WeeklyAgenda({
                           <p className="font-bold text-white">{format(day, "EEEE", { locale: pt })}</p>
                           <p className="text-xs text-gray-500">{format(day, "dd/MM/yyyy")}</p>
                           <HolidayLabel date={day} />
+                          <BlockDayLabel blocks={calendarBlocks} date={day} />
                         </div>
                         <div className="flex items-center gap-2">
                           {canManageSchedule && (
@@ -938,6 +984,7 @@ export function WeeklyAgenda({
                             <p className="truncate text-sm font-bold text-white">{format(day, "EEE", { locale: pt })}</p>
                             <p className="text-xs text-gray-500">{format(day, "dd/MM")}</p>
                           <HolidayLabel date={day} />
+                          <BlockDayLabel blocks={calendarBlocks} date={day} />
                           </div>
                           <span
                             className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-bold uppercase text-gray-200"
@@ -974,6 +1021,7 @@ export function WeeklyAgenda({
                       <h3 className="text-lg font-bold text-white">
                         {format(selectedDay, "EEEE, dd/MM/yyyy", { locale: pt })}
                         <HolidayLabel date={selectedDay} />
+                        <BlockDayLabel blocks={calendarBlocks} date={selectedDay} />
                       </h3>
                     </div>
                     <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-semibold uppercase tracking-wide text-gray-300">
@@ -1049,6 +1097,7 @@ export function WeeklyAgenda({
 
                             return (
                               <div key={barber.id} className="relative border-r border-white/10 last:border-r-0" style={{ height: selectedDayAgendaHeight }}>
+                                <BlockBands blocks={calendarBlocks} day={selectedDay} barberId={barber.id} startMinutes={selectedDayAgendaStartMinutes} endMinutes={selectedDayAgendaEndMinutes} />
                                 {selectedDayAgendaHours.map((hour) => (
                                   <div
                                     key={hour}
@@ -1160,6 +1209,7 @@ export function WeeklyAgenda({
                         <p className="text-sm font-bold text-white">{format(day, "EEE", { locale: pt })}</p>
                         <p className="text-xs text-gray-500">{format(day, "dd/MM")}</p>
                           <HolidayLabel date={day} />
+                          <BlockDayLabel blocks={calendarBlocks} date={day} />
                         <span className="mt-2 inline-flex h-6 items-center whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
                           {getDailyAppointmentLabel((appointmentsByDay.get(getDateKey(day)) || []).length)}
                         </span>
@@ -1203,6 +1253,7 @@ export function WeeklyAgenda({
 
                       return (
                         <div key={key} className="relative border-r border-white/10 last:border-r-0" style={{ height: weeklyAgendaHeight }}>
+                          <BlockBands blocks={calendarBlocks} day={day} startMinutes={globalAgendaStartMinutes} endMinutes={globalAgendaEndMinutes} />
                           <div
                             className={cn(
                               "absolute left-0 right-0 rounded-lg",

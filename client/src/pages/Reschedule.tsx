@@ -43,8 +43,8 @@ export default function Reschedule() {
   const [rescheduledStart, setRescheduledStart] = useState<Date | null>(null);
 
   const { data: appointment, isLoading: loadingAppointment } = useAppointmentByToken(token);
-  const { data: availabilityRows, isLoading: loadingAvailability } = useBarberAvailability({ locationId: appointment?.locationId, enabled: Boolean(appointment) });
-  const { data: shopAvailabilityRows, isLoading: loadingShopAvailability } = useShopAvailability({ locationId: appointment?.locationId, enabled: Boolean(appointment) });
+  const { data: availabilityRows, isLoading: loadingAvailability } = useBarberAvailability({ includeSpecialHours: true, locationId: appointment?.locationId, enabled: Boolean(appointment) });
+  const { data: shopAvailabilityRows, isLoading: loadingShopAvailability } = useShopAvailability({ includeSpecialHours: true, locationId: appointment?.locationId, enabled: Boolean(appointment) });
   const { data: publicBookingWindow, isLoading: loadingPublicBookingWindow } = usePublicBookingWindow();
   const { data: runtimeConfig, isLoading: loadingRuntimeConfig } = useRuntimeConfig();
   const bookingSlotIntervalMinutes = runtimeConfig?.bookingSlotIntervalMinutes

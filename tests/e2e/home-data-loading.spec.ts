@@ -36,7 +36,7 @@ test("the early homepage reads are consumed once and later invalidations stay fr
     requests.barbers += 1;
     await route.fulfill({ json: [barber] });
   });
-  await page.route("**/api/shop/availability", async (route) => {
+  await page.route("**/api/shop/availability?includeSpecialHours=true", async (route) => {
     requests.availability += 1;
     await route.fulfill({ json: hours });
   });
@@ -65,7 +65,7 @@ test("the preload preserves the selected location on every location-sensitive re
   };
   await page.route("**/api/services", fulfill([service]));
   await page.route("**/api/barbers?avatarMode=reference", fulfill([barber]));
-  await page.route("**/api/shop/availability", fulfill(hours));
+  await page.route("**/api/shop/availability?includeSpecialHours=true", fulfill(hours));
   await page.route("**/api/locations", (route) => route.fulfill({ json: [{
     id: 7,
     name: "Location QA",

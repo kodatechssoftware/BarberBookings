@@ -47,7 +47,7 @@ function getTodayOpeningStatus(rows: Array<{ dayOfWeek: number; startTime: strin
   const part = (type: string) => parts.find((entry) => entry.type === type)?.value ?? "";
   const weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"].indexOf(part("weekday"));
   const asTime = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
-  const periods = periodsForShop({ dayOfWeek: weekday, shopAvailabilityRows: rows })
+  const periods = periodsForShop({ dayOfWeek: weekday, dateKey: dateKeyInTimeZone(now, timeZone), shopAvailabilityRows: rows })
     .map((period) => ({ start: asTime(period.start), end: asTime(period.end) }))
     .sort((a, b) => a.start.localeCompare(b.start));
 
@@ -214,7 +214,7 @@ export default function Home() {
     isLoading: isLoadingShopHours,
     isFetching: isFetchingShopHours,
     isError: isShopHoursError,
-  } = useShopAvailability({ locationId: activeLocationId });
+  } = useShopAvailability({ locationId: activeLocationId, includeSpecialHours: true });
   // [] is valid availability data. A background refetch must not hide a known status.
   const showOpeningSkeleton = shopHours === undefined && (isLoadingShopHours || isFetchingShopHours);
   const showOpeningFallback = shopHours === undefined && isShopHoursError;
