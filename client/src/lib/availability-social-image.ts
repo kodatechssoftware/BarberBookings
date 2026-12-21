@@ -794,7 +794,7 @@ function drawSlots(
     return;
   }
   layout.slotRects.forEach((rect, index) => {
-    const slot = slots[index];
+    const slot = slots[index].replace(":", "h");
     context.save();
     roundedRect(context, rect.x, rect.y, rect.width, rect.height, input.template === "modern" ? 20 : rect.height / 2);
     if (input.template === "classic") {
