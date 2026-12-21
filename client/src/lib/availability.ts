@@ -7,6 +7,7 @@ import {
 } from "@shared/booking-slot-interval";
 
 export type AvailabilityRow = {
+  dateKey?: string;
   barberId: number;
   dayOfWeek: number;
   startTime: string;
@@ -15,6 +16,8 @@ export type AvailabilityRow = {
 };
 
 export type ShopAvailabilityRow = {
+  dateKey?: string;
+  closure?: boolean;
   dayOfWeek: number;
   startTime: string;
   endTime: string;
@@ -158,33 +161,51 @@ function intersectPeriods(primaryPeriods: MinutePeriod[], overridePeriods: Minut
 
 export function periodsForShop({
   dayOfWeek,
+  dateKey,
   shopAvailabilityRows,
 }: {
   dayOfWeek: number;
+  dateKey?: string;
   shopAvailabilityRows: ShopAvailabilityRow[];
 }) {
-  if (shopAvailabilityRows.length === 0) return defaultPeriodsForDay(dayOfWeek);
-
-  return rowsToPeriods(
-    shopAvailabilityRows.filter((row) => row.dayOfWeek === dayOfWeek && row.isOpen),
-  );
+  const special = dateKey ? shopAvailabilityRows.filter((row) => row.dateKey === dateKey && !row.closure) : [];
+  const weekly = shopAvailabilityRows.filter((row) => !row.dateKey);
+  let periods = special.length > 0 ? rowsToPeriods(special.filter((row) => row.isOpen))
+    : weekly.length === 0 ? defaultPeriodsForDay(dayOfWeek)
+    : rowsToPeriods(weekly.filter((row) => row.dayOfWeek === dayOfWeek && row.isOpen));
+  const closures = dateKey ? rowsToPeriods(shopAvailabilityRows.filter((row) => row.dateKey === dateKey && row.closure)) : [];
+  for (const closure of closures) {
+    periods = periods.flatMap((period) => {
+      if (closure.end <= period.start || closure.start >= period.end) return [period];
+      return [
+        { start: period.start, end: Math.min(period.end, closure.start) },
+        { start: Math.max(period.start, closure.end), end: period.end },
+      ].filter((piece) => piece.end > piece.start);
+    });
+  }
+  return periods;
 }
 
 export function getEffectivePeriodsForBarber({
   barberId,
   dayOfWeek,
+  dateKey,
   shopAvailabilityRows,
   availabilityRows,
 }: {
   barberId: number;
   dayOfWeek: number;
+  dateKey?: string;
   shopAvailabilityRows: ShopAvailabilityRow[];
   availabilityRows: AvailabilityRow[];
 }) {
-  const shopPeriods = periodsForShop({ dayOfWeek, shopAvailabilityRows });
+  const shopPeriods = periodsForShop({ dayOfWeek, dateKey, shopAvailabilityRows });
   if (shopPeriods.length === 0) return [];
 
-  const barberRows = availabilityRows.filter((row) => row.barberId === barberId);
+  const scopedRows = availabilityRows.filter((row) => row.barberId === barberId);
+  const special = dateKey ? scopedRows.filter((row) => row.dateKey === dateKey) : [];
+  if (special.length > 0) return intersectPeriods(shopPeriods, rowsToPeriods(special.filter((row) => row.isWorking)));
+  const barberRows = scopedRows.filter((row) => !row.dateKey);
   if (barberRows.length === 0) return shopPeriods;
 
   const barberPeriods = rowsToPeriods(
@@ -238,6 +259,7 @@ export function getAvailableTimeSlots({
     getEffectivePeriodsForBarber({
       barberId: barber.id,
       dayOfWeek,
+      dateKey: calendarDateKey(selectedDate),
       shopAvailabilityRows: shopAvailability,
       availabilityRows: availability,
     }).forEach((period) => {
@@ -276,6 +298,7 @@ export function getAvailableTimeSlots({
       const fitsBarberSchedule = getEffectivePeriodsForBarber({
         barberId: barber.id,
         dayOfWeek,
+        dateKey: calendarDateKey(selectedDate),
         shopAvailabilityRows: shopAvailability,
         availabilityRows: availability,
       }).some(

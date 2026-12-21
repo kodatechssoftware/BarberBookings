@@ -97,6 +97,9 @@ import {
   verifyMetaWebhookSignature,
 } from "./meta-webhook";
 import { pool } from "./db";
+import { specialHoursInput, listSpecialHours, getSpecialHours, createSpecialHours, changeSpecialHours } from "./special-hours";
+import { getCalendarDateBounds } from "./calendar-timezone";
+import { agendaBlockInput, listAgendaBlocks, getAgendaBlock, createAgendaBlock, updateAgendaBlock, removeAgendaBlock, getAgendaBusyPeriods, getShopClosureRows } from "./agenda-blocks";
 import { startupTimings } from "./startup-timings";
 import {
   performanceTimingsEnabled,
@@ -1158,6 +1161,8 @@ function isLocationSensitiveMutation(req: Request) {
     /^\/shop\/availability$/,
     /^\/appointments$/,
     /^\/appointments\/block$/,
+    /^\/admin\/agenda-blocks(?:\/\d+)?$/,
+    /^\/admin\/special-hours(?:\/\d+)?$/,
     /^\/public-booking\/(attempts|confirm)$/,
     /^\/admin\/public-booking\/maintenance$/,
     /^\/appointments\/\d+(?:\/status)?$/,
@@ -1572,23 +1577,26 @@ async function sendBookingCancelledNotification(params: BookingCancelledNotifica
   return emailSent.sent ? "email" : "none";
 }
 
-async function getBarberWorkingPeriods(barberId: number, weekday: number, locationId?: number) {
-  const [shopAvailability, barberAvailability] = await Promise.all([
+async function getBarberWorkingPeriods(barberId: number, weekday: number, locationId?: number, dateKey?: string) {
+  const [shopAvailability, barberAvailability, specialHours] = await Promise.all([
     storage.getShopAvailability(locationId),
     storage.getBarberAvailability(barberId, locationId),
+    locationId && dateKey ? listSpecialHours(pool, locationId, dateKey) : [],
   ]);
+  const shopOverride = specialHours.find((row) => row.barberId === null);
+  const barberOverride = specialHours.find((row) => row.barberId === barberId);
 
-  const shopPeriods = shopAvailability.length === 0
+  const shopPeriods = shopOverride ? availabilityRowsToPeriods(shopOverride.periods) : shopAvailability.length === 0
     ? getDefaultShopWorkingPeriods(weekday)
     : availabilityRowsToPeriods(
         shopAvailability.filter((period) => period.dayOfWeek === weekday && period.isOpen),
       );
 
-  if (shopPeriods.length === 0 || barberAvailability.length === 0) {
+  if (shopPeriods.length === 0 || (!barberOverride && barberAvailability.length === 0)) {
     return shopPeriods;
   }
 
-  const barberPeriods = availabilityRowsToPeriods(
+  const barberPeriods = availabilityRowsToPeriods(barberOverride?.periods ??
     barberAvailability.filter((period) => period.dayOfWeek === weekday && period.isWorking),
   );
 
@@ -4384,9 +4392,16 @@ export async function registerRoutes(
     res.type(image.contentType).send(image.bytes);
   });
 
-  app.get("/api/shop/availability", async (_req, res) => {
-    const availability = await storage.getShopAvailability(Number(res.locals.locationId));
-    res.json(availability.length > 0 ? availability : getDefaultShopAvailabilityRows());
+  app.get("/api/shop/availability", async (req, res) => {
+    const locationId = Number(res.locals.locationId);
+    const availability = await storage.getShopAvailability(locationId);
+    const weekly = availability.length > 0 ? availability : getDefaultShopAvailabilityRows();
+    if (req.query.includeSpecialHours !== "true") return res.json(weekly);
+    const special = (await listSpecialHours(pool, locationId)).filter((row) => row.barberId === null);
+    const closures = await getShopClosureRows(pool, locationId, requestLocationTimeZone(res));
+    return res.json([...weekly, ...special.flatMap((row) => row.periods.map((period) => ({
+      ...period, dateKey: row.date, dayOfWeek: new Date(row.date + "T12:00:00Z").getUTCDay(), isOpen: true,
+    }))), ...closures]);
   });
 
   app.patch("/api/shop/availability", requireShopHoursManage, async (req, res) => {
@@ -4434,9 +4449,14 @@ export async function registerRoutes(
     res.json(availability);
   });
 
-  app.get("/api/barbers/availability", async (_req, res) => {
-    const availability = await storage.getAllBarberAvailability(Number(res.locals.locationId));
-    res.json(availability);
+  app.get("/api/barbers/availability", async (req, res) => {
+    const locationId = Number(res.locals.locationId);
+    const availability = await storage.getAllBarberAvailability(locationId);
+    if (req.query.includeSpecialHours !== "true") return res.json(availability);
+    const special = (await listSpecialHours(pool, locationId)).filter((row) => row.barberId !== null);
+    return res.json([...availability, ...special.flatMap((row) => row.periods.map((period) => ({
+      ...period, barberId: row.barberId, dateKey: row.date, dayOfWeek: new Date(row.date + "T12:00:00Z").getUTCDay(), isWorking: true,
+    })))]);
   });
 
   app.get("/api/barbers/:id/availability", async (req, res) => {
@@ -4584,6 +4604,204 @@ export async function registerRoutes(
     res.json(currentPublicBookingWindow());
   });
 
+
+  function canManageAgendaBlock(req: Request, res: Response, barberId: number | null, locationId: number) {
+    if (authRuntimeMode !== "canonical") {
+      const session = getAppSession(req);
+      if (session.role === "admin" && session.adminId) return true;
+      res.status(403).json({ message: "Não autorizado." });
+      return false;
+    }
+    return barberId === null
+      ? enforceCanonicalCapability(req, res, "hours.manage_establishment", locationId)
+      : enforceCanonicalCapability(req, res, "appointments.block_time", locationId);
+  }
+
+  function sendAgendaBlockConflict(res: Response, error: unknown) {
+    if (!error || typeof error !== "object") return false;
+    const dbError = error as { code?: string; constraint?: string; detail?: string };
+    if (dbError.code !== "23P01") return false;
+    if (dbError.constraint === "agenda_block_existing_appointments") {
+      res.status(409).json({
+        code: "AGENDA_BLOCK_HAS_APPOINTMENTS",
+        affectedCount: Number(dbError.detail) || 0,
+        message: "Existem marcações neste período. Reagende ou cancele essas marcações antes de criar o bloqueio.",
+      });
+      return true;
+    }
+    if (dbError.constraint === "agenda_block_overlap") {
+      res.status(409).json({ message: "Já existe um bloqueio sobreposto neste período." });
+      return true;
+    }
+    return false;
+  }
+
+  app.get("/api/admin/agenda-blocks", requireAuth, async (req, res) => {
+    const locationId = Number(res.locals.locationId);
+    const canonical = getCanonicalRequestAuthContext(req);
+    let ownBarberId: number | undefined;
+    if (authRuntimeMode === "canonical") {
+      const canViewTeam = Boolean(canonical && hasCanonicalCapability(canonical, "agenda.view_team", locationId));
+      if (!canViewTeam) {
+        if (!canonical?.professionalId || !hasCanonicalOwnCapability(canonical,
+          "agenda.view_own", canonical.professionalId, locationId)) {
+          return res.status(403).json({ message: "Não autorizado." });
+        }
+        ownBarberId = canonical.professionalId;
+      }
+    } else {
+      const session = getAppSession(req);
+      if (session.role === "barber") ownBarberId = Number(session.barberId);
+    }
+    res.setHeader("Cache-Control", "no-store");
+    return res.json(await listAgendaBlocks(pool, locationId, ownBarberId));
+  });
+
+  app.post("/api/admin/agenda-blocks", requireAuth, async (req, res, next) => {
+    const locationId = Number(res.locals.locationId);
+    const input = agendaBlockInput.safeParse(req.body);
+    if (!input.success) return res.status(400).json({ message: "Indique um período e motivo válidos." });
+    if (!canManageAgendaBlock(req, res, input.data.barberId, locationId)) return;
+    if (process.env.USE_MEMORY_STORAGE === "true") return res.status(503).json({ message: "Os bloqueios requerem a base de dados." });
+    if (res.locals.location?.isActive === false || (input.data.barberId !== null
+      && !await isBarberAssignedToLocation(input.data.barberId, locationId))) {
+      return res.status(400).json({ message: "Profissional ou localização indisponível." });
+    }
+    try {
+      const block = await createAgendaBlock(pool, locationId, input.data);
+      recordAuditLog(req, { action: "agenda_block.created", entityType: "agenda_block",
+        entityId: block.id, locationId, summary: "Bloqueio da agenda criado." });
+      return res.status(201).json(block);
+    } catch (error) {
+      if (!sendAgendaBlockConflict(res, error)) return next(error);
+    }
+  });
+
+  app.patch("/api/admin/agenda-blocks/:id", requireAuth, async (req, res, next) => {
+    const id = parsePositiveInteger(req.params.id);
+    const locationId = Number(res.locals.locationId);
+    const input = z.object({ revision: z.number().int().positive(), block: agendaBlockInput }).strict().safeParse(req.body);
+    if (id === null || !input.success) return res.status(400).json({ message: "Bloqueio inválido." });
+    if (process.env.USE_MEMORY_STORAGE === "true") return res.status(503).json({ message: "Os bloqueios requerem a base de dados." });
+    const existing = await getAgendaBlock(pool, locationId, id);
+    if (!existing) return res.status(404).json({ message: "Bloqueio não encontrado." });
+    if (!canManageAgendaBlock(req, res, existing.barberId, locationId)
+      || !canManageAgendaBlock(req, res, input.data.block.barberId, locationId)) return;
+    if (input.data.block.barberId !== null && !await isBarberAssignedToLocation(input.data.block.barberId, locationId)) {
+      return res.status(400).json({ message: "Profissional indisponível nesta localização." });
+    }
+    try {
+      const block = await updateAgendaBlock(pool, locationId, id, input.data.revision, input.data.block);
+      if (!block) return res.status(409).json({ message: "O bloqueio foi alterado. Atualize a agenda." });
+      recordAuditLog(req, { action: "agenda_block.updated", entityType: "agenda_block",
+        entityId: block.id, locationId, summary: "Bloqueio da agenda atualizado." });
+      return res.json(block);
+    } catch (error) {
+      if (!sendAgendaBlockConflict(res, error)) return next(error);
+    }
+  });
+
+  app.delete("/api/admin/agenda-blocks/:id", requireAuth, async (req, res) => {
+    const id = parsePositiveInteger(req.params.id);
+    const revision = parsePositiveInteger(String(req.query.revision ?? ""));
+    if (id === null || revision === null) return res.status(400).json({ message: "Bloqueio inválido." });
+    if (process.env.USE_MEMORY_STORAGE === "true") return res.status(503).json({ message: "Os bloqueios requerem a base de dados." });
+    const locationId = Number(res.locals.locationId);
+    const existing = await getAgendaBlock(pool, locationId, id);
+    if (!existing) return res.status(404).json({ message: "Bloqueio não encontrado." });
+    if (!canManageAgendaBlock(req, res, existing.barberId, locationId)) return;
+    if (!await removeAgendaBlock(pool, locationId, id, revision)) {
+      return res.status(409).json({ message: "O bloqueio foi alterado. Atualize a agenda." });
+    }
+    recordAuditLog(req, { action: "agenda_block.removed", entityType: "agenda_block",
+      entityId: id, locationId, summary: "Bloqueio da agenda removido." });
+    return res.status(204).end();
+  });
+
+
+  function canManageSpecialHours(req: Request, res: Response, barberId: number | null, locationId: number) {
+    if (authRuntimeMode !== "canonical") {
+      const session = getAppSession(req);
+      if (session.role === "admin" && session.adminId) return true;
+      res.status(403).json({ message: "Não autorizado." });
+      return false;
+    }
+    return barberId === null
+      ? enforceCanonicalCapability(req, res, "hours.manage_establishment", locationId)
+      : enforceCanonicalOwnOrTeamCapability(req, res, {
+          ownCapability: "hours.manage_own",
+          teamCapability: "hours.manage_team",
+          ownerProfessionalId: barberId,
+          locationId,
+        });
+  }
+
+  function sendSpecialHoursError(res: Response, error: unknown) {
+    if (error && typeof error === "object" && (error as { constraint?: string }).constraint === "agenda_special_hours_existing") {
+      res.status(409).json({ message: "O novo horário deixa marcações fora do período de atendimento. Resolva essas marcações antes de guardar." });
+      return true;
+    }
+    return false;
+  }
+
+  app.get("/api/admin/special-hours", requireAuth, async (req, res) => {
+    const locationId = Number(res.locals.locationId);
+    const canonical = getCanonicalRequestAuthContext(req);
+    const rows = await listSpecialHours(pool, locationId);
+    if (authRuntimeMode === "canonical") {
+      if (!canonical) return res.status(403).json({ message: "Não autorizado." });
+      const manageable = rows.filter((row) => row.barberId === null
+        ? hasCanonicalCapability(canonical, "hours.manage_establishment", locationId)
+        : hasCanonicalCapability(canonical, "hours.manage_team", locationId)
+          || hasCanonicalOwnCapability(canonical, "hours.manage_own", row.barberId, locationId));
+      return res.json(manageable);
+    }
+    if (getAppSession(req).role !== "admin") return res.status(403).json({ message: "Não autorizado." });
+    return res.json(rows);
+  });
+
+  app.post("/api/admin/special-hours", requireAuth, async (req, res, next) => {
+    const locationId = Number(res.locals.locationId);
+    const parsed = specialHoursInput.safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({ message: "Indique horários válidos e sem sobreposição." });
+    if (!canManageSpecialHours(req, res, parsed.data.barberId, locationId)) return;
+    if (process.env.USE_MEMORY_STORAGE === "true") return res.status(503).json({ message: "Os horários especiais requerem a base de dados." });
+    if (parsed.data.barberId !== null && !await isBarberAssignedToLocation(parsed.data.barberId, locationId)) {
+      return res.status(400).json({ message: "Profissional indisponível nesta localização." });
+    }
+    try {
+      const row = await createSpecialHours(pool, locationId, parsed.data);
+      if (!row) return res.status(409).json({ message: "Já existe um horário especial nesta data. Edite o horário existente." });
+      recordAuditLog(req, { action: "special_hours.created", entityType: "special_hours", entityId: row.id,
+        locationId, summary: "Horário especial criado." });
+      return res.status(201).json(row);
+    } catch (error) {
+      if (!sendSpecialHoursError(res, error)) return next(error);
+    }
+  });
+
+  app.patch("/api/admin/special-hours/:id", requireAuth, async (req, res, next) => {
+    const id = parsePositiveInteger(req.params.id);
+    const locationId = Number(res.locals.locationId);
+    const revision = z.number().int().positive().safeParse(req.body?.revision);
+    if (id === null || !revision.success) return res.status(400).json({ message: "Horário inválido." });
+    if (process.env.USE_MEMORY_STORAGE === "true") return res.status(503).json({ message: "Os horários especiais requerem a base de dados." });
+    const row = await getSpecialHours(pool, locationId, id);
+    if (!row) return res.status(404).json({ message: "Horário não encontrado." });
+    if (!canManageSpecialHours(req, res, row.barberId, locationId)) return;
+    const parsed = req.body?.periods === null ? null : specialHoursInput.safeParse({ date: row.date, barberId: row.barberId, periods: req.body?.periods });
+    if (parsed && !parsed.success) return res.status(400).json({ message: "Indique horários válidos e sem sobreposição." });
+    try {
+      const updated = await changeSpecialHours(pool, locationId, id, revision.data, parsed ? parsed.data.periods : null);
+      if (!updated) return res.status(409).json({ message: "O horário foi alterado. Atualize os dados." });
+      recordAuditLog(req, { action: parsed ? "special_hours.updated" : "special_hours.removed", entityType: "special_hours",
+        entityId: id, locationId, summary: parsed ? "Horário especial atualizado." : "Horário semanal reposto." });
+      return res.json(updated);
+    } catch (error) {
+      if (!sendSpecialHoursError(res, error)) return next(error);
+    }
+  });
+
   app.get(api.appointments.list.path, requireAuth, async (req, res) => {
     const filterError = validateAppointmentFilters(req.query);
     if (filterError) return res.status(400).json({ message: filterError });
@@ -4643,14 +4861,17 @@ export async function registerRoutes(
         return res.status(404).json({ message: "Barbeiro não encontrado." });
       }
       const busyAppointments = await storage.getAppointments(effectiveBarberId, date);
-      return res.json(busyAppointments
+      const blockPeriods = await getAgendaBusyPeriods(pool, locationId, [effectiveBarberId],
+        date ? getCalendarDateBounds(date, requestLocationTimeZone(res)).start : undefined,
+        date ? getCalendarDateBounds(date, requestLocationTimeZone(res)).endExclusive : undefined);
+      return res.json([...busyAppointments
         .filter((appointment) => appointment.status === "booked")
         .map((appointment) => ({
           barberId: appointment.barberId,
           startTime: appointment.startTime,
           durationMinutes: appointment.durationMinutes,
           status: "booked" as const,
-        })));
+        })), ...blockPeriods.map((block) => ({ barberId: block.barberId, startTime: block.startTime, durationMinutes: block.duration, status: "booked" as const }))]);
     }
     const appointments = await storage.getAppointments(effectiveBarberId, date, locationId);
 
@@ -4867,10 +5088,12 @@ export async function registerRoutes(
               (appointmentCountsByBarber.get(appointment.barberId) || 0) + 1,
             );
           });
+        const blockedProfessionals = new Set((await getAgendaBusyPeriods(pool, locationId, visibleBarbers.map((barber) => barber.id), input.startTime, requestedEndTime)).map((block) => block.barberId));
         const availableBarbers: typeof visibleBarbers = [];
 
         for (const barber of visibleBarbers) {
-          const workingPeriods = await getBarberWorkingPeriods(barber.id, getShopDateParts(input.startTime).weekday, locationId);
+          if (blockedProfessionals.has(barber.id)) continue;
+          const workingPeriods = await getBarberWorkingPeriods(barber.id, getShopDateParts(input.startTime).weekday, locationId, getShopDateParts(input.startTime).dateKey);
           const scheduleError = getScheduleValidationError(input.startTime, requestedDuration, workingPeriods);
           if (scheduleError) continue;
 
@@ -4905,7 +5128,7 @@ export async function registerRoutes(
           return reject(400, { message: "Este barbeiro não executa o serviço escolhido." });
         }
 
-        const workingPeriods = await getBarberWorkingPeriods(finalBarberId, getShopDateParts(input.startTime).weekday, locationId);
+        const workingPeriods = await getBarberWorkingPeriods(finalBarberId, getShopDateParts(input.startTime).weekday, locationId, getShopDateParts(input.startTime).dateKey);
         const scheduleError = getScheduleValidationError(input.startTime, requestedDuration, workingPeriods);
         if (scheduleError) {
           return reject(400, { message: scheduleError });
@@ -5068,6 +5291,9 @@ export async function registerRoutes(
         recurringWeeks,
         recurringMonths,
       } = req.body;
+      if (isManualBooking !== true && process.env.USE_MEMORY_STORAGE !== "true") {
+        return res.status(409).json({ message: "Utilize a opção de bloqueios da agenda para registar uma ausência." });
+      }
       if (authRuntimeMode === "canonical") {
         // This legacy endpoint multiplexes two different operations. A customer
         // appointment uses create_manual; a calendar absence/block uses the
@@ -5313,7 +5539,7 @@ export async function registerRoutes(
         ? Array.from({ length: occurrences }, (_, index) => addWeeksPreservingShopTime(start, index * recurringWeeksNumber))
         : requestedStarts;
       const requestTimestamp = Date.now();
-      const workingPeriodsByWeekday = new Map<number, MinutePeriod[]>();
+      const workingPeriodsByDate = new Map<string, MinutePeriod[]>();
       const existingAppointmentsByDate = new Map<string, Appointment[]>();
       const outsideHoursByOccurrence: boolean[] = [];
 
@@ -5335,10 +5561,10 @@ export async function registerRoutes(
           if (timingError) return res.status(400).json({ message: timingError });
         }
         const shopDateParts = getShopDateParts(currentStart);
-        let workingPeriods = workingPeriodsByWeekday.get(shopDateParts.weekday);
+        let workingPeriods = workingPeriodsByDate.get(shopDateParts.dateKey);
         if (!workingPeriods) {
-          workingPeriods = await getBarberWorkingPeriods(barberIdNumber, shopDateParts.weekday, locationId);
-          workingPeriodsByWeekday.set(shopDateParts.weekday, workingPeriods);
+          workingPeriods = await getBarberWorkingPeriods(barberIdNumber, shopDateParts.weekday, locationId, shopDateParts.dateKey);
+          workingPeriodsByDate.set(shopDateParts.dateKey, workingPeriods);
         }
         if (crossesShopCalendarDay(currentStart, duration)) {
           return res.status(400).json({
@@ -5777,7 +6003,11 @@ export async function registerRoutes(
         serviceId: app.locationId === locationId ? app.serviceId : null,
         duration: getEffectiveAppointmentDurationMinutes(app, serviceDurations),
       }));
-    res.json(publicAppointments);
+    const busyBlocks = await getAgendaBusyPeriods(pool, locationId,
+      Array.from(visibleBarberIds).filter((id) => !effectiveBarberId || id === effectiveBarberId),
+      (date || startDate) ? getCalendarDateBounds(date || startDate!, requestLocationTimeZone(res)).start : undefined,
+      (date || endDate) ? getCalendarDateBounds(date || endDate!, requestLocationTimeZone(res)).endExclusive : undefined);
+    res.json([...publicAppointments, ...busyBlocks]);
   });
   
   app.patch("/api/appointments/:id", requireAuth, async (req, res) => {
@@ -6028,6 +6258,7 @@ export async function registerRoutes(
           newBarberId,
           getShopDateParts(newStartTime).weekday,
           locationId,
+          getShopDateParts(newStartTime).dateKey,
         );
         let scheduleError = getScheduleValidationError(newStartTime, finalDuration, workingPeriods);
         let isOutsideHours = Boolean(scheduleError);
@@ -6370,7 +6601,7 @@ export async function registerRoutes(
         }
       }
 
-      const workingPeriods = await getBarberWorkingPeriods(appointment.barberId, getShopDateParts(startTime).weekday, appointment.locationId);
+      const workingPeriods = await getBarberWorkingPeriods(appointment.barberId, getShopDateParts(startTime).weekday, appointment.locationId, getShopDateParts(startTime).dateKey);
       const scheduleError = getScheduleValidationError(startTime, duration, workingPeriods);
       if (scheduleError) {
         return res.status(400).json({ message: scheduleError });

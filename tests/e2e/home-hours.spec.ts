@@ -11,7 +11,7 @@ for (const [time, title] of [
 ] as const) {
   test(`loaded hours retain the existing '${title}' calculation`, async ({ page }) => {
     await page.clock.setFixedTime(new Date(`2026-09-15T${time}:00+01:00`));
-    await page.route("**/api/shop/availability", (route) => route.fulfill({ json: [
+    await page.route("**/api/shop/availability?includeSpecialHours=true", (route) => route.fulfill({ json: [
       { dayOfWeek: 2, startTime: "09:00", endTime: "13:00", isOpen: true },
       { dayOfWeek: 2, startTime: "14:00", endTime: "20:00", isOpen: true },
     ] }));
@@ -27,7 +27,7 @@ for (const width of [320, 1280]) {
     await page.clock.setFixedTime(new Date("2026-09-15T10:00:00+01:00"));
     let release!: () => void;
     const gate = new Promise<void>((resolve) => { release = resolve; });
-    await page.route("**/api/shop/availability", async (route) => {
+    await page.route("**/api/shop/availability?includeSpecialHours=true", async (route) => {
       await gate;
       await route.fulfill({ json: openTuesday });
     });
@@ -58,7 +58,7 @@ test("a valid empty response completes loading and retains the existing Sunday-c
   await page.clock.setFixedTime(new Date("2026-09-20T12:00:00+01:00"));
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
-  await page.route("**/api/shop/availability", async (route) => {
+  await page.route("**/api/shop/availability?includeSpecialHours=true", async (route) => {
     await gate;
     await route.fulfill({ json: [] });
   });
@@ -79,7 +79,7 @@ test("a valid empty response completes loading and retains the existing Sunday-c
 
 test("an empty response on a weekday still uses the legacy default hours", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-09-15T10:00:00+01:00"));
-  await page.route("**/api/shop/availability", (route) => route.fulfill({ json: [] }));
+  await page.route("**/api/shop/availability?includeSpecialHours=true", (route) => route.fulfill({ json: [] }));
   await page.goto("/");
   await expect(card(page).getByText("Aberto hoje até às 13h", { exact: true })).toBeVisible();
   await expect(skeleton(page)).toHaveCount(0);
@@ -94,7 +94,7 @@ test("default opening hours remain visible without a second request when locatio
     await gate;
     await route.continue();
   });
-  await page.route("**/api/shop/availability", async (route) => {
+  await page.route("**/api/shop/availability?includeSpecialHours=true", async (route) => {
     requests += 1;
     expect(route.request().headers()["x-location-id"]).toBeFalsy();
     await route.fulfill({ json: openTuesday });
@@ -124,7 +124,7 @@ test("an explicitly selected default location also avoids an extra opening-hours
     await gate;
     await route.continue();
   });
-  await page.route("**/api/shop/availability", async (route) => {
+  await page.route("**/api/shop/availability?includeSpecialHours=true", async (route) => {
     requests += 1;
     expect(route.request().headers()["x-location-id"]).toBe("1");
     await route.fulfill({ json: openTuesday });
@@ -155,7 +155,7 @@ test("a previously selected non-default location keeps the same opening-hours re
     await gate;
     await route.fulfill({ json: [defaultLocation, selectedLocation] });
   });
-  await page.route("**/api/shop/availability", async (route) => {
+  await page.route("**/api/shop/availability?includeSpecialHours=true", async (route) => {
     requests += 1;
     expect(route.request().headers()["x-location-id"]).toBe("2");
     await route.fulfill({ json: openTuesday });
@@ -175,7 +175,7 @@ test("a previously selected non-default location keeps the same opening-hours re
 });
 
 test("a failed first request shows neutral fallback instead of endless loading", async ({ page }) => {
-  await page.route("**/api/shop/availability", (route) => route.fulfill({ status: 500, json: { message: "indisponível" } }));
+  await page.route("**/api/shop/availability?includeSpecialHours=true", (route) => route.fulfill({ status: 500, json: { message: "indisponível" } }));
   await page.goto("/");
   await expect(card(page).getByText("Consulte os horários", { exact: true })).toBeVisible();
   await expect(card(page).getByText("Atendimento por hora marcada.", { exact: true })).toBeVisible();
@@ -189,7 +189,7 @@ test("background refetch keeps the last known opening status and does not show s
   let release!: () => void;
   const gate = new Promise<void>((resolve) => { release = resolve; });
   let requests = 0;
-  await page.route("**/api/shop/availability", async (route) => {
+  await page.route("**/api/shop/availability?includeSpecialHours=true", async (route) => {
     requests += 1;
     if (blockRefetch) await gate;
     await route.fulfill({ json: openTuesday });
@@ -207,7 +207,7 @@ test("background refetch keeps the last known opening status and does not show s
     await expect(card(page).getByText("Aberto hoje até às 20h")).toBeVisible();
     await expect(skeleton(page)).toHaveCount(0);
     await expect(card(page)).toHaveAttribute("aria-busy", "false");
-    const completed = page.waitForResponse((response) => response.url().endsWith("/api/shop/availability") && response.ok());
+    const completed = page.waitForResponse((response) => response.url().includes("/api/shop/availability?includeSpecialHours=true") && response.ok());
     release();
     await completed;
     await expect(card(page).getByText("Aberto hoje até às 20h")).toBeVisible();
@@ -220,13 +220,13 @@ test("background refetch keeps the last known opening status and does not show s
 test("a failed background refetch retains the last usable hours instead of the neutral fallback", async ({ page }) => {
   await page.clock.setFixedTime(new Date("2026-09-15T10:00:00+01:00"));
   let failRefetch = false;
-  await page.route("**/api/shop/availability", (route) => failRefetch
+  await page.route("**/api/shop/availability?includeSpecialHours=true", (route) => failRefetch
     ? route.fulfill({ status: 500, json: { message: "indisponível" } })
     : route.fulfill({ json: openTuesday }));
   await page.goto("/");
   await expect(card(page).getByText("Aberto hoje até às 20h")).toBeVisible();
   failRefetch = true;
-  const failed = page.waitForResponse((response) => response.url().endsWith("/api/shop/availability") && response.status() === 500);
+  const failed = page.waitForResponse((response) => response.url().includes("/api/shop/availability?includeSpecialHours=true") && response.status() === 500);
   await page.evaluate(async () => {
     const { queryClient } = await import("/src/lib/queryClient.ts");
     void queryClient.invalidateQueries({ queryKey: ["/api/shop/availability"] });

@@ -468,7 +468,7 @@ export function isAppointmentConflictError(error: unknown) {
     if (candidate.code === appointmentConflictCode) return true;
     if (
       candidate.code === postgresExclusionViolationCode
-      && candidate.constraint === appointmentOverlapConstraintName
+      && (candidate.constraint === appointmentOverlapConstraintName || candidate.constraint === "agenda_block_appointment_conflict" || candidate.constraint === "agenda_special_hours_booking_conflict")
     ) {
       return true;
     }
