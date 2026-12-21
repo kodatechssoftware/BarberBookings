@@ -1341,12 +1341,11 @@ test.describe("admin navigation", () => {
     await page.keyboard.press("Escape");
     await expect(manualDialog).not.toBeVisible();
     await page.getByRole("button", { name: "Ausência" }).click();
-    const absenceDialog = page.getByRole("dialog", { name: "Ausência na agenda" });
+    const absenceDialog = page.getByRole("dialog", { name: "Bloquear período" });
     await expect(absenceDialog).toBeVisible();
-    await expect(absenceDialog.getByLabel("Motivo / nota", { exact: true })).toBeVisible();
-    await expect(absenceDialog.getByText("Horas afetadas")).toBeVisible();
-    await expect(absenceDialog.getByRole("button", { name: "Manhã" })).toBeVisible();
-    await expect(absenceDialog.getByRole("button", { name: "Tarde" })).toBeVisible();
+    await expect(absenceDialog.getByLabel("Motivo", { exact: true })).toBeVisible();
+    await expect(absenceDialog.getByLabel("Data de início")).toBeVisible();
+    await expect(absenceDialog.getByLabel("Hora de fim")).toBeVisible();
     await expect(absenceDialog.getByRole("button", { name: "Dia inteiro" })).toBeVisible();
     await page.keyboard.press("Escape");
     await selectAgendaDay(page);
