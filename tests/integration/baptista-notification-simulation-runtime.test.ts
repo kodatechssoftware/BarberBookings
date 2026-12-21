@@ -337,13 +337,50 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     }
     await adminPage.keyboard.press("Escape");
     await deliveredDialog.waitFor({ state: "hidden" });
+    // Model an enrolled acceptance whose reconciliation window has elapsed.
+    // Only the disposable PostgreSQL fixture is modified.
+    const trackedEmailId = randomUUID();
+    await db.query(`
+      UPDATE appointment_notification_events SET email_provider_message_id=$2,
+        resend_receipt_token=gen_random_uuid(), email_attempted_at=now() AT TIME ZONE 'UTC' - interval '11 minutes'
+      WHERE id=$1
+    `, [email.event_id, trackedEmailId]);
+    await db.query(`
+      INSERT INTO appointment_resend_email_receipts (receipt_key,event_id,provider_message_id,status,occurred_at)
+      VALUES ('qa-alert-accepted',$1,$2,'accepted',clock_timestamp()-interval '11 minutes')
+    `, [email.event_id, trackedEmailId]);
+    const alertContext = await newIsolatedContext();
+    const alertLogin = await alertContext.request.post("/api/admin/login", { data: { username: "admin", password } });
+    assert.equal(alertLogin.status(), 200, await alertLogin.text());
+    const alertPage = await alertContext.newPage();
+    await alertPage.clock.install();
+    await alertPage.goto("/admin");
+    const resolving = alertPage.getByRole("region", { name: "Comunicações a resolver" });
+    await resolving.locator("button[aria-controls]").first().click();
+    const unresolvedEmail = resolving.getByText("QA Simulation 2", { exact: true });
+    await unresolvedEmail.waitFor({ state: "visible" });
+    if (capture) for (const width of [390, 1366]) {
+      await alertPage.setViewportSize({ width, height: 900 });
+      await resolving.screenshot({ path: path.join(capture, `resend-alert-before-${width}.png`), animations: "disabled" });
+    }
     const fallbackBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 2,/ });
     await fallbackBooking.click();
     const fallbackDialog = adminPage.getByRole("dialog");
     await fallbackDialog.getByText("Email aceite pelo fornecedor", { exact: true }).waitFor();
-    // The local fixture supplies verified delivery evidence. The earlier HTTP
-    // acceptance and the failed WhatsApp/SMS attempts remain in the audit.
-    await db.query("UPDATE appointment_notification_events SET email_delivered_at = now() AT TIME ZONE 'UTC' WHERE id = $1", [email.event_id]);
+    // Model the durable evidence written by the authenticated receiver.
+    await db.query(`
+      INSERT INTO appointment_resend_email_receipts (receipt_key,event_id,provider_message_id,status,occurred_at)
+      VALUES ('qa-alert-delivered',$1,$2,'delivered',clock_timestamp())
+    `, [email.event_id, trackedEmailId]);
+    const refresh = alertPage.waitForResponse(response => new URL(response.url()).pathname === "/api/admin/appointment-communication/alerts" && response.ok());
+    await alertPage.clock.fastForward(60_001);
+    await refresh;
+    await unresolvedEmail.waitFor({ state: "hidden" });
+    if (capture) for (const width of [390, 1366]) {
+      await alertPage.setViewportSize({ width, height: 900 });
+      await alertPage.screenshot({ path: path.join(capture, `resend-alert-after-${width}.png`), animations: "disabled" });
+    }
+    await alertContext.close();
     const proven = await (await restartedContext.request.get(`/api/appointments/${c}/communication`)).json();
     assert.equal(proven.current[0]?.email, "delivered");
     assert.equal(proven.current[0]?.needsAttention, false);

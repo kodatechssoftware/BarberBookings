@@ -1,5 +1,7 @@
 # Preparação da release de comunicações da Baptista
 
+Este documento conserva o levantamento inicial. A sequência atual, incluindo as migrations 0040–0046, o Gateway Resend único e os canais inicialmente desligados, está em [Release consolidada de comunicações](./communications-consolidated.md). A ativação e a recuperação posteriores seguem [Recibos Resend](./appointment-resend-delivery.md). Os SHAs publicados e as contagens deste levantamento são históricos.
+
 ## Base e âmbito
 
 O levantamento em leitura confirmou a Baptista Production no serviço Render `srv-da1msfgn74is73ac8ufg`, SHA `d4884889643e72338fb82a9e747e1186952eb653`, e Supabase `yuzncyllwlvqcsosdfzf`, base `postgres`, schema `public`, ledger 15/15 e Auto-Deploy Off. Estavam abertos 155 eventos, todos com data futura. WhatsApp, lembretes, webhook Meta, respostas automáticas e email continuavam configurados. O simulador estava ausente.
