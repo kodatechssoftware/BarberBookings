@@ -2516,3 +2516,27 @@ test("Beauty keeps the Agenda operational and moves the business summary into sa
   await expect(page.getByTestId("weekly-agenda").filter({ visible: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Dashboard de negócio" })).not.toBeVisible();
 });
+
+test("a lost Beauty request response is retried using the original payload despite edited contact details", async ({page}) => {
+   await page.clock.install({time:new Date("2030-06-01T08:00:00+01:00")});
+   await mockBeautyV2(page);
+   const submitted:unknown[]=[];
+   await page.route("**/api/appointment-requests",async route=>{
+     submitted.push(route.request().postDataJSON());
+     if(submitted.length===1)return route.abort("failed");
+     await route.fulfill({status:200,json:{request:{id:44,status:"pending"},reused:true}});
+   });
+   await page.goto("/booking");
+   await page.getByRole("button",{name:/Manicure/}).click();
+   await page.getByRole("combobox").first().click();
+   await page.getByRole("option",{name:"Ana"}).click();
+   await page.getByRole("button",{name:/10:00/}).click();
+   await page.getByLabel("Nome *").fill("QA pedido original");
+   await page.getByLabel("Telemóvel *").fill("912345678");
+   await page.getByRole("button",{name:"Enviar pedido de marcação"}).click();
+   await expect(page.getByText(/O resultado do pedido anterior está por confirmar/)).toBeVisible();
+   await page.getByLabel("Nome *").fill("QA edição posterior");
+   await page.getByRole("button",{name:"Consultar pedido anterior"}).click();
+   await expect(page.getByRole("heading",{name:"Pedido enviado com sucesso!"})).toBeVisible();
+   expect(submitted).toHaveLength(2);expect(submitted[1]).toEqual(submitted[0]);
+ });
