@@ -1769,6 +1769,12 @@ export async function registerRoutes(
     res.json({
       ...MULTI_LOCATION_CONFIG,
       bookingSlotIntervalMinutes,
+      cancellationPolicyHours: CANCELLATION_POLICY_HOURS,
+      lateArrivalPolicy: process.env.BOOKING_LATE_ARRIVAL_POLICY?.trim().slice(0, 500) || null,
+      privacyPolicyUrl: (() => {
+        try { const url = new URL(process.env.BOOKING_PRIVACY_POLICY_URL || ""); return url.protocol === "https:" && !url.username && !url.password ? url.href : null; }
+        catch { return null; }
+      })(),
       recurringExpensesEnabled,
       ...(SINGLE_LOCATION_ADMIN_ENABLED ? { singleLocationManagementEnabled: true } : {}),
     });
@@ -3963,8 +3969,8 @@ export async function registerRoutes(
       if (protectedAttempt) {
         const token = req.header(bookingAttemptHeader);
         const key = bookingAttemptKey(token);
-        if (!input.serviceId || !input.whatsappOptIn) {
-          return res.status(400).json({ message: "Confirme a autorização para notificações da marcação." });
+        if (!input.serviceId) {
+          return res.status(400).json({ message: "Escolha um serviço válido." });
         }
         const selection = { serviceId: input.serviceId, barberId: input.barberId, startTime: input.startTime.toISOString() };
         const attempt = {
@@ -4106,7 +4112,7 @@ export async function registerRoutes(
         barberId: finalBarberId,
         customerPhone: normalizedCustomerPhone,
         customerEmail: normalizedCustomerEmail || null,
-        whatsappOptIn: true,
+        whatsappOptIn: input.whatsappOptIn ?? false,
         cancelToken,
         durationMinutes: requestedDuration,
         serviceNameSnapshot: requestedServiceTerms.name,
@@ -4128,7 +4134,7 @@ export async function registerRoutes(
             actorType: "client", action: "appointment.created_online", entityType: "appointment",
             entityId: appointment.id, summary: "Marcação online criada",
             metadata: JSON.stringify({ locationId, barberId: finalBarberId, serviceId: input.serviceId,
-              startTime: appointment.startTime, whatsappOptInSource: "public_booking" }),
+              startTime: appointment.startTime, whatsappOptInSource: input.whatsappOptIn ? "public_booking" : null }),
           });
           return { state: "confirmed", receipt: bookingReceipt(appointment) };
         });
@@ -4148,7 +4154,7 @@ export async function registerRoutes(
           barberId: finalBarberId,
           serviceId: input.serviceId,
           startTime: appointment.startTime,
-          whatsappOptInSource: "public_booking",
+          whatsappOptInSource: input.whatsappOptIn ? "public_booking" : null,
         },
       });
 
