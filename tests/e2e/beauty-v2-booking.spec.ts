@@ -1097,6 +1097,10 @@ test("Admin notifications keep unread and pending counters separate and open a s
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId("admin-notification-bell").click();
   await expect(notificationPanel).toBeVisible();
+  await notificationPanel.getByRole("button", { name: /Por ler/ }).click();
+  await expect(page.getByTestId("admin-notification-77")).toHaveCount(0);
+  await notificationPanel.getByRole("button", { name: "Todas" }).click();
+  await expect(page.getByTestId("admin-notification-77")).toBeVisible();
   expect(await notificationPanel.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.waitForTimeout(250);
   await page.screenshot({ path: testInfo.outputPath("admin-notifications-mobile.png"), fullPage: true });
@@ -2593,4 +2597,74 @@ test("new professionals receive only available default services", async ({ reque
   const assigned = (await response.json()).serviceIds;
   expect(assigned).toContain(visible.id);
   expect(assigned).not.toContain(hidden.id);
+});
+test("mixed flexible choice presents assigned professionals and submits their exact plan", async ({page})=>{
+  await page.clock.install({time:new Date("2030-06-01T08:00:00+01:00")});
+  await mockBeautyV2(page);
+  const start="2030-06-01T09:00:00.000Z";
+  const segments=[
+    {position:0,executionStage:0,serviceId:11,barberId:21,startOffsetMinutes:0,durationMinutes:45,serviceName:"Manicure",priceCents:2500},
+    {position:1,executionStage:1,serviceId:12,barberId:22,startOffsetMinutes:45,durationMinutes:30,serviceName:"Nail art",priceCents:900}
+  ];
+  let sent=0;
+  await page.route("**/api/appointment-requests/availability",async route=>{
+    const input=route.request().postDataJSON();
+    expect(input.services).toEqual([{serviceId:11,barberId:0},{serviceId:12,barberId:22}]);
+    await route.fulfill({json:{date:"2030-06-01",timeZone:"Europe/Lisbon",executionMode:"sequential",starts:[start],
+      parallelEligible:false,sequentialDurationMinutes:75,parallelDurationMinutes:null,durationMinutes:75,totalPriceCents:3400,segments,
+      flexiblePlans:[{startTime:start,segmentStarts:[start,"2030-06-01T09:45:00.000Z"],durationMinutes:75,totalPriceCents:3400,segments}]}});
+  });
+  await page.route("**/api/appointment-requests",async route=>{
+    const input=route.request().postDataJSON();sent++;
+    expect(input.services).toEqual([{serviceId:11,barberId:21},{serviceId:12,barberId:22}]);
+    expect(input.startTime).toBe(start);
+    await route.fulfill({status:201,json:{request:{...mockSubmittedRequest(input),holdExpiresAt:"2030-06-01T09:00:00.000Z"},receipt:testReceipt,reused:false}});
+  });
+  for(const viewport of [{width:390,height:844},{width:1440,height:900}]){
+    await page.setViewportSize(viewport);
+    await page.goto("/booking");
+    await page.getByRole("button",{name:/Manicure/}).click();
+    await page.getByRole("button",{name:/Nail art/}).click();
+    await page.getByRole("combobox",{name:/Profissional para Manicure/}).click();
+    await page.getByRole("option",{name:"Sem preferência",exact:true}).click();
+    await page.getByRole("combobox",{name:/Profissional para Nail art/}).click();
+    await page.getByRole("option",{name:"Beatriz",exact:true}).click();
+    await page.getByRole("region",{name:"Horários com profissionais atribuídos"}).getByRole("button").click();
+    const schedule=page.getByTestId("appointment-service-schedule");
+    await expect(schedule).toContainText("Ana");
+    await expect(schedule).toContainText("Beatriz");
+    await page.getByLabel("Nome *").fill("QA Flexível");
+    await page.getByLabel("Telemóvel *").fill("912345678");
+    await page.getByRole("button",{name:"Enviar pedido de marcação"}).click();
+    await expect(page.getByRole("heading",{name:"Pedido enviado com sucesso!"})).toBeVisible();
+    await expect(page.getByText(/Reserva temporária até/)).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width+1);
+  }
+  expect(sent).toBe(2);
+});
+
+test("receipt withdrawal requires confirmation and leaves the private reference out of the address", async ({page})=>{
+  let withdrawn=false,calls=0;
+  await page.route("**/api/appointment-receipts/inspect",async route=>{
+    expect(route.request().postDataJSON()).toEqual({token:testReceipt.token});
+    await route.fulfill({json:{reference:testReceipt.reference,status:withdrawn?"withdrawn":"pending",requestRevision:withdrawn?2:1,holdExpiresAt:"2030-06-01T10:00:00Z",
+      location:{name:location.name,address:location.address,timeZone:location.timezone},startTime:"2030-06-01T09:00:00Z",
+      services:[{name:"Manicure",professionalName:"Ana",startTime:"2030-06-01T09:00:00Z",durationMinutes:45,priceCents:2500}],proposalExpiresAt:null}});
+  });
+  await page.route("**/api/appointment-receipts/withdraw",async route=>{
+    expect(route.request().postDataJSON()).toEqual({token:testReceipt.token,revision:1});calls++;withdrawn=true;
+    await route.fulfill({json:{status:"withdrawn",reused:false}});
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto("/consultar-marcacao#ref="+testReceipt.token);
+  await expect(page.getByRole("button",{name:"Desistir do pedido"})).toBeVisible();
+  await expect(page).toHaveURL(/\/consultar-marcacao$/);
+  await page.getByRole("button",{name:"Desistir do pedido"}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Voltar",exact:true}).click();
+  expect(calls).toBe(0);
+  await page.getByRole("button",{name:"Desistir do pedido"}).click();
+  await page.getByRole("alertdialog").getByRole("button",{name:"Confirmar desistência"}).click();
+  await expect(page.getByRole("article").getByRole("status")).toHaveText("Desistência registada");
+  await expect(page.getByRole("button",{name:"Desistir do pedido"})).toHaveCount(0);
+  expect(calls).toBe(1);
 });

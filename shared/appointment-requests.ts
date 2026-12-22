@@ -64,7 +64,7 @@ export const appointmentRequestProposalTokenSchema = z.object({
 export const appointmentRequestAvailabilitySchema = z.object({
   date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   executionMode: appointmentRequestExecutionModeSchema.optional().default("sequential"),
-  services: z.array(appointmentRequestSelectionSchema).min(1).max(12),
+  services: z.array(appointmentRequestSelectionSchema.extend({barberId:z.number().int().nonnegative()})).min(1).max(12),
 });
 
 export const appointmentRequestProposalAvailabilitySchema = z.object({
@@ -81,7 +81,7 @@ export const appointmentRequestAgreedTimeSchema = z.object({
 });
 
 export const appointmentRequestListQuerySchema = z.object({
-  status: z.enum(["pending", "proposed", "approved", "refused"]).optional(),
+  status: z.enum(["pending", "proposed", "approved", "refused", "withdrawn", "expired"]).optional(),
 });
 
 export type CreateAppointmentRequestInput = z.infer<typeof createAppointmentRequestSchema>;

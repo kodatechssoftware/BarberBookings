@@ -222,8 +222,8 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         await dialog.getByLabel("Motivo").fill("Encerramento QA revisto");
         await dialog.getByRole("button", { name: "Guardar bloqueio" }).click();
         await page.getByText("Estabelecimento encerrado · Encerramento QA revisto", { exact: true }).waitFor();
-        page.once("dialog", (confirmation) => confirmation.accept());
         await page.getByRole("listitem").filter({ hasText: "Encerramento QA revisto" }).getByRole("button", { name: "Remover", exact: true }).click();
+        await page.getByRole("alertdialog").getByRole("button",{name:"Remover bloqueio"}).click();
         await page.getByText("Estabelecimento encerrado · Encerramento QA revisto", { exact: true }).waitFor({ state: "detached" });
 
         await page.getByRole("button", { name: "Gerir horários", exact: true }).click();
@@ -304,10 +304,56 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         await page.setViewportSize({width:320,height:780});
         assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=document.documentElement.clientWidth+1));
         await page.setViewportSize({width:1366,height:900});
+        // Exercise the new booking path through the real application and disposable database.
+        await db.query("UPDATE locations SET appointment_receipts_enabled=true WHERE id=$1",[main]);
+        const policy=await page.request.patch("/api/admin/appointment-request-reservation-policy",{
+          headers:{"X-Location-Id":String(main)},data:{minutes:120,expectedMinutes:null},
+        });
+        assert.equal(policy.status(),200,await policy.text());
+        const guest=await browser!.newContext({baseURL:base,viewport:{width:390,height:844},timezoneId:"Europe/Lisbon",serviceWorkers:"block"});
+        await guest.route("**/*",route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
+        try{
+          const publicPage=await guest.newPage();
+          await publicPage.goto("/booking?location="+slug);
+          await publicPage.getByRole("button",{name:/QA Serviço/}).click();
+          await publicPage.getByRole("combobox",{name:/Profissional para QA Serviço/}).click();
+          await publicPage.getByRole("option",{name:"Sem preferência",exact:true}).click();
+          const publicCalendar=publicPage.locator(".rdp").first();
+          if(new Date(day+"T12:00:00Z").getUTCMonth()!==new Date().getUTCMonth())await publicCalendar.getByRole("button",{name:/next month/i}).click();
+          await publicCalendar.locator('button[role="gridcell"]:not(.day-outside):not([disabled])').filter({hasText:new RegExp("^"+Number(day.slice(-2))+"$")}).click();
+          const plans=publicPage.getByRole("region",{name:"Horários com profissionais atribuídos"});
+          await plans.getByRole("button").first().click();
+          await publicPage.getByLabel("Nome *").fill("QA BEAUTY Reserva");
+          await publicPage.getByLabel("Telemóvel *").fill("912345678");
+          const creation=publicPage.waitForResponse(response=>response.url().endsWith("/api/appointment-requests")&&response.request().method()==="POST");
+          await publicPage.getByRole("button",{name:"Enviar pedido de marcação"}).click();
+          const response=await creation;assert.equal(response.status(),201,await response.text());
+          const created=await response.json();assert.equal(created.request.segments[0].barberId,professional);
+          await publicPage.getByRole("heading",{name:"Pedido enviado com sucesso!"}).waitFor();
+          assert.ok(await publicPage.getByText(/Reserva temporária até/).isVisible());
+          assert.equal((await db.query("SELECT count(*)::int n FROM appointment_occupancy_periods WHERE request_id=$1",[created.request.id])).rows[0].n,1);
+          await page.getByRole("tab",{name:"Agenda",exact:true}).click();
+          await page.reload();
+          await page.getByTestId(`weekly-agenda-day-${day}`).click();
+          await page.getByTestId("agenda-pending-request-band").first().waitFor({timeout:15000});
+          const reservations=await page.request.get("/api/admin/appointment-request-reservations",{headers:{"X-Location-Id":String(main)}});
+          assert.ok((await reservations.json()).some((row:{requestId:number})=>row.requestId===created.request.id));
+          const busy=await guest.request.get("/api/appointments/public?date="+day,{headers:{"X-Location-Id":String(main)}});
+          assert.ok((await busy.json()).some((row:{id:number;barberId:number})=>row.id < -1000000000&&row.barberId===professional));
+          await publicPage.getByRole("link",{name:"Consultar pedido",exact:true}).click();
+          await publicPage.getByRole("button",{name:"Desistir do pedido",exact:true}).click();
+          await publicPage.getByRole("alertdialog").getByRole("button",{name:"Confirmar desistência"}).click();
+          await publicPage.getByText("Desistência registada",{exact:true}).first().waitFor();
+          assert.equal((await db.query("SELECT status FROM appointment_requests WHERE id=$1",[created.request.id])).rows[0].status,"withdrawn");
+          assert.equal((await db.query("SELECT count(*)::int n FROM appointment_occupancy_periods WHERE request_id=$1",[created.request.id])).rows[0].n,0);
+          assert.equal((await db.query("SELECT count(*)::int n FROM appointments WHERE customer_name='QA BEAUTY Reserva'")).rows[0].n,0);
+        }finally{await guest.close();}
+        const disabledPolicy=await page.request.patch("/api/admin/appointment-request-reservation-policy",{headers:{"X-Location-Id":String(main)},data:{minutes:null,expectedMinutes:120}});
+        assert.equal(disabledPolicy.status(),200);
         await page.getByRole("tab",{name:"Agenda",exact:true}).click();
         await page.getByRole("button",{name:"Gerir horários",exact:true}).click();
-        page.once("dialog", (confirmation) => confirmation.accept());
         await page.getByRole("listitem").filter({ hasText: day.split("-").reverse().join("/") + " · Estabelecimento" }).getByRole("button", { name: "Repor semanal" }).click();
+        await page.getByRole("alertdialog").getByRole("button",{name:"Repor horário semanal"}).click();
         await page.getByText(day.split("-").reverse().join("/") + " · Estabelecimento", { exact: true }).waitFor({ state: "detached" });
         assert.equal((await db.query("SELECT count(*)::int n FROM appointment_notification_events WHERE whatsapp_attempted_at IS NOT NULL OR email_attempted_at IS NOT NULL")).rows[0].n, 0);
         await context.close();

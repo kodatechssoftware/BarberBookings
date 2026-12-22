@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { Button } from "@/components/ui/button-custom";
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from "@/components/ui/alert-dialog";
 import { Input } from "@/components/ui/input";
 import { readAppointmentReceiptToken, rememberAppointmentReceipt, saveReceiptOnDevice, getSavedReceiptOnDevice, forgetSavedReceipt } from "@/lib/appointment-receipt-session";
 import {
@@ -15,6 +16,8 @@ const stateLabels: Record<PublicAppointmentReceipt["status"], string> = {
   pending: "Pedido a aguardar confirmação",
   proposed: "Proposta de horário disponível",
   refused: "Pedido não confirmado",
+  withdrawn: "Desistência registada",
+  expired: "Reserva temporária expirada",
   booked: "Marcação confirmada",
   completed: "Marcação concluída",
   cancelled: "Marcação cancelada",
@@ -46,6 +49,19 @@ export default function AppointmentReceipt() {
   const [copied, setCopied] = useState(false);
   const [manualCopy, setManualCopy] = useState(false);
   const [attempt, setAttempt] = useState(0);
+  const [withdrawing,setWithdrawing]=useState(false);
+  const [withdrawMessage,setWithdrawMessage]=useState("");
+  async function withdraw(){
+    if(!receipt?.requestRevision||withdrawing)return;
+    setWithdrawing(true);setWithdrawMessage("");
+    try{
+      const response=await fetch("/api/appointment-receipts/withdraw",{method:"POST",credentials:"omit",cache:"no-store",referrerPolicy:"no-referrer",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,revision:receipt.requestRevision})});
+      if(response.ok){setWithdrawMessage("Desistência registada.");refreshReceipt();}
+      else if(response.status===409){setWithdrawMessage("O pedido foi alterado. Consulte o estado atualizado.");refreshReceipt();}
+      else setWithdrawMessage("Não foi possível desistir do pedido. Tente consultar o estado novamente.");
+    }catch{setWithdrawMessage("Não foi possível confirmar a desistência. Atualize o estado antes de repetir.");refreshReceipt();}
+    finally{setWithdrawing(false);}
+  }
 
   function refreshReceipt() {
     setCopied(false);
@@ -149,6 +165,7 @@ export default function AppointmentReceipt() {
           <AppointmentServiceSchedule services={receipt.services} timeZone={receipt.location.timeZone} />
         </section>
         {receipt.status === "pending" && <p className="text-sm">O horário foi pedido e ainda aguarda decisão do estabelecimento.</p>}
+        {receipt.holdExpiresAt && ["pending","proposed"].includes(receipt.status) && <p className="text-sm font-medium">Reserva temporária até {new Intl.DateTimeFormat("pt-PT",{timeZone:receipt.location.timeZone,dateStyle:"short",timeStyle:"short"}).format(new Date(receipt.holdExpiresAt))}.</p>}
         {receipt.proposalExpiresAt && <p className="text-sm">
           Para responder até {new Intl.DateTimeFormat("pt-PT", {
             timeZone: receipt.location.timeZone, dateStyle: "short", timeStyle: "short",
@@ -175,6 +192,10 @@ export default function AppointmentReceipt() {
             }
           }}>{copied ? "Ligação copiada" : "Copiar ligação"}</Button>
           <Button variant="ghost" onClick={refreshReceipt}>Atualizar estado</Button>
+          {receipt.requestRevision && ["pending","proposed"].includes(receipt.status) && <AlertDialog>
+            <AlertDialogTrigger asChild><Button disabled={withdrawing} variant="outline">Desistir do pedido</Button></AlertDialogTrigger>
+            <AlertDialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-md"><AlertDialogHeader><AlertDialogTitle>Desistir deste pedido?</AlertDialogTitle><AlertDialogDescription>O pedido será encerrado e os horários reservados serão libertados.</AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel>Voltar</AlertDialogCancel><AlertDialogAction disabled={withdrawing} onClick={()=>void withdraw()}>Confirmar desistência</AlertDialogAction></AlertDialogFooter></AlertDialogContent>
+          </AlertDialog>}
           {savedToken === token ? <Button variant="outline" onClick={() => { forgetSavedReceipt(); setSavedToken(""); }}>Esquecer neste dispositivo</Button>
             : <Button variant="outline" onClick={() => {
               if (saveReceiptOnDevice(token)) setSavedToken(token);
@@ -203,6 +224,7 @@ export default function AppointmentReceipt() {
           <p className="text-sm text-muted-foreground">Sem a ligação, contacte o estabelecimento.</p>
         </form>}
       </section>}
+      {withdrawMessage && <p role="status" className="rounded-lg border border-border p-3 text-sm print:hidden">{withdrawMessage}</p>}
       {error && <p role="alert" className="rounded-lg border border-border bg-card p-3 text-sm print:hidden">{error}</p>}
       <Button asChild variant="ghost" className="print:hidden"><Link href="/">Voltar ao início</Link></Button>
     </div>

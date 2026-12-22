@@ -133,6 +133,7 @@ import {
 } from "./meta-webhook";
 import { pool } from "./db";
 import { specialHoursInput, listSpecialHours, getSpecialHours, createSpecialHours, changeSpecialHours } from "./special-hours";
+import { listPendingReservationPeriods, requestHoldMinutes } from "./appointment-request-reservations";
 import { agendaBlockInput, listAgendaBlocks, getAgendaBlock, createAgendaBlock, updateAgendaBlock, removeAgendaBlock, getAgendaBusyPeriods, getShopClosureRows } from "./agenda-blocks";
 import {
   AppointmentRequestError,
@@ -142,6 +143,7 @@ import {
   createManualSeparatedAppointmentWithPool,
   getAppointmentRequestWithPool,
   inspectAppointmentReceiptWithPool,
+  withdrawAppointmentRequestWithPool,
   inspectAppointmentRequestProposalWithPool,
   listAgreedAppointmentRequestProfessionalsWithPool,
   listSeparatedServiceOffersWithPool,
@@ -2616,6 +2618,22 @@ export async function registerRoutes(
     return res.json(receipt);
   });
 
+  app.post("/api/appointment-receipts/withdraw", async (req, res) => {
+    res.set({ "Cache-Control":"no-store", "Referrer-Policy":"no-referrer" });
+    if (!applyPublicRequestRateLimit(req,res,publicAppointmentReceiptRateLimiter,"appointment-receipt-withdraw")) return;
+    if (resolvedBusinessConfig.vertical !== "beauty" || process.env.USE_MEMORY_STORAGE === "true") return res.sendStatus(404);
+    const input = z.object({token:z.string().length(43),revision:z.number().int().positive()}).strict().safeParse(req.body);
+    if (!input.success) return res.status(400).json({message:"Pedido inválido."});
+    try {
+      const result = await withdrawAppointmentRequestWithPool(pool,input.data.token,input.data.revision);
+      return result ? res.json(result) : res.status(404).json({message:"Ligação de consulta inválida ou indisponível."});
+    } catch (error) {
+      const sent = sendAppointmentRequestError(res,error,true);
+      if (sent) return sent;
+      throw error;
+    }
+  });
+
   app.use("/api", async (req, res, next) => {
     const startedAt = performanceTimingsEnabled ? performance.now() : 0;
     try {
@@ -3583,7 +3601,7 @@ export async function registerRoutes(
         pool,
         locationId,
         input,
-        appointmentRequestOptions,
+        { ...appointmentRequestOptions, publicWindow: { window: currentPublicBookingWindow(), timeZone: requestLocationTimeZone(res) } },
       );
       return res.status(result.reused ? 200 : 201).json(result);
     } catch (error) {
@@ -3666,6 +3684,32 @@ export async function registerRoutes(
       if (sent) return sent;
       throw error;
     }
+  });
+
+  app.get("/api/admin/appointment-request-reservations", requireAppointmentRequestsRead, async (req,res) => {
+    res.setHeader("Cache-Control","no-store");
+    if (resolvedBusinessConfig.vertical !== "beauty" || process.env.USE_MEMORY_STORAGE === "true") return res.json([]);
+    return res.json(await listPendingReservationPeriods(pool,Number(res.locals.locationId)));
+  });
+
+  app.get("/api/admin/appointment-request-reservation-policy", requireShopHoursManage, async (req,res) => {
+    if (resolvedBusinessConfig.vertical !== "beauty" || process.env.USE_MEMORY_STORAGE === "true") return res.sendStatus(404);
+    return res.json({minutes:await requestHoldMinutes(pool,Number(res.locals.locationId))});
+  });
+  app.patch("/api/admin/appointment-request-reservation-policy", requireShopHoursManage, async (req,res) => {
+    if (resolvedBusinessConfig.vertical !== "beauty" || process.env.USE_MEMORY_STORAGE === "true") return res.sendStatus(404);
+    const value=z.object({minutes:z.number().int().min(15).max(1440).nullable(),expectedMinutes:z.number().int().min(15).max(1440).nullable()}).strict().parse(req.body);
+    const locationId=Number(res.locals.locationId);
+    const changed=await pool.query(`
+      UPDATE ${qualifiedAppTable("locations")} location SET request_hold_minutes=$2
+      WHERE id=$1 AND is_active AND request_hold_minutes IS NOT DISTINCT FROM $3
+      AND ($2::int IS NULL OR to_jsonb(location)->>'appointment_receipts_enabled'='true')
+      RETURNING request_hold_minutes
+    `,[locationId,value.minutes,value.expectedMinutes]);
+    if (!changed.rowCount) return res.status(409).json({message:"A configuração foi alterada ou a consulta segura ainda não está ativa. Atualize os dados."});
+    await recordAuditLog(req,{action:"appointment_request.reservation_policy_updated",entityType:"location",entityId:locationId,locationId,
+      summary:"Prazo de reserva de pedidos atualizado.",metadata:{minutes:value.minutes}});
+    return res.json({minutes:value.minutes});
   });
 
   app.get("/api/admin/appointment-requests", requireAppointmentRequestsRead, async (req, res) => {

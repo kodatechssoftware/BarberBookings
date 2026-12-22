@@ -50,6 +50,7 @@ export type ValidateMultiServiceAppointmentAvailabilityInput = Pick<
   "locationId" | "startTime" | "manualOutsideHours" | "services"
 > & {
   excludeAppointmentId?: number;
+    excludeRequestId?: number;
 };
 
 export type MultiServiceRescheduleActor = {
@@ -586,6 +587,193 @@ async function resolveWorkingPeriods(
   return periods;
 }
 
+type PreviewCalendar = Awaited<ReturnType<typeof loadPreviewCalendar>>;
+
+async function loadPreviewCalendar(
+  client: PoolClient, table: (name:string)=>string, locationId:number, date:string, timeZone:string,
+  barberIds:number[], excludeAppointmentId?:number, excludeRequestId?:number,
+){
+  const bounds=getCalendarDateBounds(date,timeZone);
+  const occupied=await client.query<{barber_id:number;start_time:Date;end_time:Date}>(`
+    SELECT barber_id,start_time,end_time FROM ${table("appointment_occupancy_periods")}
+    WHERE barber_id=ANY($1::int[]) AND start_time<$3 AND end_time>$2
+      AND ($4::int IS NULL OR appointment_id IS DISTINCT FROM $4)
+      AND (hold_expires_at IS NULL OR hold_expires_at>clock_timestamp())
+      AND ($6::int IS NULL OR request_id IS DISTINCT FROM $6)
+    UNION ALL SELECT p.barber_id,b.start_time,b.end_time FROM ${table("agenda_blocks")} b
+      CROSS JOIN unnest($1::int[]) p(barber_id)
+    WHERE (b.barber_id=p.barber_id OR (b.barber_id IS NULL AND b.location_id=$5))
+      AND b.start_time<$3 AND b.end_time>$2
+  `,[barberIds,bounds.start,bounds.endExclusive,excludeAppointmentId??null,locationId,excludeRequestId??null]);
+  const shopAvailability=await client.query<{day_of_week:number;start_time:string;end_time:string;is_open:boolean}>(`
+    SELECT day_of_week,start_time,end_time,is_open FROM ${table("shop_availability")}
+    WHERE location_id=$1 ORDER BY day_of_week,start_time,end_time`,[locationId]);
+  const professionalAvailability=await client.query<{barber_id:number;day_of_week:number;start_time:string;end_time:string;is_working:boolean}>(`
+    SELECT barber_id,day_of_week,start_time,end_time,is_working FROM ${table("barber_availability")}
+    WHERE location_id=$1 AND barber_id=ANY($2::int[]) ORDER BY barber_id,day_of_week,start_time,end_time`,[locationId,barberIds]);
+  const specialRows=await listSpecialHours(client,locationId,date);
+  return {occupied:occupied.rows,shopRows:shopAvailability.rows,barberRows:professionalAvailability.rows,specialRows};
+}
+
+function previewGrid(date:string,timeZone:string,slotIntervalMinutes:number,now:Date){
+  const [year,month,day]=date.split("-").map(Number);
+  const times:Date[]=[];
+  for(let minute=0;minute<1440;minute+=slotIntervalMinutes){
+    const time=calendarDateTimeToInstant({year,month,day,hour:Math.floor(minute/60),minute:minute%60,second:0},timeZone);
+    const represented=getCalendarDateTimeParts(time,timeZone);
+    if(represented.year===year&&represented.month===month&&represented.day===day
+      &&represented.hour===Math.floor(minute/60)&&represented.minute===minute%60&&time>now) times.push(time);
+  }
+  return times;
+}
+
+function presentPlan(plan:MultiServiceAppointmentPlan){
+  return {
+    durationMinutes:plan.durationMinutes,totalPriceCents:plan.totalPriceCents,
+    segments:plan.segments.map(segment=>({
+      position:segment.position,executionStage:segment.executionStage,serviceId:segment.serviceId,barberId:segment.barberId,
+      startOffsetMinutes:Math.round((+segment.startTime-+plan.startTime)/60000),durationMinutes:segment.durationMinutes,
+      bufferBeforeMinutes:segment.bufferBeforeMinutesSnapshot,bufferAfterMinutes:segment.bufferAfterMinutesSnapshot,
+      serviceName:segment.serviceNameSnapshot,priceCents:segment.servicePriceCentsSnapshot,
+    })),
+  };
+}
+
+function boundedAssignments(choices:MultiServiceSegmentTerms[][],limit=128){
+  // Breadth-first exploration of indices considers alternatives for every
+  // service before exhausting the catalogue of any single professional.
+  const queue=[choices.map(()=>0)],seen=new Set([queue[0].join(",")]);
+  const assignments:MultiServiceSegmentTerms[][]=[];
+  for(let cursor=0;cursor<queue.length&&assignments.length<limit;cursor++){
+    const indices=queue[cursor];assignments.push(indices.map((index,position)=>choices[position][index]));
+    for(let position=0;position<indices.length;position++){
+      if(indices[position]+1>=choices[position].length)continue;
+      const next=[...indices];next[position]++;
+      const key=next.join(",");if(!seen.has(key)){seen.add(key);queue.push(next);}
+    }
+  }
+  return {assignments,limited:queue.length>assignments.length};
+}
+
+async function previewFlexibleAvailabilityWithClient(
+  client:PoolClient,table:(name:string)=>string,input:{locationId:number;date:string;services:MultiServiceSelection[];
+    executionMode?:AppointmentRequestExecutionMode;slotIntervalMinutes:number;now?:Date},timeZone:string,options:MultiServiceEngineOptions,
+){
+  const {rows}=await client.query<{service_id:number;barber_id:number;name:string;price_cents:number;duration_minutes:number;buffer_before_minutes:number;buffer_after_minutes:number}>(`
+    SELECT s.id service_id,a.barber_id,s.name,coalesce(o.price_override,s.price) price_cents,
+      coalesce(o.duration_override,s.duration) duration_minutes,o.buffer_before_minutes,o.buffer_after_minutes
+    FROM ${table("services")} s JOIN ${table("service_locations")} o ON o.service_id=s.id AND o.location_id=$1 AND o.is_active
+    JOIN ${table("barber_services")} a ON a.service_id=s.id AND a.location_id=o.location_id
+    JOIN ${table("barber_locations")} l ON l.barber_id=a.barber_id AND l.location_id=a.location_id AND l.is_active
+    JOIN ${table("barbers")} p ON p.id=a.barber_id AND p.is_visible
+    WHERE s.id=ANY($2::int[]) ORDER BY a.barber_id,s.id
+    FOR SHARE OF s,o,a,l,p
+  `,[input.locationId,input.services.map(s=>s.serviceId)]);
+  const choices=input.services.map(selection=>rows.filter(r=>r.service_id===selection.serviceId
+    &&(!selection.barberId||selection.barberId===r.barber_id)).map(r=>({
+      serviceId:r.service_id,barberId:r.barber_id,serviceName:r.name,priceCents:r.price_cents,durationMinutes:r.duration_minutes,
+      bufferBeforeMinutes:r.buffer_before_minutes,bufferAfterMinutes:r.buffer_after_minutes,
+    })));
+  if(choices.some(available=>!available.length))throw new MultiServiceScopeError();
+  const calendar=await loadPreviewCalendar(client,table,input.locationId,input.date,timeZone,
+    Array.from(new Set(rows.map(r=>r.barber_id))));
+  const occupiedByProfessional=new Map<number,PreviewCalendar["occupied"]>();
+  for(const period of calendar.occupied){
+    const list=occupiedByProfessional.get(period.barber_id)??[];
+    list.push(period);occupiedByProfessional.set(period.barber_id,list);
+  }
+  const slots=previewGrid(input.date,timeZone,input.slotIntervalMinutes,input.now??new Date());
+  const representative=choices.map(c=>c[0]);
+  const pairs=await loadParallelServiceCompatibilityWithClient(client,input.locationId,input.services.map(s=>s.serviceId),table);
+  const parallelEnabled=await isBeautyV2FeatureEnabledWithClient(client,input.locationId,"parallelServiceScheduling",options,table);
+  const combinations=boundedAssignments(choices);
+  const parallelChoices=parallelEnabled?combinations.assignments.map(assignment=>assignParallelExecutionStages(assignment,pairs))
+    .filter(terms=>terms.some((term,index)=>term.executionStage!==index)):[];
+  let partialEligible=false;
+  const distinctPartial=choices.length===2?choices[0].flatMap(a=>choices[1].filter(b=>b.barberId!==a.barberId).map(b=>[a,b])):[];
+  if(distinctPartial.length)partialEligible=await canSchedulePartialOverlap(client,input.locationId,distinctPartial[0],options,table);
+  const separatedEligible=await canScheduleServicesSeparately(client,table,input.locationId,representative);
+  const mode=input.executionMode??"sequential";
+  const sampleTime=calendarDateTimeToInstant({...getCalendarDateTimeParts(new Date(input.date+"T12:00:00Z"),timeZone),hour:12,minute:0,second:0},timeZone);
+  const sampleSeq=planAppointmentServices(sampleTime,representative,1);
+  const sampleParallel=parallelChoices.length?planAppointmentServices(sampleTime,parallelChoices[0],1):null;
+  async function fit(plan:MultiServiceAppointmentPlan){
+    try{
+      const periods=await resolveWorkingPeriods(client,plan,input.locationId,timeZone,table,calendar);
+      assertMultiServicePlanFitsWorkingPeriods(plan,timeZone,periods);
+    }catch(error){if(error instanceof MultiServiceAppointmentValidationError)return false;throw error;}
+    return !plan.occupancyPeriods.some(period=>(occupiedByProfessional.get(period.barberId)??[]).some(row=>new Date(row.start_time)<period.endTime&&new Date(row.end_time)>period.startTime));
+  }
+  async function planIfAvailable(start:Date,terms:MultiServiceSegmentTerms[]){
+    try{const plan=planAppointmentServices(start,terms,1);return await fit(plan)?plan:null;}
+    catch(error){if(error instanceof MultiServiceAppointmentValidationError)return null;throw error;}
+  }
+  const individualAvailability=new Map<string,Date[]>();
+  if(mode==="separated"||mode==="partial"){
+    for(const terms of choices)for(const term of terms){
+      const key=`${term.serviceId}:${term.barberId}`;
+      if(individualAvailability.has(key))continue;
+      const starts:Date[]=[];
+      for(const slot of slots)if(await planIfAvailable(slot,[{...term,executionStage:0}]))starts.push(slot);
+      individualAvailability.set(key,starts);
+    }
+  }
+  const availabilityOf=(term:MultiServiceSegmentTerms)=>individualAvailability.get(`${term.serviceId}:${term.barberId}`)??[];
+  async function choosePlan(start:Date){
+    if(mode==="sequential"){
+      const selected:MultiServiceSegmentTerms[]=[];
+      for(let index=0,offset=0;index<choices.length;index++){
+        const segmentStart=new Date(+start+offset*60000);
+        let chosen:MultiServiceSegmentTerms|undefined;
+        for(const candidate of choices[index])if(await planIfAvailable(segmentStart,[{...candidate,executionStage:0}])){chosen=candidate;break;}
+        if(!chosen)return null;
+        selected.push({...chosen,executionStage:index});offset+=chosen.durationMinutes;
+      }
+      return planIfAvailable(start,selected);
+    }
+    if(mode==="parallel"){
+      for(const terms of parallelChoices){const plan=await planIfAvailable(start,terms);if(plan)return plan;}
+      return null;
+    }
+    if(mode==="partial"&&!partialEligible||mode==="separated"&&!separatedEligible)return null;
+    const assignments=mode==="partial"?distinctPartial:combinations.assignments;
+    for(const terms of assignments){
+      if(!availabilityOf(terms[0]).some(time=>+time===+start))continue;
+      if(mode==="partial"){
+        for(const second of availabilityOf(terms[1])){
+          if(second<=start||+second>=+start+terms[0].durationMinutes*60000)continue;
+          const plan=await planIfAvailable(start,withSeparatedServiceStarts(terms,start,[start,second],true));
+          if(plan)return plan;
+        }
+      }else{
+        // A genuine separated plan must include at least one free interval.
+        for(let gap=1;gap<terms.length;gap++){
+          const selected=[start];
+          for(let index=1;index<terms.length;index++){
+            const previousEnd=+selected[index-1]+terms[index-1].durationMinutes*60000;
+            const candidate=availabilityOf(terms[index]).find(time=>gap===index?+time>previousEnd:+time>=previousEnd);
+            if(!candidate)break;
+            selected.push(candidate);
+          }
+          if(selected.length===terms.length){const plan=await planIfAvailable(start,withSeparatedServiceStarts(terms,start,selected));if(plan)return plan;}
+        }
+      }
+    }
+    return null;
+  }
+  const flexiblePlans=[];
+  for(const start of slots){
+    const plan=await choosePlan(start);
+    if(plan)flexiblePlans.push({startTime:start.toISOString(),segmentStarts:plan.segments.map(segment=>segment.startTime.toISOString()),...presentPlan(plan)});
+  }
+  const defaultPlan=mode==="parallel"&&sampleParallel?sampleParallel:sampleSeq;
+  return {date:input.date,timeZone,starts:flexiblePlans.map(p=>p.startTime),executionMode:mode,
+    partialEligible,partialOverlap:mode==="partial",separatedEligible,parallelEligible:parallelChoices.length>0,
+    sequentialDurationMinutes:sampleSeq.durationMinutes,parallelDurationMinutes:sampleParallel?.durationMinutes??null,
+    ...presentPlan(defaultPlan),flexiblePlans,
+    searchLimited:combinations.limited&&mode!=="sequential"&&mode!=="partial"};
+}
+
 export async function previewSequentialAppointmentAvailabilityWithPool(
   databasePool: Pool,
   input: {
@@ -594,6 +782,7 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
     services: MultiServiceSelection[];
     executionMode?: AppointmentRequestExecutionMode;
     excludeAppointmentId?: number;
+    excludeRequestId?: number;
     slotIntervalMinutes: number;
     now?: Date;
   },
@@ -617,6 +806,11 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
     `, [input.locationId]);
     if (!location.rows[0]) throw new MultiServiceScopeError("A localização não está disponível.");
     const timeZone = location.rows[0].timezone;
+    if (input.services.some(selection=>selection.barberId===0)) {
+      const result=await previewFlexibleAvailabilityWithClient(client,table,input,timeZone,options);
+      await client.query("COMMIT");
+      return result;
+    }
     const currentTerms = await resolveAppointmentServiceTermsWithClient(client, input.locationId, input.services, table);
     const snapshotTerms = options.termsSnapshot
       ? options.termsSnapshot.map((snapshot, index) => {
@@ -683,37 +877,8 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
       ? (parallelTerms ?? sequentialTerms)
       : executionMode === "parallel" ? parallelTerms! : sequentialTerms;
     const [year, month, day] = input.date.split("-").map(Number);
-    const bounds = getCalendarDateBounds(input.date, timeZone);
-    const barberIds = Array.from(new Set(input.services.map((selection) => selection.barberId)));
-    const occupied = await client.query<{ barber_id: number; start_time: Date; end_time: Date }>(`
-      SELECT barber_id, start_time, end_time
-      FROM ${table("appointment_occupancy_periods")}
-      WHERE barber_id = ANY($1::int[])
-        AND start_time < $3 AND end_time > $2
-        AND ($4::int IS NULL OR appointment_id <> $4)
-      UNION ALL
-      SELECT p.barber_id, b.start_time, b.end_time
-      FROM ${table("agenda_blocks")} b CROSS JOIN unnest($1::int[]) AS p(barber_id)
-      WHERE (b.barber_id = p.barber_id OR (b.barber_id IS NULL AND b.location_id = $5))
-        AND b.start_time < $3 AND b.end_time > $2
-    `, [barberIds, bounds.start, bounds.endExclusive, input.excludeAppointmentId ?? null, input.locationId]);
-    const shopAvailability = await client.query<{
-      day_of_week: number; start_time: string; end_time: string; is_open: boolean;
-    }>(`
-      SELECT day_of_week, start_time, end_time, is_open
-      FROM ${table("shop_availability")}
-      WHERE location_id = $1
-      ORDER BY day_of_week, start_time, end_time
-    `, [input.locationId]);
-    const professionalAvailability = await client.query<{
-      barber_id: number; day_of_week: number; start_time: string; end_time: string; is_working: boolean;
-    }>(`
-      SELECT barber_id, day_of_week, start_time, end_time, is_working
-      FROM ${table("barber_availability")}
-      WHERE location_id = $1 AND barber_id = ANY($2::int[])
-      ORDER BY barber_id, day_of_week, start_time, end_time
-    `, [input.locationId, barberIds]);
-    const specialRows = await listSpecialHours(client, input.locationId, input.date);
+    const barberIds = Array.from(new Set(input.services.map((selection)=>selection.barberId)));
+    const calendar=await loadPreviewCalendar(client,table,input.locationId,input.date,timeZone,barberIds,input.excludeAppointmentId,input.excludeRequestId);
     const availabilityTerms = individualStarts
       ? sequentialTerms.map((term) => [{ ...term, executionStage: 0 }])
       : [terms];
@@ -737,16 +902,16 @@ export async function previewSequentialAppointmentAvailabilityWithPool(
         const plan = planAppointmentServices(startTime, candidateTerms, 1);
         try {
           const periods = await resolveWorkingPeriods(client, plan, input.locationId, timeZone, table, {
-            shopRows: shopAvailability.rows,
-            barberRows: professionalAvailability.rows,
-          specialRows,
+            shopRows: calendar.shopRows,
+            barberRows: calendar.barberRows,
+          specialRows: calendar.specialRows,
           });
           assertMultiServicePlanFitsWorkingPeriods(plan, timeZone, periods);
         } catch (error) {
           if (error instanceof MultiServiceAppointmentValidationError) continue;
           throw error;
         }
-        const conflict = plan.occupancyPeriods.some((period) => occupied.rows.some((row) =>
+        const conflict = plan.occupancyPeriods.some((period) => calendar.occupied.some((row) =>
           row.barber_id === period.barberId
           && new Date(row.start_time) < period.endTime
           && new Date(row.end_time) > period.startTime));
@@ -876,7 +1041,9 @@ export async function validateMultiServiceAppointmentAvailabilityInTransaction(
       SELECT appointment_id
       FROM ${table("appointment_occupancy_periods")}
       WHERE barber_id = $1 AND start_time < $2 AND end_time > $3
-        AND ($4::int IS NULL OR appointment_id <> $4)
+        AND ($4::int IS NULL OR appointment_id IS DISTINCT FROM $4)
+        AND (hold_expires_at IS NULL OR hold_expires_at > clock_timestamp())
+        AND ($6::int IS NULL OR request_id IS DISTINCT FROM $6)
       UNION ALL
       SELECT 0 FROM ${table("agenda_blocks")} b
       WHERE (b.barber_id = $1 OR (b.barber_id IS NULL AND b.location_id = $5))
@@ -888,6 +1055,7 @@ export async function validateMultiServiceAppointmentAvailabilityInTransaction(
       utcTimestamp(period.startTime),
       input.excludeAppointmentId ?? null,
       input.locationId,
+      input.excludeRequestId ?? null,
     ]);
     if (conflict.rowCount) throw new MultiServiceConflictError();
   }
@@ -1273,7 +1441,8 @@ export async function previewMultiServiceRescheduleAvailabilityWithPool(
         SELECT barber_id, start_time, end_time
         FROM ${context.table("appointment_occupancy_periods")}
         WHERE barber_id = ANY($1::int[])
-          AND appointment_id <> $2
+          AND appointment_id IS DISTINCT FROM $2
+          AND (hold_expires_at IS NULL OR hold_expires_at > clock_timestamp())
           AND start_time < $4 AND end_time > $3
         UNION ALL
         SELECT p.barber_id, b.start_time, b.end_time

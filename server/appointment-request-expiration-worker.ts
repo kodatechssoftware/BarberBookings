@@ -1,5 +1,5 @@
 import { pool } from "./db";
-import { expireDueAppointmentRequestProposalsWithPool } from "./appointment-request-engine";
+import { expireDueAppointmentRequestProposalsWithPool, expireDueAppointmentRequestReservationsWithPool } from "./appointment-request-engine";
 import { resolvedBusinessConfig } from "./runtime-environment";
 import { parseBeautyV2MasterSwitch } from "@shared/business/v2-features";
 
@@ -8,10 +8,14 @@ export type AppointmentRequestExpirationWorkerDependencies = {
 };
 
 export const defaultAppointmentRequestExpirationWorkerDependencies: AppointmentRequestExpirationWorkerDependencies = {
-  expireDue: () => expireDueAppointmentRequestProposalsWithPool(pool, {
-    masterEnabled: parseBeautyV2MasterSwitch(process.env.BEAUTY_V2_FEATURES_ENABLED),
-    businessVertical: resolvedBusinessConfig.vertical,
-  }),
+  expireDue: async () => {
+    const options = {
+      masterEnabled: parseBeautyV2MasterSwitch(process.env.BEAUTY_V2_FEATURES_ENABLED),
+      businessVertical: resolvedBusinessConfig.vertical,
+    };
+    return await expireDueAppointmentRequestReservationsWithPool(pool, options)
+      + await expireDueAppointmentRequestProposalsWithPool(pool, options);
+  },
 };
 
 export function startAppointmentRequestExpirationWorker(

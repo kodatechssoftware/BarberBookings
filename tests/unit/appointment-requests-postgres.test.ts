@@ -100,6 +100,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "0041_beauty_partial_service_overlap.sql",
       "0046_agenda_blocks.sql",
       "0047_agenda_special_hours.sql",
+      "0048_beauty_pending_request_reservations.sql",
     ]) {
       await copyFile(path.resolve("migrations", migration), path.join(migrationsDirectory, migration));
     }
@@ -2624,12 +2625,122 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       assert.equal((await pool!.query("SELECT 1 FROM appointment_occupancy_periods WHERE appointment_id = $1", [acceptedId])).rowCount, 0);
       assert.equal((await multiServiceEngine.getMultiServiceAppointmentSegmentsWithPool(pool!, acceptedId)).length, 2);
     });
+    await t.test("temporary reservations protect occupancy and expire, withdraw, transfer and approve atomically", async () => {
+      const db=pool!;
+      await db.query("UPDATE locations SET request_hold_minutes=120, appointment_receipts_enabled=true WHERE id=1");
+      const at=(day:number,time="10:00")=>new Date(`2037-01-${String(day).padStart(2,"0")}T${time}:00Z`);
+      const draft=(day:number,phone:string,time="10:00")=>({...input(at(day,time).toISOString()),customerPhone:phone,idempotencyKey:randomUUID()});
+      const holdOptions={...options,appointmentRemindersEnabled:true,now:()=>new Date("2037-01-01T08:00:00Z")};
+      const historical=(await db.query("SELECT count(*)::int AS n FROM appointment_requests WHERE hold_expires_at IS NOT NULL")).rows[0].n;
+      assert.equal(historical,0,"enabling the setting never reserves historical requests");
+      const original=draft(5,"+351910000040");
+      const [first,replay]=await Promise.all([0,1].map(()=>engine.createAppointmentRequestWithPool(db,1,original,holdOptions)));
+      assert.equal(first.request.id,replay.request.id);
+      assert.equal(Number(first.reused)+Number(replay.reused),1);
+      const heldId=first.request.id;
+      assert.equal(first.request.holdExpiresAt?.toISOString(),"2037-01-01T10:00:00.000Z");
+      const holds=await db.query("SELECT request_id,barber_id,start_time,end_time FROM appointment_occupancy_periods WHERE request_id=$1",[heldId]);
+      assert.equal(holds.rowCount,1);
+      const hidden=(await multiServiceEngine.previewSequentialAppointmentAvailabilityWithPool(db,{
+        locationId:1,date:"2037-01-05",services:original.services,slotIntervalMinutes:15,now:holdOptions.now(),
+      },holdOptions)).starts;
+      assert.ok(!hidden.includes(at(5).toISOString()));
+      await assert.rejects(engine.createAppointmentRequestWithPool(db,1,draft(5,"+351910000041"),holdOptions));
+      await assert.rejects(engine.createAppointmentRequestWithPool(db,1,draft(6,original.customerPhone),holdOptions),/contacto/i);
+      await assert.rejects(multiServiceEngine.createMultiServiceAppointmentWithPool(db,{
+        locationId:1,startTime:at(5),customerName:"QA direct conflict",customerPhone:"+351910000099",cancelToken:randomUUID(),services:original.services,
+      },{...holdOptions,minimumSegments:1}));
+      const proposal=await engine.proposeAppointmentRequestTimeWithPool(db,heldId,1,{
+        startTime:at(6),expiresAt:new Date("2037-01-01T15:00:00Z"),commandKey:randomUUID(),
+      },admin,holdOptions);
+      assert.equal(proposal.proposal?.expiresAt.toISOString(),"2037-01-01T10:00:00.000Z");
+      const moved=await db.query("SELECT start_time FROM appointment_occupancy_periods WHERE request_id=$1",[heldId]);
+      assert.equal(moved.rowCount,1);
+      assert.equal(moved.rows[0].start_time.toISOString().slice(0,10),"2037-01-06");
+      const expired=await engine.expireDueAppointmentRequestReservationsWithPool(db,{...holdOptions,now:()=>new Date("2037-01-01T10:01:00Z")});
+      assert.equal(expired,1);
+      assert.equal((await engine.getAppointmentRequestWithPool(db,heldId,1,holdOptions))?.status,"expired");
+      assert.equal((await db.query("SELECT 1 FROM appointment_occupancy_periods WHERE request_id=$1",[heldId])).rowCount,0);
+      assert.equal(await engine.expireDueAppointmentRequestReservationsWithPool(db,{...holdOptions,now:()=>new Date("2037-01-01T10:01:00Z")}),0);
+      const withdrawn=await engine.createAppointmentRequestWithPool(db,1,draft(7,"+351910000042"),holdOptions);
+      assert.ok(withdrawn.receipt);
+      const closed=await engine.withdrawAppointmentRequestWithPool(db,withdrawn.receipt.token,withdrawn.request.revision,holdOptions);
+      assert.equal(closed?.status,"withdrawn");
+      assert.equal((await engine.withdrawAppointmentRequestWithPool(db,withdrawn.receipt.token,withdrawn.request.revision,holdOptions))?.reused,true);
+      assert.equal((await engine.inspectAppointmentReceiptWithPool(db,withdrawn.receipt.token))?.status,"withdrawn");
+      assert.equal((await db.query("SELECT 1 FROM appointment_occupancy_periods WHERE request_id=$1",[withdrawn.request.id])).rowCount,0);
+      assert.equal((await db.query("SELECT count(*)::int n FROM appointment_request_events WHERE request_id=$1 AND event_type='request_withdrawn'",[withdrawn.request.id])).rows[0].n,1);
+      const competing=await Promise.allSettled(["+351910000043","+351910000044"].map(phone=>engine.createAppointmentRequestWithPool(db,1,draft(8,phone),holdOptions)));
+      const winner=competing.find((r): r is PromiseFulfilledResult<Awaited<ReturnType<typeof engine.createAppointmentRequestWithPool>>>=>r.status==="fulfilled");
+      assert.ok(winner);
+      assert.equal(competing.filter(r=>r.status==="fulfilled").length,1);
+      const confirmed=await Promise.all([0,1].map(()=>engine.approveAppointmentRequestWithPool(db,winner.value.request.id,1,admin,holdOptions)));
+      assert.equal(confirmed[0].appointment.id,confirmed[1].appointment.id);
+      assert.equal((await db.query("SELECT 1 FROM appointment_occupancy_periods WHERE request_id=$1",[winner.value.request.id])).rowCount,0);
+      assert.equal((await db.query("SELECT count(*)::int n FROM appointment_notification_events WHERE appointment_id=$1 AND event_type='appointment_confirmation'",[confirmed[0].appointment.id])).rows[0].n,1);
+      assert.ok(winner.value.receipt);
+      await assert.rejects(engine.withdrawAppointmentRequestWithPool(db,winner.value.receipt.token,winner.value.request.revision,holdOptions));
+      const stale=await engine.createAppointmentRequestWithPool(db,1,draft(9,"+351910000045"),holdOptions);
+      // The scheduler may be stopped. Expired occupancy still cannot obstruct a new booking.
+      const expiredClient=await db.connect();
+      try{
+        await expiredClient.query("BEGIN");
+        await expiredClient.query("UPDATE appointment_requests SET hold_expires_at=clock_timestamp()-interval '1 second' WHERE id=$1",[stale.request.id]);
+        await expiredClient.query("UPDATE appointment_occupancy_periods SET hold_expires_at=(SELECT hold_expires_at FROM appointment_requests WHERE id=$1) WHERE request_id=$1",[stale.request.id]);
+        await expiredClient.query("COMMIT");
+      }finally{expiredClient.release();}
+      const afterExpiry=await multiServiceEngine.createMultiServiceAppointmentWithPool(db,{
+        locationId:1,startTime:at(9),customerName:"QA after expiry",customerPhone:"+351910000098",cancelToken:randomUUID(),services:original.services,
+      },{...holdOptions,minimumSegments:1});
+      assert.ok(afterExpiry.appointment.id);
+      assert.equal((await db.query("SELECT 1 FROM appointment_occupancy_periods WHERE request_id=$1",[stale.request.id])).rowCount,0);
+      assert.equal(await engine.expireDueAppointmentRequestReservationsWithPool(db,holdOptions),1);
+      const contested=await engine.createAppointmentRequestWithPool(db,1,draft(10,"+351910000046"),holdOptions);
+      const choice=await Promise.allSettled([
+        engine.approveAppointmentRequestWithPool(db,contested.request.id,1,admin,holdOptions),
+        engine.withdrawAppointmentRequestWithPool(db,contested.receipt!.token,contested.request.revision,holdOptions),
+      ]);
+      assert.equal(choice.filter(r=>r.status==="fulfilled").length,1);
+      const final=(await engine.getAppointmentRequestWithPool(db,contested.request.id,1,holdOptions))!;
+      assert.ok(["approved","withdrawn"].includes(final.status));
+      assert.equal((await db.query("SELECT count(*)::int n FROM appointment_occupancy_periods WHERE request_id=$1",[contested.request.id])).rows[0].n,0);
+      await db.query("UPDATE locations SET request_hold_minutes=NULL WHERE id=1");
+    });
+
+    await t.test("flexible selection returns concrete compatible professionals for all scheduling modes", async () => {
+      const db=pool!;
+      await db.query("UPDATE locations SET request_hold_minutes=NULL WHERE id=1");
+      await db.query("INSERT INTO barber_services (barber_id,service_id,location_id) VALUES (2,1,1) ON CONFLICT DO NOTHING");
+      await db.query("UPDATE barbers SET is_visible=true WHERE id IN (1,2,3)");
+      await db.query("UPDATE parallel_service_compatibilities SET allow_same_start=true,allow_partial_overlap=true WHERE location_id=1 AND first_service_id=1 AND second_service_id=3");
+      await db.query("UPDATE locations SET partial_service_overlap_enabled=true WHERE id=1");
+      await db.query("INSERT INTO beauty_separated_service_offers (location_id,service_id) VALUES (1,1),(1,3) ON CONFLICT DO NOTHING");
+      const day="2037-02-13", at=(time:string)=>new Date(day+"T"+time+":00Z");
+      await db.query(`INSERT INTO appointments(location_id,barber_id,service_id,start_time,duration_minutes,customer_name,customer_phone,cancel_token)
+        VALUES(1,1,1,$1,30,'QA occupied','', $2)`,[at("10:00"),randomUUID()]);
+      const services=[{serviceId:1,barberId:0},{serviceId:3,barberId:3}];
+      for(const mode of ["sequential","parallel","separated","partial"] as const){
+        const preview=await multiServiceEngine.previewSequentialAppointmentAvailabilityWithPool(db,{locationId:1,date:day,executionMode:mode,
+          services,slotIntervalMinutes:15,now:new Date("2037-02-12T08:00:00Z")},options);
+        assert.ok("flexiblePlans" in preview&&preview.flexiblePlans&&preview.flexiblePlans.length>0,mode);
+        const plan=preview.flexiblePlans.find(p=>p.startTime===at("10:00").toISOString());
+        assert.ok(plan,mode);
+        assert.equal(plan.segments[0].barberId,2,mode);
+        assert.equal(plan.segments[1].barberId,3,mode);
+        const exact={...input(plan.startTime),executionMode:mode,idempotencyKey:randomUUID(),customerPhone:"+351910000050",
+          services:plan.segments.map(({serviceId,barberId})=>({serviceId,barberId})),
+          ...(["separated","partial"].includes(mode)?{segmentStarts:plan.segmentStarts.map(s=>new Date(s))}:{})};
+        const request=await engine.createAppointmentRequestWithPool(db,1,exact,options);
+        assert.deepEqual(request.request.segments.map(s=>s.barberId),[2,3]);
+      }
+    });
+
   } finally {
     if (timeoutPool) await timeoutPool.end().catch(() => undefined);
     if (applicationPool) await applicationPool.end().catch(() => undefined);
     if (pool) await pool.end().catch(() => undefined);
     if (started) await stopEmbeddedPostgres(postgres, databaseDir).catch(() => undefined);
-    await rm(databaseDir, { recursive: true, force: true });
+    await rm(databaseDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     await rm(migrationsDirectory, { recursive: true, force: true });
   }
 });

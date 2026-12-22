@@ -11,9 +11,11 @@ export type AppointmentReceiptLink = { token: string; expiresAt: string; referen
 
 export type PublicAppointmentReceipt = {
   reference: string;
-  status: "pending" | "proposed" | "refused" | "booked" | "completed" | "cancelled" | "late_cancelled" | "no_show";
+  status: "pending" | "proposed" | "refused" | "withdrawn" | "expired" | "booked" | "completed" | "cancelled" | "late_cancelled" | "no_show";
   location: { name: string; address: string; timeZone: string };
   startTime: string;
   services: AppointmentServiceScheduleEntry<string>[];
   proposalExpiresAt: string | null;
+  requestRevision?: number;
+  holdExpiresAt?: string | null;
 };

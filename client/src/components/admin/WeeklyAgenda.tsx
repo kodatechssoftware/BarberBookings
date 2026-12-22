@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { cn } from "@/lib/utils";
 import { getPortugueseHoliday } from "@shared/portuguese-holidays";
 import type { AgendaBlock } from "@shared/agenda-blocks";
+type CalendarBusyPeriod = AgendaBlock & {requestId?:number};
 import type { AppointmentStatus } from "@/hooks/use-appointments";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import { useBusinessBranding } from "@/business/use-business-branding";
@@ -107,25 +108,29 @@ function HolidayLabel({ date }: { date: Date }) {
   return holiday ? <span className="block whitespace-normal text-[10px] font-medium leading-tight text-amber-300" title={holiday}>Feriado · {holiday}</span> : null;
 }
 
-function blocksOnDay(blocks: AgendaBlock[], date: Date) {
+function blocksOnDay(blocks: CalendarBusyPeriod[], date: Date) {
   const start = new Date(date);
   start.setHours(0, 0, 0, 0);
   const end = addDays(start, 1);
   return blocks.filter((block) => new Date(block.startTime) < end && new Date(block.endTime) > start);
 }
 
-function BlockDayLabel({ blocks, date }: { blocks: AgendaBlock[]; date: Date }) {
+function BlockDayLabel({ blocks, date }: { blocks: CalendarBusyPeriod[]; date: Date }) {
   const matches = blocksOnDay(blocks, date);
   if (!matches.length) return null;
-  return <span className="block text-[10px] leading-tight text-orange-300">{matches.some((block) => block.barberId === null)
-    ? "Encerramento" : matches.length === 1 ? "1 bloqueio" : `${matches.length} bloqueios`}</span>;
+  const pending = new Set(matches.flatMap(block=>block.requestId===undefined?[]:[block.requestId])).size;
+  const normal = matches.filter(block=>block.requestId===undefined);
+  return <>
+    {normal.length>0&&<span className="block text-[10px] leading-tight text-orange-300">{normal.some(block=>block.barberId===null)?"Encerramento":normal.length===1?"1 bloqueio":`${normal.length} bloqueios`}</span>}
+    {pending>0&&<span className="block text-[10px] leading-tight text-sky-300">{pending===1?"1 pedido pendente":`${pending} pedidos pendentes`}</span>}
+  </>;
 }
 
 function BlockBands({ blocks, day, startMinutes, endMinutes, barberId }: {
-  blocks: AgendaBlock[]; day: Date; startMinutes: number; endMinutes: number; barberId?: number;
+  blocks: CalendarBusyPeriod[]; day: Date; startMinutes: number; endMinutes: number; barberId?: number;
 }) {
   const midnight = new Date(day); midnight.setHours(0, 0, 0, 0);
-  return blocksOnDay(blocks, day).filter((block) => block.barberId === null || block.barberId === barberId)
+  return blocksOnDay(blocks, day).filter((block) => block.barberId === null || block.barberId === barberId || (barberId === undefined && block.requestId !== undefined))
     .map((block) => {
       const from = new Date(block.startTime);
       const to = new Date(block.endTime);
@@ -133,10 +138,10 @@ function BlockBands({ blocks, day, startMinutes, endMinutes, barberId }: {
       const starts = Math.max(startMinutes, from < midnight ? 0 : from.getHours() * 60 + from.getMinutes());
       const ends = Math.min(endMinutes, to >= nextDay ? 1440 : to.getHours() * 60 + to.getMinutes());
       if (ends <= starts) return null;
-      return <div key={block.id} title={block.reason} data-testid="agenda-block-band"
-        className="pointer-events-none absolute inset-x-1 z-[1] overflow-hidden rounded border border-orange-400/40 bg-orange-400/15 p-1 text-[10px] text-orange-200"
+      return <div key={block.id} title={block.reason} data-testid={block.requestId === undefined ? "agenda-block-band" : "agenda-pending-request-band"}
+        className={cn("pointer-events-none absolute inset-x-1 z-[1] overflow-hidden rounded border p-1 text-[10px]",block.requestId===undefined?"border-orange-400/40 bg-orange-400/15 text-orange-200":"border-sky-400/55 bg-sky-400/20 text-sky-100")}
         style={{ top: getAgendaTopPx(starts, startMinutes), height: getAgendaHeightPx(starts, ends) }}>
-        {block.barberId === null ? "Encerrado" : "Bloqueado"} · {block.reason}
+        {block.requestId!==undefined ? "Pendente de aprovação" : <>{block.barberId === null ? "Encerrado" : "Bloqueado"} · {block.reason}</>}
       </div>;
     });
 }
@@ -670,7 +675,7 @@ export function WeeklyAgenda({
   canFilterBarbers: boolean;
   canManageSchedule?: boolean;
   canCreateManualAppointment?: boolean;
-  calendarBlocks?: AgendaBlock[];
+  calendarBlocks?: CalendarBusyPeriod[];
   canBlockTime?: boolean;
   onBarberFilterChange: (value: string) => void;
   onStatusFilterChange: (value: AppointmentStatusFilter) => void;
@@ -1027,7 +1032,7 @@ export function WeeklyAgenda({
                             </Button>
                           )}
                           <span className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-200">
-                            {getDailyAppointmentLabel(countAgendaAppointments(dayAppointments), dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0)}
+                            {getDailyAppointmentLabel(countAgendaAppointments(dayAppointments), dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined))}
                           </span>
                         </div>
                       </div>
@@ -1105,7 +1110,7 @@ export function WeeklyAgenda({
                           </span>
                         </div>
                         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                          {countAgendaAppointments(dayAppointments) === 0 ? (dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0 ? "Bloqueios" : "Livre") : "Marcações"}
+                          {countAgendaAppointments(dayAppointments) === 0 ? (dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined) ? "Bloqueios" : "Livre") : "Marcações"}
                         </p>
                         <div className="mt-2 flex h-3 -space-x-1" aria-hidden={dayAppointments.length === 0}>
                           {dayAppointments.length > 0 &&
@@ -1136,7 +1141,7 @@ export function WeeklyAgenda({
                       </h3>
                     </div>
                     <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-semibold uppercase tracking-wide text-gray-300">
-                      {getDailyAppointmentLabel(countAgendaAppointments(selectedDayAppointments), selectedDayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,selectedDay).length > 0)}
+                      {getDailyAppointmentLabel(countAgendaAppointments(selectedDayAppointments), selectedDayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,selectedDay).some(block=>block.requestId===undefined))}
                     </span>
                   </div>
 
@@ -1325,7 +1330,7 @@ export function WeeklyAgenda({
                           <HolidayLabel date={day} />
                           <BlockDayLabel blocks={calendarBlocks} date={day} />
                         <span className="mt-2 inline-flex h-6 items-center whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
-                          {getDailyAppointmentLabel(countAgendaAppointments(appointmentsByDay.get(getDateKey(day)) || []), (appointmentsByDay.get(getDateKey(day)) || []).some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0)}
+                          {getDailyAppointmentLabel(countAgendaAppointments(appointmentsByDay.get(getDateKey(day)) || []), (appointmentsByDay.get(getDateKey(day)) || []).some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined))}
                         </span>
                       </div>
                     ))}

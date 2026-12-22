@@ -60,17 +60,24 @@ export async function getAgendaBusyPeriods(
   pool: Pool, locationId: number, barberIds: number[], start?: Date, end?: Date,
 ) {
   if (process.env.USE_MEMORY_STORAGE === "true" || barberIds.length === 0) return [];
-  const result = await pool.query<{ id: number; barberId: number; startTime: string; endTime: string }>(`
-    SELECT b.id, p.barber_id AS "barberId",
+  const result = await pool.query<{ id: number; barberId: number; startTime: string; endTime: string; held: boolean }>(`
+    SELECT b.id, p.barber_id AS "barberId", false AS held,
       to_char(b.start_time, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "startTime",
       to_char(b.end_time, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "endTime"
     FROM ${table()} b CROSS JOIN unnest($2::integer[]) AS p(barber_id)
     WHERE (b.barber_id = p.barber_id OR (b.barber_id IS NULL AND b.location_id = $1))
       AND ($3::timestamp IS NULL OR b.end_time > $3)
       AND ($4::timestamp IS NULL OR b.start_time < $4)
+    UNION ALL
+    SELECT p.id,p.barber_id,true,
+      to_char(p.start_time, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
+      to_char(p.end_time, 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')
+    FROM ${table().replace('agenda_blocks','appointment_occupancy_periods')} p
+    WHERE p.request_id IS NOT NULL AND p.barber_id=ANY($2::integer[]) AND p.hold_expires_at>clock_timestamp()
+      AND ($3::timestamp IS NULL OR p.end_time>$3) AND ($4::timestamp IS NULL OR p.start_time<$4)
   `, [locationId, barberIds, start ? utc(start) : null, end ? utc(end) : null]);
   return result.rows.map((row) => ({
-    id: -row.id,
+    id: row.held ? -1_000_000_000-row.id : -row.id,
     barberId: row.barberId,
     startTime: new Date(row.startTime),
     duration: (Date.parse(row.endTime) - Date.parse(row.startTime)) / 60_000,

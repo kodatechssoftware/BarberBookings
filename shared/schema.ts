@@ -79,7 +79,7 @@ export const appointmentPaymentMethods = [
   "gift",
 ] as const;
 
-export const appointmentRequestStatuses = ["pending", "proposed", "approved", "refused"] as const;
+export const appointmentRequestStatuses = ["pending", "proposed", "approved", "refused", "withdrawn", "expired"] as const;
 export const appointmentRequestProposalStatuses = [
   "active",
   "accepted",
@@ -223,6 +223,7 @@ export const locations = appPgTable("locations", {
   phone: text("phone"),
   email: text("email"),
   timezone: text("timezone").notNull().default("Europe/Lisbon"),
+  requestHoldMinutes: integer("request_hold_minutes"),
   isActive: boolean("is_active").notNull().default(true),
   isDefault: boolean("is_default").notNull().default(false),
   sortOrder: integer("sort_order").notNull().default(0),
@@ -538,6 +539,7 @@ export const appointmentRequests = appPgTable("appointment_requests", {
   whatsappOptIn: boolean("whatsapp_opt_in").default(false).notNull(),
   whatsappOptInAt: timestamp("whatsapp_opt_in_at"),
   requestedStartTime: timestamp("requested_start_time").notNull(),
+  holdExpiresAt: timestamp("hold_expires_at", { withTimezone: true }),
   idempotencyKey: text("idempotency_key").notNull(),
   requestFingerprint: text("request_fingerprint").notNull(),
   appointmentId: integer("appointment_id").references(() => appointments.id, { onDelete: "restrict" }),
@@ -546,7 +548,7 @@ export const appointmentRequests = appPgTable("appointment_requests", {
   createdAt: timestamp("created_at").defaultNow().notNull(),
   updatedAt: timestamp("updated_at").defaultNow().notNull(),
 }, (table) => ({
-  statusCheck: check("appointment_requests_status_check", sql`${table.status} IN ('pending', 'proposed', 'approved', 'refused')`),
+  statusCheck: check("appointment_requests_status_check", sql`${table.status} IN ('pending', 'proposed', 'approved', 'refused', 'withdrawn', 'expired')`),
   revisionCheck: check("appointment_requests_revision_check", sql`${table.revision} > 0`),
   customerNameCheck: check("appointment_requests_customer_name_check", sql`btrim(${table.customerName}) <> '' AND char_length(${table.customerName}) <= 80`),
   customerEmailCheck: check("appointment_requests_customer_email_check", sql`${table.customerEmail} IS NULL OR char_length(${table.customerEmail}) <= 120`),
@@ -562,6 +564,7 @@ export const appointmentRequests = appPgTable("appointment_requests", {
     (${table.status} IN ('pending', 'proposed') AND ${table.appointmentId} IS NULL AND ${table.decidedAt} IS NULL AND ${table.refusalReason} IS NULL)
     OR (${table.status} = 'approved' AND ${table.appointmentId} IS NOT NULL AND ${table.decidedAt} IS NOT NULL AND ${table.refusalReason} IS NULL)
     OR (${table.status} = 'refused' AND ${table.appointmentId} IS NULL AND ${table.decidedAt} IS NOT NULL)
+    OR (${table.status} IN ('withdrawn','expired') AND ${table.appointmentId} IS NULL AND ${table.decidedAt} IS NOT NULL AND ${table.refusalReason} IS NULL)
   `),
   timestampsCheck: check("appointment_requests_timestamps_check", sql`${table.updatedAt} >= ${table.createdAt}`),
   locationIdempotencyUnique: uniqueIndex("appointment_requests_location_idempotency_unique")
@@ -666,7 +669,7 @@ export const appointmentRequestEvents = appPgTable("appointment_request_events",
   eventTypeCheck: check("appointment_request_events_type_check", sql`${table.eventType} IN (
     'request_created', 'request_approved', 'request_refused', 'approval_conflict', 'proposal_created',
     'proposal_replaced', 'proposal_accepted', 'proposal_rejected',
-    'proposal_expired', 'proposal_unavailable'
+    'proposal_expired', 'proposal_unavailable', 'request_withdrawn', 'request_expired'
   )`),
   actorTypeCheck: check("appointment_request_events_actor_check", sql`${table.actorType} IN ('client', 'admin', 'professional', 'system')`),
   reasonCheck: check("appointment_request_events_reason_check", sql`${table.reason} IS NULL OR char_length(${table.reason}) <= 500`),
@@ -742,14 +745,17 @@ export const appointmentAvailabilityWindows = appPgTable("appointment_availabili
 // Internal projection maintained by database triggers. Public/application APIs
 // expose availability windows, never these implementation-level periods.
 export const appointmentOccupancyPeriods = appPgTable("appointment_occupancy_periods", {
-  appointmentId: integer("appointment_id")
-    .references(() => appointments.id, { onDelete: "cascade" }).notNull(),
+  id: idColumn("appointment_occupancy_periods_id_seq"),
+  appointmentId: integer("appointment_id").references(() => appointments.id, { onDelete: "cascade" }),
+  requestId: integer("request_id").references(() => appointmentRequests.id, { onDelete: "cascade" }),
+  holdExpiresAt: timestamp("hold_expires_at", { withTimezone: true }),
   position: integer("position").notNull(),
   barberId: integer("barber_id").references(() => barbers.id, { onDelete: "restrict" }).notNull(),
   startTime: timestamp("start_time").notNull(),
   endTime: timestamp("end_time").notNull(),
 }, (table) => ({
-  pk: primaryKey({ columns: [table.appointmentId, table.position] }),
+  appointmentPositionUnique: uniqueIndex("appointment_occupancy_periods_appointment_position_unique").on(table.appointmentId, table.position),
+  requestPositionUnique: uniqueIndex("appointment_occupancy_periods_request_position_unique").on(table.requestId, table.position),
   barberRangeIdx: index("appointment_occupancy_periods_barber_range_idx")
     .on(table.barberId, table.startTime, table.endTime),
   rangeCheck: check("appointment_occupancy_periods_range_check", sql`${table.startTime} < ${table.endTime}`),

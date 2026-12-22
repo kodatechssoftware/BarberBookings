@@ -378,7 +378,7 @@ export default function Home() {
           {showServicesSkeleton ? (
             <div data-testid="home-services-skeleton" role="status" aria-label="A carregar serviços" className="grid grid-cols-1 gap-3 md:grid-cols-3">
               {Array.from({ length: 3 }, (_, index) => (
-                <div key={index} data-testid="home-service-skeleton-card" aria-hidden="true" className="flex h-56 animate-pulse flex-col rounded-lg border border-white/10 bg-card p-5 md:h-36">
+                <div key={index} data-testid="home-service-skeleton-card" aria-hidden="true" className="flex h-56 max-[359px]:h-80 animate-pulse flex-col rounded-lg border border-white/10 bg-card p-5 md:h-44">
                   <div className="flex items-start justify-between gap-4">
                     <div className="flex items-start gap-3">
                       <span className="h-10 w-10 shrink-0 rounded-md bg-white/10" />
@@ -390,7 +390,7 @@ export default function Home() {
                     </div>
                     <span className="h-6 w-12 shrink-0 rounded bg-white/15" />
                   </div>
-                  <span className="mt-auto h-3 w-14 rounded bg-white/10" />
+                  <div className="mt-auto flex min-h-10 items-center justify-between gap-2"><span className="h-3 w-14 rounded bg-white/10" /><span className="h-4 w-12 rounded bg-white/15" /></div>
                 </div>
               ))}
             </div>

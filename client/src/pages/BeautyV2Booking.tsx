@@ -69,6 +69,8 @@ type AvailabilityPreview = {
   parallelDurationMinutes: number | null;
   durationMinutes: number;
   totalPriceCents: number;
+  flexiblePlans?: FlexiblePlan[];
+  searchLimited?: boolean;
   segments: Array<{
     position: number;
     executionStage: number;
@@ -81,6 +83,11 @@ type AvailabilityPreview = {
   }>;
 };
 
+type FlexiblePlan = Pick<AvailabilityPreview,"segments"|"durationMinutes"|"totalPriceCents"> & {startTime:string;segmentStarts:string[]};
+function flexiblePlanKey(plan:FlexiblePlan){
+  return [plan.startTime,...plan.segmentStarts,...plan.segments.map(segment=>segment.barberId)].join("|");
+}
+
 function money(cents: number) {
   return new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(cents / 100);
 }
@@ -92,6 +99,9 @@ function publicSubmissionError(error: unknown) {
     APPOINTMENT_REQUEST_RATE_LIMITED: requestCopy.submitErrors.rateLimited,
     APPOINTMENT_REQUEST_TIME_INVALID: requestCopy.submitErrors.invalidTime,
     APPOINTMENT_REQUEST_TIME_UNAVAILABLE: requestCopy.submitErrors.unavailableTime,
+    APPOINTMENT_REQUEST_RESERVATION_LIMIT: "Já existe um pedido em análise para este contacto ou o limite de pedidos temporários foi atingido. Consulte o pedido anterior ou tente mais tarde.",
+    APPOINTMENT_REQUEST_RESERVATION_EXPIRED: "O prazo da reserva terminou. Escolha um novo horário.",
+    APPOINTMENT_REQUEST_RESERVATION_UNAVAILABLE: "A consulta segura está temporariamente indisponível. Tente novamente mais tarde.",
     MULTI_SERVICE_APPOINTMENT_CONFLICT: requestCopy.submitErrors.conflict,
     MULTI_SERVICE_SCOPE_INVALID: requestCopy.submitErrors.unavailableSelection,
     MULTI_SERVICE_APPOINTMENTS_DISABLED: requestCopy.submitErrors.featureUnavailable,
@@ -169,6 +179,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const linkedServiceId = useMemo(() => Number(new URLSearchParams(window.location.search).get("serviceId")), []);
   const [date, setDate] = useState<Date | undefined>(startOfToday());
   const [startTime, setStartTime] = useState<string | null>(null);
+  const [flexibleKey,setFlexibleKey]=useState<string|null>(null);
   const [segmentStarts, setSegmentStarts] = useState<string[]>([]);
   const [executionMode, setExecutionMode] = useState<ExecutionMode>("sequential");
   const [parallelOption, setParallelOption] = useState<{
@@ -206,7 +217,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
       else sessionStorage.removeItem(pendingRequestKey);
     } catch { /* storage unavailable */ }
   }
-  const [submitted, setSubmitted] = useState<{ receipt?: AppointmentReceiptLink; reference: string; status: string;
+  const [submitted, setSubmitted] = useState<{ receipt?: AppointmentReceiptLink; reference: string; status: string; holdExpiresAt?: string | null;
     location?: { name: string; address: string; timezone: string }; services: import("@shared/appointment-service-schedule").AppointmentServiceScheduleEntry[] } | null>(null);
   const [receiptSaved, setReceiptSaved] = useState(false);
   const [receiptSaveError, setReceiptSaveError] = useState("");
@@ -286,20 +297,22 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
       if (!preview.partialEligible) setStaggeredStarts(false);
     }
   }, [executionContextKey, preview, requestedExecutionMode]);
-  useEffect(() => { setStartTime(null); setSegmentStarts([]); }, [dateKey, selectionKey, locationId, requestedExecutionMode]);
+  useEffect(() => { setStartTime(null); setSegmentStarts([]); setFlexibleKey(null); }, [dateKey, selectionKey, locationId, requestedExecutionMode]);
   const separatedPreview = preview && individualStarts ? {
     ...preview,
     segments: preview.segments.map((segment) => ({
       ...segment, barberName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,
     })),
   } : undefined;
-  const separatedStarts = selectedSeparatedServiceStarts(separatedPreview, segmentStarts);
-  const selectedStart = individualStarts ? separatedStarts?.[0] ?? null : preview?.starts.find((candidate) => candidate === startTime) ?? null;
+  const flexible = completeSelections.some(selection=>selection.barberId===0);
+  const selectedFlexiblePlan=preview?.flexiblePlans?.find(plan=>flexiblePlanKey(plan)===flexibleKey);
+  const separatedStarts = flexible ? (individualStarts?selectedFlexiblePlan?.segmentStarts??null:null) : selectedSeparatedServiceStarts(separatedPreview, segmentStarts);
+  const selectedStart = flexible ? selectedFlexiblePlan?.startTime??null : individualStarts ? separatedStarts?.[0] ?? null : preview?.starts.find((candidate) => candidate === startTime) ?? null;
   useEffect(() => {
     if (!preview || loadingPreview || previewError || submitting || pendingRequest || submitted || selectedStart) return;
     const previous = individualStarts && segmentStarts.length === preview.segments.length ? segmentStarts[0] : startTime;
     if (!previous) return;
-    setLostSlot(previous); setStartTime(null); setSegmentStarts([]);
+    setLostSlot(previous); setStartTime(null); setSegmentStarts([]); setFlexibleKey(null);
   }, [preview, loadingPreview, previewError, submitting, pendingRequest, submitted, selectedStart, individualStarts, segmentStarts, startTime]);
   const previewStages = useMemo(() => {
     const grouped = new Map<number, AvailabilityPreview["segments"]>();
@@ -365,15 +378,15 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         whatsappOptIn,
         idempotencyKey: idempotencyKey.current,
         executionMode: requestedExecutionMode,
-        services: completeSelections,
+        services: selectedFlexiblePlan ? selectedFlexiblePlan.segments.map(({serviceId,barberId})=>({serviceId,barberId})) : completeSelections,
         ...(separatedStarts ? { segmentStarts: separatedStarts } : {}),
       }};
       rememberPending(attempt);
       const response = await apiRequest("POST", "/api/appointment-requests", attempt.body, { headers: locationHeaders(attempt.locationId) });
       const result = await response.json();
       const request = result?.request;
-      if (!Number.isInteger(request?.id) || request.locationId !== attempt.locationId || !Array.isArray(request.segments) || !["pending", "proposed", "approved", "refused"].includes(request.status)) throw new Error("Resposta do pedido por confirmar.");
-      setSubmitted({ receipt: result.receipt, reference: result.receipt?.reference ?? String(request.id), status: request.status,
+      if (!Number.isInteger(request?.id) || request.locationId !== attempt.locationId || !Array.isArray(request.segments) || !["pending", "proposed", "approved", "refused", "withdrawn", "expired"].includes(request.status)) throw new Error("Resposta do pedido por confirmar.");
+      setSubmitted({ receipt: result.receipt, reference: result.receipt?.reference ?? String(request.id), status: request.status, holdExpiresAt:request.holdExpiresAt,
         location: locations.find(item => item.id === attempt.locationId),
         services: request.segments.map((segment: { serviceNameSnapshot: string; barberName?: string; barberId: number; startTime: string; durationMinutes: number; servicePriceCentsSnapshot: number; executionStage: number }) => ({
           name: segment.serviceNameSnapshot, professionalName: segment.barberName || visibleBarbers.find(item => item.id === segment.barberId)?.name,
@@ -416,7 +429,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         </div>
         <section className="space-y-3 rounded-xl border border-border p-3 text-left" aria-label="Resumo do pedido submetido">
           <p className="text-sm">Referência <strong>{submitted.reference}</strong></p>
-          <p className="text-sm">Estado: <strong>{submitted.status === "approved" ? "Confirmado" : submitted.status === "refused" ? "Não confirmado" : submitted.status === "proposed" ? "Proposta disponível" : "A aguardar aprovação"}</strong></p>
+          <p className="text-sm">Estado: <strong>{submitted.status === "approved" ? "Confirmado" : submitted.status === "refused" ? "Não confirmado" : submitted.status === "withdrawn" ? "Desistência registada" : submitted.status === "expired" ? "Reserva expirada" : submitted.status === "proposed" ? "Proposta disponível" : "A aguardar aprovação"}</strong></p>
+          {submitted.holdExpiresAt && ["pending","proposed"].includes(submitted.status) && <p className="text-sm font-medium">Reserva temporária até {new Intl.DateTimeFormat("pt-PT",{timeZone:submitted.location?.timezone??"Europe/Lisbon",dateStyle:"short",timeStyle:"short"}).format(new Date(submitted.holdExpiresAt))}.</p>}
           {submitted.location && <div><p className="font-semibold">{submitted.location.name}</p><p className="text-sm text-muted-foreground">{submitted.location.address}</p></div>}
           {submitted.status !== "pending" && <p className="text-sm font-medium">Horário originalmente pedido. Consulte o comprovativo para o horário definitivo.</p>}
           {submitted.services[0]?.startTime && <p className="text-sm font-semibold">{new Intl.DateTimeFormat("pt-PT", { dateStyle: "long", timeZone: submitted.location?.timezone ?? "Europe/Lisbon" }).format(new Date(submitted.services[0].startTime))}</p>}
@@ -513,13 +527,13 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                   <UserRound className="h-4 w-4 text-primary" /> {requestCopy.services.professionalLabel}
                 </Label>
                 <Select
-                  value={selection.barberId ? String(selection.barberId) : ""}
+                  value={selection.barberId!==null ? String(selection.barberId) : ""}
                   onValueChange={(value) => setSelections((current) => current.map((item, position) => position === index ? { ...item, barberId: Number(value) } : item))}
                 >
                   <SelectTrigger className="h-11 border-border bg-card text-foreground" aria-label={`Profissional para ${service?.name ?? "serviço"}`}>
                     <SelectValue placeholder={requestCopy.services.professionalPlaceholder} />
                   </SelectTrigger>
-                  <SelectContent>{professionals.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}</SelectContent>
+                  <SelectContent>{professionals.length>0&&<SelectItem value="0">Sem preferência</SelectItem>}{professionals.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </CardContent>
@@ -674,7 +688,12 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 title={requestCopy.schedule.errorTitle}
                 description={requestCopy.schedule.errorDescription}
                 tone="error"
-              /> : separatedPreview ? <SeparatedServiceTimes availability={separatedPreview} values={segmentStarts} onChange={setSegmentStarts} disabled={submitting} />
+              /> : flexible && preview?.flexiblePlans ? (preview.flexiblePlans.length ? <div className="grid gap-2" role="region" aria-label="Horários com profissionais atribuídos">
+                {preview.flexiblePlans.map(plan=><button type="button" key={flexiblePlanKey(plan)} aria-pressed={flexibleKey===flexiblePlanKey(plan)} className={cn("rounded-xl border p-3 text-left",flexibleKey===flexiblePlanKey(plan)?"border-primary bg-primary/10":"border-border bg-card")} onClick={()=>{setFlexibleKey(flexiblePlanKey(plan));setStartTime(plan.startTime);setSegmentStarts(plan.segmentStarts);setLostSlot(null);}}>
+                  <span className="font-semibold">{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.startTime))} · {formatAppointmentDuration(plan.durationMinutes)}</span>
+                  {plan.segments.map((segment,index)=><span key={index} className="block text-xs text-muted-foreground">{segment.serviceName} · {visibleBarbers.find(person=>person.id===segment.barberId)?.name??"Profissional"} · {new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.segmentStarts[index]))}</span>)}
+                </button>)}
+              </div> : <PanelMessage icon={<Clock className="h-5 w-5"/>} title={requestCopy.schedule.emptyTitle} description={preview.searchLimited?"Não foi encontrado um plano neste conjunto de combinações. Experimente escolher uma profissional ou outra data.":requestCopy.schedule.emptyDescription}/>) : separatedPreview ? <SeparatedServiceTimes availability={separatedPreview} values={segmentStarts} onChange={setSegmentStarts} disabled={submitting} />
                 : preview?.starts.length === 0 ? <PanelMessage
                 icon={<Clock className="h-5 w-5" />}
                 title={requestCopy.schedule.emptyTitle}
@@ -694,20 +713,23 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               })}</div>}
             </div>
             {lostSlot && !selectedStart && <div role="status" className="space-y-2 rounded-xl border border-amber-500/30 p-3 text-sm text-foreground"><p>O horário selecionado deixou de estar disponível. Escolha um dos horários apresentados ou outra data.</p>
-              {!individualStarts && preview && <div className="flex flex-wrap gap-2">{[...preview.starts].sort((a,b)=>Math.abs(Date.parse(a)-Date.parse(lostSlot))-Math.abs(Date.parse(b)-Date.parse(lostSlot))).slice(0,3).map(instant=><Button key={instant} size="sm" variant="outline" onClick={()=>{setStartTime(instant);setLostSlot(null);}}>{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(instant)).replace(":","h")}</Button>)}</div>}
+              {!flexible && !individualStarts && preview && <div className="flex flex-wrap gap-2">{[...preview.starts].sort((a,b)=>Math.abs(Date.parse(a)-Date.parse(lostSlot))-Math.abs(Date.parse(b)-Date.parse(lostSlot))).slice(0,3).map(instant=><Button key={instant} size="sm" variant="outline" onClick={()=>{setStartTime(instant);setLostSlot(null);}}>{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(instant)).replace(":","h")}</Button>)}</div>}
             </div>}
             {activeLocation && selectedStart && <div className="rounded-xl border border-border px-4 py-2 text-sm" aria-label="Estabelecimento selecionado"><p className="font-semibold break-words">{activeLocation.name}</p><p className="text-muted-foreground break-words">{activeLocation.address}</p></div>}
-            {preview && !individualStarts && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
+            {flexible&&individualStarts&&<p className="text-xs text-muted-foreground">Escolha um plano completo. Para definir individualmente as horas de cada serviço, selecione os profissionais.</p>}
+            {flexible&&preview?.searchLimited&&<p role="status" className="text-xs text-muted-foreground">São apresentados os planos disponíveis encontrados. Pode selecionar uma profissional para procurar outras combinações.</p>}
+            {flexible&&selectedFlexiblePlan&&preview&&<AppointmentServiceSchedule timeZone={preview.timeZone} services={selectedFlexiblePlan.segments.map((segment,index)=>({...segment,name:segment.serviceName,professionalName:visibleBarbers.find(person=>person.id===segment.barberId)?.name,startTime:selectedFlexiblePlan.segmentStarts[index]}))}/>}
+            {!flexible && preview && !individualStarts && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
               <span>{requestCopy.schedule.totalDuration}: <strong>{formatAppointmentDuration(preview.durationMinutes)}</strong></span>
               <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>
             </div>}
-            {!individualStarts && preview && selectedStart && <AppointmentServiceSchedule showTotal={false} showDuration={false}
+            {!flexible && !individualStarts && preview && selectedStart && <AppointmentServiceSchedule showTotal={false} showDuration={false}
               timeZone={preview.timeZone} services={preview.segments.map((segment) => ({
                 ...segment, name: segment.serviceName,
                 professionalName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,
                 startTime: new Date(Date.parse(selectedStart) + segment.startOffsetMinutes * 60_000),
               }))} />}
-            {hasParallelStage && !selectedStart && <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="parallel-service-plan">
+            {!flexible && hasParallelStage && !selectedStart && <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4" data-testid="parallel-service-plan">
               <h4 className="font-semibold text-foreground">Como serão realizados</h4>
               <div className="mt-3 space-y-2">{previewStages.map(([stage, segments]) => <div key={stage} className="rounded-xl bg-card px-3 py-2.5 text-sm">
                 <p className="text-xs font-semibold uppercase tracking-wide text-primary">

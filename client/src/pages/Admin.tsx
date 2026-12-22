@@ -48,6 +48,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { AppointmentsTab, blockTimeOptions, type AppointmentBlockData, type AppointmentStatusFilter, type AppointmentViewMode } from "@/components/admin/AppointmentsTab";
 import { AppointmentBlockDialog } from "@/components/admin/AppointmentBlockDialog";
+import { AppointmentRequestReservationPolicy } from "@/components/admin/AppointmentRequestReservationPolicy";
 import { AgendaBlocksManager, useAgendaBlocks, type AgendaBlockRequest } from "@/components/admin/AgendaBlocksManager";
 import { SpecialHoursManager } from "@/components/admin/SpecialHoursManager";
 import { ManualSeparatedAppointmentDialog } from "@/components/admin/ManualSeparatedAppointmentDialog";
@@ -1906,6 +1907,16 @@ export default function Admin() {
     activeLocation?.id ?? activeLocationId,
     (role) => role === "admin",
   )) && beautyV2Features?.appointmentRequests === true;
+  const pendingReservations = useQuery<Array<{id:number;requestId:number;locationId:number;barberId:number;startTime:string;endTime:string;revision:number;expiresAt:string}>>({
+    queryKey:["admin-request-reservations",activeLocation?.id],
+    enabled:user?.authorized===true && canViewAppointmentRequests && canViewTeamAgenda && Boolean(activeLocation?.id),
+    queryFn:async()=>{
+      const response=await apiFetch("/api/admin/appointment-request-reservations",{headers:locationHeaders(activeLocation?.id)});
+      if(!response.ok)throw new Error("Não foi possível consultar os pedidos pendentes.");
+      return response.json();
+    },
+    refetchInterval:10000,
+  });
   const canManageRequestNotificationSettings = canUseRuntimeCapability(
     user,
     "settings.manage",
@@ -4991,7 +5002,7 @@ export default function Admin() {
         <Tabs value={visibleAdminTab} activationMode={useCompactAdminNavigation ? "manual" : "automatic"} onValueChange={(value) => {
           if (adminMenuOpen && useCompactAdminNavigation
             && document.activeElement?.closest("[data-admin-secondary-navigation]")) {
-            requestAnimationFrame(() => adminMenuButton.current?.focus());
+            adminMenuButton.current?.focus();
           }
           setActiveTab(value);
           setAdminMenuOpen(false);
@@ -5002,7 +5013,7 @@ export default function Admin() {
                 event.preventDefault();
                 event.stopPropagation();
                 setAdminMenuOpen(false);
-                requestAnimationFrame(() => adminMenuButton.current?.focus());
+                adminMenuButton.current?.focus();
               }
             }}
           >
@@ -5017,7 +5028,7 @@ export default function Admin() {
               if (adminMenuOpen && useCompactAdminNavigation && event.target instanceof Element
                 && event.target.closest('[role="tab"][aria-selected="true"]')) {
                 setAdminMenuOpen(false);
-                requestAnimationFrame(() => adminMenuButton.current?.focus());
+                adminMenuButton.current?.focus();
               }
             }} className={cn("w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1",
             organizeBeautyNavigation ? "grid h-auto items-start gap-1.5 p-2 text-left lg:grid-cols-[auto_minmax(0,1.5fr)_minmax(0,1fr)] lg:gap-x-3"
@@ -5123,7 +5134,7 @@ export default function Admin() {
               ownProfessionalId={canManageOwnHours && operationalProfessionalId ? operationalProfessionalId : undefined}
             />}
             <WeeklyAgenda
-              calendarBlocks={agendaBlocksQuery.data ?? []}
+              calendarBlocks={[...(agendaBlocksQuery.data ?? []), ...(pendingReservations.data ?? []).filter(period=>Date.parse(period.expiresAt)>Date.now()).map(period=>({...period,reason:"Pendente de aprovação"}))]}
               appointments={filteredAgendaAppointmentList}
               barbers={weeklyAgendaBarberOptions}
               services={services}
@@ -6077,7 +6088,8 @@ export default function Admin() {
             </TabsContent>
           )}
 
-          <TabsContent value="settings" className="outline-none">
+          <TabsContent value="settings" className="space-y-4 outline-none">
+            {activeLocation && canManageShopHours && beautyV2Features?.appointmentRequests && <AppointmentRequestReservationPolicy key={activeLocation.id} locationId={activeLocation.id} />}
             <Card className="bg-card border-white/10 text-white">
               <CardHeader className="border-b border-white/10 pb-5">
                 <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">

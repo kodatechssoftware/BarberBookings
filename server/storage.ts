@@ -1132,6 +1132,7 @@ export class DatabaseStorage implements IStorage {
     if (periods.length === 0) return;
     const conflictConditions: SQL[] = [
       eq(appointmentOccupancyPeriods.barberId, candidate.barberId),
+      sql`(${appointmentOccupancyPeriods.holdExpiresAt} IS NULL OR ${appointmentOccupancyPeriods.holdExpiresAt} > clock_timestamp())`,
       or(...periods.map((period) => and(
         lt(appointmentOccupancyPeriods.startTime, period.endTime),
         gt(appointmentOccupancyPeriods.endTime, period.startTime),
@@ -1139,7 +1140,7 @@ export class DatabaseStorage implements IStorage {
     ];
 
     if (ignoreAppointmentId !== undefined) {
-      conflictConditions.push(sql`${appointmentOccupancyPeriods.appointmentId} <> ${ignoreAppointmentId}`);
+      conflictConditions.push(sql`${appointmentOccupancyPeriods.appointmentId} IS DISTINCT FROM ${ignoreAppointmentId}`);
     }
 
     const [conflictingAppointment] = await tx

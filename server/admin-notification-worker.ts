@@ -333,6 +333,17 @@ export async function processNextAdminRequestNotificationEmail(
     return true;
   }
   if (await isQaRequestSuppressed(deps.databasePool, candidate.requestId)) return true;
+  const active = await deps.databasePool.query(`
+    SELECT 1 FROM ${table("admin_notifications")} notification
+    JOIN ${table("appointment_requests")} request ON request.id=notification.appointment_request_id
+    WHERE notification.id=$1 AND notification.email_delivery_enabled AND notification.cancelled_at IS NULL
+      AND request.status NOT IN ('expired','withdrawn')
+      AND (notification.notification_type <> 'pending_reminder' OR request.status='pending')
+  `, [candidate.notificationId]);
+  if (!active.rowCount) {
+    await skipEmail(deps, candidate, "REQUEST_NO_LONGER_PENDING");
+    return true;
+  }
   let result: EmailDeliveryResult;
   try {
     result = await deps.sendEmail({

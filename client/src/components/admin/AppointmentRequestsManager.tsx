@@ -37,7 +37,7 @@ import { cn } from "@/lib/utils";
 import { RequestNotificationSettingsDialog } from "@/components/admin/RequestNotificationSettingsDialog";
 import type { AppointmentRequestAgreedTimeInput } from "@shared/appointment-requests";
 
-type RequestStatus = "pending" | "proposed" | "approved" | "refused";
+type RequestStatus = "pending" | "proposed" | "approved" | "refused" | "withdrawn" | "expired";
 type RequestAction = "refuse" | "propose" | "confirm-agreed";
 type AppointmentRequest = {
   id: number;
@@ -54,6 +54,7 @@ type AppointmentRequest = {
   finalProfessionals?: string | null;
   finalEndTime?: string | null;
   finalPriceCents?: number | null;
+  holdExpiresAt?: string | null;
   separatedSchedule?: boolean;
   partialOverlap?: boolean;
   appointmentId?: number | null;
@@ -147,6 +148,8 @@ const statusLabels: Record<RequestStatus, string> = {
   proposed: "Proposta registada",
   approved: "Aprovado",
   refused: "Recusado",
+  withdrawn: "Desistência",
+  expired: "Expirado",
 };
 
 const statusDescriptions: Record<RequestStatus, string> = {
@@ -154,6 +157,8 @@ const statusDescriptions: Record<RequestStatus, string> = {
   proposed: "Foi registada uma proposta de alteração. Consulte abaixo o estado da comunicação à cliente.",
   approved: "Pedido aprovado — marcação confirmada.",
   refused: "Pedido recusado pelo estabelecimento.",
+  withdrawn: "A cliente desistiu do pedido.",
+  expired: "O prazo da reserva temporária terminou. O horário está disponível quando elegível.",
 };
 
 const proposalEmailCopy: Record<NonNullable<AppointmentRequest["activeProposal"]>["communication"]["emailStatus"], {
@@ -234,6 +239,8 @@ const historyEventCopy: Record<string, {
     icon: XCircle,
     tone: "border-red-400/25 bg-red-400/10 text-red-200",
   },
+  request_withdrawn: { title:"Cliente desistiu do pedido",action:"Desistência",icon:XCircle,tone:"border-red-400/25 bg-red-400/10 text-red-200" },
+  request_expired: { title:"Reserva temporária expirada",action:"Expirado",icon:AlertTriangle,tone:"border-amber-400/25 bg-amber-400/10 text-amber-200" },
   approval_conflict: {
     title: "Conflito de disponibilidade",
     action: "Registado",
@@ -476,6 +483,7 @@ export function AppointmentRequestsManager({
     },
     onSuccess: async (_result, kind) => {
       await queryClient.invalidateQueries({ queryKey: ["admin-request-notifications", locationId] });
+      await queryClient.invalidateQueries({ queryKey: ["admin-request-reservations", locationId] });
       await queryClient.invalidateQueries({ queryKey: ["admin-appointment-requests", locationId] });
       await queryClient.invalidateQueries({ queryKey: ["admin-appointment-request", locationId, selectedId] });
       if (kind === "approve" || kind === "confirm-agreed") {
@@ -578,7 +586,7 @@ export function AppointmentRequestsManager({
       {canManageNotificationSettings && <RequestNotificationSettingsDialog locationId={locationId} />}
     </div>
     <div role="group" aria-label="Filtrar pedidos por estado" className="flex flex-wrap items-center gap-2">
-        {(["pending", "proposed", "approved", "refused", "all"] as const).map((value) => <Button
+        {(["pending", "proposed", "approved", "refused", "withdrawn", "expired", "all"] as const).map((value) => <Button
           key={value}
           size="sm"
           variant="outline"
@@ -619,12 +627,13 @@ export function AppointmentRequestsManager({
               </TableCell>
               <TableCell role="cell" className="col-start-1 row-start-3 p-0 text-xs text-gray-300 md:px-3 md:py-2 md:text-sm">
                 <time dateTime={request.finalStartTime ?? request.requestedStartTime}>{dateTimeInTimeZone(request.finalStartTime ?? request.requestedStartTime, timeZone)}</time>
+                {request.holdExpiresAt && ["pending","proposed"].includes(request.status) && <p className="text-xs text-muted-foreground">Reservado até {dateTimeInTimeZone(request.holdExpiresAt,timeZone)}</p>}
                 {request.finalEndTime && <p className="text-xs text-muted-foreground">Fim {dateTimeInTimeZone(request.finalEndTime, timeZone)}</p>}
                 {request.finalStartTime && <p className="text-xs text-muted-foreground">Horário confirmado</p>}
               </TableCell>
               <TableCell role="cell" className="col-start-2 row-start-1 p-0 text-right md:px-3 md:py-2 md:text-left">
                 <span className={cn("inline-block max-w-28 rounded-full border px-2 py-0.5 text-center text-xs font-medium md:max-w-none",
-                  request.status === "pending" && request.latestProposalStatus === "expired" ? "border-amber-400/40 text-amber-200" : request.status === "approved" ? "border-emerald-400/30 text-emerald-300" : request.status === "refused" ? "border-red-400/30 text-red-300" : "border-primary/30 text-primary")}>
+                  request.status === "expired" || (request.status === "pending" && request.latestProposalStatus === "expired") ? "border-amber-400/40 text-amber-200" : request.status === "approved" ? "border-emerald-400/30 text-emerald-300" : request.status === "refused" ? "border-red-400/30 text-red-300" : "border-primary/30 text-primary")}>
                   {request.status === "pending" && request.latestProposalStatus === "expired" ? "Proposta expirada" : statusLabels[request.status]}
                 </span>
               </TableCell>
