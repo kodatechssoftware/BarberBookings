@@ -18,7 +18,7 @@ export function AdminRuntimeStatus() {
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estado da aplicação">
       {data.buildSha && <span title={data.buildSha} data-testid="admin-build-version">Versão {data.buildSha.slice(0, 8)}</span>}
-      {data.externalSendingDisabled && <span className="font-medium text-amber-400" role="status">Envios externos desligados</span>}
+      {data.externalSendingDisabled && <span className="font-medium text-amber-300" role="status">Envios externos desligados</span>}
     </div>
   );
 }
