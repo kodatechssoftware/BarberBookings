@@ -310,6 +310,10 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
           headers:{"X-Location-Id":String(main)},data:{minutes:120,expectedMinutes:null},
         });
         assert.equal(policy.status(),200,await policy.text());
+        for (const minutes of [14,1441]) {
+          const invalid = await page.request.patch("/api/admin/appointment-request-reservation-policy",{headers:{"X-Location-Id":String(main)},data:{minutes,expectedMinutes:120}});
+          assert.equal(invalid.status(),400);
+        }
         const guest=await browser!.newContext({baseURL:base,viewport:{width:390,height:844},timezoneId:"Europe/Lisbon",serviceWorkers:"block"});
         await guest.route("**/*",route=>new URL(route.request().url()).origin===base?route.continue():route.abort());
         try{

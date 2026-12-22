@@ -1,3 +1,4 @@
+import { getAdminRuntimeStatus } from "./admin-runtime-status";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
 import { notificationOperationsRoute, notificationPreferenceInput, notificationPreferenceRoute } from "@shared/notification-operations";
@@ -2883,6 +2884,11 @@ export async function registerRoutes(
     });
   };
 
+  app.get("/api/admin/runtime-status", requireAuth, (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(getAdminRuntimeStatus());
+  });
+
   const requireCatalogView = requireCapabilityAtLocation("catalog.view", requireAuth);
   const requireExtrasRead = requireAnyCapabilityAtLocation(
     ["appointments.create_manual", "extras.manage"],
@@ -3698,7 +3704,12 @@ export async function registerRoutes(
   });
   app.patch("/api/admin/appointment-request-reservation-policy", requireShopHoursManage, async (req,res) => {
     if (resolvedBusinessConfig.vertical !== "beauty" || process.env.USE_MEMORY_STORAGE === "true") return res.sendStatus(404);
-    const value=z.object({minutes:z.number().int().min(15).max(1440).nullable(),expectedMinutes:z.number().int().min(15).max(1440).nullable()}).strict().parse(req.body);
+    const parsed = z.object({
+      minutes: z.number().int().min(15).max(1440).nullable(),
+      expectedMinutes: z.number().int().min(15).max(1440).nullable(),
+    }).strict().safeParse(req.body);
+    if (!parsed.success) return res.status(400).json({message:"Indique um prazo entre 15 e 1 440 minutos, ou deixe em branco."});
+    const value = parsed.data;
     const locationId=Number(res.locals.locationId);
     const changed=await pool.query(`
       UPDATE ${qualifiedAppTable("locations")} location SET request_hold_minutes=$2

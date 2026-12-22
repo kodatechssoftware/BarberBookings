@@ -1,3 +1,4 @@
+import { AdminRuntimeStatus } from "@/components/admin/AdminRuntimeStatus";
 import { parseServicePriceInput } from "@/lib/service-price-input";
 import { isPendingAppointmentCommunicationFailure, type AppointmentCommunicationFailure } from "@shared/appointment-communications";
 import { notificationLabels } from "@shared/notification-operations";
@@ -4445,6 +4446,7 @@ export default function Admin() {
             <p className={cn("text-gray-400 text-sm", organizeBeautyNavigation && "max-md:hidden")}>{user.consultationMode
               ? "Consulte a agenda, as marcações, a equipa e os serviços."
               : "Faça a gestão das marcações, da equipa e dos serviços."}</p>
+            <AdminRuntimeStatus />
           </div>
           {multiLocationConfig?.enabled && availableLocations.length > 0 && (
             <div className="w-full lg:w-80">

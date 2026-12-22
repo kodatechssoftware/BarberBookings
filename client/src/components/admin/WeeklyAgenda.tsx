@@ -595,8 +595,8 @@ function getCompactBarberName(name: string | null | undefined, fallbackName: str
   return name?.trim().split(/\s+/)[0] || fallbackName;
 }
 
-function getDailyAppointmentLabel(count: number, hasBlocks = false) {
-  if (count === 0) return hasBlocks ? "Bloqueios" : "Livre";
+function getDailyAppointmentLabel(count: number, hasBlocks = false, hasPending = false) {
+  if (count === 0) return hasPending ? "Reservado" : hasBlocks ? "Bloqueios" : "Sem registos";
   return `${count} no dia`;
 }
 
@@ -1032,7 +1032,7 @@ export function WeeklyAgenda({
                             </Button>
                           )}
                           <span className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-200">
-                            {getDailyAppointmentLabel(countAgendaAppointments(dayAppointments), dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined))}
+                            {getDailyAppointmentLabel(countAgendaAppointments(dayAppointments), dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined), blocksOnDay(calendarBlocks,day).some(block=>block.requestId!==undefined))}
                           </span>
                         </div>
                       </div>
@@ -1110,7 +1110,7 @@ export function WeeklyAgenda({
                           </span>
                         </div>
                         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                          {countAgendaAppointments(dayAppointments) === 0 ? (dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined) ? "Bloqueios" : "Livre") : "Marcações"}
+                          {countAgendaAppointments(dayAppointments) === 0 ? getDailyAppointmentLabel(0, dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined), blocksOnDay(calendarBlocks,day).some(block=>block.requestId!==undefined)) : "Marcações"}
                         </p>
                         <div className="mt-2 flex h-3 -space-x-1" aria-hidden={dayAppointments.length === 0}>
                           {dayAppointments.length > 0 &&
@@ -1141,7 +1141,7 @@ export function WeeklyAgenda({
                       </h3>
                     </div>
                     <span className="rounded-full border border-white/10 bg-white/[0.05] px-3 py-1 text-xs font-semibold uppercase tracking-wide text-gray-300">
-                      {getDailyAppointmentLabel(countAgendaAppointments(selectedDayAppointments), selectedDayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,selectedDay).some(block=>block.requestId===undefined))}
+                      {getDailyAppointmentLabel(countAgendaAppointments(selectedDayAppointments), selectedDayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,selectedDay).some(block=>block.requestId===undefined), blocksOnDay(calendarBlocks,selectedDay).some(block=>block.requestId!==undefined))}
                     </span>
                   </div>
 
@@ -1330,7 +1330,7 @@ export function WeeklyAgenda({
                           <HolidayLabel date={day} />
                           <BlockDayLabel blocks={calendarBlocks} date={day} />
                         <span className="mt-2 inline-flex h-6 items-center whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
-                          {getDailyAppointmentLabel(countAgendaAppointments(appointmentsByDay.get(getDateKey(day)) || []), (appointmentsByDay.get(getDateKey(day)) || []).some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined))}
+                          {getDailyAppointmentLabel(countAgendaAppointments(appointmentsByDay.get(getDateKey(day)) || []), (appointmentsByDay.get(getDateKey(day)) || []).some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).some(block=>block.requestId===undefined), blocksOnDay(calendarBlocks,day).some(block=>block.requestId!==undefined))}
                         </span>
                       </div>
                     ))}

@@ -250,7 +250,7 @@ export async function getAdminNotificationFeed(
     notification.location_id = $1
     AND notification.available_at <= $3::timestamp
     AND notification.cancelled_at IS NULL
-    AND (notification.notification_type <> 'pending_reminder' OR request.status = 'pending')
+    AND (notification.notification_type <> 'pending_reminder' OR (request.status = 'pending' AND (request.hold_expires_at IS NULL OR request.hold_expires_at > $3::timestamp AT TIME ZONE 'UTC')))
   `;
   const [items, unread, pending] = await Promise.all([
     databasePool.query(`
@@ -287,8 +287,8 @@ export async function getAdminNotificationFeed(
     databasePool.query<{ count: string }>(`
       SELECT count(*)::text AS count
       FROM ${table("appointment_requests")}
-      WHERE location_id = $1 AND status = 'pending'
-    `, [locationId]),
+      WHERE location_id = $1 AND status = 'pending' AND (hold_expires_at IS NULL OR hold_expires_at > $2::timestamptz)
+    `, [locationId, now]),
   ]);
   return {
     items: items.rows.map((row) => mapNotificationRow(row as Record<string, unknown>)),
@@ -341,7 +341,7 @@ export async function markAllAdminNotificationsRead(
     WHERE notification.location_id = $1
       AND notification.available_at <= $3::timestamp
       AND notification.cancelled_at IS NULL
-      AND (notification.notification_type <> 'pending_reminder' OR request.status = 'pending')
+      AND (notification.notification_type <> 'pending_reminder' OR (request.status = 'pending' AND (request.hold_expires_at IS NULL OR request.hold_expires_at > $3::timestamp AT TIME ZONE 'UTC')))
     ON CONFLICT (notification_id, user_id) DO UPDATE
     SET read_at = COALESCE(${table("admin_notification_user_states")}.read_at, EXCLUDED.read_at),
         updated_at = GREATEST(${table("admin_notification_user_states")}.updated_at, EXCLUDED.updated_at)

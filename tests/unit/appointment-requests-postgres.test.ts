@@ -2681,6 +2681,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       assert.ok(winner.value.receipt);
       await assert.rejects(engine.withdrawAppointmentRequestWithPool(db,winner.value.receipt.token,winner.value.request.revision,holdOptions));
       const stale=await engine.createAppointmentRequestWithPool(db,1,draft(9,"+351910000045"),holdOptions);
+      const pendingBeforeExpiry = (await adminNotifications.getAdminNotificationFeed(db,1,1,20,holdOptions.now())).pendingDecisionCount;
       // The scheduler may be stopped. Expired occupancy still cannot obstruct a new booking.
       const expiredClient=await db.connect();
       try{
@@ -2689,6 +2690,8 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
         await expiredClient.query("UPDATE appointment_occupancy_periods SET hold_expires_at=(SELECT hold_expires_at FROM appointment_requests WHERE id=$1) WHERE request_id=$1",[stale.request.id]);
         await expiredClient.query("COMMIT");
       }finally{expiredClient.release();}
+      assert.equal((await adminNotifications.getAdminNotificationFeed(db,1,1,20,holdOptions.now())).pendingDecisionCount,pendingBeforeExpiry-1);
+      assert.equal((await db.query("SELECT status FROM appointment_requests WHERE id=$1",[stale.request.id])).rows[0].status,"pending");
       const afterExpiry=await multiServiceEngine.createMultiServiceAppointmentWithPool(db,{
         locationId:1,startTime:at(9),customerName:"QA after expiry",customerPhone:"+351910000098",cancelToken:randomUUID(),services:original.services,
       },{...holdOptions,minimumSegments:1});
