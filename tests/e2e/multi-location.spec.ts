@@ -271,6 +271,9 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   await page.goto("/admin");
 
   const primaryHeaders = { "X-Location-Id": String(initial[0].id) };
+  await page.getByLabel("Loja em gestão").click();
+  await page.getByRole("option", { name: created[0].name, exact: true }).click();
+  await expect(page.getByLabel("Loja em gestão")).toContainText(created[0].name);
   const sharedBarber = defaultBarbers[0];
   const primaryService = defaultServices.find((service: any) => !sharedBarber.serviceIds.length || sharedBarber.serviceIds.includes(service.id));
   expect(primaryService).toBeTruthy();

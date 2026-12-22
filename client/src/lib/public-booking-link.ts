@@ -52,3 +52,10 @@ export function professionalBookingHref(professionalId: number, locationSlug?: s
   if (slug) params.set("location", slug);
   return "/booking?" + params.toString();
 }
+
+export function serviceBookingHref(serviceId: number, locationSlug?: string | null) {
+  const query = new URLSearchParams({ serviceId: String(serviceId) });
+  const location = normalizePublicBookingLocationSlug(locationSlug);
+  if (location) query.set("location", location);
+  return `/booking?${query.toString()}`;
+}

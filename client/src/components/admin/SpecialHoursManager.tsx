@@ -1,3 +1,4 @@
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button-custom";
@@ -19,6 +20,8 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
   const [draft, setDraft] = useState<Draft | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [confirmHours, setConfirmHours] = useState<SpecialHours | null>(null);
   const eligible = professionals.filter((person) => canManageTeam || person.id === ownProfessionalId);
   const rows = useQuery<SpecialHours[]>({
     queryKey: ["/api/admin/special-hours", { locationId }],
@@ -46,10 +49,10 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
 
   async function save(restore?: SpecialHours) {
     if (saving || (!draft && !restore)) return;
-    if (restore && !window.confirm("Repor o horário semanal para esta data?")) return;
+
     const value = draft && specialHoursInput.safeParse({ date: draft.date, barberId: draft.barberId, periods: draft.periods });
     if (!restore && (!value || !value.success)) { setError("Indique períodos válidos, ordenados e sem sobreposição."); return; }
-    setSaving(true); setError("");
+    setSaving(true); setError(""); setNotice("");
     try {
       const id = restore?.id ?? draft?.id;
       const body = restore ? { revision: restore.revision, periods: null }
@@ -64,6 +67,7 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
       } else {
         setDraft(null);
         await refresh();
+        setNotice(restore ? "Horário semanal reposto." : "Horário especial guardado.");
       }
     } catch { setError("Não foi possível guardar o horário. Verifique a ligação."); }
     finally { setSaving(false); }
@@ -90,10 +94,11 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
             </div>
             <div className="flex gap-2">
               <Button type="button" size="sm" variant="outline" onClick={() => { setError(""); setDraft(row); }}>Editar</Button>
-              <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => void save(row)}>Repor semanal</Button>
+              <Button type="button" size="sm" variant="ghost" disabled={saving} onClick={() => setConfirmHours(row)}>Repor semanal</Button>
             </div>
           </li>
         ))}</ul>}
+      {notice && <p role="status" className="text-sm text-foreground">{notice}</p>}
       {!draft && error && <p role="alert" className="text-sm text-red-400">{error}</p>}
     </div>}
     <Dialog open={draft !== null} onOpenChange={(open) => { if (!open && !saving) { setDraft(null); setError(""); } }}>
@@ -123,5 +128,11 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
         </>}
       </DialogContent>
     </Dialog>
+    <AlertDialog open={Boolean(confirmHours)} onOpenChange={open => { if (!open) setConfirmHours(null); }}>
+      <AlertDialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-md">
+        <AlertDialogHeader><AlertDialogTitle>Repor horário semanal?</AlertDialogTitle><AlertDialogDescription>O horário especial desta data será removido e voltarão a aplicar-se os horários semanais.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction disabled={saving} onClick={() => { if (confirmHours) void save(confirmHours); }}>Repor horário semanal</AlertDialogAction></AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </section>;
 }

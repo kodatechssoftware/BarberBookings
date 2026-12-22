@@ -2771,6 +2771,7 @@ export async function registerRoutes(
         return res.status(409).json({ message: "Já existe um barbeiro com este email." });
       }
       const barber = await storage.createBarber(normalizedBarberInput);
+      const selectedServiceIds = normalizedServiceIds ?? (await storage.getServices()).filter(service => service.isVisible && (locationServiceIds === undefined || locationServiceIds.includes(service.id))).map(service => service.id);
       await assignBarberToLocation(barber.id, locationId);
       const compensationRule = await saveBarberCompensationRuleIfNeeded(barber.id, {
         compensationModel,
@@ -2778,19 +2779,17 @@ export async function registerRoutes(
         chairRentCents,
         chairRentPeriod,
       });
-      if (normalizedServiceIds !== undefined) {
-        await replaceBarberServicesForLocation(barber.id, normalizedServiceIds, locationId, true);
-      }
+      await replaceBarberServicesForLocation(barber.id, selectedServiceIds, locationId, true);
       await recordAuditLog(req, {
         action: "barber.created",
         entityType: "barber",
         entityId: barber.id,
         summary: `Barbeiro criado: ${barber.name}`,
-        metadata: { serviceIds: normalizedServiceIds || [], compensationModel: compensationRule.model },
+        metadata: { serviceIds: selectedServiceIds, compensationModel: compensationRule.model },
       });
       res.status(201).json({
         ...attachCompensationRule(barber, compensationRule),
-        serviceIds: normalizedServiceIds || [],
+        serviceIds: selectedServiceIds,
       });
     } catch (error) {
       if (error instanceof z.ZodError) {

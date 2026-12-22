@@ -1,3 +1,4 @@
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button-custom";
@@ -51,6 +52,8 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
   const queryClient = useQueryClient();
   const [form, setForm] = useState<Form | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [confirmBlock, setConfirmBlock] = useState<AgendaBlock | null>(null);
   const [saving, setSaving] = useState(false);
   const [showPast, setShowPast] = useState(false);
   const eligible = professionals.filter((professional) => canBlockTeam || professional.id === ownProfessionalId);
@@ -107,7 +110,7 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
     }
     const block: AgendaBlockInput = { barberId: form.professional === "shop" ? null : Number(form.professional),
       startTime: start.toISOString(), endTime: end.toISOString(), reason: form.reason.trim() };
-    setSaving(true); setError("");
+    setSaving(true); setError(""); setNotice("");
     try {
       const response = await apiFetch(form.id ? `/api/admin/agenda-blocks/${form.id}` : "/api/admin/agenda-blocks", {
         method: form.id ? "PATCH" : "POST", headers: { ...locationHeaders(locationId), "Content-Type": "application/json" },
@@ -125,8 +128,8 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
   }
 
   async function remove(block: AgendaBlock) {
-    if (saving || !window.confirm("Remover todo este bloqueio e libertar o período?")) return;
-    setSaving(true); setError("");
+    if (saving) return;
+    setSaving(true); setError(""); setNotice("");
     try {
       const response = await apiFetch(`/api/admin/agenda-blocks/${block.id}?revision=${block.revision}`, {
         method: "DELETE", headers: locationHeaders(locationId),
@@ -134,7 +137,7 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
       if (!response.ok) {
         const payload = await response.json().catch(() => ({}));
         setError(payload.message || "Não foi possível remover o bloqueio.");
-      } else await refresh();
+      } else { await refresh(); setNotice("Bloqueio removido."); }
     } catch { setError("Não foi possível remover o bloqueio."); }
     finally { setSaving(false); }
   }
@@ -160,10 +163,11 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
           </div>
           {canEdit(block) && <div className="flex gap-2">
             <Button type="button" variant="outline" size="sm" onClick={() => openEdit(block)}>Editar</Button>
-            <Button type="button" variant="ghost" size="sm" className="text-red-400" disabled={saving} onClick={() => void remove(block)}>Remover</Button>
+            <Button type="button" variant="ghost" size="sm" className="text-red-400" disabled={saving} onClick={() => setConfirmBlock(block)}>Remover</Button>
           </div>}
         </li>
       ))}</ul>}
+    {notice && <p role="status" className="mt-2 text-sm text-foreground">{notice}</p>}
     {!form && error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
     <Dialog open={form !== null} onOpenChange={(open) => { if (!open && !saving) close(); }}>
       <DialogContent mobileViewportAware className="w-[calc(100%_-_1rem)] max-w-md bg-card text-foreground">
@@ -200,5 +204,11 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
         </>}
       </DialogContent>
     </Dialog>
+    <AlertDialog open={Boolean(confirmBlock)} onOpenChange={open => { if (!open) setConfirmBlock(null); }}>
+      <AlertDialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-md">
+        <AlertDialogHeader><AlertDialogTitle>Remover bloqueio?</AlertDialogTitle><AlertDialogDescription>O período ficará novamente disponível, quando elegível. As marcações existentes serão preservadas.</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>Cancelar</AlertDialogCancel><AlertDialogAction disabled={saving} onClick={() => { if (confirmBlock) void remove(confirmBlock); }}>Remover bloqueio</AlertDialogAction></AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </section>;
 }
