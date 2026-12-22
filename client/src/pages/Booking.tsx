@@ -995,7 +995,7 @@ export default function Booking() {
             <ChevronLeft className="w-5 h-5" />
           </Button>
           <img
-            src={activeLocation?.logoUrl?.trim() || shopBranding.logoUrl}
+            src={shopBranding.logoUrl}
             alt=""
             aria-hidden="true"
             className="h-8 w-8 shrink-0 rounded-full object-contain sm:h-9 sm:w-9"
@@ -1101,7 +1101,7 @@ export default function Booking() {
                     {visibleBarbers.map((barber) => {
                       const avatarSrc = getBarberAvatar(
                         barber,
-                        activeLocation?.logoUrl?.trim() || shopBranding.logoUrl,
+                        shopBranding.logoUrl,
                       );
                       const fallbackAvatarSrc = getBarberAvatarFallback(barber);
                       return (

@@ -154,13 +154,13 @@ export function usePublicAppointments(params?: AppointmentQueryParams) {
   });
 }
 
-export function useCreateAppointment() {
+export function useCreateAppointment(options?: { locationId?: number }) {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async (data: CreateAppointmentRequest) => {
       const res = await apiFetch(api.appointments.create.path, {
         method: api.appointments.create.method,
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", ...(options?.locationId === undefined ? {} : locationHeaders(options.locationId)) },
         body: JSON.stringify(data),
       });
 

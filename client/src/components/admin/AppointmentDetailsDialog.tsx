@@ -941,7 +941,7 @@ export function AppointmentDetailsDialog({
           <p>{format(starts, "dd/MM/yyyy 'às' HH:mm", { locale: pt })} — {format(ends, "dd/MM/yyyy 'às' HH:mm", { locale: pt })}</p>
           <p>{appointment.status === "booked" ? "Bloqueio ativo" : "Bloqueio removido"}</p>
         </div>
-        {appointment.status === "booked" && canCancelAppointment && appointment.canManage !== false && (
+        {appointment.status === "booked" && canManageAppointment && appointment.canManage !== false && (
           <ConfirmAction title="Remover bloqueio?" description="O horário volta a ficar disponível se não existirem outras restrições." confirmLabel="Remover" onConfirm={async () => {
             onStatusChange(appointment.id, "cancelled", { onSuccess: () => onOpenChange(false) });
           }}>

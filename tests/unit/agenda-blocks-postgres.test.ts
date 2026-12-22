@@ -7,13 +7,11 @@ import path from "node:path";
 import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
-import bcrypt from "bcryptjs";
 import { chromium } from "playwright";
 import EmbeddedPostgres from "embedded-postgres";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import pg from "pg";
 import { runSchemaMigrations } from "../../server/migrations";
-import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 import { createSpecialHours, changeSpecialHours, listSpecialHours } from "../../server/special-hours";
 import { createAgendaBlock, getAgendaBusyPeriods, listAgendaBlocks, removeAgendaBlock, updateAgendaBlock } from "../../server/agenda-blocks";
 
@@ -52,7 +50,6 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
     pool = new pg.Pool({ connectionString: databaseUrl, max: 6 });
     await pool.query("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role");
     await pool.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role");
-    await prepareDevMigrationFixture(pool);
     await runSchemaMigrations(pool, { environment, schemaName: "public" });
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name LIKE '%agenda_blocks.sql'")).rows[0].n, 1);
     assert.equal((await pool.query("SELECT has_table_privilege('anon','public.agenda_blocks','SELECT') AS exposed")).rows[0].exposed, false);
@@ -128,16 +125,14 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
       await new Promise<void>((resolve) => httpListener.close(() => resolve()));
       const base = `http://127.0.0.1:${httpPort}`;
       const password = "Local-Agenda-Test-Only-2026!";
-      const admin = (await db.query("INSERT INTO users(username,email,display_name,password_hash,status) VALUES('qa-agenda','qa-agenda@example.test','QA Admin',$1,'active') RETURNING id", [await bcrypt.hash(password, 4)])).rows[0].id;
-      await db.query("INSERT INTO user_access_scopes(user_id,location_id,preset_key) VALUES($1,NULL,'administrator')", [admin]);
       const service = (await db.query("INSERT INTO services(name,description,price,duration,is_visible) VALUES('QA Serviço','QA',1500,30,true) RETURNING id")).rows[0].id;
       await db.query("INSERT INTO service_locations(service_id,location_id,is_active) VALUES($1,$2,true)", [service, main]);
-      await db.query("INSERT INTO barber_services(barber_id,service_id,location_id) VALUES($1,$2,$3)", [professional, service, main]);
+      await db.query("INSERT INTO barber_services(barber_id,service_id) VALUES($1,$2)", [professional, service]);
       const safeEnv = Object.fromEntries(["PATH","SystemRoot","WINDIR","ComSpec","PATHEXT","TEMP","TMP","USERPROFILE","LOCALAPPDATA"]
         .filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
       const app = spawn(process.execPath, ["--import","tsx","server/index.ts"], {
         env: { ...safeEnv, DATABASE_URL: databaseUrl, DATABASE_SCHEMA: "public", TZ: "UTC", NODE_ENV: "development", APP_ENV: "development",
-          BUSINESS_VERTICAL: "barber", BUSINESS_THEME: "barber-dark", AUTH_RUNTIME_MODE: "canonical",
+          DEMO_MODE: "false",
           MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", USE_MEMORY_STORAGE: "false",
           PORT: String(httpPort), PUBLIC_URL: base, PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
           PUBLIC_BOOKING_RECOVERY_MODE: "optional", SESSION_SECRET: "local-agenda-isolation-test-secret-only",
@@ -167,7 +162,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const context = await browser.newContext({ baseURL: base, viewport: { width: 320, height: 780 }, timezoneId: "Europe/Lisbon", serviceWorkers: "block" });
         await context.route("**/*", (route) => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
         const page = await context.newPage();
-        const auth = await page.request.post("/api/admin/login", { data: { username: "qa-agenda", password } });
+        const auth = await page.request.post("/api/admin/login", { data: { username: "admin", password } });
         assert.ok(auth.ok(), await auth.text());
         await page.goto("/admin");
         await page.getByRole("button", { name: "Novo bloqueio", exact: true }).click();

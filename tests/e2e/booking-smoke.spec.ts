@@ -1204,11 +1204,11 @@ test.describe("admin navigation", () => {
     await page.route("**/api/admin/appointment-communication/alerts", (route) => {
       alertRequests += 1;
       return route.fulfill({ json: laterDelivery ? [] : [
-        serializeAlert(first, [
+        ...(!contacted || !reminderIsScheduled ? [serializeAlert(first, [
           ...(!contacted ? [{ eventId: 11, kind: "confirmation", email: "missing", snapshot: "b".repeat(64) }] : []),
-          { eventId: 12, kind: "reminder", email: "failed", snapshot: "c".repeat(64) },
-        ]),
-        ...(!resolvedSecond ? [serializeAlert(second, [{ eventId: 13, kind: "cancellation", email: "sent", snapshot: "d".repeat(64) }])] : []),
+          ...(!reminderIsScheduled ? [{ eventId: 12, kind: "reminder", email: "failed", snapshot: "c".repeat(64) }] : []),
+        ])] : []),
+        ...(!resolvedSecond ? [serializeAlert(second, [{ eventId: 13, kind: "cancellation", email: "unknown", snapshot: "d".repeat(64) }])] : []),
       ] });
     });
     const suggested = "Olá, Comunicação QA! Confirmamos a sua marcação às 09h00 com Barbeiro de teste.";
@@ -1247,7 +1247,7 @@ test.describe("admin navigation", () => {
           reminderIsScheduled
             ? { eventId: 12, kind: "reminder", whatsapp: "pending", email: null, needsAttention: false,
               scheduledWhatsApp: { at: "2031-06-18T09:00:00.000Z", timeZone: "Europe/Lisbon" } }
-            : { eventId: 12, kind: "reminder", whatsapp: "read", email: null, needsAttention: false },
+            : { eventId: 12, kind: "reminder", whatsapp: "failed", email: "failed", needsAttention: true },
         ],
         contacts: laterDelivery || contacted ? [] : [{ kind: "confirmation", eventId: 11, snapshot: "b".repeat(64) }],
         history: [
@@ -1269,11 +1269,11 @@ test.describe("admin navigation", () => {
 
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAdmin(page);
-    const alerts = page.getByRole("region", { name: "Problemas de comunicação" });
-    await expect(alerts.getByRole("status")).toHaveText("2 marcações com problemas de comunicação");
+    const alerts = page.getByRole("region", { name: "Comunicações a resolver" });
+    await expect(alerts.getByText("2 marcações precisam de atenção", { exact: true })).toBeVisible();
     await alerts.getByRole("button", { name: /Ver marcações/ }).click();
     await expect(alerts.getByText("O email alternativo também falhou.", { exact: false })).toBeVisible();
-    await expect(alerts.getByText("Email alternativo enviado. Entrega por confirmar.", { exact: false })).toBeVisible();
+    await expect(alerts.getByText("Resultado do envio por confirmar.", { exact: false })).toBeVisible();
 
     for (const width of [1440, 768, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -1297,17 +1297,18 @@ test.describe("admin navigation", () => {
     await markSecond.click();
     await confirmationDialog.getByRole("button", { name: "Confirmar contacto", exact: true }).click();
     await expect(confirmationDialog).toBeHidden();
-    await expect(alerts.getByRole("status")).toHaveText("1 marcação com problemas de comunicação");
+    await expect(alerts.getByText("1 marcação precisa de atenção", { exact: true })).toBeVisible();
     expect(resolvedSecond).toBe(true);
     await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
     const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
     const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
     await expect(communication.getByRole("heading", { name: "Confirmação da marcação", exact: true })).toBeVisible();
     await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
-    await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
-    await expect(communication.getByText("Sem email associado à marcação.", { exact: true })).toBeVisible();
     const current = communication.getByRole("list", { name: "Comunicação atual" });
-    await expect(current.getByText("Lido", { exact: true })).toBeVisible();
+    const currentConfirmation = current.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Confirmação da marcação", exact: true }) });
+    await currentConfirmation.getByText("Ver canais e tentativas").click();
+    await expect(currentConfirmation.getByText("Falhou", { exact: true })).toBeVisible();
+    await expect(currentConfirmation.getByText("Sem email associado à marcação.", { exact: true })).toBeVisible();
     await communication.getByText("Preparar contacto manual").click();
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -1345,8 +1346,9 @@ test.describe("admin navigation", () => {
       await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
       await communication.getByText("Preparar contacto manual").click();
     }
-    await expect(current.getByText("Agendado para", { exact: false })).toContainText("18/06/2031 às 10h00");
-    await expect(communication.getByText("Falhou", { exact: true })).toBeVisible();
+    await expect(current.getByText("Agendado para", { exact: false }).filter({ visible: true })).toContainText("18/06/2031 às 10h00");
+    await currentConfirmation.getByText("Ver canais e tentativas").click();
+    await expect(currentConfirmation.getByText("Falhou", { exact: true })).toBeVisible();
     await expect(current.getByText("Contacto manual registado", { exact: true })).toHaveCount(0);
     await communication.getByRole("button", { name: "Marcar como contactado" }).click();
     await expect(current.getByText("Contacto manual registado", { exact: true })).toBeVisible();
@@ -1368,6 +1370,7 @@ test.describe("admin navigation", () => {
     for (const kind of ["Reagendamento", "Lembrete", "Atualização", "Cancelamento"]) {
       await expect(history.getByRole("heading", { name: kind + " da marcação", exact: true })).toBeVisible();
     }
+    await history.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Cancelamento da marcação", exact: true }) }).getByText("Ver canais e tentativas").click();
     await expect(communication.getByText("Aceite pelo fornecedor · entrega por confirmar", { exact: true })).toBeVisible();
     expect(await communication.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     await communication.screenshot({ path: testInfo.outputPath("detalhes-comunicacao-320.png"), animations: "disabled" });
@@ -1375,16 +1378,17 @@ test.describe("admin navigation", () => {
     await expect(modal).not.toBeVisible();
     await page.getByRole("tab", { name: "Marcações", exact: true }).click();
     await page.getByRole("button", { name: "Próximas", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA/ })).toBeVisible();
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("tab", { name: "Divulgar vagas" }).click();
     await expect(page.getByRole("tabpanel", { name: "Divulgar vagas" })).toBeVisible();
-    await expect(alerts).toBeVisible();
+    await expect(alerts).toHaveCount(0);
     await page.getByRole("tab", { name: "Agenda", exact: true }).click();
     await expect(page.getByText("Agenda semanal", { exact: true })).toBeVisible();
     expect(alertRequests).toBeGreaterThanOrEqual(1);
 
     await page.reload();
-    await expect(alerts.getByRole("status")).toHaveText("1 marcação com problemas de comunicação");
+    await expect(alerts).toHaveCount(0);
     laterDelivery = true;
     await page.reload();
     await expect.poll(() => alertRequests).toBeGreaterThan(1);

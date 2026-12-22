@@ -10,7 +10,7 @@ import { format, parseISO, startOfToday, subDays } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Scissors, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Megaphone } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
-import { useBarbers, useShopAvailability } from "@/hooks/use-barbers";
+import { useBarbers, useBarberAvailability, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
 import { useExtras } from "@/hooks/use-extras";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -1572,7 +1572,7 @@ export default function Admin() {
   const { data: multiLocationConfig } = useRuntimeConfig({ enabled: user?.authorized === true });
   const canPromoteAvailability = user?.authorized === true
     && user.role === "admin"
-    && multiLocationConfig?.enabled === false;
+    && multiLocationConfig !== undefined;
   const canManageSingleLocation = user?.role === "admin"
     && multiLocationConfig?.singleLocationManagementEnabled === true;
   const bookingSlotIntervalMinutes = multiLocationConfig?.bookingSlotIntervalMinutes
@@ -4166,7 +4166,7 @@ export default function Admin() {
           {canPromoteAvailability && (
             <TabsContent value="promote-availability" className="outline-none">
               <Suspense fallback={<div className="flex min-h-[320px] items-center justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>}>
-                <AvailabilityPromotionTab bookingSlotIntervalMinutes={bookingSlotIntervalMinutes} />
+                <AvailabilityPromotionTab key={activeLocation?.id ?? "default"} bookingSlotIntervalMinutes={bookingSlotIntervalMinutes} location={activeLocation} publicBaseUrl={multiLocationConfig?.publicUrl} />
               </Suspense>
             </TabsContent>
           )}

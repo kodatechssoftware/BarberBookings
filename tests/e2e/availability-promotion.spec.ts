@@ -103,6 +103,14 @@ async function loginAdmin(page: Page) {
   await expect(page.getByRole("tab", { name: "Agenda" })).toBeVisible();
 }
 
+async function openPromotionTab(page: Page) {
+  const tab = page.getByRole("tab", { name: "Divulgar vagas" });
+  if ((page.viewportSize()?.width ?? 1280) < 768 && !await tab.isVisible()) {
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
+  }
+  await tab.click();
+}
+
 async function pngDimensions(path: string) {
   const data = await readFile(path);
   expect(data.subarray(1, 4).toString("ascii")).toBe("PNG");
@@ -111,7 +119,7 @@ async function pngDimensions(path: string) {
 
 test("admin creates branded story and square PNGs from authoritative availability", async ({ page }) => {
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   await expect(page.getByRole("heading", { name: "Divulgar vagas" })).toBeVisible();
 
   const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
@@ -212,7 +220,7 @@ test("all visual models render atomically across both formats and representative
     await route.continue();
   });
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
   const futureOpenDate = nextDateMatching(bookingWindow.today, (date) => date.getDay() >= 2 && date.getDay() <= 5);
   await selectPromotionDate(page, futureOpenDate);
@@ -285,7 +293,7 @@ test("all visual models render atomically across both formats and representative
 
 test("empty dates, mobile preview and download fallback remain safe", async ({ page }) => {
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   const customizer = page.getByTestId("availability-social-customizer");
   await expect(customizer).not.toHaveAttribute("open", "");
   const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
@@ -320,7 +328,7 @@ test("visual date picker is localized, mobile safe and preserves only valid sele
 
   await page.setViewportSize({ width: 390, height: 844 });
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
 
   const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
   const yesterday = addDaysToDateKey(bookingWindow.today, -1);
@@ -380,7 +388,7 @@ test("visual customization imports an optimized background and reuses a named lo
   page.on("request", (request) => {
     if (request.method() !== "GET" && request.url().includes("/api/")) unexpectedWrites.push(`${request.method()} ${request.url()}`);
   });
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   const customizer = page.getByTestId("availability-social-customizer");
   await expect(customizer).not.toHaveAttribute("open", "");
   const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
@@ -434,7 +442,7 @@ test("visual customization imports an optimized background and reuses a named lo
 
   await page.reload();
   await expect(page.getByRole("tab", { name: "Agenda" })).toBeVisible();
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   await expect(page.getByText("Modelo QA atualizado", { exact: true })).toBeVisible();
   await expect(customizer).not.toHaveAttribute("open", "");
   await customizer.locator("summary").click();
@@ -453,7 +461,7 @@ test("visual customization imports an optimized background and reuses a named lo
 
 test("visual presets fail closed when browser image or settings storage is unavailable", async ({ page }) => {
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   await page.getByTestId("availability-social-customizer").locator("summary").click();
 
   await page.evaluate(() => {
@@ -487,7 +495,7 @@ test("Instagram preparation keeps download and canonical booking-link copy as se
   await page.setViewportSize({ width: 412, height: 915 });
   await loginAdmin(page);
   await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(page.url()).origin });
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
   const futureOpenDate = nextDateMatching(bookingWindow.today, (date) => date.getDay() >= 2 && date.getDay() <= 5);
   await selectPromotionDate(page, futureOpenDate);
@@ -502,15 +510,17 @@ test("Instagram preparation keeps download and canonical booking-link copy as se
   await expect(dialog).not.toContainText("zona marcada");
   await expect(page.locator("canvas[aria-label='Pré-visualização Story vertical']")).toHaveAttribute("data-format", "story");
 
-  const expectedBookingUrl = `${new URL(page.url()).origin}/booking`;
+  const [location] = await (await page.request.get("/api/account/locations")).json();
+  const expectedBookingUrl = `https://bookings.example.test/booking?location=${location.slug}`;
   await expect(dialog.getByLabel("Link público de marcação")).toHaveValue(expectedBookingUrl);
   await dialog.getByRole("button", { name: "Copiar link de marcação" }).click();
   await expect(dialog.getByRole("button", { name: "Link copiado" })).toBeVisible();
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expectedBookingUrl);
 
   const publicBookingPage = await context.newPage();
-  await publicBookingPage.goto(expectedBookingUrl);
-  await expect(publicBookingPage).toHaveURL(expectedBookingUrl);
+  const localBookingUrl = new URL(expectedBookingUrl);
+  await publicBookingPage.goto(localBookingUrl.pathname + localBookingUrl.search);
+  expect(new URL(publicBookingPage.url()).searchParams.get("location")).toBe(location.slug);
   await expect(publicBookingPage.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
   await publicBookingPage.close();
 
@@ -532,7 +542,7 @@ test("Instagram preparation exposes a manual copy fallback without mobile overfl
   });
   await page.setViewportSize({ width: 390, height: 844 });
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
   const futureOpenDate = nextDateMatching(bookingWindow.today, (date) => date.getDay() >= 2 && date.getDay() <= 5);
   await selectPromotionDate(page, futureOpenDate);
@@ -540,9 +550,8 @@ test("Instagram preparation exposes a manual copy fallback without mobile overfl
   await page.getByRole("button", { name: "Preparar Story para Instagram" }).click();
   const dialog = page.getByRole("dialog", { name: "Preparar Story para Instagram" });
   const bookingLink = dialog.getByLabel("Link público de marcação");
-  await expect(bookingLink).toHaveValue(
-    `${new URL(page.url()).origin}/booking`,
-  );
+  const [location] = await (await page.request.get("/api/account/locations")).json();
+  await expect(bookingLink).toHaveValue(`https://bookings.example.test/booking?location=${location.slug}`);
   await dialog.getByRole("button", { name: "Copiar link de marcação" }).click();
   await expect(page.getByText("Copie o link manualmente", { exact: true })).toBeVisible();
   await expect(bookingLink).toBeFocused();
@@ -630,7 +639,7 @@ test("the generator is scoped to the default shop and respects the production ca
 
   await page.setViewportSize({ width: 390, height: 844 });
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   const { today } = await (await page.request.get("/api/public-booking-window")).json();
   await selectPromotionDate(page, addDaysToDateKey(today, 1));
   const slots = page.getByLabel("Vagas disponíveis").getByRole("checkbox");
@@ -699,7 +708,7 @@ test("generic story slots agree with public booking for a free gap, an absence a
     });
     expect(block.status(), await block.text()).toBe(201);
     createdIds.push(...(await block.json()).appointments.map((appointment: { id: number }) => appointment.id));
-    await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+    await openPromotionTab(page);
     await selectPromotionDate(page, date);
     await page.locator("#promotion-barber").click();
     await page.getByRole("option", { name: barber.name, exact: true }).click();
@@ -744,7 +753,7 @@ test("today's slots disappear as their start passes even when the booking respon
   await page.route((url) => url.pathname === "/api/appointments/public", (route) => route.fulfill({ json: [] }));
 
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   await page.getByRole("button", { name: "Hoje", exact: true }).click();
   const slots = page.getByLabel("Vagas disponíveis");
   const firstSlot = slots.getByRole("checkbox", { name: "Selecionar 09:00" });
@@ -839,7 +848,7 @@ test("service and generic stories download the same pixels as their previews", a
 
   await page.setViewportSize({ width: 1440, height: 1000 });
   await loginAdmin(page);
-  await page.getByRole("tab", { name: "Divulgar vagas" }).click();
+  await openPromotionTab(page);
   const bookingWindow = await (await page.request.get("/api/public-booking-window")).json();
   await selectPromotionDate(page, nextDateMatching(bookingWindow.today, (date) => date.getDay() >= 2 && date.getDay() <= 5));
   const service = page.locator("#promotion-service");

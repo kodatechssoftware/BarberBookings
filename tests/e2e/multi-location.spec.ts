@@ -34,7 +34,7 @@ async function ensureLocations(request: APIRequestContext, count: number) {
   return locations;
 }
 
-test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões e relatórios", async ({ page, request, playwright, baseURL }) => {
+test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões e relatórios", async ({ page, request, playwright, baseURL }, testInfo) => {
   test.setTimeout(120_000);
   expect((await request.get("/api/admin/locations")).status()).toBe(401);
   await loginAdmin(request);
@@ -123,6 +123,8 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
 
   const defaultServices = await (await request.get("/api/services")).json();
   const defaultBarbers = await (await request.get("/api/barbers")).json();
+  const defaultVisibleBarber = defaultBarbers.find((barber: any) => barber.isVisible !== false);
+  expect(defaultVisibleBarber).toBeTruthy();
   expect(defaultServices.some((service: any) => service.id === portoService.id)).toBe(false);
   expect(defaultServices.every((service: any) => service.category?.id !== portoCategory.id)).toBe(true);
   expect(defaultBarbers.some((barber: any) => barber.id === portoBarber.id)).toBe(false);
@@ -818,8 +820,8 @@ test("[multi-location] horário semanal por loja: UI, cache, público, manual e 
   await page.getByRole("button", { name: `Horário de ${barber.name} nesta loja` }).click();
   await delayed;
   await page.evaluate((id) => {
-    localStorage.setItem("barberbookings:location-id", String(id));
-    window.dispatchEvent(new StorageEvent("storage", { key: "barberbookings:location-id", newValue: String(id) }));
+    localStorage.setItem("barberbookings:admin-location-id", String(id));
+    window.dispatchEvent(new StorageEvent("storage", { key: "barberbookings:admin-location-id", newValue: String(id) }));
   }, shopB.id);
   await expect(dialog).not.toBeVisible();
   await expect(page.getByLabel("Loja em gestão")).toContainText(shopB.name);

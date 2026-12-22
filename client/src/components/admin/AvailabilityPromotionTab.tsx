@@ -32,8 +32,7 @@ import { usePublicAppointments } from "@/hooks/use-appointments";
 import { useBarbers, useBarberAvailability, useShopAvailability } from "@/hooks/use-barbers";
 import { usePublicBookingWindow } from "@/hooks/use-public-booking-window";
 import { useServices } from "@/hooks/use-services";
-import { apiFetch } from "@/lib/api";
-import { calendarTimeInTimeZone, dateKeyInTimeZone, getPromotionAvailableTimes } from "@/lib/availability";
+import { calendarTimeInTimeZone, dateKeyInTimeZone, getPromotionAvailableTimes, type AvailabilityRow, type ShopAvailabilityRow } from "@/lib/availability";
 import {
   AVAILABILITY_SOCIAL_FORMATS,
   AVAILABILITY_SOCIAL_TEMPLATES,
@@ -53,6 +52,9 @@ import { cn } from "@/lib/utils";
 import type { ShopLocation } from "@shared/locations";
 import { SUPPORTED_BOOKING_SLOT_INTERVAL_MINUTES, type BookingSlotIntervalMinutes } from "@shared/booking-slot-interval";
 import AvailabilitySocialCustomizer from "@/components/admin/AvailabilitySocialCustomizer";
+
+type PromotionBarber = { id: number; name: string; isVisible?: boolean | null; serviceIds?: number[] | null };
+type PromotionService = { id: number; name: string; duration: number; isVisible?: boolean | null; isActive?: boolean; bufferBeforeMinutes?: number | null; bufferAfterMinutes?: number | null };
 
 const MAX_SELECTED_SLOTS = 8;
 const GENERIC_SERVICE = "generic";
@@ -122,8 +124,8 @@ async function copyTextWithFallback(value: string) {
 }
 
 export default function AvailabilityPromotionTab({
-  bookingSlotIntervalMinutes,
-}: { bookingSlotIntervalMinutes: BookingSlotIntervalMinutes }) {
+  bookingSlotIntervalMinutes, location: selectedLocation, publicBaseUrl,
+}: { bookingSlotIntervalMinutes: BookingSlotIntervalMinutes; location?: ShopLocation; publicBaseUrl?: string }) {
   const { toast } = useToast();
   const locations = useQuery<ShopLocation[]>({
     queryKey: ["/api/account/locations"],
@@ -133,18 +135,20 @@ export default function AvailabilityPromotionTab({
       return response.json();
     },
   });
-  const location = locations.data?.find((item) => item.isDefault);
+  const location = selectedLocation ?? locations.data?.find((item) => item.isDefault);
   const locationId = location?.id;
   const isBookableLocation = location?.isActive === true && locationId !== undefined;
-  const { data: barbers, isError: isBarbersError } = useBarbers({ enabled: isBookableLocation });
-  const { data: services, isError: isServicesError } = useServices({ enabled: isBookableLocation });
+  const { data: barbers, isError: isBarbersError } = useBarbers({ enabled: isBookableLocation, locationId });
+  const { data: services, isError: isServicesError } = useServices({ enabled: isBookableLocation, locationId });
   const { data: availabilityRows, isError: isBarberAvailabilityError } = useBarberAvailability({
     enabled: isBookableLocation,
     locationId,
+    includeSpecialHours: true,
   });
   const { data: shopAvailabilityRows, isError: isShopAvailabilityError } = useShopAvailability({
     enabled: isBookableLocation,
     locationId,
+    includeSpecialHours: true,
   });
   const hasAvailabilityInputError = locations.isError || (locations.isSuccess && !location)
     || isBarbersError || isServicesError || isBarberAvailabilityError || isShopAvailabilityError;
@@ -296,7 +300,7 @@ export default function AvailabilityPromotionTab({
   const dateLabel = formatPromotionDate(selectedDateKey, timeZone);
   const businessName = location?.name?.trim() || shopBranding.name;
   const logoUrl = shopBranding.logoUrl;
-  const publicBookingUrl = typeof window === "undefined" ? "" : resolvePublicBookingUrl(window.location.origin);
+  const publicBookingUrl = typeof window === "undefined" ? "" : resolvePublicBookingUrl(publicBaseUrl, window.location.origin, location?.slug);
   const imageInput = useMemo<AvailabilitySocialImageInput>(() => ({
     format: imageFormat,
     template,

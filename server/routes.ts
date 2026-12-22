@@ -1769,6 +1769,7 @@ export async function registerRoutes(
   app.get("/api/multi-location/config", (_req, res) => {
     res.json({
       ...MULTI_LOCATION_CONFIG,
+      publicUrl: getPublicBaseUrl(),
       bookingSlotIntervalMinutes,
       cancellationPolicyHours: CANCELLATION_POLICY_HOURS,
       lateArrivalPolicy: process.env.BOOKING_LATE_ARRIVAL_POLICY?.trim().slice(0, 500) || null,
@@ -3726,7 +3727,7 @@ export async function registerRoutes(
     try {
       const block = await createAgendaBlock(pool, locationId, input.data);
       recordAuditLog(req, { action: "agenda_block.created", entityType: "agenda_block",
-        entityId: block.id, locationId, summary: "Bloqueio da agenda criado." });
+        entityId: block.id, metadata: { locationId }, summary: "Bloqueio da agenda criado." });
       return res.status(201).json(block);
     } catch (error) {
       if (!sendAgendaBlockConflict(res, error)) return next(error);
@@ -3750,7 +3751,7 @@ export async function registerRoutes(
       const block = await updateAgendaBlock(pool, locationId, id, input.data.revision, input.data.block);
       if (!block) return res.status(409).json({ message: "O bloqueio foi alterado. Atualize a agenda." });
       recordAuditLog(req, { action: "agenda_block.updated", entityType: "agenda_block",
-        entityId: block.id, locationId, summary: "Bloqueio da agenda atualizado." });
+        entityId: block.id, metadata: { locationId }, summary: "Bloqueio da agenda atualizado." });
       return res.json(block);
     } catch (error) {
       if (!sendAgendaBlockConflict(res, error)) return next(error);
@@ -3770,7 +3771,7 @@ export async function registerRoutes(
       return res.status(409).json({ message: "O bloqueio foi alterado. Atualize a agenda." });
     }
     recordAuditLog(req, { action: "agenda_block.removed", entityType: "agenda_block",
-      entityId: id, locationId, summary: "Bloqueio da agenda removido." });
+      entityId: id, metadata: { locationId }, summary: "Bloqueio da agenda removido." });
     return res.status(204).end();
   });
 
@@ -3806,7 +3807,7 @@ export async function registerRoutes(
       const row = await createSpecialHours(pool, locationId, parsed.data);
       if (!row) return res.status(409).json({ message: "Já existe um horário especial nesta data. Edite o horário existente." });
       recordAuditLog(req, { action: "special_hours.created", entityType: "special_hours", entityId: row.id,
-        locationId, summary: "Horário especial criado." });
+        metadata: { locationId }, summary: "Horário especial criado." });
       return res.status(201).json(row);
     } catch (error) {
       if (!sendSpecialHoursError(res, error)) return next(error);
@@ -3828,7 +3829,7 @@ export async function registerRoutes(
       const updated = await changeSpecialHours(pool, locationId, id, revision.data, parsed ? parsed.data.periods : null);
       if (!updated) return res.status(409).json({ message: "O horário foi alterado. Atualize os dados." });
       recordAuditLog(req, { action: parsed ? "special_hours.updated" : "special_hours.removed", entityType: "special_hours",
-        entityId: id, locationId, summary: parsed ? "Horário especial atualizado." : "Horário semanal reposto." });
+        entityId: id, metadata: { locationId }, summary: parsed ? "Horário especial atualizado." : "Horário semanal reposto." });
       return res.json(updated);
     } catch (error) {
       if (!sendSpecialHoursError(res, error)) return next(error);

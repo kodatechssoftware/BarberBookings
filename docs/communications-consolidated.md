@@ -2,7 +2,7 @@
 
 ## Ledger e publicação
 
-Na Baptista Production, aplicar a sequência `0040`–`0046` desta branch, de 15/15 para 22/22. `0045` acrescenta os recibos Resend e `0046` acrescenta os recibos BulkGate. Executar fora do Start Command, com verificação dos checksums e com o papel PostgreSQL efetivo. Confirmar que os novos objetos ficam privados e que os históricos anteriores são preservados.
+Na Baptista Production, aplicar a sequência `0040`–`0046` desta branch, parte da passagem de 15/15 para 24/24 (inclui 0047 e 0048 da Agenda; ver [plano atualizado](./baptista-consolidated-production-release-2026-12-22.md)). `0045` acrescenta os recibos Resend e `0046` acrescenta os recibos BulkGate. Executar fora do Start Command, com verificação dos checksums e com o papel PostgreSQL efetivo. Confirmar que os novos objetos ficam privados e que os históricos anteriores são preservados.
 
 Publicar inicialmente com `NOTIFICATION_BULKGATE_ENABLED=false` e `RESEND_APPOINTMENT_WEBHOOK_ENABLED=false`. Confirmar a substituição das instâncias, o booking, a Agenda, a fila e os canais existentes. Ativar cada fornecedor e webhook numa janela autorizada. O [procedimento Resend](./appointment-resend-delivery.md) descreve a assinatura, os eventos e o rollback.
 

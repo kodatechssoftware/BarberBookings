@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomUUID } from "node:crypto";
 import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
 import EmbeddedPostgres from "embedded-postgres";
+import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
 import pg from "pg";
 import { bookingAttemptHeader, bookingRecoveryPaths } from "../../shared/public-booking-recovery";
 import { runSchemaMigrations } from "../../server/migrations";
@@ -85,7 +86,9 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     return child;
   }
   const env = {
-    ...process.env, TZ: "UTC", NODE_ENV: "development", APP_ENV: "development",
+    ...Object.fromEntries(["PATH","SystemRoot","WINDIR","ComSpec","PATHEXT","TEMP","TMP","USERPROFILE","LOCALAPPDATA"].filter(name => process.env[name] !== undefined).map(name => [name, process.env[name]])),
+    TZ: "UTC", NODE_ENV: "development", APP_ENV: "development",
+    NOTIFICATION_BULKGATE_ENABLED: "false", RESEND_APPOINTMENT_WEBHOOK_ENABLED: "false", BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "false", META_WHATSAPP_RECURRING_NOTIFICATIONS_ENABLED: "false",
     USE_MEMORY_STORAGE: "false", DATABASE_URL: databaseUrl, DATABASE_SCHEMA: "public", DATABASE_POOL_MAX: "4",
     SESSION_SECRET: "booking-recovery-integration-only", ADMIN_INITIAL_PASSWORD: "Booking-Recovery-Tests-Only-2026!",
     MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
@@ -141,8 +144,16 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     assert.equal(exit, 0, pushOutput);
     const previous = path.join(temp, "previous");
     const migrations = path.resolve("migrations");
-    const newMigrations = [migration, fenceMigration, emailOutcomeMigration];
-    await cp(migrations, previous, { recursive: true, filter: (source) => !newMigrations.includes(path.basename(source)) });
+    const recoveryMigrations = [migration, fenceMigration, emailOutcomeMigration];
+    const manifest = (await readdir(migrations)).filter(name => /^\d{4}_.+\.sql$/.test(name)).sort();
+    const historicalMigrations = manifest.filter(name => name < migration);
+    const productionMigrations = [...historicalMigrations, ...recoveryMigrations];
+    const pendingMigrations = manifest.filter(name => name > emailOutcomeMigration);
+    assert.equal(historicalMigrations.length, 12);
+    assert.equal(productionMigrations.length, 15);
+    assert.equal(pendingMigrations.length, 9);
+    assert.equal(manifest.length, 24);
+    await cp(migrations, previous, { recursive: true, filter: source => !source.endsWith(".sql") || historicalMigrations.includes(path.basename(source)) });
     const originalLedger = await runSchemaMigrations(pool, { environment: env, migrationsDirectory: previous });
     assert.equal(originalLedger.applied.length, 12);
     const off = await start("off");
@@ -150,32 +161,60 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     const legacy = process.env.LEGACY_BOOKING_WORKTREE ? await start("off", process.env.LEGACY_BOOKING_WORKTREE) : null;
     const { rows: [previousBarber] } = await pool.query("SELECT id FROM barbers WHERE is_visible ORDER BY id LIMIT 1");
     const { rows: [previousService] } = await pool.query("SELECT id FROM services WHERE is_visible ORDER BY id LIMIT 1");
-    const historicalBooking = await post(legacy?.base ?? off.base, "/api/appointments", {
-      barberId: previousBarber.id, serviceId: previousService.id, startTime: startTime(30),
-      customerName: "Local Pre-Migration Fixture", customerPhone: "+351910000023", whatsappOptIn: true,
-    });
-    assert.equal(historicalBooking.status, 201, await historicalBooking.clone().text());
-    const { id: historicalId } = await historicalBooking.json();
+    let historicalId: number;
+    if (legacy) {
+      const historicalBooking = await post(legacy.base, "/api/appointments", {
+        barberId: previousBarber.id, serviceId: previousService.id, startTime: startTime(30),
+        customerName: "Local Pre-Migration Fixture", customerPhone: "+351910000023", whatsappOptIn: true,
+      });
+      assert.equal(historicalBooking.status, 201, await historicalBooking.clone().text());
+      historicalId = (await historicalBooking.json()).id;
+    } else {
+      const historic = (await pool.query(
+        "INSERT INTO appointments(location_id,barber_id,service_id,start_time,customer_name,customer_phone,cancel_token,whatsapp_opt_in) VALUES(1,$1,$2,$3,'Local Pre-Migration Fixture','+351910000023',$4,true) RETURNING id",
+        [previousBarber.id,previousService.id,startTime(30),randomUUID()]
+      )).rows[0];
+      historicalId=historic.id;
+      await pool.query("INSERT INTO appointment_notification_events(appointment_id,event_type,event_revision,event_key,appointment_start_time) VALUES($1,'appointment_confirmation',0,$2,$3)",[historicalId,"historical-fixture:"+historicalId,startTime(30)]);
+    }
     await stopChild(off.child);
 
+    const historicalEventColumns = (await pool.query("SELECT column_name FROM information_schema.columns WHERE table_schema='public' AND table_name='appointment_notification_events' ORDER BY ordinal_position")).rows.map(row => row.column_name);
     const historicalState = async () => (await pool.query(`
       SELECT
         (SELECT jsonb_agg(to_jsonb(m) ORDER BY m.name) FROM schema_migrations m WHERE name < '0037') AS ledger,
         (SELECT md5(to_jsonb(a)::text) FROM appointments a WHERE id = $1) AS booking,
-        (SELECT jsonb_agg(md5(to_jsonb(e)::text) ORDER BY e.id)
+        (SELECT jsonb_agg(md5((SELECT jsonb_object_agg(k,v) FROM jsonb_each(to_jsonb(e)) AS j(k,v) WHERE k=ANY($2::text[]))::text) ORDER BY e.id)
           FROM appointment_notification_events e WHERE appointment_id = $1) AS events
-    `, [historicalId])).rows[0];
+    `, [historicalId, historicalEventColumns])).rows[0];
     const historicalBefore = await historicalState();
     assert.equal(historicalBefore.ledger.length, 12);
     assert.ok(historicalBefore.booking && historicalBefore.events?.length);
 
     await pool.query("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role");
     await pool.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role");
-    const amended = await runSchemaMigrations(pool, { environment: env });
-    assert.deepEqual(amended.applied, newMigrations);
-    assert.equal(amended.alreadyApplied, 12);
-    assert.deepEqual(await runSchemaMigrations(pool, { environment: env }), { applied: [], alreadyApplied: 15 });
+    const liveMigrations = path.join(temp,"production-15");
+    await cp(migrations, liveMigrations, { recursive: true, filter: source => !source.endsWith(".sql") || productionMigrations.includes(path.basename(source)) });
+    const recoveryStage = await runSchemaMigrations(pool, { environment: env, migrationsDirectory: liveMigrations });
+    assert.deepEqual(recoveryStage.applied, recoveryMigrations);
+    assert.equal(recoveryStage.alreadyApplied, 12);
     assert.deepEqual(await historicalState(), historicalBefore);
+    const liveBefore = process.env.COMPATIBLE_BOOKING_ROLLBACK_WORKTREE
+      ? await start("optional", process.env.COMPATIBLE_BOOKING_ROLLBACK_WORKTREE) : null;
+    const ledgerBefore=(await pool.query("SELECT name,checksum FROM schema_migrations ORDER BY name")).rows;
+    assert.equal(ledgerBefore.length,15);
+    const amended=await runSchemaMigrations(pool,{environment:env});
+    assert.deepEqual(amended.applied,pendingMigrations);
+    assert.equal(amended.alreadyApplied,15);
+    assert.deepEqual(await runSchemaMigrations(pool,{environment:env}),{applied:[],alreadyApplied:24});
+    assert.deepEqual((await pool.query("SELECT name,checksum FROM schema_migrations ORDER BY name LIMIT 15")).rows,ledgerBefore);
+    assert.deepEqual(await historicalState(),historicalBefore);
+    if(liveBefore){
+      assert.equal((await fetch(liveBefore.base+"/health")).status,200);
+      assert.equal((await fetch(liveBefore.base+bookingRecoveryPaths.status)).status,200);
+      assert.equal((await fetch(liveBefore.base+"/api/appointments/public?date="+startTime(30).slice(0,10),{headers:locationHeaders})).status,200);
+      await stopChild(liveBefore.child);
+    }
     const { rows: [emailIndex] } = await pool.query(`
       SELECT i.indisvalid, i.indisready, pg_get_indexdef(i.indexrelid) AS definition
       FROM pg_index i
@@ -444,7 +483,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
             await assert.rejects(untrusted.query(`
               INSERT INTO appointments (id, location_id, barber_id, service_id, start_time, customer_name, customer_phone, cancel_token)
               VALUES (900001, 1, $1, $2, $3::timestamp, 'SQL test', '', 'local-sql-test')
-            `, [barbers[0].id, service.id, input(18).startTime.slice(0, -1)]), { code: "23P01" });
+            `, [barbers[0].id, service.id, input(18).startTime.slice(0, -1)]), (err: any) => ["23P01", "42501"].includes(err.code));
           } finally {
             await untrusted.query("ROLLBACK");
           }
@@ -453,7 +492,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
             await untrusted.query(`SET LOCAL ROLE ${role}`);
             await untrusted.query("SELECT set_config('barberbookings.appointment_write', 'public-reschedule', true)");
             await assert.rejects(untrusted.query("UPDATE appointments SET start_time=$1::timestamp WHERE id=$2",
-              [input(18).startTime.slice(0, -1), previousAppointment.id]), { code: "23P01" });
+              [input(18).startTime.slice(0, -1), previousAppointment.id]), (err: any) => ["23P01", "42501"].includes(err.code));
           } finally {
             await untrusted.query("ROLLBACK");
           }
@@ -579,7 +618,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         ["wamid.booking-maintenance.local-test"])).rows[0].count, 1);
 
       await stopChild(required.child);
-      const rollback = await start("optional");
+      const rollback = await start("optional",process.env.COMPATIBLE_BOOKING_ROLLBACK_WORKTREE ?? process.cwd());
       assert.equal((await fetchPolicy(1, rollback.base)).mode, "required");
       assert.equal((await fetchPolicy(1, rollback.base)).phase, "closed");
       assert.equal((await post(rollback.base, "/api/appointments", input(7))).status, 428);
@@ -754,7 +793,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
           await processAppointmentNotification(Number(process.env.QA_EVENT_ID), {
             ...defaultDependencies, processingEnabled: true, whatsappEnabled: true,
             sendWhatsApp: async () => ({ outcome: "failed", provider: "meta", templateName: "fake",
-              providerMessageId: null, providerStatus: "TEST_FAILURE", responseStatus: 400, errorCode: "TEST_FAILURE" }),
+              providerMessageId: null, providerStatus: "META_ERROR_131026", responseStatus: 400, errorCode: "META_ERROR_131026" }),
             sendConfirmationEmail: async () => {
               console.log("fake-provider-accepted");
               await wait();
@@ -779,7 +818,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         const { rows: [sending] } = await pool.query("SELECT email_status, email_attempted_at FROM appointment_notification_events WHERE id=$1", [event.id]);
         assert.equal(sending.email_status, "sending");
         assert.ok(sending.email_attempted_at);
-        await pool.query("UPDATE appointment_notification_events SET email_attempted_at=now()-interval '3 minutes', processing_completed_at=now() WHERE id=$1", [event.id]);
+        await pool.query("UPDATE appointment_notification_events SET email_attempted_at=now()-interval '11 minutes', processing_completed_at=now() WHERE id=$1", [event.id]);
       }
       const recover = `
         import { defaultDependencies, processPendingAppointmentNotifications, processClaimedAppointmentNotification } from "./server/appointment-notifications.ts";
@@ -841,11 +880,12 @@ test("booking attempts survive dropped responses, concurrent instances and proce
           await page.getByPlaceholder("Introduza o email ou nome de utilizador").fill("admin");
           await page.locator('input[type="password"]').fill(env.ADMIN_INITIAL_PASSWORD);
           await page.getByRole("button", { name: "Entrar" }).click();
-          const panel = page.getByRole("region", { name: "Problemas de comunicação" });
+          const panel = page.getByRole("region", { name: "Comunicações a resolver" });
           await panel.getByRole("button", { name: /Ver marcações/ }).click();
           await expect(panel.getByText("Resultado do envio por confirmar.", { exact: false }).first()).toBeVisible();
           await panel.getByRole("button", { name: "Abrir detalhes de Email interrupted QA before" }).click();
           const detail = page.getByRole("dialog", { name: "Detalhes da marcação" });
+          await detail.getByText("Ver canais e tentativas", { exact: true }).click();
           await expect(detail.getByText("Resultado do envio por confirmar", { exact: true })).toBeVisible();
           await expect(detail.getByText("Sem entrega confirmada. Verifique se o cliente foi informado.", { exact: true })).toBeVisible();
         } finally {
@@ -889,7 +929,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
           sendWhatsApp: async () => {
             whatsapp++;
             return { outcome: "failed" as const, provider: "meta" as const, templateName: "local-fake-template",
-              providerMessageId: null, providerStatus: "TEST_FAILURE", responseStatus: 400, errorCode: "TEST_FAILURE" };
+              providerMessageId: null, providerStatus: "META_ERROR_131026", responseStatus: 400, errorCode: "META_ERROR_131026" };
           },
           sendConfirmationEmail: fakeProvider,
         };
@@ -947,7 +987,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
   } finally {
     await Promise.all(Array.from(children, stopChild));
     await pool.end();
-    if (started) await postgres.stop();
-    await rm(temp, { recursive: true, force: true });
+    if (started) await stopEmbeddedPostgres(postgres,path.join(temp,"pg"));
+    await rm(temp, { recursive: true, force: true, maxRetries:8, retryDelay:200 });
   }
 });

@@ -56,6 +56,18 @@ function deps(storage: MemoryStorage, whatsapp: MetaTemplateDeliveryResult, coun
     sendRecurringConfirmationEmail: sendEmail };
 }
 
+test("a completed historical event without an active lease is never claimed again", async () => {
+  const { storage, appointment } = await fixture();
+  const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+  assert.ok(event);
+  await storage.updateAppointmentNotificationEvent(event.id, { processingCompletedAt: new Date(), processingStartedAt: null });
+  const counters = { wa: 0, email: 0 };
+  const providers = deps(storage, accepted(), counters);
+  assert.equal(await processAppointmentNotification(event.id, providers), "none");
+  await processPendingAppointmentNotifications(providers);
+  assert.deepEqual(counters, { wa: 0, email: 0 });
+});
+
 test("notification worker continues polling after a failed iteration", async () => {
   const storage = new MemoryStorage();
   let attempts = 0;

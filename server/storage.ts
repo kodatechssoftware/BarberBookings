@@ -2290,6 +2290,7 @@ export class DatabaseStorage implements IStorage {
       .set({ processingStartedAt: new Date(), updatedAt: new Date() })
       .where(and(
         eq(appointmentNotificationEvents.id, id),
+        isNull(appointmentNotificationEvents.processingCompletedAt),
         isNull(appointmentNotificationEvents.processingStartedAt),
         lte(appointmentNotificationEvents.availableAt, availableBefore),
         includeReminders
@@ -4055,6 +4056,7 @@ export class MemoryStorage implements IStorage {
     includeSmsFallback = false,
   ): Promise<AppointmentNotificationEvent | undefined> {
     const index = this.appointmentNotificationEvents.findIndex((event) => event.id === id
+      && !event.processingCompletedAt
       && event.availableAt <= availableBefore
       && (includeReminders || event.eventType !== "appointment_reminder_day_before"));
     if (index === -1 || this.appointmentNotificationEvents[index].processingStartedAt) return undefined;

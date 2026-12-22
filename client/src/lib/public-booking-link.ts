@@ -5,9 +5,16 @@ export function normalizePublicBookingLocationSlug(value: string | null | undefi
 
 export function resolvePublicBookingUrl(
   configuredBaseUrl: string | undefined,
-  browserOrigin: string,
+  browserOrigin?: string,
   locationSlug?: string | null,
 ) {
+  if (browserOrigin === undefined) {
+    try {
+      const url = new URL(configuredBaseUrl ?? "");
+      if (url.protocol !== "https:" && url.protocol !== "http:") return "";
+      return new URL("/booking", url.origin).href;
+    } catch { return ""; }
+  }
   const candidates = [configuredBaseUrl, browserOrigin];
   let browserHost = "";
   try {

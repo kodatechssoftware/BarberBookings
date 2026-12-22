@@ -90,6 +90,10 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
       const { storage } = await import("../../server/storage");
       const { recordMetaWebhookStatuses } = await import("../../server/meta-webhook");
       const now = new Date("2031-06-03T08:00:00Z");
+      const [historical] = (await pool.query("SELECT id, processing_started_at FROM appointment_notification_events WHERE event_key='current-failure'")).rows;
+      assert.equal(historical.processing_started_at, null);
+      assert.equal(await storage.claimAppointmentNotificationEvent(historical.id, now), undefined);
+      assert.equal((await storage.getAppointmentNotificationEvent(historical.id))?.processingStartedAt, null);
       async function listAlerts(locationId: number, time: Date, barberId?: number) {
         const alerts = await storage.getAppointmentCommunicationAlerts(locationId, time, "postgres-test-key", barberId);
         return alerts.map(({ appointmentId, notifications }) => ({
