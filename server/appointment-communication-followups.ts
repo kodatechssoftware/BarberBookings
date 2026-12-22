@@ -29,6 +29,7 @@ type FailureRow = {
   whatsapp_status: AppointmentCommunicationFailure["whatsappStatus"];
   sms_status: AppointmentSmsStatus | null;
   sms_overdue: boolean | null;
+  actionable: boolean;
   failed_at: Date | string;
   email_status: string;
   email_sent_at: Date | string | null;
@@ -85,7 +86,7 @@ function toIso(value: Date | string | null) {
 // A missing receipt is an operational alert after the grace period, not a delivery failure.
 const unconfirmedWhatsApp = `(
   event.whatsapp_status IN ('pending', 'accepted', 'sent', 'unknown')
-  AND event.whatsapp_attempted_at <= (statement_timestamp() AT TIME ZONE 'UTC') - interval '10 minutes'
+  AND GREATEST(event.whatsapp_attempted_at, event.whatsapp_accepted_at, event.sent_at) <= (statement_timestamp() AT TIME ZONE 'UTC') - interval '10 minutes'
   AND appointment.start_time > (statement_timestamp() AT TIME ZONE 'UTC')
   AND event.email_status <> 'sent'
   AND (
@@ -101,10 +102,11 @@ function mapFailureRow(row: FailureRow): AppointmentCommunicationFailure {
     eventId: Number(row.event_id),
     eventType: row.event_type,
     whatsappStatus: row.whatsapp_status,
+    actionable: row.actionable,
     ...(row.sms_status ? { smsStatus: row.sms_status, smsReconciliationOverdue: row.sms_overdue === true } : {}),
     failedAt: new Date(row.failed_at).toISOString(),
     emailStatus,
-    ...(row.resend_tracked && { emailReconciliationOverdue: emailStatus === "failed" || resendAppointmentNeedsAttention({
+    ...((row.resend_tracked || emailStatus === "unknown") && { emailReconciliationOverdue: emailStatus === "failed" || resendAppointmentNeedsAttention({
       status: row.resend_status ?? null,
       lastSignalAt: row.resend_last_signal_at ? new Date(row.resend_last_signal_at) : null,
     }, row.email_attempted_at ? new Date(row.email_attempted_at) : null, new Date()) }),
@@ -172,6 +174,8 @@ export async function getAppointmentCommunicationFailures(
         CASE WHEN event.whatsapp_status IN ('failed', 'skipped', 'delivered', 'read')
           THEN event.whatsapp_status ELSE 'unconfirmed' END AS whatsapp_status,
         sms.status AS sms_status,
+        (appointment.start_time > (statement_timestamp() AT TIME ZONE 'UTC')
+          AND appointment.status IN ('booked', 'cancelled', 'late_cancelled')) AS actionable,
         sms.reserved_at <= statement_timestamp() - interval '10 minutes' AS sms_overdue,
         CASE WHEN event.whatsapp_status = 'failed' THEN COALESCE(event.failed_at, event.updated_at, event.created_at)
           ELSE COALESCE(event.whatsapp_attempted_at, event.created_at) END AS failed_at,
@@ -197,7 +201,10 @@ export async function getAppointmentCommunicationFailures(
         ON user_account.id = followup.contacted_by_user_id
       WHERE appointment.location_id = $1
         AND appointment.id = ANY($2::int[])
-        AND (event.whatsapp_status IN ('failed', 'delivered', 'read') OR ${unconfirmedWhatsApp} OR sms.status IS NOT NULL OR resend.event_id IS NOT NULL)
+        AND (event.whatsapp_status IN ('failed', 'delivered', 'read') OR ${unconfirmedWhatsApp} OR sms.status IS NOT NULL OR resend.event_id IS NOT NULL
+          OR (event.whatsapp_status = 'skipped' AND event.processing_completed_at IS NOT NULL
+            AND event.email_status IN ('failed', 'skipped', 'unknown', 'sent')
+            AND COALESCE(event.error_code, '') NOT IN ('STALE_EVENT', 'REMINDER_WINDOW_EXPIRED', 'REMINDERS_DISABLED')))
         AND event.event_type = ANY($3::text[])
         AND event.event_revision = appointment.notification_revision
         AND event.appointment_start_time = appointment.start_time
@@ -302,7 +309,9 @@ export async function markAppointmentCommunicationContacted(
         AND appointment.id = $2
         AND appointment.location_id = $3
         AND (event.whatsapp_status = 'failed' OR ${unconfirmedWhatsApp}
-          OR (event.whatsapp_status = 'skipped' AND (sms.status IS NOT NULL OR resend.event_id IS NOT NULL)))
+          OR (event.whatsapp_status = 'skipped' AND (sms.status IS NOT NULL OR resend.event_id IS NOT NULL
+            OR (event.processing_completed_at IS NOT NULL AND event.email_status IN ('failed', 'skipped', 'unknown', 'sent')
+              AND COALESCE(event.error_code, '') NOT IN ('STALE_EVENT', 'REMINDER_WINDOW_EXPIRED', 'REMINDERS_DISABLED')))))
         AND sms.status IS DISTINCT FROM 'delivered'
         AND event.event_type = ANY($4::text[])
         AND event.event_revision = appointment.notification_revision

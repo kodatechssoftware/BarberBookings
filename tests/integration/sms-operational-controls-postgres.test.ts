@@ -273,6 +273,30 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       await engine.setPreference(locationId, phone, true);
       return { eventId: event.id, appointmentId: appointment.id, start };
     }
+    await t.test("communication timeline includes the recurring confirmation and all scoped historical revisions", async () => {
+      const { readNotificationTimeline } = await import("../../server/notification-operations");
+      const event = await fixture(pilot());
+      const series = randomUUID();
+      const { rows: [service] } = await pool.query("INSERT INTO services(name,duration,price) VALUES('QA series',30,1000) RETURNING id");
+      await pool.query(`INSERT INTO appointment_series(id,location_id,barber_id,service_id,customer_name,customer_phone,
+        interval_weeks,duration_months,occurrence_count,first_start_time) VALUES($1,$2,$3,$4,'QA','',1,1,2,$5)`,
+        [series,site.id,barber.id,service.id,event.start]);
+      await pool.query("UPDATE appointments SET series_id=$2,series_occurrence_index=0 WHERE id=$1",[event.appointmentId,series]);
+      const { rows: [group] } = await pool.query(`INSERT INTO appointment_notification_events(series_id,event_type,event_key,event_revision,
+        appointment_start_time,whatsapp_status,email_status,email_sent_at,processing_completed_at)
+        VALUES($1,'appointment_recurring_confirmation',$2,1,$3,'failed','sent',$4,$4) RETURNING id`,[series,randomUUID(),event.start,now]);
+      await pool.query(`INSERT INTO appointment_notification_events(appointment_id,event_type,event_key,event_revision,appointment_start_time,
+        whatsapp_status,email_status,processing_completed_at) SELECT $1,'appointment_updated',$2||n,1,$3,'skipped','skipped',$4
+        FROM generate_series(1,51) n`,[event.appointmentId,randomUUID(),event.start,now]);
+      // Retain every earlier revision, including the single communication that covers the series.
+      const history=await readNotificationTimeline(pool,{id:event.appointmentId,locationId:site.id});
+      assert.equal(history.length,53);
+      assert.equal(history.find(item=>item.eventId===group.id)?.type,"appointment_recurring_confirmation");
+      assert.ok(history.find(item=>item.eventId===group.id)?.activity.some(step=>step.channel==="email"&&step.status==="accepted"));
+      assert.equal(history.find(item=>item.eventId===group.id)?.current,false);
+      assert.deepEqual(await readNotificationTimeline(pool,{id:event.appointmentId,locationId:otherSite.id}),[]);
+      assert.equal(calls.length,0);
+    });
     const attempt = async (id: number) => (await pool.query(
       "SELECT * FROM appointment_sms_attempts WHERE event_id=$1", [id],
     )).rows[0];

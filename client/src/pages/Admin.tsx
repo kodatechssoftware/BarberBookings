@@ -1,3 +1,6 @@
+import { isPendingAppointmentCommunicationFailure, type AppointmentCommunicationFailure } from "@shared/appointment-communications";
+import { notificationLabels } from "@shared/notification-operations";
+import { NotificationOperations } from "@/components/admin/NotificationOperations";
 import { Megaphone } from "lucide-react";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { Children, lazy, Suspense, useState, useEffect, useMemo, useRef, type ReactNode } from "react";
@@ -196,6 +199,7 @@ type AdminAppointment = {
   depositRequired?: boolean;
   depositReason?: string | null;
   canManage?: boolean;
+  communicationFailures?: AppointmentCommunicationFailure[];
   serviceSegments?: Array<{
     id: number;
     appointmentId: number;
@@ -2048,6 +2052,9 @@ export default function Admin() {
     const list = Array.isArray(weeklyAppointments) ? (weeklyAppointments as AdminAppointment[]) : [];
     return [...list].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
   }, [weeklyAppointments]);
+  const communicationAlerts = useMemo(() => agendaAppointmentList.flatMap(appointment =>
+    (appointment.communicationFailures ?? []).filter(isPendingAppointmentCommunicationFailure)
+      .map(failure => ({ appointment, failure }))), [agendaAppointmentList]);
   const agendaDisplayAppointmentList = useMemo(() => agendaAppointmentList.flatMap((appointment) => {
     if (!appointment.serviceSegments || appointment.serviceSegments.length < 2) return [appointment];
     return appointment.serviceSegments.map((segment) => ({
@@ -4556,6 +4563,7 @@ export default function Admin() {
                           <span className="shrink-0 text-primary">{formatCents(appointment.totalPrice)}</span>
                         </div>
                       </div>
+                      <NotificationOperations appointmentId={appointment.id} locationId={historyAppointment?.locationId ?? activeLocationId ?? undefined} canEdit={false} historyOnly />
                     </div>
                   ))}
                   {customerHistory.appointments.length === 0 && (
@@ -5034,6 +5042,26 @@ export default function Admin() {
           </div>
 
           <TabsContent value="dashboard" className="space-y-6 outline-none">
+            {beautyV2Features?.notificationDeliveryStatus && canViewTeamCustomers && communicationAlerts.length > 0 && (
+              <section aria-label="Comunicações a resolver" className="min-w-0 rounded-xl border border-amber-500/45 bg-card p-3">
+                <details open>
+                  <summary className="cursor-pointer font-semibold text-amber-200">Comunicações a resolver ({communicationAlerts.length})</summary>
+                  <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto">
+                    {communicationAlerts.map(({ appointment, failure }) => <li key={failure.eventId} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2" data-testid={`communication-alert-${appointment.id}`}>
+                      <div className="min-w-0 break-words text-sm">
+                        <p className="font-medium">{appointment.customerName}</p>
+                                                <p className="text-xs text-muted-foreground">{notificationLabels[failure.eventType]} · {format(parseISO(appointment.startTime), "dd/MM/yyyy HH:mm")}</p>
+                        <p className="text-xs">{failure.smsReconciliationOverdue && ["pending", "accepted", "sent", "unknown"].includes(failure.smsStatus ?? "")
+                          ? "SMS sem confirmação de entrega" : failure.emailReconciliationOverdue && ["sent", "unknown", "delayed", "sending"].includes(failure.emailStatus)
+                          ? "Email sem confirmação de entrega" : failure.whatsappStatus === "unconfirmed"
+                          ? "WhatsApp sem confirmação de entrega" : "Comunicação por resolver. Verificar com a cliente."}</p>
+                      </div>
+                      <Button size="sm" variant="outline" onClick={() => setSelectedAppointment(appointment)}>Ver comunicação</Button>
+                    </li>)}
+                  </ul>
+                </details>
+              </section>
+            )}
             <TodayOverviewPanel
               summary={todaySummary}
               getBarberName={getBarberName}

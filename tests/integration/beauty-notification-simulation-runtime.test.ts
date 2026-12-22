@@ -404,6 +404,18 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     const alertPage = await alertContext.newPage();
     await alertPage.clock.install();
     await alertPage.goto("/admin");
+    const upperAlert = alertPage.getByTestId(`communication-alert-${c}`);
+    await upperAlert.waitFor({ state: "visible" });
+    assert.equal(await alertPage.getByTestId(`communication-alert-${a}`).count(), 0);
+    assert.equal(await alertPage.getByTestId(`communication-alert-${b}`).count(), 0);
+    const topAlertPage = await alertContext.newPage();
+    await topAlertPage.clock.install();
+    await topAlertPage.goto("/admin");
+    await topAlertPage.getByTestId(`communication-alert-${c}`).waitFor();
+    if (capture) for (const width of [320, 390, 1366]) {
+      await topAlertPage.setViewportSize({ width, height: 900 });
+      await topAlertPage.getByRole("region", { name: "Comunicações a resolver" }).screenshot({ path: path.join(capture, `upper-alert-before-${width}.png`), animations: "disabled" });
+    }
     await alertPage.getByRole("tab", { name: "Marcações", exact: true }).click();
     await alertPage.getByRole("button", { name: "Próximas" }).click();
     const alertBooking = alertPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 2,/ });
@@ -438,6 +450,13 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await alertPage.clock.fastForward(30_001);
     await alertRefresh;
     await badge.waitFor({ state: "hidden" });
+    await topAlertPage.clock.fastForward(30_001);
+    await topAlertPage.getByTestId(`communication-alert-${c}`).waitFor({ state: "hidden" });
+    if (capture) for (const width of [320, 390, 1366]) {
+      await topAlertPage.setViewportSize({ width, height: 900 });
+      await topAlertPage.screenshot({ path: path.join(capture, `upper-alert-after-${width}.png`), animations: "disabled" });
+    }
+    await topAlertPage.close();
     await alertBooking.waitFor({ state: "visible" });
     if (capture) for (const width of [390, 1366]) {
       await alertPage.setViewportSize({ width, height: 900 });
@@ -454,7 +473,16 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await alertContext.close();
 
     assert.equal(await fallbackDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
+    await fallbackDialog.getByText("Mais ações", { exact: true }).click();
+    await fallbackDialog.getByRole("button", { name: "Histórico", exact: true }).click();
+    const customerHistory = adminPage.getByRole("dialog", { name: "Histórico do cliente" });
+    await customerHistory.getByText("Ver comunicações da marcação", { exact: true }).click();
+    await customerHistory.getByText("Confirmação da marcação · Revisão atual", { exact: true }).click();
+    await customerHistory.getByText(/Email · Entregue$/).waitFor();
+    if (capture) await customerHistory.screenshot({ path: path.join(capture, "customer-history.png"), animations: "disabled" });
     await adminPage.keyboard.press("Escape");
+    await customerHistory.waitFor({ state: "hidden" });
+    if (await fallbackDialog.isVisible()) await adminPage.keyboard.press("Escape");
     await fallbackDialog.waitFor({ state: "hidden" });
     await adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 5,/ }).click();
     const dialog = adminPage.getByRole("dialog");
@@ -471,7 +499,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await expectBlocked(simulation, /pre-existing outbox/);
     await start({ ...common, DATABASE_URL: dsn + "/beauty_normal_test", BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "false" }, false);
     assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM appointment_sms_attempts")).rows[0].n, 0);
-    assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 45);
+    assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 47);
     assert.equal(await readFile(blockedPath, "utf8"), "", "the application attempted a non-loopback connection");
   } finally {
     await browser?.close();

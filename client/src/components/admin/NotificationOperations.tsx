@@ -4,7 +4,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { notificationLabels, notificationOperationsRoute, type NotificationOperation, type NotificationPreference } from "@shared/notification-operations";
 
-type Props = { appointmentId: number; locationId?: number; canEdit: boolean };
+type Props = { appointmentId: number; locationId?: number; canEdit: boolean; historyOnly?: boolean };
 type Data = { events: NotificationOperation[]; preference: NotificationPreference };
 type Source = "customer_in_person" | "customer_phone" | "customer_written";
 const statusLabels: Record<string, string> = {
@@ -15,7 +15,7 @@ const statusLabels: Record<string, string> = {
 };
 const channels = { whatsapp: "WhatsApp", sms: "SMS", email: "Email", manual: "Contacto manual" };
 
-export function NotificationOperations({ appointmentId, locationId, canEdit }: Props) {
+export function NotificationOperations({ appointmentId, locationId, canEdit, historyOnly = false }: Props) {
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<Source | "">("");
   const queryClient = useQueryClient();
@@ -45,11 +45,11 @@ export function NotificationOperations({ appointmentId, locationId, canEdit }: P
   return <details onToggle={event => {
     if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
   }} className="min-w-0 rounded-xl border border-border p-3 text-sm text-foreground">
-    <summary className="cursor-pointer font-semibold">Histórico de comunicações e preferências</summary>
+    <summary className="cursor-pointer font-semibold">{historyOnly ? "Ver comunicações da marcação" : "Histórico de comunicações e preferências"}</summary>
     {read.isLoading && open && <p className="mt-2">A carregar…</p>}
     {read.isError && <p role="alert" className="mt-2">Não foi possível consultar os dados de comunicação.</p>}
     {preferences && <div className="mt-3 space-y-3">
-      <section aria-label="Preferências da cliente">
+      {!historyOnly && <section aria-label="Preferências da cliente">
         <p>WhatsApp · {preferences.whatsappOptIn ? "Autorizado" : "Sem autorização"}{!preferences.phoneEligible && " · Sem telefone válido"}</p>
         <p>SMS · {preferences.smsOptIn === true ? "Autorizado" : preferences.smsOptIn === false ? "Recusado" : "Sem preferência registada"}</p>
         <p>Email · {preferences.emailEligible ? "Endereço válido" : "Sem endereço válido"}</p>
@@ -69,10 +69,10 @@ export function NotificationOperations({ appointmentId, locationId, canEdit }: P
         </div>}
         {save.isError && <p role="alert">Não foi possível guardar a preferência. Volte a confirmar a informação.</p>}
         {save.isSuccess && <p role="status">Preferência guardada.</p>}
-      </section>
-      {read.data?.events.filter(event => Boolean(event.reminderScheduledAt) || !event.current || event.activity.length > 1).map(event => (
+      </section>}
+      {read.data?.events.map(event => (
         <details key={event.eventId} className="border-t border-border pt-2">
-          <summary className="cursor-pointer">{notificationLabels[event.type]} · {event.current ? "Revisão atual" : `Revisão ${event.revision} · ${date(event.startAt)}`}</summary>
+          <summary className="cursor-pointer">{notificationLabels[event.type]} · {event.type === "appointment_recurring_confirmation" ? `Confirmação da série · Revisão ${event.revision}` : event.current ? "Revisão atual" : `Revisão ${event.revision} · ${date(event.startAt)}`}</summary>
           {event.reminderScheduledAt && <p className="mt-1">Agendado para {date(event.reminderScheduledAt)}.</p>}{!event.reminderScheduledAt && event.activity.length === 0 && <p className="mt-1">Sem tentativas registadas.</p>}
           <ul className="mt-1 space-y-1">
             {event.activity.map((step, index) => <li key={index}>{date(step.at)} · {channels[step.channel]} · {statusLabels[step.status]}{step.actor ? ` · ${step.actor}` : ""}</li>)}

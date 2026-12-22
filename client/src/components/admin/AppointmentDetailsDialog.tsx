@@ -1865,7 +1865,7 @@ export function AppointmentDetailsDialog({
           : failure.smsStatus === "delivered" ? "SMS"
           : ["delivered", "complained"].includes(failure.emailStatus) ? "email" : null;
         const resolved = Boolean(failure.contactedAt || deliveredChannel);
-        const canRecordContact = !resolved && (failure.emailReconciliationOverdue === undefined || isPending);
+        const canRecordContact = failure.actionable !== false && !resolved && (failure.emailReconciliationOverdue === undefined || isPending);
         const emailAccepted = failure.emailStatus === "sent";
         const emailReconciling = failure.emailReconciliationOverdue !== undefined
           && ["delayed", "unknown", "pending", "sending"].includes(failure.emailStatus);
