@@ -127,7 +127,7 @@ test("communication API is scoped and reads actual notification states without s
   assert.equal(firstView.headers.get("cache-control"), "no-store");
   const firstDetails: AppointmentCommunicationDetails = await firstView.json();
   const [{ activity: firstActivity, ...firstStatus }] = firstDetails.current;
-  assert.deepEqual(firstStatus, { eventId: event.id, kind: "confirmation", whatsapp: "accepted", email: null, needsAttention: false });
+  assert.deepEqual(firstStatus, { eventId: event.id, revision: event.eventRevision, kind: "confirmation", whatsapp: "accepted", email: null, needsAttention: false });
   assert.ok(firstActivity?.at);
   assert.deepEqual(firstDetails.history, []);
 
@@ -250,7 +250,7 @@ test("communication API is scoped and reads actual notification states without s
   assert.deepEqual(rescheduledView.manualWhatsApp?.drafts, []);
   assert.equal((await act("copy", admin)).status, 409);
   const rescheduleEvent = updated.notificationEvent;
-  await storage.updateAppointmentNotificationEvent(rescheduleEvent.id, { whatsappStatus: "failed" });
+  await storage.updateAppointmentNotificationEvent(rescheduleEvent.id, { whatsappStatus: "failed", emailStatus: "skipped", emailErrorCode: "EMAIL_MISSING", processingCompletedAt: new Date() });
   await storage.updateAppointment(fixture.id, { customerPhone: "" });
   const missingView: AppointmentCommunicationDetails = await (await read(admin)).json();
   const missing = missingView.manualWhatsApp?.drafts[0];

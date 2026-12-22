@@ -4812,6 +4812,8 @@ export async function registerRoutes(
     const reminderTimeZone = appointmentRemindersEnabled && appointmentNotificationWorkerEnabled && areWhatsappNotificationsEnabled()
       ? requestLocationTimeZone(res) : undefined;
     const details = getAppointmentCommunicationDetails(appointment, events, now, history, reminderTimeZone);
+    const seriesHistory = timeline.filter(item => item.type === "appointment_recurring_confirmation");
+    if (seriesHistory.length) details.seriesHistory = seriesHistory;
     const activityByEvent = new Map(timeline.map(({ eventId, activity }) => [eventId, activity]));
     for (const item of [...details.current, ...details.history]) {
       if (item.eventId) item.steps = activityByEvent.get(item.eventId);
@@ -4821,7 +4823,7 @@ export async function registerRoutes(
       .filter(({ event }) => !contacted.has(event.id))
       .map(({ event, summary }) => communicationContact(appointment, event.id, summary.kind, sessionSecret));
     if (contacts.length) details.contacts = contacts;
-    if (drafts.length || history.length) details.manualWhatsApp = { drafts, history: history.slice(0, 50) };
+    if (drafts.length || history.length) details.manualWhatsApp = { drafts, history };
     return res.json(details);
   });
 

@@ -57,6 +57,7 @@ export type AppointmentCommunicationDetails = {
   current: AppointmentCommunicationDisplay[];
   history: Array<Omit<AppointmentCommunicationDisplay, "needsAttention"> & { startTime: string }>;
   contacts?: AppointmentCommunicationContact[];
+  seriesHistory?: NotificationOperation[];
   manualWhatsApp?: {
     drafts: AppointmentManualWhatsAppDraft[];
     history: AppointmentManualWhatsAppAudit[];

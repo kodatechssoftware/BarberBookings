@@ -121,6 +121,15 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
         { appointmentId: 13, notifications: [confirmation] },
       ]);
       assert.deepEqual(await listAlerts(101, now, 101), []);
+      // A standalone accepted notification must enter the SQL candidate set after ten minutes.
+      await pool.query(`UPDATE appointment_notification_events SET whatsapp_status='accepted',
+        whatsapp_attempted_at='2031-06-03 07:51:00', whatsapp_accepted_at='2031-06-03 07:51:00'
+        WHERE event_key='current-cancellation'`);
+      await pool.query(`UPDATE appointment_notification_events SET email_status='not_needed' WHERE event_key='current-cancellation'`);
+      assert.equal((await listAlerts(100, now)).some(alert => alert.appointmentId === 12), false);
+      assert.equal((await listAlerts(100, new Date(now.getTime()+60_000))).some(alert => alert.appointmentId === 12), true);
+      await pool.query(`UPDATE appointment_notification_events SET whatsapp_status='failed', email_status='sent',
+        whatsapp_attempted_at=NULL, whatsapp_accepted_at=NULL WHERE event_key='current-cancellation'`);
       const markFixture = await storage.getAppointment(11);
       const currentFailed = (await storage.getAppointmentNotificationEvents(11)).find((event) => event.eventKey === "current-failure");
       assert.ok(markFixture && currentFailed);

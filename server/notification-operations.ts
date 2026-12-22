@@ -103,16 +103,18 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
       channel: NotificationOperation["activity"][number]["channel"] | null; status: string | null; at: Date | null; actor: string | null;
     }>(`
       WITH events AS (
-        SELECT e.*, (e.event_revision=a.notification_revision AND e.appointment_start_time=a.start_time
+        SELECT e.*, (e.appointment_id IS NOT NULL AND e.event_revision=a.notification_revision AND e.appointment_start_time=a.start_time
           AND CASE WHEN e.event_type='appointment_cancelled' THEN a.status IN ('cancelled','late_cancelled')
               ELSE a.status NOT IN ('cancelled','late_cancelled') END) AS current,
           CASE WHEN $3 AND a.status='booked' AND e.event_revision=a.notification_revision
             AND e.appointment_start_time=a.start_time AND e.event_type='appointment_reminder_day_before'
             AND e.processing_completed_at IS NULL AND e.available_at > now() AT TIME ZONE 'UTC'
             THEN e.available_at AT TIME ZONE 'UTC' END AS reminder_at
-        FROM ${table("appointment_notification_events")} e JOIN ${table("appointments")} a ON a.id=e.appointment_id
+        FROM ${table("appointments")} a JOIN ${table("appointment_notification_events")} e ON a.id=e.appointment_id
+          OR (e.appointment_id IS NULL AND e.series_id=a.series_id AND e.event_type='appointment_recurring_confirmation'
+            AND EXISTS (SELECT 1 FROM ${table("appointment_series")} s WHERE s.id=a.series_id AND s.location_id=a.location_id))
         WHERE a.id=$1 AND a.location_id=$2
-        ORDER BY e.id DESC LIMIT 50
+        ORDER BY e.id DESC
       )
       SELECT event.id,event.event_type,event.event_revision,event.current,
         event.appointment_start_time AT TIME ZONE 'UTC' AS start_at,event.reminder_at,activity.*
@@ -128,6 +130,8 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
           ('whatsapp','attempted',event.whatsapp_attempted_at),
           ('whatsapp','accepted',event.whatsapp_accepted_at),
           ('whatsapp','unknown',CASE WHEN event.whatsapp_status='unknown' THEN event.whatsapp_attempted_at END),
+          ('whatsapp','failed',CASE WHEN event.whatsapp_status='failed' THEN coalesce(event.failed_at,event.whatsapp_attempted_at,event.updated_at) END),
+          ('whatsapp','skipped',CASE WHEN event.whatsapp_status='skipped' THEN event.updated_at END),
           ('email','attempted',event.email_attempted_at),
           ('email','accepted',event.email_sent_at),
           ('email','delivered',event.email_delivered_at),
@@ -160,7 +164,7 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
         WHERE audit.entity_type='appointment' AND audit.entity_id=event.appointment_id
           AND audit.action IN ('appointment.whatsapp_manual_contacted','appointment.whatsapp_manual_opened')
           AND audit.metadata=concat('{"eventId":',event.id,',"locationId":',$2::int,'}')
-        ORDER BY at DESC LIMIT 40
+        ORDER BY at DESC
       ) activity ON true ORDER BY event.id DESC,activity.at DESC
     `, [appointment.id, appointment.locationId, appointmentRemindersEnabled]);
     const result = new Map<number, NotificationOperation>();

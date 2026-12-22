@@ -84,9 +84,11 @@ function requiresFollowUp(event: CommunicationNotification, whatsapp: Appointmen
   if (email === "failed" || email === "bounced") return true;
   if (event.resendDelivery) return resendAppointmentNeedsAttention(event.resendDelivery, event.emailAttemptedAt, now);
   if (email === "pending" || email === "sending" || email === "sent") return false;
-  if (email === "unknown") return !event.emailAttemptedAt || now.getTime() - event.emailAttemptedAt.getTime() >= appointmentEmailOutcomeTimeoutMs;
-  if (whatsapp === "unknown" && event.whatsappAttemptedAt) {
-    return now.getTime() - event.whatsappAttemptedAt.getTime() >= appointmentEmailOutcomeTimeoutMs;
+  const reconciliationMs = 10 * 60_000;
+  if (email === "unknown") return !event.emailAttemptedAt || now.getTime() - event.emailAttemptedAt.getTime() >= reconciliationMs;
+  if (["pending", "accepted", "sent", "unknown"].includes(whatsapp)) {
+    const latest = Math.max(event.whatsappAttemptedAt?.getTime() ?? 0, event.whatsappAcceptedAt?.getTime() ?? 0, event.sentAt?.getTime() ?? 0);
+    return latest > 0 && now.getTime() - latest >= reconciliationMs;
   }
   if (whatsapp === "skipped" && event.processingCompletedAt && event.emailStatus === "skipped") {
     return !["STALE_EVENT", "REMINDER_WINDOW_EXPIRED", "REMINDERS_DISABLED"].includes(event.errorCode ?? "");
@@ -342,7 +344,7 @@ export function getAppointmentCommunicationDetails(
         } }),
       };
     }),
-    history: history.slice(0, 50),
+    history,
   };
 }
 

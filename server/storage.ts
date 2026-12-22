@@ -2206,6 +2206,11 @@ export class DatabaseStorage implements IStorage {
         gt(appointments.startTime, now),
         inArray(appointments.status, communicationAlertStatuses),
         or(inArray(events.whatsappStatus, ["failed", "skipped", "unknown"]), isNotNull(events.failedAt),
+          and(inArray(events.whatsappStatus, ["pending", "accepted", "sent"]), or(
+            lte(events.whatsappAttemptedAt, new Date(now.getTime() - 10 * 60_000)),
+            lte(events.whatsappAcceptedAt, new Date(now.getTime() - 10 * 60_000)),
+            lte(events.sentAt, new Date(now.getTime() - 10 * 60_000)),
+          )),
           inArray(events.emailStatus, ["unknown", "failed"]),
           and(eq(events.emailStatus, "sending"), lte(events.emailAttemptedAt, new Date(now.getTime() - appointmentEmailOutcomeTimeoutMs)))),
       )).as("communication_candidates");

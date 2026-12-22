@@ -1382,3 +1382,30 @@ test("tracked recurring confirmations also use the committed receipt token", asy
   assert.equal(await processAppointmentNotification(notificationEvent.id, dependencies), "email");
   assert.equal(await processAppointmentNotification(notificationEvent.id, dependencies), "none");
 });
+
+
+test("configuration incidents hold the consolidated SMS chain but retain the legacy email policy", async () => {
+  for (const active of [false,true]) {
+    const { storage, appointment } = await fixture();
+    const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
+    const counters = { wa: 0, email: 0 };
+    const dependencies = deps(storage, { ...failed, providerStatus: "META_CONFIGURATION", errorCode: "META_ERROR_132001" }, counters);
+    let smsCalls = 0;
+    dependencies.smsFallback = {
+      enabled: active, isEnabledFor: () => active,
+      setPreference: async () => { throw new Error("unexpected preference mutation"); },
+      recordReceipt: async () => { throw new Error("unexpected receipt"); },
+      recordCharge: async () => { throw new Error("unexpected charge"); },
+      reconcileInterrupted: async () => {},
+      canContinueToEmail: async () => { smsCalls++; return true; },
+    };
+    assert.equal(await processAppointmentNotification(event.id, dependencies), active ? "none" : "email");
+    assert.deepEqual(counters, { wa: 1, email: active ? 0 : 1 });
+    assert.equal(smsCalls, 0);
+    if (active) {
+      await storage.updateAppointmentNotificationEvent(event.id, { emailStatus: "pending" });
+      assert.equal(await processMetaLateFailureEmailFallback(event.id, dependencies), "none");
+      assert.equal(counters.email, 0);
+    }
+  }
+});
