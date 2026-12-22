@@ -271,6 +271,18 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const advances = receiptPrecedence.indexOf(status) > receiptPrecedence.indexOf(saved.status);
       const identifiesHold = saved.status === "unknown" && status === "unknown"
         && receipt.receiptKey === "submission:result" && (reason === "SMS_PROVIDER_HELD" || reason === "SMS_PROVIDER_DEFERRED");
+      // A confirmed BulkGate hold can later be released by the provider. Stop
+      // new submissions until KodaTechs investigates, even after a worker restart.
+      // The original attempt stays unresolved and its genuine receipts are accepted.
+      if (providerKey.startsWith("bulkgate-") && receipt.receiptKey === "submission:result"
+        && status === "unknown" && (reason === "SMS_PROVIDER_HELD" || reason === "SMS_PROVIDER_DEFERRED")
+        && (advances || identifiesHold)) {
+        await client.query(`
+          UPDATE ${table("appointment_sms_submission_control")}
+          SET paused = true, updated_at = $3
+          WHERE business_key = $1 AND provider = $2 AND NOT paused
+        `, [policy.businessKey, providerKey, receivedAt]);
+      }
       await client.query(`
         UPDATE ${table("appointment_sms_attempts")}
         SET status = CASE WHEN $2 THEN $3 ELSE status END, reason = CASE WHEN $2 OR $8 THEN $4 ELSE reason END,

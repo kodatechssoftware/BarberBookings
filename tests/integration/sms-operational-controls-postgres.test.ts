@@ -478,13 +478,67 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       const held = rows.find(row => row.status === "unknown");
       const skipped = rows.find(row => row.status === "skipped");
       assert.equal(held.reason, "SMS_PROVIDER_HELD");
-      assert.equal(skipped.reason, "DAILY_LIMIT");
-      assert.deepEqual(await readInternalAlertConditions(current.businessKey), ["DAILY_LIMIT", "SMS_PROVIDER_HELD"]);
+      assert.ok(["DAILY_LIMIT", "SMS_SUBMISSIONS_PAUSED"].includes(skipped.reason));
+      assert.deepEqual(await readInternalAlertConditions(current.businessKey),
+        skipped.reason === "DAILY_LIMIT" ? ["DAILY_LIMIT", "SMS_PROVIDER_HELD"] : ["SMS_PROVIDER_HELD"]);
       assert.equal(await engine.canContinueToEmail(held.event_id), false);
       assert.equal(calls, 1);
       const timeline = await readNotificationTimeline(pool, { id: held.appointment_id, locationId: site.id });
       assert.match(JSON.stringify(timeline), /"unknown"/);
       assert.doesNotMatch(JSON.stringify(timeline), /SMS_PROVIDER_HELD|DAILY_LIMIT|estimated_cost|bulkgate/);
+    });
+
+    await t.test("a confirmed BulkGate hold durably pauses new SMS without blocking receipts or other accounts", async () => {
+      const current = { ...policy, locationIds: [site.id], businessKey: "qa-bulk-hold-stop", providerKey: "bulkgate-654",
+        limits: { ...policy.limits, monthlyBudgetEurMicros: 340_000, monthlySegments: 20, dailyMessages: 10 } };
+      let submissions = 0;
+      const provider = createBulkGateSmsProvider({ applicationId: "654", applicationToken: "fixture-token-only-local",
+        senderId: "Baptista" }, async (_url, init) => {
+        const { number } = JSON.parse(String(init?.body));
+        submissions++;
+        return Response.json({ data: { response: [{ number: number[0], channel: "sms", status: "paused_in_outbox",
+          message_id: "qa-hold-message", part_id: ["qa-hold-part"] }] } });
+      });
+      const engine = createAppointmentSmsFallback(pool, provider, current, () => now);
+      await setPause(current.businessKey, false, current.providerKey);
+      const first = await fixture(engine, site.id, "failed", "+351919000011");
+      assert.equal(await engine.canContinueToEmail(first.eventId), false);
+      const saved = await attempt(first.eventId);
+      assert.equal(saved.reason, "SMS_PROVIDER_HELD");
+      const control = async () => (await pool.query("SELECT paused FROM appointment_sms_submission_control WHERE business_key=$1",
+        [current.businessKey])).rows[0].paused;
+      assert.equal(await control(), true);
+
+      const restarted = createAppointmentSmsFallback(pool, provider, current, () => now);
+      await restarted.reconcileInterrupted();
+      const next = await fixture(restarted, site.id, "failed", "+351919000012");
+      assert.deepEqual(await Promise.all([restarted.canContinueToEmail(first.eventId),
+        restarted.canContinueToEmail(next.eventId), restarted.canContinueToEmail(next.eventId)]), [false, true, true]);
+      assert.equal((await attempt(next.eventId)).reason, "SMS_SUBMISSIONS_PAUSED");
+      assert.equal(submissions, 1);
+
+      const other = createAppointmentSmsFallback(pool, createSimulatedSmsProvider(payload => ({
+        status: "accepted", messageId: "qa-" + payload.attemptId,
+      })), { ...current, businessKey: "qa-bulk-hold-other", providerKey: "bulkgate-655" }, () => now);
+      await setPause("qa-bulk-hold-other", false, "bulkgate-655");
+      const unaffected = await fixture(other, site.id, "failed", "+351919000013");
+      assert.equal(await other.canContinueToEmail(unaffected.eventId), false);
+      assert.equal((await attempt(unaffected.eventId)).status, "accepted");
+
+      const delivered = { attemptId: saved.id, receiptKey: "qa-late-delivered", status: "delivered" as const,
+        messageId: "qa-hold-message", partId: "qa-hold-part" };
+      assert.equal(await restarted.recordReceipt(delivered), true);
+      assert.equal(await restarted.recordReceipt(delivered), false);
+      assert.equal((await attempt(first.eventId)).status, "delivered");
+      assert.equal(await control(), true);
+      assert.equal(await restarted.canContinueToEmail(first.eventId), false);
+      assert.equal(submissions, 1);
+      assert.equal((await pool.query("SELECT email_status FROM appointment_notification_events WHERE id=$1",
+        [first.eventId])).rows[0].email_status, "not_needed");
+      await setPause(current.businessKey, false, current.providerKey);
+      assert.equal(await restarted.recordReceipt({ ...delivered, receiptKey: "submission:result", status: "unknown",
+        reason: "SMS_PROVIDER_HELD" }), false);
+      assert.equal(await control(), false);
     });
 
     await t.test("insufficient credit prevents submission and allows the existing email policy", async () => {
