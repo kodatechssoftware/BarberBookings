@@ -171,6 +171,9 @@ async function emailFallback(
 ): Promise<Channel> {
   if (event.emailStatus === "sent") return "email";
   if (!permitsFallback(event)) return "none";
+  // Preserve the established email path outside the new SMS policy. Inside it,
+  // configuration incidents require intervention instead of cascading to other providers.
+  if (!permitsSmsFallback(event) && deps.smsFallback?.isEnabledFor(appointment.locationId, event.createdAt)) return "none";
   if (!lateMetaFailure && deps.smsFallback && permitsSmsFallback(event) && !await deps.smsFallback.canContinueToEmail(event.id)) return "none";
   const updatedAppointment = await deps.storage.getAppointment(appointment.id);
   if (!isCurrentEvent(updatedAppointment, event)) {
@@ -384,6 +387,10 @@ export async function processMetaLateFailureEmailFallback(
   if (!deps.processingEnabled) return "none";
   const candidate = await deps.storage.getAppointmentNotificationEvent(eventId);
   if (!candidate || !permitsFallback(candidate)) return "none";
+  if (candidate.appointmentId !== null && !permitsSmsFallback(candidate) && deps.smsFallback?.enabled) {
+    const appointment = await deps.storage.getAppointment(candidate.appointmentId);
+    if (appointment && deps.smsFallback.isEnabledFor(appointment.locationId, candidate.createdAt)) return "none";
+  }
   if (candidate.eventType !== "appointment_recurring_confirmation" && deps.smsFallback && permitsSmsFallback(candidate)
     && !await deps.smsFallback.canContinueToEmail(eventId)) return "none";
   const claimed = await deps.storage.claimAppointmentNotificationWebhookFallback(eventId);

@@ -190,7 +190,7 @@ test("the Admin distinguishes a queued, active or interrupted email and respects
   for (const [patch, email, needsAttention] of [
     [{ whatsappStatus: "failed", processingCompletedAt: null, createdAt: recent }, "pending", false],
     [{ whatsappStatus: "failed", emailStatus: "sending", emailAttemptedAt: recent }, "sending", false],
-    [{ whatsappStatus: "failed", emailStatus: "sending", emailAttemptedAt: interrupted }, "unknown", true],
+    [{ whatsappStatus: "failed", emailStatus: "sending", emailAttemptedAt: interrupted }, "unknown", false],
     [{ whatsappStatus: "skipped", emailStatus: "unknown" }, "unknown", true],
     [{ whatsappStatus: "failed", deliveredAt: now, emailStatus: "unknown" }, "unknown", false],
   ] as const) {
@@ -255,4 +255,19 @@ test("past and closed bookings never raise an action warning, and cancellations 
     failed,
     event({ id: 2, eventType: "appointment_cancelled", whatsappStatus: "failed" }),
   ], now), [{ kind: "cancellation", whatsapp: "failed", email: "not_sent", needsAttention: true }]);
+});
+
+
+test("unconfirmed WhatsApp and email only require attention after ten minutes", () => {
+  for (const status of ["pending", "accepted", "sent", "unknown"] as const) {
+    for (const minutes of [9, 10]) {
+      const at = new Date(now.getTime() - minutes * 60_000);
+      const [summary] = summarizeAppointmentCommunication(appointment, [event({ whatsappStatus: status, whatsappAttemptedAt: at })], now);
+      assert.equal(summary.needsAttention, minutes === 10);
+    }
+  }
+  for (const minutes of [9, 10]) {
+    const [summary] = summarizeAppointmentCommunication(appointment, [event({ whatsappStatus: "failed", emailStatus: "unknown", emailAttemptedAt: new Date(now.getTime() - minutes * 60_000) })], now);
+    assert.equal(summary.needsAttention, minutes === 10);
+  }
 });

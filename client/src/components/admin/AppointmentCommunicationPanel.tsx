@@ -351,14 +351,14 @@ function RecordContactButton({ appointment, contact, disabled }: {
   );
 }
 
-function CommunicationHistory({ current, history, manualWhatsApp }: AppointmentCommunicationDetails) {
+function CommunicationHistory({ current, history, manualWhatsApp, seriesHistory }: AppointmentCommunicationDetails) {
   const entries = [
     ...history.map((item, index) => ({ event: item, key: "event-" + (item.eventId ?? index), at: item.activity?.at })),
     ...(manualWhatsApp?.history ?? []).filter((item) => item.action === "contacted" && !current.some(
       ({ eventId, kind }) => (eventId ?? manualWhatsApp?.drafts.find((draft) => draft.kind === kind)?.eventId) === item.eventId,
     ) && !history.some(({ eventId }) => eventId === item.eventId)).map((item) => ({ manual: item, key: "manual-" + item.id, at: item.at })),
   ].sort((a, b) => (b.at ?? "").localeCompare(a.at ?? ""));
-  if (!entries.length) return null;
+  if (!entries.length && !seriesHistory?.length) return null;
 
   return (
     <details className="border-t border-white/10 pt-3">
@@ -366,6 +366,14 @@ function CommunicationHistory({ current, history, manualWhatsApp }: AppointmentC
         Histórico de comunicação
       </summary>
       <ul className="mt-3 divide-y divide-white/10">
+        {seriesHistory?.map(item => <li key={`series-${item.eventId}`} className="space-y-1 py-3 text-sm">
+          <h4 className="font-medium text-white">Confirmação da série de marcações</h4>
+          <p className="text-xs text-gray-300">Revisão {item.revision} · <CommunicationTime at={item.startAt} /></p>
+          {item.activity.length === 0 && <p className="text-xs text-gray-300">Sem tentativas registadas.</p>}
+          {item.activity.map(step => <p key={JSON.stringify(step)} className="break-words text-xs text-gray-300">
+            <CommunicationTime at={step.at} /> · {stepChannels[step.channel]} · {stepLabels[step.status]}{step.actor && ` · ${step.actor}`}
+          </p>)}
+        </li>)}
         {entries.map((entry) => "event" in entry ? <CommunicationRow key={entry.key} {...entry.event} needsAttention={false} /> : (
           <li key={entry.key} className="min-w-0 space-y-1 py-3 text-sm first:pt-0 last:pb-0">
             <h4 className="font-medium text-white">Contacto manual registado</h4>
