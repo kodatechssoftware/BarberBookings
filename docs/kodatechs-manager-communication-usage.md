@@ -54,7 +54,7 @@ A quota Resend Free é uma observação do escopo de faturação da equipa; não
 
 ## BulkGate — observação da entrega, carteira e débito
 
-A prova operacional separa a aceitação HTTP do fornecedor, o recibo autenticado, a persistência desse recibo, a reconciliação do evento e a evidência da cobrança. O piloto Baptista confirmou a entrega e a receção física. O saldo ainda podia apresentar o valor anterior depois de o recibo de entrega indicar o preço; a carteira mostrou o movimento correto posteriormente. O coletor deve repetir apenas leituras, de modo espaçado e limitado, sem executar uma nova submissão nem interpretar o saldo anterior como uma cobrança ausente.
+A prova operacional separa a aceitação HTTP do fornecedor, o recibo autenticado, a persistência desse recibo, a reconciliação do evento e a evidência da cobrança. Os pilotos Baptista e BeautySalon em DEV confirmaram a entrega, a receção física, a correlação dos recibos autenticados por instalação e a ausência de cobranças adicionais no replay. Na Baptista, o saldo ainda podia apresentar o valor anterior depois de o recibo de entrega indicar o preço; a carteira mostrou o movimento correto posteriormente. A BeautySalon confirmou a convergência da carteira e a atualização automática do histórico aberto durante o recibo real. O coletor deve repetir apenas leituras, de modo espaçado e limitado, sem executar uma nova submissão nem interpretar o saldo anterior como uma cobrança ausente.
 
 Acrescentar aos snapshots, dentro do escopo de faturação e instalação já definidos:
 
