@@ -519,23 +519,23 @@ function TodayOverviewPanel({
           <div>
             <p className="text-xs uppercase tracking-widest text-primary">Hoje</p>
             <CardTitle className="text-xl font-bold">Resumo do dia</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground" data-testid="today-status-breakdown">{summary.completed} concluídas · {summary.cancelled} canceladas · {summary.noShows} faltas</p>
+            <p className="mt-1 text-xs text-muted-foreground" data-testid="today-status-breakdown">{summary.completed} {summary.completed === 1 ? "concluída" : "concluídas"} · {summary.cancelled} {summary.cancelled === 1 ? "cancelada" : "canceladas"} · {summary.noShows} {summary.noShows === 1 ? "falta" : "faltas"}</p>
           </div>
           <p className="text-sm text-gray-400">{format(startOfToday(), "dd 'de' MMMM", { locale: pt })}</p>
         </div>
       </CardHeader>
       <CardContent className={cn(
-        "grid gap-3",
+        "grid min-w-0 grid-cols-1 gap-3",
         showFinancialSummary
-          ? "md:grid-cols-[1.4fr_repeat(4,minmax(0,1fr))]"
-          : "md:grid-cols-[1.4fr_repeat(3,minmax(0,1fr))]",
+          ? "md:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))]"
+          : "md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]",
       )}>
-        <div className="rounded-xl border border-white/10 bg-background/60 p-3">
+        <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3">
           <p className="text-xs uppercase tracking-widest text-gray-500">Próxima marcação</p>
           {next && nextStart ? (
             <div className="mt-2 min-w-0">
               <p className="truncate text-lg font-bold text-white">{next.customerName}</p>
-              <p className="mt-1 text-sm text-primary">{format(nextStart, "HH:mm")} · {getServiceName(next)}</p>
+              <p className="mt-1 break-words text-sm text-primary">{format(nextStart, "HH:mm")} · {getServiceName(next)}</p>
               <p className="mt-1 truncate text-xs text-gray-400">{getBarberName(next.barberId)}</p>
             </div>
           ) : (

@@ -298,7 +298,8 @@ const StepIndicator = ({ currentStep }: { currentStep: number }) => {
   );
 };
 
-const bookingConfirmationNotice = "Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.";
+const bookingConfirmationNotice = "A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.";
+const bookingCurrency = new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" });
 
 export default function Booking() {
   const [initialPreference] = useState(getInitialBookingPreference);
@@ -306,6 +307,7 @@ export default function Booking() {
   const [selectedBarberId, setSelectedBarberId] = useState<number | null>(initialPreference.barberId);
   const [selectedServiceId, setSelectedServiceId] = useState<number | null>(initialPreference.serviceId);
   const [selectedDate, setSelectedDate] = useState<Date | undefined>(initialPreference.selectedDate);
+  const explicitDateSelection = useRef(new URLSearchParams(window.location.search).get("date") === format(initialPreference.selectedDate, "yyyy-MM-dd"));
   const [visibleCalendarMonth, setVisibleCalendarMonth] = useState<Date>(initialPreference.selectedDate);
   const [selectedTime, setSelectedTime] = useState<string | null>(initialPreference.selectedTime);
   const [selectedPhoneCountry, setSelectedPhoneCountry] = useState<PhoneCountryCode>(initialPreference.phoneCountryCode);
@@ -366,6 +368,7 @@ export default function Booking() {
     setSelectedTime(null);
     setShowTimeError(false);
     setStep(1);
+    setLostSlot(null);
     setSelectedLocationId(locationId);
     setActiveLocationId(locationId);
   };
@@ -451,11 +454,16 @@ export default function Booking() {
   );
   const hasVisibleServiceCategories = availableServiceGroups.some((group) => group.label !== null);
   const renderServiceCard = (service: ServiceCatalogueItem) => (
-    <div
+    <button
+      type="button"
+      aria-pressed={selectedServiceId === service.id}
       key={service.id}
-      onClick={() => setSelectedServiceId(service.id)}
+      onClick={() => {
+        if (selectedServiceId !== service.id) { setSelectedTime(null); setLostSlot(null); }
+        setSelectedServiceId(service.id);
+      }}
       className={cn(
-        "flex min-h-[112px] items-stretch justify-between p-4 md:p-6 rounded-xl border bg-card cursor-pointer transition-all duration-200",
+        "flex min-h-[112px] w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary items-stretch justify-between p-4 md:p-6 rounded-xl border bg-card cursor-pointer transition-all duration-200",
         selectedServiceId === service.id
           ? "border-primary bg-primary/5"
           : "border-white/5 hover:border-white/20 hover:bg-white/5"
@@ -476,10 +484,10 @@ export default function Booking() {
       </div>
       <div className="self-center text-right pl-2">
         <span className="block text-base md:text-xl font-bold text-primary font-display whitespace-nowrap">
-          {(service.price / 100).toFixed(2)}€
+          {bookingCurrency.format(service.price / 100)}
         </span>
       </div>
-    </div>
+    </button>
   );
 
   const bookingWindowStart = useMemo(
@@ -496,7 +504,7 @@ export default function Booking() {
     barberId: selectedBarberId === 0 ? undefined : selectedBarberId?.toString(),
     startDate: publicBookingWindow?.today,
     endDate: publicBookingWindow?.maxDate,
-    enabled: step === 3 && selectedBarberId !== null && Boolean(selectedServiceId && publicBookingWindow),
+    enabled: step === 3 && selectedBarberId !== null && Boolean(activeLocation && selectedServiceId && publicBookingWindow),
     refetchInterval: 30_000,
   });
 
@@ -527,8 +535,10 @@ export default function Booking() {
   useEffect(() => {
     if (!publicBookingWindow || !selectedDate || isPublicDateAllowed(selectedDate)) return;
     const today = parseDateParam(publicBookingWindow.today) ?? startOfToday();
-    setSelectedDate(today);
-    setVisibleCalendarMonth(today);
+    if (!explicitDateSelection.current) {
+      setSelectedDate(today);
+      setVisibleCalendarMonth(today);
+    }
     setSelectedTime(null);
     setStep((currentStep) => Math.min(currentStep, 3));
   }, [publicBookingWindow, selectedDate]);
@@ -579,7 +589,7 @@ export default function Booking() {
 
   // Generate Time Slots
   const timeSlots = useMemo(() => {
-    if (!runtimeConfig) return [];
+    if (!runtimeConfig || !selectedDate || !publicBookingWindow || !isPublicDateAllowed(selectedDate)) return [];
     return getAvailableTimeSlots({
       selectedService,
       selectedDate,
@@ -591,7 +601,7 @@ export default function Booking() {
       timeZone: locationTimeZone,
       slotIntervalMinutes: bookingSlotIntervalMinutes,
     });
-  }, [availabilityRows, bookingSlotIntervalMinutes, existingAppointments, locationTimeZone, runtimeConfig, selectedBarberId, selectedDate, selectedService, shopAvailabilityRows, visibleBarbers]);
+  }, [availabilityRows, bookingSlotIntervalMinutes, existingAppointments, locationTimeZone, runtimeConfig, selectedBarberId, selectedDate, selectedService, shopAvailabilityRows, visibleBarbers, publicBookingWindow]);
   const refreshSelectedAvailability = () => {
     void refetchSelectedDateAppointments();
     void refetchBookingWindowAppointments();
@@ -703,14 +713,14 @@ export default function Booking() {
     if (initialAvailabilityHasError) {
       completedInitialAvailabilityKey.current = initialAvailabilitySelectionKey;
       failedInitialAvailabilityKey.current = initialAvailabilitySelectionKey;
-      setSelectedDate(undefined);
+      if (!explicitDateSelection.current) setSelectedDate(undefined);
       setSelectedTime(null);
       return;
     }
     if (firstAvailableDate === undefined) return;
     completedInitialAvailabilityKey.current = initialAvailabilitySelectionKey;
     failedInitialAvailabilityKey.current = null;
-    if (lostSlot && selectedDate && isPublicDateAllowed(selectedDate)) return;
+    if (explicitDateSelection.current || (lostSlot && selectedDate && isPublicDateAllowed(selectedDate))) return;
     setSelectedDate(firstAvailableDate ?? undefined);
     if (firstAvailableDate) setVisibleCalendarMonth(firstAvailableDate);
     else if (bookingWindowStart) setVisibleCalendarMonth(bookingWindowStart);
@@ -727,7 +737,7 @@ export default function Booking() {
     && firstAvailableDate === null;
 
   const handleNext = () => {
-    if (step === 3 && !selectedTime) {
+    if (step === 3 && (!selectedTime || !selectedSlotAvailable || loadingSelectedDateAvailability)) {
       setShowTimeError(true);
       toast({
         title: "Seleção necessária",
@@ -756,6 +766,13 @@ export default function Booking() {
           : "Não foi possível confirmar o período disponível. Tente novamente.",
         variant: "destructive",
       });
+      return;
+    }
+
+    if (loadingSelectedDateAvailability || appointmentsError || !selectedSlotAvailable) {
+      setStep(3);
+      setSelectedTime(null);
+      setShowTimeError(true);
       return;
     }
 
@@ -864,8 +881,10 @@ export default function Booking() {
 
   if (recovery.unresolved || recovery.outcome?.state === "confirmed") {
     const receipt = recovery.outcome?.state === "confirmed" ? recovery.outcome.receipt : null;
+    const receiptLocation = receipt && locations.find((location) => location.id === receipt.locationId);
+    const receiptDetails = receipt?.details;
     const dateTime = receipt && new Intl.DateTimeFormat("pt-PT", {
-      dateStyle: "long", timeStyle: "short", timeZone: locationTimeZone,
+      dateStyle: "long", timeStyle: "short", timeZone: receiptDetails?.timeZone ?? receiptLocation?.timezone ?? locationTimeZone,
     }).format(new Date(receipt.startTime));
     return (
       <main className="flex min-h-screen items-center justify-center bg-background px-5 py-12 text-center">
@@ -876,6 +895,14 @@ export default function Booking() {
             <>
               <p>A marcação foi registada para {dateTime}.</p>
               <p className="text-sm text-muted-foreground">Referência da marcação {receipt.id}</p>
+              <dl className="space-y-2 rounded-lg border border-border p-3 text-left text-sm">
+                <div><dt className="text-muted-foreground">Estabelecimento</dt><dd>{receiptDetails?.locationName ?? receiptLocation?.name ?? shopBranding.name}</dd>{(receiptDetails?.locationAddress ?? receiptLocation?.address) && <dd>{receiptDetails?.locationAddress ?? receiptLocation?.address}</dd>}</div>
+                {receiptDetails && <>
+                  <div><dt className="text-muted-foreground">Serviço</dt><dd>{receiptDetails.serviceName} · {receiptDetails.durationMinutes} min</dd></div>
+                  {receiptDetails.professionalName && <div><dt className="text-muted-foreground">Barbeiro</dt><dd>{receiptDetails.professionalName}</dd></div>}
+                  <div><dt className="text-muted-foreground">Preço</dt><dd>{bookingCurrency.format(receiptDetails.priceCents / 100)}</dd></div>
+                </>}
+              </dl>
               <p className="text-sm text-muted-foreground">{bookingConfirmationNotice}</p>
               <Button variant="gold" onClick={() => { recovery.reset(); navigate("/"); }}>Voltar ao início</Button>
             </>
@@ -919,7 +946,7 @@ export default function Booking() {
           </motion.div>
           <h2 className="text-3xl font-display font-bold mb-4 text-white">Marcação confirmada!</h2>
           <p className="text-gray-400 mb-3">
-            Obrigado, {customerDetails.name}. O seu horário está reservado para {format(selectedDate!, "dd 'de' MMMM", { locale: pt })} às {selectedTime}h.
+            Obrigado, {customerDetails.name}. O seu horário está reservado para {format(selectedDate!, "dd 'de' MMMM", { locale: pt })} às {selectedTime?.replace(":", "h")}.
           </p>
           <p className="mb-3 text-sm text-gray-500">
             A marcação foi registada. Se indicou um canal de comunicação, poderá receber a confirmação por esse canal.
@@ -1035,7 +1062,10 @@ export default function Booking() {
                     <motion.div 
                       whileHover={{ scale: 1.02 }}
                       whileTap={{ scale: 0.98 }}
-                      onClick={() => setSelectedBarberId(0)}
+                      onClick={() => {
+                        if (selectedBarberId !== 0) { setSelectedTime(null); setLostSlot(null); }
+                        setSelectedBarberId(0);
+                      }}
                       className={cn(
                         "min-h-44 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 flex flex-col justify-center items-center text-center p-4 md:min-h-0 md:p-6",
                         selectedBarberId === 0 
@@ -1079,7 +1109,10 @@ export default function Booking() {
                           key={barber.id}
                           whileHover={{ scale: 1.02 }}
                           whileTap={{ scale: 0.98 }}
-                          onClick={() => setSelectedBarberId(barber.id)}
+                          onClick={() => {
+                            if (selectedBarberId !== barber.id) { setSelectedTime(null); setLostSlot(null); }
+                            setSelectedBarberId(barber.id);
+                          }}
                           className={cn(
                             "cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300",
                             selectedBarberId === barber.id 
@@ -1186,6 +1219,8 @@ export default function Booking() {
                       month={visibleCalendarMonth}
                       onMonthChange={setVisibleCalendarMonth}
                       onSelect={(date) => {
+                        explicitDateSelection.current = true;
+                        setLostSlot(null);
                         setSelectedDate(date);
                         if (date) setVisibleCalendarMonth(date);
                         setSelectedTime(null);
@@ -1242,7 +1277,7 @@ export default function Booking() {
                   )}>
                         {lostSlot && <div role="status" className="mb-4 space-y-2 rounded-lg border border-amber-500/30 bg-card p-3 text-sm text-foreground">
                           <p>O horário das {lostSlot.replace(":", "h")} deixou de estar disponível. Escolha outro horário.</p>
-                          {nearbySlots.length > 0 ? <div className="flex flex-wrap gap-2" aria-label="Alternativas próximas">{nearbySlots.map(({time}) => <Button key={time} size="sm" variant="outline" onClick={() => { setSelectedTime(time); setLostSlot(null); }}>{time.replace(":", "h")}</Button>)}</div> : firstAvailableDate && selectedDate && format(firstAvailableDate,"yyyy-MM-dd")!==format(selectedDate,"yyyy-MM-dd") && <Button size="sm" variant="outline" onClick={() => { setSelectedDate(firstAvailableDate); setVisibleCalendarMonth(firstAvailableDate); setLostSlot(null); }}>Consultar vagas de {format(firstAvailableDate,"dd/MM")}</Button>}
+                          {nearbySlots.length > 0 ? <div className="flex flex-wrap gap-2" aria-label="Alternativas próximas">{nearbySlots.map(({time}) => <Button key={time} size="sm" variant="outline" onClick={() => { setSelectedTime(time); setLostSlot(null); }}>{time.replace(":", "h")}</Button>)}</div> : firstAvailableDate && selectedDate && format(firstAvailableDate,"yyyy-MM-dd")!==format(selectedDate,"yyyy-MM-dd") && <Button size="sm" variant="outline" onClick={() => { explicitDateSelection.current = true; setSelectedTime(null); setSelectedDate(firstAvailableDate); setVisibleCalendarMonth(firstAvailableDate); setLostSlot(null); }}>Consultar vagas de {format(firstAvailableDate,"dd/MM")}</Button>}
                         </div>}
                     {loadingSelectedDateAvailability ? (
                       <div className="flex justify-center mt-10">
@@ -1252,6 +1287,8 @@ export default function Booking() {
                       <p className="text-red-400 text-center mt-10">
                         Não foi possível carregar os horários disponíveis. Tente novamente dentro de instantes.
                       </p>
+                    ) : selectedDate && !isPublicDateAllowed(selectedDate) ? (
+                      <p role="status" className="text-center mt-10 text-muted-foreground">A data selecionada deixou de estar disponível. Escolha outra data.</p>
                     ) : noAvailabilityInBookingWindow ? (
                       <p className="text-gray-500 text-center mt-10">
                         Não existem horários disponíveis dentro do período de marcações atual.
@@ -1276,6 +1313,7 @@ export default function Booking() {
                       </p>
                     ) : (
                       <>
+                        {!timeSlots.some((slot) => slot.available) && <p role="status" className="mb-4 text-sm text-muted-foreground">Não existem horários disponíveis para esta data. Escolha outro dia.</p>}
                         <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 gap-2 md:gap-3">
                           {timeSlots.map(({ time, available }) => (
                             <button
@@ -1295,7 +1333,7 @@ export default function Booking() {
                                     : "bg-transparent text-gray-300 border-white/10 hover:border-primary/50 hover:bg-white/5"
                               )}
                             >
-                              {time}h
+                              {time.replace(":", "h")}
                             </button>
                           ))}
                         </div>
@@ -1335,13 +1373,13 @@ export default function Booking() {
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-400">Data e hora:</span>
                     <span className="font-medium">
-                      {selectedDate && format(selectedDate, "dd/MM/yyyy")} às {selectedTime}h
+                      {selectedDate && format(selectedDate, "dd/MM/yyyy")} às {selectedTime?.replace(":", "h")}
                     </span>
                   </div>
                   <div className="flex justify-between text-sm"><span className="text-gray-400">Duração:</span><span className="font-medium">{selectedService?.duration} min</span></div>
                   <div className="flex justify-between text-lg font-bold text-primary pt-2 border-t border-white/10">
                     <span>Total:</span>
-                    <span>{selectedService && new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(selectedService.price / 100)}</span>
+                    <span>{selectedService && bookingCurrency.format(selectedService.price / 100)}</span>
                   </div>
                 </div>
 

@@ -115,7 +115,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   await expect(page.getByRole("heading", { name: service3.name, exact: true })).toHaveCount(0);
   await expect(page.getByRole("heading", { name: "Outros serviços", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: uncategorizedService.name, exact: true })).toBeVisible();
-  await page.getByRole("heading", { name: service.name, exact: true }).click();
+  await page.getByRole("button").filter({ hasText: service.name }).first().click();
   await page.getByRole("button", { name: "Seguinte" }).click();
   await expect(page.getByRole("heading", { name: "Selecione a Data" })).toBeVisible();
   await expect(page.getByRole("button", { name: /^\d{2}:(15|30|45)h$/ })).toHaveCount(0);
@@ -139,8 +139,8 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   const uiDate = futureThursdayIso(8, 15).slice(0, 10);
   await page.goto(`/book?barberId=${barber.id}&serviceId=${service.id}&date=${uiDate}&time=15:30`);
   await expect(page.getByRole("heading", { name: "Horários disponíveis", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "15:30h", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: /15:00h|16:00h/, exact: true }).first()).toBeVisible();
+  await expect(page.getByRole("button", { name: "15h30", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /15h00|16h00/, exact: true }).first()).toBeVisible();
 
   const invalidPublic = await request.post("/api/appointments", { data: {
     barberId: barber.id,

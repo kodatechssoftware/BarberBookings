@@ -10,7 +10,11 @@ export const bookingRecoveryPaths = {
 export type BookingRecoveryMode = "off" | "optional" | "required";
 export type BookingMaintenancePhase = "open" | "warning" | "draining" | "closed";
 export type BookingSelection = { serviceId: number; barberId: number; startTime: string };
-export type BookingReceipt = BookingSelection & { id: number; locationId: number };
+export type BookingReceipt = BookingSelection & {
+  id: number;
+  locationId: number;
+  details?: { serviceName: string; durationMinutes: number; priceCents: number; professionalName?: string; locationName?: string; locationAddress?: string; timeZone: string };
+};
 export type BookingOutcome =
   | { state: "confirmed"; receipt: BookingReceipt }
   | { state: "rejected"; status: 400 | 403 | 409; message: string };

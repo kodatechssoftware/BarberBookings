@@ -496,7 +496,7 @@ test.describe("public booking flow", () => {
     await expect(page.getByText(/O indicativo é adicionado automaticamente/)).toHaveCount(0);
     await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).not.toBeChecked();
     await page.getByRole("checkbox", { name: /WhatsApp/i }).check();
-    await expect(page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Confirmar" }).click();
 
     const createResponse = await createResponsePromise;
@@ -506,7 +506,7 @@ test.describe("public booking flow", () => {
     expect(appointment.whatsappOptInAt).toBeTruthy();
     await expect(page.getByRole("heading", { name: "Marcação confirmada!", exact: true })).toBeVisible();
     await expect(page.getByText("A marcação foi registada. Se indicou um canal de comunicação, poderá receber a confirmação por esse canal.")).toBeVisible();
-    await expect(page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toBeVisible();
+    await expect(page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toBeVisible();
 
     await page.goto(`/reschedule/${appointment.cancelToken}`);
     await expect(page.getByText(/Atual: .*16:00h/)).toBeVisible();
@@ -553,14 +553,14 @@ test.describe("public booking flow", () => {
 
     await page.getByPlaceholder("O seu nome").fill("Cliente Sem Email");
     await page.getByPlaceholder("912 345 678").fill("912695761");
-    await expect(page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
+    await expect(page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
     await page.getByRole("button", { name: "Confirmar" }).click();
 
     await expect(page.getByRole("heading", { name: "Marcação confirmada!", exact: true })).toBeVisible();
     expect(submittedBooking).toMatchObject({ whatsappOptIn: false, customerPhone: "+351912695761" });
     expect(submittedBooking).not.toHaveProperty("customerEmail");
     await expect(page.getByText("A marcação foi registada. Se indicou um canal de comunicação, poderá receber a confirmação por esse canal.")).toBeVisible();
-    await expect(page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toBeVisible();
+    await expect(page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toBeVisible();
   });
 
   test("persists a public booking without WhatsApp opt-in or email", async ({ request }) => {
@@ -699,7 +699,7 @@ test.describe("public booking flow", () => {
 
     await page.goto("/book?barberId=1&serviceId=1");
     await expect(page.getByRole("heading", { name: "Selecione a Data" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /^\d{2}:\d{2}h$/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
     await page.waitForLoadState("networkidle");
 
     const requestsOnEntry = appointmentRequests.map((requestUrl) => new URL(requestUrl));
@@ -712,7 +712,7 @@ test.describe("public booking flow", () => {
     const otherAvailableDay = page.locator("button.booking-day-available:not([aria-selected='true'])").first();
     await expect(otherAvailableDay).toBeVisible();
     await otherAvailableDay.click();
-    await expect(page.getByRole("button", { name: /^\d{2}:\d{2}h$/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
     expect(appointmentRequests).toHaveLength(2);
 
     const nextMonth = page.getByRole("button", { name: "Go to next month" });
@@ -749,10 +749,66 @@ test.describe("public booking flow", () => {
     try {
       await page.goto(`/book?barberId=1&serviceId=1&date=${selectedDate}`);
       await expect.poll(() => rangeRequestCount).toBeGreaterThan(0);
-      await expect(page.getByRole("button", { name: /^\d{2}:\d{2}h$/ }).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
     } finally {
       releaseRangeRequests();
     }
+  });
+
+  test("keeps an explicit date selected during the first range request and submits that date", async ({ page, request }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const targetDate = dateKeyFromIso(futureThursdayIso(2, 15, 0));
+    let releaseRange!: () => void;
+    const gate = new Promise<void>(resolve => { releaseRange = resolve; });
+    let started = false;
+    await page.route("**/api/appointments/public?*", async route => {
+      if (!new URL(route.request().url()).searchParams.has("startDate")) return route.continue();
+      const upstream = await route.fetch();
+      started = true;
+      await gate;
+      await route.fulfill({ response: upstream });
+    });
+    try {
+      await page.goto("/book?barberId=1");
+      const serviceCard = page.getByRole("button", { name: /min.*€/ }).first();
+      await serviceCard.focus();
+      await expect(serviceCard).toBeFocused();
+      await expect(serviceCard).toHaveCSS("outline-style", "solid");
+      await page.keyboard.press("Enter");
+      await expect(serviceCard).toHaveAttribute("aria-pressed", "true");
+      await page.getByRole("button", { name: "Seguinte" }).click();
+      await expect.poll(() => started).toBe(true);
+      const target = new Date(targetDate + "T12:00:00");
+      const initialMonth = new Date();
+      while (initialMonth.getFullYear() * 12 + initialMonth.getMonth() < target.getFullYear() * 12 + target.getMonth()) {
+        await page.getByRole("button", { name: "Go to next month" }).click();
+        initialMonth.setDate(1);
+        initialMonth.setMonth(initialMonth.getMonth() + 1);
+      }
+      const day = page.locator("button[role=gridcell]:not(.day-outside):not([disabled])").filter({hasText:new RegExp("^"+target.getDate()+"$")});
+      await day.click();
+      const selected = page.locator("button[aria-selected=true]");
+      await expect(selected).toHaveText(String(target.getDate()));
+      const range = page.waitForResponse(response => new URL(response.url()).searchParams.has("startDate"));
+      releaseRange();
+      await range;
+      const available = page.getByRole("button", {name:/^\d{2}h\d{2}$/}).and(page.locator(":enabled")).first();
+      await expect(available).toBeVisible();
+      await expect(selected).toHaveText(String(target.getDate()));
+      const selectedClock = (await available.innerText()).replace("h", ":");
+      await available.click();
+      await page.getByRole("button", {name:"Seguinte"}).click();
+      await expect(page.getByText(targetDate.split("-").reverse().join("/") + " às " + selectedClock.replace(":", "h"), {exact:false})).toBeVisible();
+      await page.getByPlaceholder("O seu nome").fill("QA Date selection");
+      await page.getByPlaceholder("912 345 678").fill("912345678");
+      const commit = page.waitForResponse(response => response.url().endsWith("/api/appointments") && response.request().method()==="POST");
+      await page.getByRole("button", {name:"Confirmar",exact:true}).click();
+      const response = await commit;
+      expect(response.status(), await response.text()).toBe(201);
+      const appointment = await response.json();
+      expect(dateKeyFromIso(appointment.startTime)).toBe(targetDate);
+      expect(new Intl.DateTimeFormat("en-GB",{timeZone:"Europe/Lisbon",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(appointment.startTime))).toBe(selectedClock);
+    } finally { releaseRange(); }
   });
 
   test("keeps the latest date when daily appointment responses finish out of order", async ({ page }) => {
@@ -788,7 +844,7 @@ test.describe("public booking flow", () => {
     });
 
     await page.goto(`/book?barberId=1&serviceId=1&date=${initialDate}`);
-    await expect(page.getByRole("button", { name: /^\d{2}:\d{2}h$/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
 
     const candidateDays = page.locator("[role='gridcell']:not([disabled]):not([aria-selected='true']):not(.day-outside)");
     await expect.poll(() => candidateDays.count()).toBeGreaterThanOrEqual(2);
@@ -810,12 +866,30 @@ test.describe("public booking flow", () => {
       releaseRangeRequest();
     }
 
+    await page.waitForLoadState("networkidle");
     await expect(page.locator("button[aria-selected='true']")).toHaveText(secondLabel!);
+  });
+
+  test("changing a service clears the chosen time and retains the explicit day", async ({ page }) => {
+    await page.goto("/book?barberId=1&serviceId=1");
+    const slots=page.getByRole("button",{name:/^\d{2}h\d{2}$/}).and(page.locator(":enabled"));
+    await expect(slots.first()).toBeVisible();
+    const day=page.locator("button.booking-day-available:not([aria-selected=true]):not(.day-outside)").first();
+    const date=await day.innerText();
+    await day.click();
+    await slots.first().click();
+    await page.locator("nav button").first().click();
+    const alternative=page.locator("button[aria-pressed=false]").filter({hasText:/min.*€/}).first();
+    await expect(alternative).toBeVisible();
+    await alternative.click();
+    await page.getByRole("button",{name:"Seguinte"}).click();
+    await expect(page.locator("button[aria-selected=true]")).toHaveText(date);
+    await expect(page.getByRole("button",{name:"Seguinte"})).toBeDisabled();
   });
 
   test("discards an obsolete range request after rapidly changing the barber", async ({ page }) => {
     await page.goto("/book?barberId=1&serviceId=1");
-    await expect(page.getByRole("button", { name: /^\d{2}:\d{2}h$/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
 
     const barbersResponse = await page.request.get("/api/barbers");
     const alternativeBarber = (await barbersResponse.json()).find((barber: any) => barber.id !== 1 && barber.isVisible);
@@ -857,7 +931,7 @@ test.describe("public booking flow", () => {
       await page.getByRole("button", { name: "Seguinte" }).click();
       await page.getByRole("button", { name: "Seguinte" }).click();
       await expect.poll(() => latestBarber).toBe(String(alternativeBarber.id));
-      await expect(page.getByRole("button", { name: /^\d{2}:\d{2}h$/ }).first()).toBeVisible();
+      await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
     } finally {
       releaseObsoleteRequest();
     }
@@ -878,7 +952,7 @@ test.describe("public booking flow", () => {
     const selectedDay = page.locator('button[aria-selected="true"]');
     await expect(selectedDay).toHaveCount(1);
     await expect(selectedDay).toHaveClass(/booking-day-available/);
-    await expect(page.getByRole("button", { name: /^\d{2}:\d{2}h$/ }).first()).toBeVisible();
+    await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
   });
 
   test("keeps the details step usable on mobile", async ({ page }) => {
@@ -7876,7 +7950,7 @@ test("Admin runtime identification, daily counters and mobile navigation stay co
   const entries = statuses.map((status, i) => ({
     id: 92000 + i, locationId: 1, barberId: professional.id, serviceId: i === 6 ? null : service.id,
     serviceNameSnapshot: i === 6 ? null : service.name, servicePriceCentsSnapshot: i === 6 ? null : service.price,
-    customerName: `QA Counter ${i}`, customerPhone: i === 6 ? "" : "+12025550180", customerEmail: null,
+    customerName: `QA Counter ${i} ${"NomeMuitoComprido".repeat(12)}`, customerPhone: i === 6 ? "" : "+12025550180", customerEmail: null,
     status, durationMinutes: 30, paymentMethod: status === "completed" ? "cash" : "pending",
     startTime: new Date(+start + i * 30 * 60000).toISOString(), canManage: true,
   }));
@@ -7890,7 +7964,7 @@ test("Admin runtime identification, daily counters and mobile navigation stay co
   await expect(page.getByTestId("admin-build-version")).toHaveText("Versão aaaaaaaa");
   await expect(page.getByText("Envios externos desligados",{exact:true})).toBeVisible();
   await expect(page.getByText("Marcadas hoje",{exact:true}).locator("..").getByText("2",{exact:true})).toBeVisible();
-  await expect(page.getByTestId("today-status-breakdown")).toHaveText("1 concluídas · 2 canceladas · 1 faltas");
+  await expect(page.getByTestId("today-status-breakdown")).toHaveText("1 concluída · 2 canceladas · 1 falta");
   const day = localDateKey(start);
   await expect(page.getByTestId(`weekly-agenda-day-count-${day}`).filter({visible:true})).toHaveText("2");
   for (const width of [320,375,390]) {
@@ -7907,6 +7981,7 @@ test("Admin runtime identification, daily counters and mobile navigation stay co
     await expect(menu).toBeFocused();
     await expect(page.getByRole("tab",{name:"Serviços",exact:true})).toBeHidden();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
+    expect(await page.getByText("Próxima marcação",{exact:true}).locator("..").evaluate(element=>element.getBoundingClientRect().right<=innerWidth+1)).toBe(true);
   }
   await page.getByRole("button",{name:"Menu",exact:true}).click();
   await page.getByRole("tab",{name:"Serviços",exact:true}).click();
