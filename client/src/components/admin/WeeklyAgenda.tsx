@@ -488,7 +488,7 @@ function getCompactBarberName(name?: string | null) {
 }
 
 function getDailyAppointmentLabel(count: number, hasBlocks = false) {
-  if (count === 0) return hasBlocks ? "Bloqueios" : "Livre";
+  if (count === 0) return hasBlocks ? "Bloqueios" : "Sem registos";
   return `${count} no dia`;
 }
 
@@ -993,13 +993,14 @@ export function WeeklyAgenda({
                           </div>
                           <span
                             className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-bold uppercase text-gray-200"
+                            aria-label="Marcações no filtro atual"
                             data-testid={`weekly-agenda-day-count-${key}`}
                           >
                             {countAgendaAppointments(dayAppointments)}
                           </span>
                         </div>
                         <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
-                          {countAgendaAppointments(dayAppointments) === 0 ? (dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0 ? "Bloqueios" : "Livre") : "Marcações"}
+                          {countAgendaAppointments(dayAppointments) === 0 ? (dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0 ? "Bloqueios" : "Sem registos") : appointmentStatusFilterOptions.find(option => option.value === selectedStatusFilter)?.label}
                         </p>
                         <div className="mt-2 flex h-3 -space-x-1" aria-hidden={dayAppointments.length === 0}>
                           {dayAppointments.length > 0 &&

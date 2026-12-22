@@ -1,3 +1,5 @@
+import { useIsMobile } from "@/hooks/use-mobile";
+import { AdminRuntimeStatus } from "@/components/admin/AdminRuntimeStatus";
 import { parseServicePriceInput } from "@/lib/service-price-input";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
@@ -401,7 +403,7 @@ function getAuditActorLabel(log: AuditLogItem) {
   return log.actorName || "Sistema";
 }
 
-const adminTabTriggerClass = "h-10 shrink-0 gap-2 whitespace-nowrap px-3 text-white data-[state=active]:text-primary";
+const adminTabTriggerClass = "h-10 shrink-0 gap-2 whitespace-nowrap px-3 text-white data-[state=active]:text-primary max-md:justify-start max-md:whitespace-normal max-md:text-xs";
 
 function AuditLogPanel({
   logs,
@@ -478,7 +480,10 @@ function AuditLogPanel({
 }
 
 type TodaySummary = {
-  total: number;
+  booked: number;
+  completed: number;
+  cancelled: number;
+  noShows: number;
   delayed: number;
   probableNoShows: number;
   projectedRevenueCents: number;
@@ -499,7 +504,7 @@ function TodayOverviewPanel({
   const next = summary.nextAppointment;
   const nextStart = next ? parseISO(next.startTime) : null;
   const metrics = [
-    { label: "Total do dia", value: String(summary.total), tone: "text-white" },
+    { label: "Marcadas hoje", value: String(summary.booked), tone: "text-white" },
     { label: "Atrasadas", value: String(summary.delayed), tone: summary.delayed ? "text-orange-300" : "text-gray-300" },
     { label: "Faltas prováveis", value: String(summary.probableNoShows), tone: summary.probableNoShows ? "text-rose-300" : "text-gray-300" },
     ...(showFinancialSummary
@@ -514,6 +519,7 @@ function TodayOverviewPanel({
           <div>
             <p className="text-xs uppercase tracking-widest text-primary">Hoje</p>
             <CardTitle className="text-xl font-bold">Resumo do dia</CardTitle>
+            <p className="mt-1 text-xs text-muted-foreground" data-testid="today-status-breakdown">{summary.completed} concluídas · {summary.cancelled} canceladas · {summary.noShows} faltas</p>
           </div>
           <p className="text-sm text-gray-400">{format(startOfToday(), "dd 'de' MMMM", { locale: pt })}</p>
         </div>
@@ -1442,6 +1448,9 @@ const AvailabilityPromotionTab = lazy(() => import("@/components/admin/Availabil
 export default function Admin() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const sessionExpiryHandledRef = useRef(false);
+  const compactNavigation = useIsMobile();
+  const [adminMenuOpen, setAdminMenuOpen] = useState(false);
+  const adminMenuButton = useRef<HTMLButtonElement>(null);
   const [activeTab, setActiveTab] = useState(() => {
     try { return sessionStorage.getItem("barberbookings:admin-tab") || "dashboard"; }
     catch { return "dashboard"; }
@@ -1703,7 +1712,7 @@ export default function Admin() {
   const todaySummary = useMemo<TodaySummary>(() => {
     const now = new Date();
     const todayKey = format(startOfToday(), "yyyy-MM-dd");
-    const todayAppointments = agendaAppointmentList.filter((appointment) => {
+    const todayAppointments = Array.from(new Map(agendaAppointmentList.map(appointment => [appointment.id, appointment])).values()).filter((appointment) => {
       const matchesDay = format(parseISO(appointment.startTime), "yyyy-MM-dd") === todayKey;
       const matchesBarber = selectedBarberFilter === "all" || String(appointment.barberId) === selectedBarberFilter;
       return matchesDay && matchesBarber && isOperationalAdminAppointment(appointment);
@@ -1712,7 +1721,10 @@ export default function Admin() {
     const nextAppointment = bookedToday.find((appointment) => parseISO(appointment.startTime).getTime() >= now.getTime()) || null;
 
     return {
-      total: todayAppointments.length,
+      booked: bookedToday.length,
+      completed: todayAppointments.filter(appointment => appointment.status === "completed").length,
+      cancelled: todayAppointments.filter(appointment => appointment.status === "cancelled" || appointment.status === "late_cancelled").length,
+      noShows: todayAppointments.filter(appointment => appointment.status === "no_show").length,
       delayed: bookedToday.filter((appointment) => {
         const start = parseISO(appointment.startTime);
         const end = getAdminAppointmentEnd(appointment);
@@ -3382,19 +3394,38 @@ export default function Admin() {
     );
   }
 
+  const availableAdminTabs = [
+    "dashboard", "appointments", ...(canPromoteAvailability ? ["promote-availability"] : []),
+    ...(user.role === "admin" ? ["barbers", "services", "extras", "settings", "blacklist",
+      ...(multiLocationConfig?.enabled || canManageSingleLocation ? ["locations"] : [])] : []),
+    "reports",
+  ];
+  const visibleAdminTab = availableAdminTabs.includes(activeTab) ? activeTab : "dashboard";
+  const adminAreaLabels: Record<string, string> = {
+    "promote-availability": "Divulgar vagas", barbers: "Equipa", services: "Serviços", extras: "Extras",
+    settings: "Horário", locations: multiLocationConfig?.enabled ? "Localizações" : "Estabelecimento",
+    users: "Utilizadores", blacklist: "Bloqueados", reports: "Relatórios",
+  };
   return (
     <div className="min-h-screen overflow-x-hidden bg-background text-foreground font-body p-4 md:p-8">
       <div className="container mx-auto max-w-full overflow-x-hidden">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 mb-8 text-white">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 md:gap-6 mb-4 md:mb-8 text-white">
           <div className="flex-1">
-            <div className="flex flex-col sm:flex-row sm:items-center gap-4 mb-2">
-              <h1 className="text-2xl md:text-3xl font-display font-bold">Painel Administrativo</h1>
+            <div className="flex items-center flex-wrap gap-2 sm:gap-4 mb-2">
+              <img
+                src={shopBranding.logoUrl}
+                alt=""
+                aria-hidden="true"
+                className="h-9 w-9 md:h-12 md:w-12 shrink-0 rounded-full object-contain"
+              />
+              <h1 className="text-lg md:text-3xl font-display font-bold">Painel Administrativo</h1>
               <div className="flex items-center gap-2">
                 <Link href="/"><Button variant="outline" size="sm" className="text-primary border-primary/20 hover:bg-primary/10 h-8">Ver Site</Button></Link>
                 <Button variant="ghost" size="sm" onClick={handleLogout} className="text-gray-500 hover:text-white w-fit px-0 sm:px-3"><LogOut className="w-4 h-4 mr-2" /> Sair</Button>
               </div>
             </div>
             <p className="text-gray-400 text-sm">Faça a gestão das marcações, da equipa e dos serviços.</p>
+            <AdminRuntimeStatus />
           </div>
           {multiLocationConfig?.enabled && availableLocations.length > 0 && (
             <div className="w-full lg:w-80">
@@ -3947,11 +3978,32 @@ export default function Admin() {
           />
         )}
 
-        <Tabs value={["dashboard", "appointments", "reports", ...(user.role === "admin" ? ["promote-availability", "barbers", "services", "extras", "settings", "blacklist", ...(multiLocationConfig?.enabled || canManageSingleLocation ? ["locations"] : [])] : [])].includes(activeTab) ? activeTab : "dashboard"} onValueChange={setActiveTab} className="space-y-6">
-          <div className="sticky top-2 z-30 w-full max-w-full overflow-hidden rounded-xl md:static">
-          <TabsList className="admin-tabs-horizontal-scroll scrollbar-none w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:shadow-none">
+        <Tabs value={visibleAdminTab} activationMode={compactNavigation ? "manual" : "automatic"} onValueChange={(value) => {
+          if (adminMenuOpen && compactNavigation && document.activeElement?.closest("[data-admin-secondary-navigation]")) adminMenuButton.current?.focus();
+          setActiveTab(value);
+          setAdminMenuOpen(false);
+        }} className="space-y-4 md:space-y-6">
+          <div className="sticky top-2 z-30 w-full max-w-full overflow-hidden rounded-xl md:static" onKeyDown={(event) => {
+            if (event.key === "Escape" && adminMenuOpen && compactNavigation) {
+              event.preventDefault();
+              event.stopPropagation();
+              adminMenuButton.current?.focus();
+              setAdminMenuOpen(false);
+            }
+          }}>
+            <div className="mb-1.5 flex min-h-9 items-center justify-between gap-2 md:hidden">
+              {!["dashboard", "appointments"].includes(visibleAdminTab) && <span className="min-w-0 text-sm font-semibold text-primary" aria-current="page">{adminAreaLabels[visibleAdminTab]}</span>}
+              <Button ref={adminMenuButton} type="button" variant="outline" size="sm" className="ml-auto shrink-0" aria-expanded={adminMenuOpen} aria-controls="admin-area-navigation" onClick={()=>setAdminMenuOpen(open=>!open)}>Menu</Button>
+            </div>
+                    <TabsList id="admin-area-navigation" aria-label="Áreas da administração" className="admin-tabs-horizontal-scroll scrollbar-none w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 max-md:grid max-md:h-auto max-md:grid-cols-2 max-md:gap-1 md:shadow-none" onClick={(event) => {
+            if (adminMenuOpen && compactNavigation && event.target instanceof Element && event.target.closest('[role="tab"][aria-selected="true"]')) {
+              adminMenuButton.current?.focus();
+              setAdminMenuOpen(false);
+            }
+          }}>
             <TabsTrigger value="dashboard" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>
             <TabsTrigger value="appointments" className={adminTabTriggerClass}><Clock className="w-4 h-4" /> Marcações</TabsTrigger>
+            <div data-admin-secondary-navigation className={cn("md:contents", adminMenuOpen ? "col-span-2 grid grid-cols-2 gap-1 border-t border-border pt-1" : "hidden")}>
             {canPromoteAvailability && (
               <TabsTrigger value="promote-availability" className={adminTabTriggerClass}>
                 <Megaphone className="w-4 h-4" /> Divulgar vagas
@@ -3972,6 +4024,7 @@ export default function Admin() {
               </>
             )}
             <TabsTrigger value="reports" className={adminTabTriggerClass}><FileDown className="w-4 h-4" /> Relatórios</TabsTrigger>
+            </div>
           </TabsList>
           </div>
 
