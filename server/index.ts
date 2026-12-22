@@ -1,3 +1,4 @@
+import { getSafeBuildSha } from "./build-identity";
 import { prepareBaptistaDevBulkGateReceiptPilot } from "./baptista-dev-bulkgate-receipt-pilot";
 import { registerAppointmentResendWebhook } from "./appointment-resend-webhook";
 import { prepareBulkGateSmsRuntime } from "./sms-bulkgate-runtime";
@@ -75,6 +76,7 @@ app.get("/health", (_req, res) => {
   res.json({
     ok: true,
     service: "barberbookings-api",
+    buildSha: getSafeBuildSha(),
     uptime: process.uptime(),
   });
 });

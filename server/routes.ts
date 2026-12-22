@@ -1,3 +1,4 @@
+import { getAdminRuntimeStatus } from "./admin-runtime-status";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { withSmsStatuses } from "./notification-sms-status";
 import { withAppointmentResendStatuses } from "./appointment-resend-status";
@@ -2279,6 +2280,11 @@ export async function registerRoutes(
       return res.status(401).json({ message: "Não autorizado" });
     });
   };
+
+  app.get("/api/admin/runtime-status", requireAuth, (_req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(getAdminRuntimeStatus());
+  });
 
   const requireCatalogView = requireCapabilityAtLocation("catalog.view", requireAuth);
   const requireExtrasRead = requireAnyCapabilityAtLocation(

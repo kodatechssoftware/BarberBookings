@@ -7892,3 +7892,63 @@ test.describe("admin mutation pending states", () => {
     await page.unroute((url) => url.pathname === "/api/services");
   });
 });
+
+test("Admin runtime identification, daily counters and mobile navigation stay coherent", async ({ page, request }) => {
+  expect((await request.get("/api/admin/runtime-status")).status()).toBe(401);
+  await loginAdminRequest(request);
+  const runtime = await request.get("/api/admin/runtime-status");
+  expect(runtime.status()).toBe(200);
+  expect(Object.keys(await runtime.json()).sort()).toEqual(["buildSha", "externalSendingDisabled"]);
+  const [professionals, services] = await Promise.all([
+    request.get("/api/barbers?includeHidden=true").then(r => r.json()),
+    request.get("/api/services?includeHidden=true").then(r => r.json()),
+  ]);
+  const professional = professionals.find((p: any) => p.isVisible !== false);
+  const service = services[0];
+  const now = new Date();
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 9);
+  const statuses = ["booked", "booked", "completed", "cancelled", "late_cancelled", "no_show", "booked"];
+  const entries = statuses.map((status, i) => ({
+    id: 92000 + i, locationId: 1, barberId: professional.id, serviceId: i === 6 ? null : service.id,
+    serviceNameSnapshot: i === 6 ? null : service.name, servicePriceCentsSnapshot: i === 6 ? null : service.price,
+    customerName: `QA Counter ${i}`, customerPhone: i === 6 ? "" : "+12025550180", customerEmail: null,
+    status, durationMinutes: 30, paymentMethod: status === "completed" ? "cash" : "pending",
+    startTime: new Date(+start + i * 30 * 60000).toISOString(), canManage: true,
+  }));
+  await page.route("**/api/appointments*", route => {
+    if (route.request().method() === "GET" && new URL(route.request().url()).pathname === "/api/appointments") return route.fulfill({ json: entries });
+    return route.continue();
+  });
+  await page.route("**/api/admin/runtime-status", route => route.fulfill({json:{buildSha:"a".repeat(40),externalSendingDisabled:true}}));
+  await page.setViewportSize({width:1366,height:900});
+  await loginAdmin(page);
+  await expect(page.getByTestId("admin-build-version")).toHaveText("Versão aaaaaaaa");
+  await expect(page.getByText("Envios externos desligados",{exact:true})).toBeVisible();
+  await expect(page.getByText("Marcadas hoje",{exact:true}).locator("..").getByText("2",{exact:true})).toBeVisible();
+  await expect(page.getByTestId("today-status-breakdown")).toHaveText("1 concluídas · 2 canceladas · 1 faltas");
+  const day = localDateKey(start);
+  await expect(page.getByTestId(`weekly-agenda-day-count-${day}`).filter({visible:true})).toHaveText("2");
+  for (const width of [320,375,390]) {
+    await page.setViewportSize({width,height:780});
+    const menu=page.getByRole("button",{name:"Menu",exact:true});
+    await expect(menu).toBeVisible();
+    await expect(page.getByRole("tab",{name:"Agenda",exact:true})).toBeVisible();
+    await expect(page.getByRole("tab",{name:"Marcações",exact:true})).toBeVisible();
+    await expect(page.getByRole("tab",{name:"Serviços",exact:true})).toBeHidden();
+    await menu.click();
+    await expect(page.getByRole("tab",{name:"Serviços",exact:true})).toBeVisible();
+    await page.getByRole("tab",{name:"Serviços",exact:true}).focus();
+    await page.keyboard.press("Escape");
+    await expect(menu).toBeFocused();
+    await expect(page.getByRole("tab",{name:"Serviços",exact:true})).toBeHidden();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(width+1);
+  }
+  await page.getByRole("button",{name:"Menu",exact:true}).click();
+  await page.getByRole("tab",{name:"Serviços",exact:true}).click();
+  await expect(page.getByRole("tabpanel",{name:"Serviços",exact:true})).toBeVisible();
+  await expect(page.getByText("Serviços",{exact:true}).filter({visible:true}).first()).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("tabpanel",{name:"Serviços",exact:true})).toBeVisible();
+  await page.getByRole("tab",{name:"Agenda",exact:true}).click();
+  await expect(page.getByTestId("weekly-agenda")).toBeVisible();
+});
