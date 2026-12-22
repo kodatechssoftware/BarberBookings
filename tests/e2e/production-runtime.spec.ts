@@ -30,6 +30,10 @@ test("Production-equivalent runtime remains single-location and keeps external f
     bookingSlotIntervalMinutes: Number(process.env.BOOKING_SLOT_INTERVAL_MINUTES || 30),
     recurringExpensesEnabled: false,
     singleLocationManagementEnabled: true,
+    publicUrl: "https://bookings.example.test",
+    cancellationPolicyHours: Number(process.env.CANCELLATION_POLICY_HOURS || 4),
+    lateArrivalPolicy: null,
+    privacyPolicyUrl: null,
   });
   const locations = await request.get("/api/locations");
   expect((await locations.json())).toHaveLength(1);
