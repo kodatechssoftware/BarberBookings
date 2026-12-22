@@ -11,3 +11,7 @@ Base Baptista DEV: `835a9a629f29e5c5f67bbc1ed32f6260281f66b8`. A lista completa 
 | P2 | Cartões de serviços com acesso ao booking, horário semanal, horizonte, campos em falta, persistência do separador Admin e carregamento localizado. O booking já dispõe de Sem preferência, categorias, consentimento facultativo e validação de contacto. |
 
 A informação financeira de negócio continua na Agenda da Baptista. Mantêm-se o isolamento financeiro das comunicações, a lógica dos alertas e as regras de fallback. Não existem novas migrations. Evidências: TypeScript, build, testes de preços, de bloqueios PostgreSQL e regressões dirigidas do booking, Admin, catálogo, horários e multilocalização em Playwright.
+
+## Atualização de 22/12/2026
+
+Base `2c82ad2d4b8ea3998301b1d7b2bf1646e8892670`. Corrigida a altura do carregamento do catálogo público para acompanhar o cartão com a ação Marcar, incluindo ecrãs de 320 px. Testes Playwright de carregamento do catálogo: 7/7, incluindo 320 e 1280 px. O modelo Beauty de aprovação, reserva temporária e atribuição por serviço não se aplica à Baptista. Sem alterações a migrations, API ou comunicações.
