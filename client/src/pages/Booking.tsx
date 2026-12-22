@@ -1,3 +1,4 @@
+import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { BookingPolicies } from "@/components/BookingPolicies";
 import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
@@ -801,7 +802,7 @@ export default function Booking() {
 
 
   if (loadingLocations || (locations.length === 1 && !activeLocation)) {
-    return <div className="flex min-h-screen items-center justify-center bg-background"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+    return <PublicBookingLoading />;
   }
 
   if (locationsError || locations.length === 0) {
@@ -1216,6 +1217,7 @@ export default function Booking() {
                         ),
                       }}
                     />
+                    {publicBookingWindow && <p className="mt-2 text-center text-xs text-muted-foreground">Pode marcar até {publicBookingWindow.maxDate.split("-").reverse().join("/")}.</p>}
                     {(loadingPublicBookingWindow || bookingMonthOpeningNotice) && publicBookingWindow?.enabled !== false && (
                       <p className="mt-3 text-center text-xs leading-relaxed text-gray-400">
                         {loadingPublicBookingWindow

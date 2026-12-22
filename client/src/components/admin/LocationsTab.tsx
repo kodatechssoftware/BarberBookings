@@ -193,7 +193,8 @@ export function LocationsTab({ maxLocations, mode = "multiple" }: LocationsTabPr
                           {location.isActive ? "Visível" : "Rascunho"}
                         </span>
                       </div>
-                      <p className="mt-2 text-sm leading-relaxed text-gray-400">{location.address}</p>
+                                            <p className="mt-2 text-sm leading-relaxed text-gray-400">{location.address || "Morada por preencher"}</p>
+                      {(!location.phone?.trim() || !location.email?.trim() || !location.address?.trim()) && <p className="mt-1 text-xs text-muted-foreground">Por preencher: {[!location.address?.trim() ? "morada" : "", !location.phone?.trim() ? "telefone" : "", !location.email?.trim() ? "email" : ""].filter(Boolean).join(", ")}.</p>}
                     </div>
                   </div>
                   <Button variant="outline" size="sm" aria-label={`Editar ${location.name}`} onClick={() => openEdit(location)}>

@@ -111,6 +111,7 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   const assertPublicLocationLayout = async (expectedCount: number, label: string) => {
     for (const viewport of [
       { width: 390, height: 844 },
+      { width: 540, height: 900 },
       { width: 768, height: 1024 },
       { width: 820, height: 1180 },
       { width: 1024, height: 900 },
@@ -119,6 +120,9 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
     ]) {
       await page.setViewportSize(viewport);
       await page.goto("/book");
+      const changeLocation = page.getByRole("button", { name: "Mudar loja" });
+      await expect(changeLocation.or(page.getByRole("heading", { name: "Onde quer marcar?" }))).toBeVisible();
+      if (await changeLocation.isVisible()) await changeLocation.click();
       await expect(page.getByRole("heading", { name: "Onde quer marcar?" })).toBeVisible();
       const grid = page.getByTestId("booking-location-grid");
       const cards = grid.locator("button");
@@ -371,7 +375,8 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   await expect(page.getByText("Rui Porto", { exact: true })).toHaveCount(0);
   await expect(page.getByText(defaultVisibleBarber.name, { exact: true })).toBeVisible();
   for (const viewport of [
-    { width: 768, height: 1024 },
+    { width: 540, height: 900 },
+      { width: 768, height: 1024 },
     { width: 1280, height: 900 },
   ]) {
     await page.setViewportSize(viewport);
@@ -427,6 +432,9 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   await page.goto("/admin");
 
   const primaryHeaders = { "X-Location-Id": String(initial[0].id) };
+  await page.getByLabel("Loja em gestão").click();
+  await page.getByRole("option", { name: created[0].name, exact: true }).click();
+  await expect(page.getByLabel("Loja em gestão")).toContainText(created[0].name);
   const sharedBarber = defaultBarbers[0];
   const primaryService = defaultServices.find((service: any) => sharedBarber.serviceIds.includes(service.id));
   expect(primaryService).toBeTruthy();
@@ -1404,7 +1412,8 @@ test("[multi-location] isolates the Extras catalogue and rejects cross-location 
   await expect(bookingDialog.getByTestId("manual-booking-location")).toContainText(shopB.name);
   for (const viewport of [
     { width: 390, height: 844 },
-    { width: 768, height: 1024 },
+    { width: 540, height: 900 },
+      { width: 768, height: 1024 },
     { width: 1280, height: 900 },
   ]) {
     await page.setViewportSize(viewport);
@@ -1765,7 +1774,7 @@ test("[multi-location] o mesmo serviço usa preço e duração efetivos por loja
   const editDialog = page.getByRole("dialog", { name: "Editar Serviço" });
   await expect(editDialog.getByText("Dados globais", { exact: true })).toBeVisible();
   await expect(editDialog.getByText("Nesta loja", { exact: true })).toBeVisible();
-  await expect(editDialog.locator(`#edit-service-price-${service.id}`)).toHaveValue("18");
+  await expect(editDialog.locator(`#edit-service-price-${service.id}`)).toHaveValue("18,00");
   await expect(editDialog.locator(`#edit-service-dur-${service.id}`)).toHaveValue("45");
   await page.keyboard.press("Escape");
   await expect(editDialog).not.toBeVisible();
@@ -1891,8 +1900,8 @@ test("[multi-location] o mesmo serviço usa preço e duração efetivos por loja
     [shopA, "15.00€", "30 min"],
     [shopB, "18.00€", "45 min"],
   ] as const) {
-    await page.goto("/book");
-    await page.getByRole("button", { name: shop.name }).click();
+    await page.goto(`/book?location=${shop.slug}`);
+    await expect(page.getByTestId("public-booking-header")).toContainText(shop.name);
     await page.getByText(barber.name, { exact: true }).click();
     await page.getByRole("button", { name: "Seguinte", exact: true }).click();
     const serviceCard = page.getByText(serviceName, { exact: true }).locator("xpath=ancestor::div[contains(@class,'items-stretch')]");

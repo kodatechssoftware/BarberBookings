@@ -1,3 +1,4 @@
+import { parseServicePriceInput } from "@/lib/service-price-input";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { BookingMaintenanceSettings } from "@/components/BookingMaintenanceSettings";
 import { CommunicationAlerts, useAppointmentCommunicationAlerts } from "@/components/admin/CommunicationAlerts";
@@ -1450,7 +1451,13 @@ function validateAvailabilityForm(form: AvailabilityForm) {
 export default function Admin() {
   const [user, setUser] = useState<AdminUser | null>(null);
   const sessionExpiryHandledRef = useRef(false);
-  const [activeTab, setActiveTab] = useState("dashboard");
+  const [activeTab, setActiveTab] = useState(() => {
+    try { return sessionStorage.getItem("barberbookings:admin-tab") || "dashboard"; }
+    catch { return "dashboard"; }
+  });
+  useEffect(() => {
+    try { sessionStorage.setItem("barberbookings:admin-tab", activeTab); } catch { /* browser storage unavailable */ }
+  }, [activeTab]);
   const [isAddingBarber, setIsAddingBarber] = useState(false);
   const [isAddingService, setIsAddingService] = useState(false);
   const addBarberSubmissionRef = useRef(false);
@@ -1483,6 +1490,9 @@ export default function Admin() {
   const [barberReassignments, setBarberReassignments] = useState<Record<number, string>>({});
   const [isReassigningBarber, setIsReassigningBarber] = useState(false);
   const [serviceFormData, setServiceFormData] = useState<ServiceFormData>(emptyServiceFormData);
+  const [servicePriceInput, setServicePriceInput] = useState("0");
+  const [servicePriceError, setServicePriceError] = useState("");
+  const [editServicePriceError, setEditServicePriceError] = useState<number | null>(null);
   const [editingServiceId, setEditingServiceId] = useState<number | null>(null);
   const [savingServiceId, setSavingServiceId] = useState<number | null>(null);
   const savingServiceIdRef = useRef<number | null>(null);
@@ -1821,7 +1831,7 @@ export default function Admin() {
   const appointmentList = useMemo(() => {
     const list = Array.isArray(appointments) ? (appointments as AdminAppointment[]) : [];
     const visibleAppointments = appointmentViewMode === "upcoming"
-      ? list.filter((appointment) => new Date(appointment.startTime).getTime() >= startOfToday().getTime())
+      ? list.filter((appointment) => new Date(appointment.startTime).getTime() >= startOfToday().getTime() && !["cancelled", "late_cancelled"].includes(appointment.status))
       : list;
 
     return [...visibleAppointments].sort(
@@ -2132,11 +2142,18 @@ export default function Admin() {
   const handleAddService = async (e: React.FormEvent) => {
     e.preventDefault();
     if (addServiceSubmissionRef.current) return;
+    const price = parseServicePriceInput(servicePriceInput);
+    if (price === null) {
+      setServicePriceError("Indique um preço válido, igual ou superior a 0 €, com até duas casas decimais.");
+      document.getElementById("create-service-price")?.focus();
+      return;
+    }
     addServiceSubmissionRef.current = true;
     setIsCreatingService(true);
     try {
       const payload = {
         ...serviceFormData,
+        price,
         agendaLabel: getAgendaLabelPayload(serviceFormData.agendaLabel),
       };
       const response = await apiRequest("POST", "/api/services", payload);
@@ -2148,6 +2165,7 @@ export default function Admin() {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
       setIsAddingService(false);
       setServiceFormData(emptyServiceFormData);
+      setServicePriceInput("0"); setServicePriceError("");
       toast({ title: "Sucesso", description: "Serviço adicionado com sucesso." });
     } catch (err: any) {
       toast({ title: "Erro", description: err.message || "Erro ao adicionar serviço.", variant: "destructive" });
@@ -4246,7 +4264,13 @@ export default function Admin() {
           hasLocationDataError={hasManualBookingLocationDataError}
         />
 
-        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-6">
+        <Tabs value={([
+          "dashboard", "appointments", ...(canPromoteAvailability ? ["promote-availability"] : []),
+          ...(canOpenTeamManagement ? ["barbers"] : []), ...(canOpenCatalogManagement ? ["services"] : []),
+          ...(canManageExtras ? ["extras"] : []), ...(canManageShopHours ? ["settings"] : []),
+          ...(canManageLocations && (multiLocationConfig?.enabled || canManageSingleLocation) ? ["locations"] : []), ...(usesCanonicalAuth && canManageUsers ? ["users"] : []),
+          ...(canBlockCustomers ? ["blacklist"] : []), ...(canUseOwnOrTeamReports ? ["reports"] : []),
+        ]).includes(activeTab) ? activeTab : "dashboard"} onValueChange={setActiveTab} className="space-y-6">
           <div className="sticky top-2 z-30 w-full max-w-full overflow-hidden rounded-xl md:static">
           <TabsList className="admin-tabs-horizontal-scroll scrollbar-none w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 md:shadow-none">
             <TabsTrigger value="dashboard" className={adminTabTriggerClass}><CalendarIcon className="w-4 h-4" /> Agenda</TabsTrigger>
@@ -4473,7 +4497,7 @@ export default function Admin() {
                 if (open) {
                   setBarberFormData((current) => ({
                     ...current,
-                    serviceIds: getAllServiceIds(services),
+                    serviceIds: (services ?? []).filter(service => service.isActive !== false && service.isVisible !== false).map(service => service.id),
                   }));
                 }
                 setIsAddingBarber(open);
@@ -5093,13 +5117,14 @@ export default function Admin() {
                     <div>
                       <Label>Preço (€) *</Label>
                       <Input 
-                        type="number" 
-                        step="0.01" 
-                        value={serviceFormData.price / 100} 
-                        onChange={e => setServiceFormData({...serviceFormData, price: Math.round(Number(e.target.value) * 100)})} 
+                        id="create-service-price" type="text" inputMode="decimal"
+                        value={servicePriceInput}
+                        onChange={e => { setServicePriceInput(e.target.value); setServicePriceError(""); }}
+                        aria-invalid={Boolean(servicePriceError)} aria-describedby={servicePriceError ? "create-service-price-error" : undefined}
                         className="bg-background border-white/10 text-white" 
                         required
                       />
+                      {servicePriceError && <p id="create-service-price-error" role="alert" className="text-xs text-destructive">{servicePriceError}</p>}
                     </div>
                     <div>
                       <Label>Duração (Min) *</Label>
@@ -5257,7 +5282,8 @@ export default function Admin() {
                             )}
                             {canManageCatalogLocation && <div>
                               <Label htmlFor={`edit-service-price-${service.id}`}>{multiLocationConfig?.enabled ? "Preço nesta loja (€)" : "Preço (€)"}</Label>
-                              <Input type="number" step="0.01" defaultValue={service.price / 100} id={`edit-service-price-${service.id}`} className="bg-background border-white/10" />
+                              <Input type="text" inputMode="decimal" defaultValue={(service.price / 100).toFixed(2).replace(".", ",")} id={`edit-service-price-${service.id}`} className="bg-background border-white/10" aria-invalid={editServicePriceError === service.id} aria-describedby={editServicePriceError === service.id ? `edit-service-price-error-${service.id}` : undefined} onChange={() => setEditServicePriceError(null)} />
+                {editServicePriceError === service.id && <p id={`edit-service-price-error-${service.id}`} role="alert" className="text-xs text-destructive">Indique um preço válido, igual ou superior a 0 €.</p>}
                               {multiLocationConfig?.enabled && <p className="mt-1 text-xs text-gray-500">Valor base global: {((service.basePrice ?? service.price) / 100).toFixed(2)} €</p>}
                             </div>}
                             {canManageCatalogLocation && <div>
@@ -5274,7 +5300,9 @@ export default function Admin() {
                                 const name = formRoot?.querySelector<HTMLInputElement>(`#edit-service-name-${service.id}`)?.value || "";
                                 const description = formRoot?.querySelector<HTMLTextAreaElement>(`#edit-service-desc-${service.id}`)?.value || "";
                                 const agendaLabel = getAgendaLabelPayload(formRoot?.querySelector<HTMLInputElement>(`#edit-service-agenda-label-${service.id}`)?.value);
-                                const price = Math.round(Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-price-${service.id}`)?.value || 0) * 100);
+                                const priceField = formRoot?.querySelector<HTMLInputElement>(`#edit-service-price-${service.id}`);
+                  const price = parseServicePriceInput(priceField?.value ?? "");
+                  if (price === null) { setEditServicePriceError(service.id); priceField?.focus(); return; }
                                 const duration = Number(formRoot?.querySelector<HTMLInputElement>(`#edit-service-dur-${service.id}`)?.value || 0);
                                 const categoryId = Object.prototype.hasOwnProperty.call(serviceCategoryDrafts, service.id)
                                   ? serviceCategoryDrafts[service.id]

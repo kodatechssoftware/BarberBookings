@@ -1196,9 +1196,11 @@ export function AppointmentDetailsDialog({
                   </>
                 )}
                 {canCancelAppointment && (
-                  <Button data-testid="appointment-action-cancel" disabled={isAppointmentMutationPending} size="sm" variant="ghost" onClick={() => handleStatusChange("cancelled")} className="h-9 text-xs text-red-300 hover:text-red-200">
-                    <XCircle className="mr-1 h-3.5 w-3.5" /> Cancelar
-                  </Button>
+                  <ConfirmAction title="Cancelar marcação?" description={`${appointment.customerName}: a marcação será cancelada e o horário ficará disponível, se elegível.`} confirmLabel="Cancelar marcação" confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90" onConfirm={async () => handleStatusChange("cancelled")}>
+      <Button data-testid="appointment-action-cancel" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-9 text-xs text-red-300 hover:text-red-200">
+        <XCircle className="mr-1 h-3.5 w-3.5" /> Cancelar
+      </Button>
+    </ConfirmAction>
                 )}
                 {canBlockCustomer && (
                     <ConfirmAction

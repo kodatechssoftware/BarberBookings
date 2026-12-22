@@ -26,6 +26,9 @@ test.describe("configuração multi-localização", () => {
       bookingSlotIntervalMinutes: 30,
       recurringExpensesEnabled: false,
       singleLocationManagementEnabled: true,
+      cancellationPolicyHours: 4,
+      lateArrivalPolicy: null,
+      privacyPolicyUrl: null,
     });
   });
 });
@@ -2312,7 +2315,7 @@ test.describe("admin navigation", () => {
     expect(createMadeixasResponse.ok(), await createMadeixasResponse.text()).toBe(true);
 
     await page.reload();
-    await page.getByRole("tab", { name: "Agenda" }).waitFor({ state: "visible" });
+    await page.getByRole("tab", { name: "Agenda" }).click();
     await selectAgendaDay(page);
     const agendaAppointment = page.getByRole("button", {
       name: /Abrir detalhes da marcação de Cliente Etiqueta/,
@@ -6090,6 +6093,11 @@ test.describe("booking rules", () => {
     });
     expect(hiddenServiceResponse.status(), await hiddenServiceResponse.text()).toBe(201);
     const hiddenService = await hiddenServiceResponse.json();
+    const defaultProfessional = await request.post("/api/barbers", { data: { name: "QA Default Services", specialty: "QA", color: "#334455", isVisible: false } });
+    expect(defaultProfessional.status()).toBe(201);
+    const assigned = (await defaultProfessional.json()).serviceIds;
+    expect(assigned).toContain(visibleService.id);
+    expect(assigned).not.toContain(hiddenService.id);
 
     const hiddenBarberBooking = await request.post("/api/appointments", {
       data: {

@@ -1,4 +1,4 @@
-import { professionalBookingHref } from "@/lib/public-booking-link";
+import { professionalBookingHref, serviceBookingHref } from "@/lib/public-booking-link";
 import { normalizeSupportedPhone } from "@shared/phone-countries";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
@@ -339,7 +339,7 @@ export default function Home() {
             >
               <div className="flex items-start gap-3">
                 <Clock className="mt-0.5 h-5 w-5 shrink-0 text-primary" />
-                <div className="min-w-0 min-h-[4.25rem] flex-1">
+                <div className="min-w-0 min-h-[6.25rem] flex-1">
                   {showOpeningSkeleton ? (
                     <div data-testid="home-opening-skeleton" role="status" aria-label="A carregar horários" className="space-y-2 pt-0.5">
                       <span className="block h-5 w-4/5 animate-pulse rounded bg-white/15" aria-hidden="true" />
@@ -348,7 +348,17 @@ export default function Home() {
                   ) : (
                     <>
                       <p className="font-bold text-white">{showOpeningFallback ? "Consulte os horários" : openingStatus.title}</p>
-                      <p className="mt-1 text-sm text-gray-400">{showOpeningFallback ? "Atendimento por hora marcada." : openingStatus.detail}</p>
+                      <p className="mt-1 text-sm text-gray-300">{showOpeningFallback ? "Atendimento por hora marcada." : openingStatus.detail}</p>
+                      {shopHours && <details className="mt-2 text-sm text-white">
+                        <summary className="cursor-pointer font-medium">Horário semanal</summary>
+                        <dl className="mt-2 space-y-1">
+                          {[1,2,3,4,5,6,0].map((day, index) => {
+                            const periods = periodsForShop({ dayOfWeek: day, shopAvailabilityRows: shopHours });
+                            const clock = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}h${String(minutes % 60).padStart(2, "0")}`;
+                            return <div key={day} className="flex flex-wrap justify-between gap-x-2"><dt>{["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"][index]}</dt><dd>{periods.length ? periods.map(row => `${clock(row.start)}–${clock(row.end)}`).join(" · ") : "Encerrado"}</dd></div>;
+                          })}
+                        </dl><p className="mt-2 text-xs text-gray-300">Podem aplicar-se horários especiais em datas específicas.</p>
+                      </details>}
                     </>
                   )}
                 </div>
@@ -411,10 +421,13 @@ export default function Home() {
                             </div>
                           </div>
                           <p className="shrink-0 font-display text-2xl font-bold text-primary">
-                            {(service.price / 100).toFixed(0)}€
+                            {new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(service.price / 100)}
                           </p>
                         </div>
-                        <p className="mt-auto pt-5 text-xs font-semibold uppercase tracking-widest text-gray-500">{service.duration} min</p>
+                                                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
+                          <p className="text-xs font-medium text-muted-foreground">{service.duration < 60 ? `${service.duration} min` : `${Math.floor(service.duration / 60)}h${service.duration % 60 ? String(service.duration % 60).padStart(2, "0") : ""}`}</p>
+                          <Link href={serviceBookingHref(service.id, selectedLocation.slug)} aria-label={`Marcar ${service.name}`} className="inline-flex min-h-10 items-center text-sm font-semibold text-primary hover:underline">Marcar</Link>
+                        </div>
                       </article>
                     ))}
                   </div>
