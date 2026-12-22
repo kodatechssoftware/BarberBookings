@@ -85,6 +85,12 @@ type RequestRow = {
   whatsapp_opt_in: boolean;
   whatsapp_opt_in_at: Date | null;
   requested_start_time: Date;
+  public_reference?: string | null;
+  latest_proposal_status?: string | null;
+  final_start_time?: Date | null;
+  final_professionals?: string | null;
+  final_end_time?: Date | null;
+  final_price_cents?: number | null;
   separated_schedule?: boolean;
   partial_overlap?: boolean;
   idempotency_key: string;
@@ -259,6 +265,9 @@ function mapRequest(row: RequestRow, segments: SegmentRow[] = [], proposal?: Pro
     whatsappOptIn: Boolean(row.whatsapp_opt_in),
     whatsappOptInAt: row.whatsapp_opt_in_at ? new Date(row.whatsapp_opt_in_at) : null,
     requestedStartTime: new Date(row.requested_start_time),
+    ...(row.public_reference && { reference: row.public_reference }),
+    ...(row.latest_proposal_status && { latestProposalStatus: row.latest_proposal_status }),
+    ...(row.final_start_time && { finalStartTime: new Date(row.final_start_time), finalEndTime: row.final_end_time ? new Date(row.final_end_time) : null, finalPriceCents: row.final_price_cents == null ? null : Number(row.final_price_cents), finalProfessionals: row.final_professionals }),
     separatedSchedule: row.separated_schedule === true,
     ...(row.partial_overlap ? { partialOverlap: true } : {}),
     appointmentId: row.appointment_id === null ? null : Number(row.appointment_id),
@@ -933,11 +942,12 @@ export async function createAppointmentRequestWithPool(
       createdAt: new Date(request.created_at),
     });
     await options.afterRequestNotificationCreated?.();
+    const segmentsWithNames = await loadSegments(client, request.id, table);
     const receipt = receiptsEnabled
       ? await issueAppointmentReceipt(client, receiptSubject(request.id), { publicReplay }) : null;
     await client.query("SET CONSTRAINTS ALL IMMEDIATE");
     await client.query("COMMIT");
-    return { request: mapRequest(request, insertedSegments), reused: false, ...(receipt && { receipt }) };
+    return { request: mapRequest(request, segmentsWithNames), reused: false, ...(receipt && { receipt }) };
   } catch (error) {
     await client.query("ROLLBACK").catch(() => undefined);
     throw error;
@@ -945,6 +955,23 @@ export async function createAppointmentRequestWithPool(
     client.release();
   }
 }
+// Only the non-secret reference and operational scheduling fields are projected for the Admin.
+function requestPresentationColumns(table: ReturnType<typeof tableFactory>) {
+  return `
+    (SELECT public_reference FROM ${table("beauty_appointment_receipts")} receipt
+      WHERE receipt.request_id=r.id AND receipt.location_id=r.location_id AND receipt.revoked_at IS NULL
+      LIMIT 1) AS public_reference,
+    (SELECT status FROM ${table("appointment_request_proposals")} proposal
+      WHERE proposal.request_id=r.id ORDER BY proposal.id DESC LIMIT 1) AS latest_proposal_status,
+    a.start_time AS final_start_time,
+    COALESCE((SELECT MAX(segment.start_time + segment.duration_minutes * interval '1 minute') FROM ${table("appointment_service_segments")} segment WHERE segment.appointment_id=a.id), a.start_time + a.duration_minutes * interval '1 minute') AS final_end_time,
+    COALESCE((SELECT string_agg(DISTINCT professional.name, ' · ' ORDER BY professional.name)
+      FROM ${table("appointment_service_segments")} segment JOIN ${table("barbers")} professional ON professional.id=segment.barber_id
+      WHERE segment.appointment_id=a.id), (SELECT name FROM ${table("barbers")} WHERE id=a.barber_id)) AS final_professionals,
+    COALESCE((SELECT SUM(segment.service_price_cents_snapshot) FROM ${table("appointment_service_segments")} segment
+      WHERE segment.appointment_id=a.id), a.service_price_cents_snapshot) AS final_price_cents`;
+}
+
 export async function listAppointmentRequestsWithPool(
   databasePool: Pool,
   locationId: number,
@@ -957,9 +984,10 @@ export async function listAppointmentRequestsWithPool(
     await client.query("BEGIN");
     await assertRequestFeature(client, locationId, 1, options, table);
     const result = await client.query<RequestRow>(`
-      SELECT * FROM ${table("appointment_requests")}
-      WHERE location_id = $1 AND ($2::text IS NULL OR status = $2)
-      ORDER BY created_at DESC, id DESC
+      SELECT r.*, ${requestPresentationColumns(table)} FROM ${table("appointment_requests")} r
+      LEFT JOIN ${table("appointments")} a ON a.id=r.appointment_id AND a.location_id=r.location_id
+      WHERE r.location_id = $1 AND ($2::text IS NULL OR r.status = $2)
+      ORDER BY r.created_at DESC, r.id DESC
     `, [locationId, status ?? null]);
     const mapped = [];
     for (const request of result.rows) {
@@ -1040,7 +1068,10 @@ export async function getAppointmentRequestWithPool(
       LEFT JOIN ${table("services")} legacy_service ON legacy_service.id = appointment.service_id
       WHERE appointment.id = $1 AND appointment.location_id = $2
     `, [request.appointment_id, locationId])).rows[0] ?? null;
-    const mappedRequest = mapRequest(request, rows, proposal);
+    const presentation = await client.query<RequestRow>(`SELECT r.*, ${requestPresentationColumns(table)}
+      FROM ${table("appointment_requests")} r LEFT JOIN ${table("appointments")} a ON a.id=r.appointment_id AND a.location_id=r.location_id
+      WHERE r.id=$1 AND r.location_id=$2`, [request.id, locationId]);
+    const mappedRequest = mapRequest(presentation.rows[0] ?? request, rows, proposal);
     const canResendEmail = Boolean(proposal && options.proposalEmailsEnabled && request.customer_email?.trim()
       && new Date(proposal.expires_at) > (options.now?.() ?? new Date())
       && !["pending", "sending", "retry"].includes(proposal.email_status)

@@ -1,3 +1,6 @@
+import { PublicBookingLoading } from "@/components/PublicBookingLoading";
+import { groupServicesForDisplay } from "@/lib/service-groups";
+import { saveReceiptOnDevice } from "@/lib/appointment-receipt-session";
 import { BookingPolicies } from "@/components/BookingPolicies";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
 import { normalizePublicBookingLocationSlug } from "@/lib/public-booking-link";
@@ -162,6 +165,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const { data: runtimeConfig } = useRuntimeConfig();
   const [lostSlot, setLostSlot] = useState<string | null>(null);
   const [selections, setSelections] = useState<Selection[]>([]);
+  const linkedServiceApplied = useRef(false);
+  const linkedServiceId = useMemo(() => Number(new URLSearchParams(window.location.search).get("serviceId")), []);
   const [date, setDate] = useState<Date | undefined>(startOfToday());
   const [startTime, setStartTime] = useState<string | null>(null);
   const [segmentStarts, setSegmentStarts] = useState<string[]>([]);
@@ -179,9 +184,32 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [phone, setPhone] = useState("");
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(DEFAULT_PHONE_COUNTRY.code);
   const [whatsappOptIn, setWhatsappOptIn] = useState(false);
+  const [contactValidation, setContactValidation] = useState(false);
+  const contactErrors = {
+    name: !name.trim() ? "Indique o seu nome." : "",
+    email: email.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim()) ? "Indique um email válido ou deixe o campo em branco." : "",
+    phone: !isValidPhoneForCountry(phone, phoneCountry) ? "Indique um número de telemóvel válido." : "",
+  };
   const [submitting, setSubmitting] = useState(false);
-  const [pendingRequest, setPendingRequest] = useState<{locationId:number;body:Record<string,unknown>} | null>(null);
-  const [submitted, setSubmitted] = useState<{ receipt?: AppointmentReceiptLink } | null>(null);
+  type PendingRequest = {locationId: number; body: Record<string, unknown>};
+  const pendingRequestKey = "beauty:pending-appointment-request";
+  const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(() => {
+    try {
+      const attempt = JSON.parse(sessionStorage.getItem(pendingRequestKey) ?? "null") as PendingRequest | null;
+      return attempt && Number.isInteger(attempt.locationId) && attempt.locationId > 0 && typeof attempt.body?.idempotencyKey === "string" ? attempt : null;
+    } catch { return null; }
+  });
+  function rememberPending(attempt: PendingRequest | null) {
+    setPendingRequest(attempt);
+    try {
+      if (attempt) sessionStorage.setItem(pendingRequestKey, JSON.stringify(attempt));
+      else sessionStorage.removeItem(pendingRequestKey);
+    } catch { /* storage unavailable */ }
+  }
+  const [submitted, setSubmitted] = useState<{ receipt?: AppointmentReceiptLink; reference: string; status: string;
+    location?: { name: string; address: string; timezone: string }; services: import("@shared/appointment-service-schedule").AppointmentServiceScheduleEntry[] } | null>(null);
+  const [receiptSaved, setReceiptSaved] = useState(false);
+  const [receiptSaveError, setReceiptSaveError] = useState("");
   const idempotencyKey = useRef(crypto.randomUUID());
   const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
   const activeLocation = locations.find((location) => location.id === locationId);
@@ -303,8 +331,23 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     }
   };
 
+  useEffect(() => {
+    if (linkedServiceApplied.current || !activeLocation || loadingServices || loadingBarbers) return;
+    if (requestedLocationSlug && activeLocation.slug !== requestedLocationSlug) return;
+    linkedServiceApplied.current = true;
+    if (Number.isInteger(linkedServiceId) && linkedServiceId > 0) {
+      if (visibleServices.some(service => service.id === linkedServiceId)) addService(linkedServiceId);
+      else toast({ title: "Serviço indisponível nesta localização", description: "Escolha outro serviço disponível." });
+    }
+  }, [activeLocation, loadingServices, loadingBarbers, linkedServiceId, visibleServices, requestedLocationSlug]);
+
   const submit = async () => {
-    if (!pendingRequest && (!locationId || !selectedStart || completeSelections.length !== selections.length || !name.trim() || !isValidPhoneForCountry(phone, phoneCountry))) {
+    if (!pendingRequest) {
+      setContactValidation(true);
+      const firstInvalid = Object.entries(contactErrors).find(([,error]) => error);
+      if (firstInvalid) { document.getElementById(`request-${firstInvalid[0]}`)?.focus(); return; }
+    }
+    if (!pendingRequest && (!locationId || !selectedStart || completeSelections.length !== selections.length)) {
       toast({
         title: requestCopy.validationTitle,
         description: requestCopy.validationDescription,
@@ -325,15 +368,22 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         services: completeSelections,
         ...(separatedStarts ? { segmentStarts: separatedStarts } : {}),
       }};
-      setPendingRequest(attempt);
+      rememberPending(attempt);
       const response = await apiRequest("POST", "/api/appointment-requests", attempt.body, { headers: locationHeaders(attempt.locationId) });
       const result = await response.json();
-      setPendingRequest(null);
-      setSubmitted({ receipt: result.receipt });
+      const request = result?.request;
+      if (!Number.isInteger(request?.id) || request.locationId !== attempt.locationId || !Array.isArray(request.segments) || !["pending", "proposed", "approved", "refused"].includes(request.status)) throw new Error("Resposta do pedido por confirmar.");
+      setSubmitted({ receipt: result.receipt, reference: result.receipt?.reference ?? String(request.id), status: request.status,
+        location: locations.find(item => item.id === attempt.locationId),
+        services: request.segments.map((segment: { serviceNameSnapshot: string; barberName?: string; barberId: number; startTime: string; durationMinutes: number; servicePriceCentsSnapshot: number; executionStage: number }) => ({
+          name: segment.serviceNameSnapshot, professionalName: segment.barberName || visibleBarbers.find(item => item.id === segment.barberId)?.name,
+          startTime: segment.startTime, durationMinutes: segment.durationMinutes, priceCents: segment.servicePriceCentsSnapshot, executionStage: segment.executionStage,
+        })) });
+      rememberPending(null);
     } catch (error) {
       const code = (error as { code?: string })?.code;
       const status = (error as {status?:number})?.status;
-      if(!pendingRequest && status && status>=400 && status<500 && code!=="APPOINTMENT_REQUEST_IDEMPOTENCY_CONFLICT") setPendingRequest(null);
+      if(!pendingRequest && status && status>=400 && status<500 && code!=="APPOINTMENT_REQUEST_IDEMPOTENCY_CONFLICT") rememberPending(null);
       if (!pendingRequest && (code === "APPOINTMENT_REQUEST_TIME_UNAVAILABLE" || code === "MULTI_SERVICE_APPOINTMENT_CONFLICT")) {
         setLostSlot(selectedStart); setStartTime(null); setSegmentStarts([]); void refreshPreview();
       }
@@ -347,12 +397,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     }
   };
 
-  if (loadingLocations) return <div className="booking-shell flex min-h-screen items-center justify-center bg-background text-foreground">
-    <div className="flex items-center gap-3 rounded-2xl border border-border bg-card px-5 py-4 shadow-sm" role="status">
-      <Loader2 className="h-5 w-5 animate-spin text-primary" />
-      <span className="font-medium">{requestCopy.loadingForm}</span>
-    </div>
-  </div>;
+  if (loadingLocations) return <PublicBookingLoading message={requestCopy.loadingForm} />;
 
   if (submitted) return <main className="booking-shell flex min-h-screen items-center justify-center bg-background p-5 text-foreground">
     <Card className="w-full max-w-lg border-primary/30 bg-card shadow-xl shadow-primary/10">
@@ -366,12 +411,26 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             {requestCopy.success.description}
           </p>
           <p className="mt-2 rounded-xl bg-secondary/60 px-4 py-3 text-sm font-medium leading-relaxed text-secondary-foreground">
-            {requestCopy.success.notice}
+            {submitted.status === "pending" ? requestCopy.success.notice : "Consulte o estado e os horários atualizados na ligação de consulta."}
           </p>
         </div>
+        <section className="space-y-3 rounded-xl border border-border p-3 text-left" aria-label="Resumo do pedido submetido">
+          <p className="text-sm">Referência <strong>{submitted.reference}</strong></p>
+          <p className="text-sm">Estado: <strong>{submitted.status === "approved" ? "Confirmado" : submitted.status === "refused" ? "Não confirmado" : submitted.status === "proposed" ? "Proposta disponível" : "A aguardar aprovação"}</strong></p>
+          {submitted.location && <div><p className="font-semibold">{submitted.location.name}</p><p className="text-sm text-muted-foreground">{submitted.location.address}</p></div>}
+          {submitted.status !== "pending" && <p className="text-sm font-medium">Horário originalmente pedido. Consulte o comprovativo para o horário definitivo.</p>}
+          {submitted.services[0]?.startTime && <p className="text-sm font-semibold">{new Intl.DateTimeFormat("pt-PT", { dateStyle: "long", timeZone: submitted.location?.timezone ?? "Europe/Lisbon" }).format(new Date(submitted.services[0].startTime))}</p>}
+          <AppointmentServiceSchedule services={submitted.services} timeZone={submitted.location?.timezone ?? "Europe/Lisbon"} />
+        </section>
         {submitted.receipt && <div className="space-y-2 print:hidden">
           <Button asChild><a href={appointmentReceiptHref(submitted.receipt.token)}>Consultar pedido</a></Button>
           <p className="text-sm text-muted-foreground">Guarde a ligação da consulta para voltar a acompanhar o pedido.</p>
+          <Button variant="outline" disabled={receiptSaved} onClick={() => {
+            if (submitted.receipt && saveReceiptOnDevice(submitted.receipt.token)) { setReceiptSaved(true); setReceiptSaveError(""); }
+            else setReceiptSaveError("Não foi possível guardar a consulta neste dispositivo.");
+          }}>{receiptSaved ? "Consulta guardada" : "Guardar neste dispositivo"}</Button>
+          <p className="text-xs text-muted-foreground">Apenas num dispositivo pessoal. Pode remover esta ligação na página de consulta.</p>
+          {receiptSaveError && <p role="alert" className="text-sm text-destructive">{receiptSaveError}</p>}
         </div>}
         <Button asChild variant="outline"><Link href="/">{requestCopy.success.backHome}</Link></Button>
       </CardContent>
@@ -478,7 +537,9 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             icon={<Check className="h-5 w-5" />}
             title={selections.length === 1 ? requestCopy.services.selectedSingle : requestCopy.services.selectedMultiple}
             description={requestCopy.services.allSelectedDescription}
-          /> : <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{visibleServices.filter((service) => !selectedIds.has(service.id)).map((service) => <button
+          /> :           <div className="space-y-4">{groupServicesForDisplay(visibleServices.filter(service => !selectedIds.has(service.id))).map(group => <section key={group.key}>
+            {group.label && <h4 className="mb-2 text-sm font-semibold text-foreground">{group.label}</h4>}
+            <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">{group.services.map((service) => <button
             key={service.id}
             type="button"
             disabled={!canAddService && selections.length > 0}
@@ -495,7 +556,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/10 text-primary transition group-hover:bg-primary group-hover:text-primary-foreground" aria-hidden="true">
               <Plus className="h-4 w-4" />
             </span>
-          </button>)}</div>}
+          </button>)}</div></section>)}</div>}
         </div>}
       </section>
 
@@ -598,7 +659,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               Escolher inícios diferentes para os dois serviços
             </label>}
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="flex items-center gap-2 font-bold text-foreground"><Clock className="h-5 w-5 text-primary" />{requestCopy.schedule.availableTimes}</h3>
+                            <h3 className="flex items-center gap-2 font-bold text-foreground"><Clock className="h-5 w-5 text-primary" />{requestCopy.schedule.availableTimes}</h3>
+              {bookingWindow && <p className="mt-1 text-xs text-muted-foreground">Pode pedir marcações até {bookingWindow.maxDate.split("-").reverse().join("/")}.</p>}
               <div className="flex gap-3 text-xs font-medium text-muted-foreground" aria-label="Legenda dos horários">
                 <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full border border-primary bg-card" />{requestCopy.schedule.available}</span>
                 <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-primary" />{requestCopy.schedule.selected}</span>
@@ -669,15 +731,18 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           <div className="space-y-2">
             <Label htmlFor="request-name" className="text-sm font-semibold text-foreground">{requestCopy.customer.name} <span aria-hidden="true">*</span></Label>
-            <Input id="request-name" className="h-11 border-border bg-background text-foreground shadow-sm" autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+            <Input id="request-name" aria-invalid={contactValidation && Boolean(contactErrors.name)} aria-describedby={contactValidation && contactErrors.name ? "request-name-error" : undefined} className="h-11 border-border bg-background text-foreground shadow-sm" autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+            {contactValidation && contactErrors.name && <p id="request-name-error" role="alert" className="text-sm text-destructive">{contactErrors.name}</p>}
           </div>
           <div className="space-y-2">
             <Label htmlFor="request-email" className="text-sm font-semibold text-foreground">{requestCopy.customer.email} <span className="font-normal text-muted-foreground">({requestCopy.customer.optional})</span></Label>
-            <Input id="request-email" className="h-11 border-border bg-background text-foreground shadow-sm" type="email" autoComplete="email" maxLength={120} value={email} onChange={(event) => setEmail(event.target.value)} />
+            <Input id="request-email" aria-invalid={contactValidation && Boolean(contactErrors.email)} aria-describedby={contactValidation && contactErrors.email ? "request-email-error" : undefined} className="h-11 border-border bg-background text-foreground shadow-sm" type="email" autoComplete="email" maxLength={120} value={email} onChange={(event) => setEmail(event.target.value)} />
+            {contactValidation && contactErrors.email && <p id="request-email-error" role="alert" className="text-sm text-destructive">{contactErrors.email}</p>}
           </div>
           <div className="space-y-2 md:col-span-2 lg:col-span-1">
             <Label htmlFor="request-phone" className="text-sm font-semibold text-foreground">{requestCopy.customer.phone} <span aria-hidden="true">*</span></Label>
-            <InternationalPhoneInput id="request-phone" value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
+            <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
+            {contactValidation && contactErrors.phone && <p id="request-phone-error" role="alert" className="text-sm text-destructive">{contactErrors.phone}</p>}
           </div>
         </div>
         <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-background p-4 text-sm">

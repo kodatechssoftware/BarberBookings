@@ -73,6 +73,7 @@ export function AdminRequestNotificationBell({
   onOpenRequest: (item: AdminNotificationItem) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [pendingId, setPendingId] = useState<number | "all" | null>(null);
   const { toast } = useToast();
   const queryKey = useMemo(() => ["admin-request-notifications", locationId], [locationId]);
@@ -118,6 +119,7 @@ export function AdminRequestNotificationBell({
   };
 
   const unreadCount = feed?.unreadCount ?? 0;
+  const visibleItems = (feed?.items ?? []).filter(item => !unreadOnly || !item.readAt);
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -162,16 +164,20 @@ export function AdminRequestNotificationBell({
             </Button>
           )}
         </div>
+                <div className="flex gap-2 border-b border-border p-2" role="group" aria-label="Filtrar notificações">
+          <Button size="sm" variant={unreadOnly ? "outline" : "gold"} aria-pressed={!unreadOnly} onClick={() => setUnreadOnly(false)}>Todas</Button>
+          <Button size="sm" variant={unreadOnly ? "gold" : "outline"} aria-pressed={unreadOnly} onClick={() => setUnreadOnly(true)}>Por ler ({unreadCount})</Button>
+        </div>
         <div className="max-h-[min(28rem,70vh)] overflow-y-auto">
           {loading && !feed ? (
             <div className="flex min-h-32 items-center justify-center"><Loader2 className="h-6 w-6 animate-spin text-primary" /></div>
-          ) : (feed?.items.length ?? 0) === 0 ? (
+          ) : visibleItems.length === 0 ? (
             <div className="p-8 text-center">
               <Bell className="mx-auto mb-3 h-7 w-7 text-gray-500" />
               <p className="text-sm font-medium">Sem notificações recentes</p>
               <p className="mt-1 text-xs text-gray-400">Os novos pedidos aparecerão aqui.</p>
             </div>
-          ) : feed!.items.map((item) => {
+          ) : visibleItems.map((item) => {
             const presentation = notificationPresentation[item.type];
             const NotificationIcon = presentation.icon;
             return (

@@ -48,6 +48,12 @@ type AppointmentRequest = {
   customerEmail?: string | null;
   customerPhone?: string | null;
   requestedStartTime: string;
+  reference?: string;
+  latestProposalStatus?: string;
+  finalStartTime?: string;
+  finalProfessionals?: string | null;
+  finalEndTime?: string | null;
+  finalPriceCents?: number | null;
   separatedSchedule?: boolean;
   partialOverlap?: boolean;
   appointmentId?: number | null;
@@ -340,6 +346,7 @@ export function AppointmentRequestsManager({
   readOnly?: boolean;
 }) {
   const [status, setStatus] = useState<RequestStatus | "all">("pending");
+  const [search, setSearch] = useState("");
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [action, setAction] = useState<RequestAction | null>(null);
   const [reason, setReason] = useState("");
@@ -362,6 +369,12 @@ export function AppointmentRequestsManager({
     queryKey: ["admin-appointment-requests", locationId, status],
     queryFn: () => requestJson(listUrl, locationId),
     refetchInterval: 15_000,
+  });
+  const visibleRequests = requests.filter(request => {
+    const query = search.trim().toLocaleLowerCase("pt-PT");
+    return !query || [request.customerName, request.customerPhone, request.customerEmail, request.finalProfessionals, request.reference, String(request.id),
+      ...request.segments.flatMap(segment => [segment.serviceNameSnapshot, segment.barberName])]
+      .some(value => value?.toLocaleLowerCase("pt-PT").includes(query));
   });
   const { data: detail, isLoading: loadingDetail } = useQuery<AppointmentRequest>({
     queryKey: ["admin-appointment-request", locationId, selectedId],
@@ -462,6 +475,7 @@ export function AppointmentRequestsManager({
       return response.json();
     },
     onSuccess: async (_result, kind) => {
+      await queryClient.invalidateQueries({ queryKey: ["admin-request-notifications", locationId] });
       await queryClient.invalidateQueries({ queryKey: ["admin-appointment-requests", locationId] });
       await queryClient.invalidateQueries({ queryKey: ["admin-appointment-request", locationId, selectedId] });
       if (kind === "approve" || kind === "confirm-agreed") {
@@ -575,9 +589,10 @@ export function AppointmentRequestsManager({
         >{status === value && <Check className="mr-1.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" data-testid="selected-request-filter-mark" />}
           {value === "all" ? "Todos" : statusLabels[value]}</Button>)}
     </div>
-    {isLoading ? <div className="flex min-h-44 items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-primary" /></div>
+    <Input aria-label="Pesquisar pedidos" value={search} onChange={event => setSearch(event.target.value)} placeholder="Pesquisar cliente, contacto, serviço ou referência" className="bg-background" />
+    {isLoading ? <div role="status" aria-label="A carregar pedidos" className="flex min-h-44 items-center justify-center"><Loader2 className="h-7 w-7 animate-spin text-primary" /></div>
       : isError ? <p className="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-red-200">Não foi possível carregar os pedidos.</p>
-      : requests.length === 0 ? <p className="rounded-xl border border-dashed border-white/10 p-5 text-center text-gray-400">Não existem pedidos neste estado.</p>
+      : visibleRequests.length === 0 ? <p className="rounded-xl border border-dashed border-white/10 p-5 text-center text-gray-400">Não existem pedidos neste estado.</p>
       : <div className="overflow-hidden rounded-xl border border-white/10 bg-card">
         <Table role="table" aria-label="Pedidos de marcação" className="block md:table">
           <TableHeader role="rowgroup" className="max-md:sr-only">
@@ -590,21 +605,27 @@ export function AppointmentRequestsManager({
             </TableRow>
           </TableHeader>
           <TableBody role="rowgroup" className="block md:table-row-group">
-            {requests.map((request) => <TableRow key={request.id} role="row"
+            {visibleRequests.map((request) => <TableRow key={request.id} role="row"
               className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-1 border-white/10 p-3 md:table-row md:p-0">
               <TableCell role="cell" className="col-start-1 row-start-1 break-words p-0 font-semibold md:px-3 md:py-2">
                 {request.customerName}
+                <p className="break-all text-xs font-normal text-muted-foreground">{request.customerPhone || request.customerEmail || "Sem contacto"}</p>
+                <p className="text-xs font-normal text-muted-foreground">Referência {request.reference || `#${request.id}`}</p>
               </TableCell>
               <TableCell role="cell" className="col-start-1 row-start-2 break-words p-0 text-gray-300 md:px-3 md:py-2">
                 <span className="line-clamp-2">{request.segments.map((segment) => segment.serviceNameSnapshot).join(" + ")}</span>
+                <p className="text-xs text-muted-foreground">{request.finalProfessionals || Array.from(new Set(request.segments.map(segment => segment.barberName).filter(Boolean))).join(" · ") || "Profissional a confirmar"}</p>
+                <p className="text-xs font-medium">{new Intl.NumberFormat("pt-PT", {style:"currency", currency:"EUR"}).format((request.finalPriceCents ?? request.segments.reduce((sum, segment) => sum + segment.servicePriceCentsSnapshot, 0))/100)}</p>
               </TableCell>
               <TableCell role="cell" className="col-start-1 row-start-3 p-0 text-xs text-gray-300 md:px-3 md:py-2 md:text-sm">
-                <time dateTime={request.requestedStartTime}>{dateTimeInTimeZone(request.requestedStartTime, timeZone)}</time>
+                <time dateTime={request.finalStartTime ?? request.requestedStartTime}>{dateTimeInTimeZone(request.finalStartTime ?? request.requestedStartTime, timeZone)}</time>
+                {request.finalEndTime && <p className="text-xs text-muted-foreground">Fim {dateTimeInTimeZone(request.finalEndTime, timeZone)}</p>}
+                {request.finalStartTime && <p className="text-xs text-muted-foreground">Horário confirmado</p>}
               </TableCell>
               <TableCell role="cell" className="col-start-2 row-start-1 p-0 text-right md:px-3 md:py-2 md:text-left">
                 <span className={cn("inline-block max-w-28 rounded-full border px-2 py-0.5 text-center text-xs font-medium md:max-w-none",
-                  request.status === "approved" ? "border-emerald-400/30 text-emerald-300" : request.status === "refused" ? "border-red-400/30 text-red-300" : "border-primary/30 text-primary")}>
-                  {statusLabels[request.status]}
+                  request.status === "pending" && request.latestProposalStatus === "expired" ? "border-amber-400/40 text-amber-200" : request.status === "approved" ? "border-emerald-400/30 text-emerald-300" : request.status === "refused" ? "border-red-400/30 text-red-300" : "border-primary/30 text-primary")}>
+                  {request.status === "pending" && request.latestProposalStatus === "expired" ? "Proposta expirada" : statusLabels[request.status]}
                 </span>
               </TableCell>
               <TableCell role="cell" className="col-start-2 row-span-2 row-start-2 self-end p-0 text-right md:px-3 md:py-2">
@@ -620,7 +641,7 @@ export function AppointmentRequestsManager({
     <Dialog open={selectedId !== null} onOpenChange={(open) => { if (!open && !mutation.isPending) setSelectedId(null); }}>
       <DialogContent mobileViewportAware className="flex max-w-2xl flex-col gap-0 overflow-hidden border-white/10 bg-card p-0 text-white sm:p-0">
         <DialogHeader className="shrink-0 border-b border-white/10 px-4 py-3 pr-10 text-left sm:px-6 sm:pr-10">
-          <DialogTitle>Pedido de marcação</DialogTitle>
+          <DialogTitle>Pedido de marcação{detail && <span className="mt-1 block break-words text-xs font-normal text-muted-foreground">Referência {detail.reference || `#${detail.id}`}</span>}</DialogTitle>
           <DialogDescription className="text-gray-400">
             {detail ? statusDescriptions[detail.status] : "A carregar o pedido de marcação…"}
           </DialogDescription>

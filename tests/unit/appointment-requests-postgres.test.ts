@@ -98,6 +98,8 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "0039_beauty_separated_service_scheduling.sql",
       "0040_beauty_appointment_receipts.sql",
       "0041_beauty_partial_service_overlap.sql",
+      "0046_agenda_blocks.sql",
+      "0047_agenda_special_hours.sql",
     ]) {
       await copyFile(path.resolve("migrations", migration), path.join(migrationsDirectory, migration));
     }
@@ -2253,6 +2255,10 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
         revision: pending!.revision, startTime: agreedStarts[0], segmentStarts: agreedStarts, barberIds: [1, 2, 1],
       }, admin, opts);
       const appointmentId = confirmed.appointment.id;
+      const confirmedDetails = await engine.getAppointmentRequestWithPool(db, originalId, 1, opts);
+      assert.equal(confirmedDetails?.finalEndTime?.toISOString(), new Date("2042-01-10T19:30:00Z").toISOString());
+      assert.equal(confirmedDetails?.finalPriceCents, 6000);
+      assert.ok(confirmedDetails?.finalProfessionals);
       const persisted = await db.query(`
         SELECT duration_minutes, service_price_cents_snapshot FROM appointments WHERE id = $1
       `, [appointmentId]);
@@ -2599,6 +2605,9 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       await pool!.query("UPDATE locations SET partial_service_overlap_enabled = false WHERE id = 1");
       assert.equal((await engine.createAppointmentRequestWithPool(pool!, 1, rejectedInput, partialOptions)).request.id, first.request.id,
         "an existing public request is still recoverable when the switch is off");
+      const adminReceiptDetail = await engine.getAppointmentRequestWithPool(pool!, pending.request.id, 1, partialOptions);
+      assert.equal(adminReceiptDetail?.reference, pending.receipt!.reference);
+      assert.equal(JSON.stringify(adminReceiptDetail).includes(pending.receipt!.token), false);
       const receipt = await engine.inspectAppointmentReceiptWithPool(pool!, pending.receipt!.token);
       assert.deepEqual(receipt?.services.map((service) => new Date(service.startTime).toISOString()), [
         at(13, "10:00").toISOString(), at(13, "10:30").toISOString(),

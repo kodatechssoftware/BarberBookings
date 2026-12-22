@@ -1,3 +1,4 @@
+import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { professionalBookingHref } from "@/lib/public-booking-link";
 import { useEffect } from "react";
 import { ArrowLeft, Award, CalendarDays, Clock, ExternalLink, Quote, Sparkles } from "lucide-react";
@@ -6,7 +7,7 @@ import { Button } from "@/components/ui/button-custom";
 import { useBusinessBranding } from "@/business/use-business-branding";
 import { useLocations } from "@/hooks/use-locations";
 import { useBeautyV2Features } from "@/hooks/use-beauty-v2";
-import { usePublicTeamProfile } from "@/hooks/use-team-profiles";
+import { usePublicTeamProfile, usePublicTeamProfiles } from "@/hooks/use-team-profiles";
 import { setActiveLocationId, useActiveLocationId } from "@/lib/location-context";
 import { getProfessionalAvatar } from "@/lib/professional-presentation";
 import { toApiUrl } from "@/lib/api";
@@ -26,33 +27,34 @@ const testimonialGridStyle = {
   gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 20rem), 36rem))",
 };
 
-export default function TeamProfile({ slug }: { slug: string }) {
+export default function TeamProfile({ slug, legacyIdentifier = false }: { slug: string; legacyIdentifier?: boolean }) {
   const branding = useBusinessBranding();
   const activeLocationId = useActiveLocationId();
   const { data: locations = [], isLoading: loadingLocations } = useLocations({ purpose: "booking" });
-  const locationId = activeLocationId
+  const locationId = locations.find((location) => location.id === activeLocationId)?.id
     ?? locations.find((location) => location.isDefault)?.id
     ?? locations[0]?.id
     ?? null;
 
   useEffect(() => {
-    if (activeLocationId === null && locationId !== null) setActiveLocationId(locationId);
+    if (activeLocationId !== locationId && locationId !== null) setActiveLocationId(locationId);
   }, [activeLocationId, locationId]);
 
   const { data: features, isLoading: loadingFeatures } = useBeautyV2Features({
     enabled: locationId !== null,
     locationId,
   });
-  const { data: profile, isLoading: loadingProfile, isError } = usePublicTeamProfile(slug, {
+  const numericLegacy = legacyIdentifier && /^[1-9]\d*$/.test(slug);
+  const { data: profiles, isLoading: loadingDirectory } = usePublicTeamProfiles({ enabled: numericLegacy && features?.teamProfiles === true, locationId });
+  const resolvedSlug = numericLegacy ? profiles?.find(item => String(item.professionalId) === slug)?.slug ?? "" : slug;
+  const { data: profile, isLoading: loadingProfile, isError } = usePublicTeamProfile(resolvedSlug, {
     enabled: features?.teamProfiles === true,
     locationId,
   });
 
-  if (loadingLocations || loadingFeatures || (features?.teamProfiles && loadingProfile)) {
+  if (loadingLocations || loadingFeatures || (features?.teamProfiles && (loadingProfile || (numericLegacy && loadingDirectory)))) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-background">
-        <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" />
-      </div>
+      <PublicBookingLoading title="Perfil profissional" message="A carregar o perfil…" />
     );
   }
 

@@ -1,0 +1,21 @@
+import { Link } from "wouter";
+import { ChevronLeft } from "lucide-react";
+import { Button } from "@/components/ui/button-custom";
+import { Skeleton } from "@/components/ui/skeleton";
+
+export function PublicBookingLoading({ message = "A preparar a marcação…", title = "Marcação online" }: { message?: string; title?: string }) {
+  return <div className="min-h-screen bg-background text-foreground">
+    <nav className="sticky top-0 border-b border-border bg-background px-4 py-3" data-testid="public-booking-loading-header">
+      <div className="mx-auto flex max-w-6xl items-center gap-3">
+        <Button asChild size="icon" variant="ghost"><Link href="/" aria-label="Voltar ao início"><ChevronLeft className="h-5 w-5" aria-hidden="true" /></Link></Button>
+        <span className="font-semibold">{title}</span>
+      </div>
+    </nav>
+    <main className="mx-auto max-w-3xl space-y-4 px-4 py-8" aria-busy="true">
+      <p role="status" className="text-base font-medium">{message}</p>
+      <div aria-hidden="true" className="grid gap-3 sm:grid-cols-2">
+        {[0, 1, 2, 3].map(key => <Skeleton key={key} className="h-24 border border-border motion-reduce:animate-none" />)}
+      </div>
+    </main>
+  </div>;
+}

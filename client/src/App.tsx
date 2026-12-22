@@ -53,7 +53,9 @@ function Router() {
         <Route path="/setup">{() => <Setup />}</Route>
         <Route path="/appointment-request/proposal">{() => <AppointmentRequestProposal />}</Route>
         {isBeauty && <Route path="/consultar-marcacao">{() => <AppointmentReceipt />}</Route>}
-        <Route path="/equipa">{() => <TeamDirectory />}</Route>
+                <Route path="/equipa">{() => <TeamDirectory />}</Route>
+        <Route path="/team">{() => <TeamDirectory />}</Route>
+        <Route path="/team/:id">{(params) => <TeamProfile slug={params.id} legacyIdentifier />}</Route>
         <Route path="/equipa/:slug">{(params) => <TeamProfile slug={params.slug} />}</Route>
         <Route>{() => <NotFound />}</Route>
       </Switch>

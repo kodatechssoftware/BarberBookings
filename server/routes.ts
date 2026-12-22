@@ -5166,7 +5166,7 @@ export async function registerRoutes(
         return res.status(409).json({ message: TEAM_PUBLIC_COPY.duplicateEmail });
       }
       const barber = await storage.createBarber(normalizedBarberInput);
-      const selectedServiceIds = normalizedServiceIds ?? locationServiceIds;
+      const selectedServiceIds = normalizedServiceIds ?? (await loadLocationServiceCatalogue(locationId)).filter(service => service.isVisible).map(service => service.id);
       await storage.assignBarberToLocationWithServices(barber.id, locationId, selectedServiceIds);
       const compensationRule = await saveBarberCompensationRuleIfNeeded(barber.id, locationId, {
         compensationModel,

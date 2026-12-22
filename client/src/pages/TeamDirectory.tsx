@@ -1,3 +1,4 @@
+import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { useEffect } from "react";
 import { ArrowLeft, ChevronRight, Users } from "lucide-react";
 import { Link } from "wouter";
@@ -12,15 +13,15 @@ export default function TeamDirectory() {
   const branding = useBusinessBranding();
   const activeLocationId = useActiveLocationId();
   const { data: locations = [], isLoading: loadingLocations } = useLocations({ purpose: "booking" });
-  const locationId = activeLocationId ?? locations.find((item) => item.isDefault)?.id ?? locations[0]?.id ?? null;
+  const locationId = locations.find((location) => location.id === activeLocationId)?.id ?? locations.find((item) => item.isDefault)?.id ?? locations[0]?.id ?? null;
   useEffect(() => {
-    if (activeLocationId === null && locationId !== null) setActiveLocationId(locationId);
+    if (activeLocationId !== locationId && locationId !== null) setActiveLocationId(locationId);
   }, [activeLocationId, locationId]);
   const { data: features, isLoading: loadingFeatures } = useBeautyV2Features({ enabled: locationId !== null, locationId });
   const { data: profiles = [], isLoading: loadingProfiles } = usePublicTeamProfiles({ enabled: features?.teamProfiles === true, locationId });
   const loading = loadingLocations || loadingFeatures || (features?.teamProfiles && loadingProfiles);
 
-  if (loading) return <div className="flex min-h-screen items-center justify-center bg-background"><div className="h-8 w-8 animate-spin rounded-full border-2 border-primary border-t-transparent" /></div>;
+  if (loading) return <PublicBookingLoading title="Equipa" message="A carregar a equipa…" />;
   return <main className="min-h-screen bg-background text-foreground">
     <header className="border-b border-white/10"><div className="container mx-auto flex items-center justify-between px-4 py-4"><Link href="/#team" className="inline-flex items-center gap-2 text-sm text-muted-foreground hover:text-primary"><ArrowLeft className="h-4 w-4" /> Voltar ao site</Link><span className="text-sm font-semibold text-primary">{branding.shortName}</span></div></header>
     <section className="container mx-auto px-4 py-12 md:py-16">

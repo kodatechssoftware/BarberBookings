@@ -28,7 +28,7 @@ const professionals = [
   { id: 23, name: "Carolina", specialty: "Rosto e bem-estar", bio: null, avatar: null, color: "#d6a1ad", isVisible: true, locationCount: 1, serviceIds: [14, 16, 17], allServicesAllowed: false },
 ];
 
-const responsiveWidths = [320, 375, 390, 768, 1366];
+const responsiveWidths = [320, 375, 390, 540, 768, 1366, 1440, 1920];
 
 async function expectDialogWithinViewport(dialog: Locator) {
   const issues = await dialog.evaluate(async (element) => {
@@ -284,6 +284,16 @@ async function mockBeautyV2(page: Page) {
   });
 }
 
+const testReceipt = { token: "A".repeat(43), reference: "ABCD123456789012", expiresAt: "2031-06-01T00:00:00Z" };
+function mockSubmittedRequest(body: { services: Array<{ serviceId: number; barberId: number }>; startTime: string; segmentStarts?: string[] }, id = 44) {
+  return { id, locationId: 1, status: "pending", segments: body.services.map((selected, index) => {
+    const service = services.find(item => item.id === selected.serviceId)!;
+    return { serviceNameSnapshot: service.name, barberName: professionals.find(item => item.id === selected.barberId)!.name,
+      barberId: selected.barberId, startTime: body.segmentStarts?.[index] ?? body.startTime,
+      durationMinutes: service.duration, servicePriceCentsSnapshot: service.price, executionStage: 0 };
+  }) };
+}
+
 test("Beauty v2 public flow submits a multi-service request without claiming confirmation on desktop and mobile", async ({ page }) => {
   await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
   await mockBeautyV2(page);
@@ -291,10 +301,10 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
   await page.route("**/api/appointment-requests", async (route) => {
     if (route.request().url().endsWith("/availability")) return route.fallback();
     submitted.push(route.request().postDataJSON());
-    await route.fulfill({ status: 201, json: { request: { id: 44, status: "pending" }, reused: false } });
+    await route.fulfill({ status: 201, json: { request: mockSubmittedRequest(route.request().postDataJSON()), receipt: testReceipt, reused: false } });
   });
 
-  for (const viewport of [{ width: 390, height: 844 }, { width: 1366, height: 900 }]) {
+  for (const viewport of [{ width: 390, height: 844 }, { width: 540, height: 900 }, { width: 1440, height: 900 }, { width: 1920, height: 1080 }]) {
     await page.setViewportSize(viewport);
     await page.goto("/booking");
     await expect(page.getByTestId("beauty-v2-booking")).toBeVisible();
@@ -328,14 +338,35 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await expect(page.getByRole("heading", { name: "Pedido enviado com sucesso!" })).toBeVisible();
     await expect(page.getByText(/só ficará confirmada depois de o pedido ser aprovado/i)).toBeVisible();
     await expect(page.getByText(/receberá uma atualização/i)).toHaveCount(0);
+    await expect(page.getByRole("region", { name: "Resumo do pedido submetido" })).toContainText(testReceipt.reference);
+    await expect(page.getByRole("region", { name: "Resumo do pedido submetido" })).toContainText("34,00");
+    await expect(page.getByRole("region", { name: "Resumo do pedido submetido" })).toContainText("1 de junho de 2030");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width + 1);
   }
-  expect(submitted).toHaveLength(2);
+  expect(submitted).toHaveLength(4);
   expect(submitted[0]).toMatchObject({
     executionMode: "parallel",
     whatsappOptIn: false,
     services: [{ serviceId: 11, barberId: 21 }, { serviceId: 12, barberId: 22 }],
   });
-  expect(submitted[1]).toMatchObject({ whatsappOptIn: true });
+  expect(submitted[1]).toMatchObject({ whatsappOptIn: false });
+  expect(submitted[2]).toMatchObject({ whatsappOptIn: true });
+  expect(submitted[3]).toMatchObject({ whatsappOptIn: true });
+  await page.getByRole("button", { name: "Guardar neste dispositivo" }).click();
+  await expect(page.getByRole("button", { name: "Consulta guardada" })).toBeVisible();
+  await page.route("**/api/appointment-receipts/inspect", async route => {
+    expect(route.request().postDataJSON()).toEqual({ token: testReceipt.token });
+    await route.fulfill({json: { reference: testReceipt.reference, status: "pending", location: {name: location.name, address: location.address, timeZone: location.timezone}, startTime: "2030-06-01T09:00:00Z", services: [{name:"Manicure", professionalName:"Ana", startTime:"2030-06-01T09:00:00Z", durationMinutes:45, priceCents:2500}], proposalExpiresAt:null }});
+  });
+  await page.goto("/");
+  await page.getByRole("link", {name: "Consultar marcação", exact: true}).first().click();
+  await page.getByRole("button", {name:"Consultar marcação guardada"}).click();
+  await expect(page.getByRole("heading", { name: "Comprovativo do pedido de marcação" })).toBeVisible();
+  await expect(page).toHaveURL(/\/consultar-marcacao$/);
+  await page.getByRole("button", {name:"Esquecer neste dispositivo"}).click();
+  await page.goto("/");
+  await page.goto("/consultar-marcacao");
+  await expect(page.getByRole("button", {name:"Consultar marcação guardada"})).toHaveCount(0);
 });
 
 test("Beauty keeps staggered starts inside the parallel booking mode", async ({ page }, testInfo) => {
@@ -365,7 +396,7 @@ test("Beauty keeps staggered starts inside the parallel booking mode", async ({ 
   });
   await page.route("**/api/appointment-requests", async (route) => {
     submitted.push(route.request().postDataJSON());
-    await route.fulfill({ status: 201, json: { request: { id: 45, status: "pending" }, reused: false } });
+    await route.fulfill({ status: 201, json: { request: mockSubmittedRequest(route.request().postDataJSON(), 45), reused: false } });
   });
   for (const { width, partial, sameStart } of [
     { width: 390, partial: false, sameStart: true },
@@ -737,7 +768,7 @@ test("authorized Admin can review and approve a request from the location-scoped
   expect(login.ok()).toBe(true);
   await page.route("**/api/beauty-v2/features", (route) => route.fulfill({ json: { enabled: true, appointmentRequests: true, multiServiceAppointments: true } }));
   const request = {
-    id: 44, locationId: 1, status: "pending", revision: 1, customerName: "Cliente QA",
+    id: 44, locationId: 1, status: "pending", revision: 1, customerName: "Cliente QA", reference: testReceipt.reference,
     customerPhone: "+351912345678", customerEmail: "qa@example.test",
     requestedStartTime: "2030-06-02T09:00:00.000Z", appointmentId: null, refusalReason: null,
     createdAt: "2030-06-01T08:00:00.000Z", activeProposal: null,
@@ -842,6 +873,9 @@ test("authorized Admin can review and approve a request from the location-scoped
   const requests = page.getByRole("table", { name: "Pedidos de marcação" });
   const customerRow = requests.getByRole("row").filter({ hasText: "Cliente QA" });
   await expect(customerRow).toContainText("Manicure");
+  await expect(customerRow).toContainText(testReceipt.reference);
+  await expect(customerRow).toContainText("Mariana Silva");
+  await expect(customerRow).toContainText("34,00");
   await expect(customerRow).toContainText("10:00");
   for (const width of responsiveWidths) {
     await page.setViewportSize({ width, height: 844 });
@@ -1674,6 +1708,10 @@ test("all Beauty v2 modules coexist with clickable team cards and a responsive c
     await page.screenshot({ path: testInfo.outputPath(`team-profile-${viewport.width}.png`), fullPage: true });
   }
 
+  await page.goto("/team");
+  await expect(page.getByRole("link", { name: "Mariana Silva" })).toBeVisible();
+  await page.goto("/team/21");
+  await expect(page.getByRole("heading", { name: "Mariana Silva" })).toBeVisible();
   await page.getByRole("link", { name: /Pedir marcação com Mariana/ }).click();
   await expect(page).toHaveURL(/\/booking\?barberId=21&location=[a-z0-9-]+$/);
   await page.getByRole("button", { name: /Manicure/ }).click();
@@ -2524,7 +2562,7 @@ test("a lost Beauty request response is retried using the original payload despi
    await page.route("**/api/appointment-requests",async route=>{
      submitted.push(route.request().postDataJSON());
      if(submitted.length===1)return route.abort("failed");
-     await route.fulfill({status:200,json:{request:{id:44,status:"pending"},reused:true}});
+     await route.fulfill({status:200,json:{request:mockSubmittedRequest(route.request().postDataJSON()),reused:true}});
    });
    await page.goto("/booking");
    await page.getByRole("button",{name:/Manicure/}).click();
@@ -2540,3 +2578,19 @@ test("a lost Beauty request response is retried using the original payload despi
    await expect(page.getByRole("heading",{name:"Pedido enviado com sucesso!"})).toBeVisible();
    expect(submitted).toHaveLength(2);expect(submitted[1]).toEqual(submitted[0]);
  });
+test("new professionals receive only available default services", async ({ request }) => {
+  const login = await request.post("/api/admin/login", {data:{username:"admin", password:"Playwright-Beauty-v2-Admin-2026!"}});
+  expect(login.ok()).toBe(true);
+  const createService = async (name:string, isVisible:boolean) => {
+    const response = await request.post("/api/services", {data:{name, description:"QA", price:1000, duration:30, isVisible}});
+    expect(response.status()).toBe(201);
+    return response.json();
+  };
+  const visible = await createService("QA Active", true);
+  const hidden = await createService("QA Hidden", false);
+  const response = await request.post("/api/barbers", {data:{name:"QA Default Services", specialty:"QA", color:"#334455", isVisible:false}});
+  expect(response.status()).toBe(201);
+  const assigned = (await response.json()).serviceIds;
+  expect(assigned).toContain(visible.id);
+  expect(assigned).not.toContain(hidden.id);
+});

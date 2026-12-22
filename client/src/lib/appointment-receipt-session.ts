@@ -46,3 +46,18 @@ export function readAppointmentReceiptToken() {
     return "";
   }
 }
+
+const savedReceiptKey = "beauty:saved-appointment-receipt";
+export function saveReceiptOnDevice(token: string): boolean {
+  if (!appointmentReceiptTokenPattern.test(token)) return false;
+  try { localStorage.setItem(savedReceiptKey, token); return true; } catch { return false; }
+}
+export function getSavedReceiptOnDevice(): string {
+  try {
+    const value = localStorage.getItem(savedReceiptKey) ?? "";
+    return appointmentReceiptTokenPattern.test(value) ? value : "";
+  } catch { return ""; }
+}
+export function forgetSavedReceipt(): void {
+  try { localStorage.removeItem(savedReceiptKey); } catch { /* storage unavailable */ }
+}

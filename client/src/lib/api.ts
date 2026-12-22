@@ -37,7 +37,7 @@ function isPublicBookingPage() {
   if (typeof window === "undefined") return false;
   const pathname = window.location.pathname;
   return pathname === "/" || pathname === "/book" || pathname === "/booking"
-    || pathname === "/equipa" || pathname.startsWith("/equipa/")
+    || pathname === "/equipa" || pathname.startsWith("/equipa/") || pathname === "/team" || pathname.startsWith("/team/")
     || pathname.startsWith("/cancel/") || pathname.startsWith("/reschedule/")
     || pathname === "/appointment-request/proposal" || pathname === "/consultar-marcacao";
 }

@@ -1,3 +1,4 @@
+import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { normalizePublicBookingLocationSlug } from "@/lib/public-booking-link";
 import { BookingPolicies } from "@/components/BookingPolicies";
 import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
@@ -816,7 +817,7 @@ function LegacyBooking() {
 
 
   if (loadingLocations || (locations.length === 1 && !activeLocation)) {
-    return <div className="flex min-h-screen items-center justify-center bg-background"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+    return <PublicBookingLoading />;
   }
 
   if (locationsError || locations.length === 0) {
@@ -1201,6 +1202,7 @@ function LegacyBooking() {
                         ),
                       }}
                     />
+                    {publicBookingWindow && <p className="mt-2 text-center text-xs text-muted-foreground">Pode marcar até {publicBookingWindow.maxDate.split("-").reverse().join("/")}.</p>}
                     {(loadingPublicBookingWindow || bookingMonthOpeningNotice) && publicBookingWindow?.enabled !== false && (
                       <p className="mt-3 text-center text-xs leading-relaxed text-gray-400">
                         {loadingPublicBookingWindow
@@ -1471,7 +1473,7 @@ export default function Booking() {
     enabled: businessConfig.vertical === "beauty" && linkApplied,
   });
   if (businessConfig.vertical === "beauty" && (!linkApplied || isLoading)) {
-    return <div className="flex min-h-screen items-center justify-center bg-background"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>;
+    return <PublicBookingLoading />;
   }
   if (features?.appointmentRequests || features?.appointmentRequestsAvailable) return <BeautyV2Booking features={features} />;
   return <LegacyBooking />;

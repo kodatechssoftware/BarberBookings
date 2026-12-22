@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { AppointmentServiceSchedule } from "@/components/AppointmentServiceSchedule";
 import { Button } from "@/components/ui/button-custom";
 import { Input } from "@/components/ui/input";
-import { readAppointmentReceiptToken, rememberAppointmentReceipt } from "@/lib/appointment-receipt-session";
+import { readAppointmentReceiptToken, rememberAppointmentReceipt, saveReceiptOnDevice, getSavedReceiptOnDevice, forgetSavedReceipt } from "@/lib/appointment-receipt-session";
 import {
   appointmentReceiptHref,
   appointmentReceiptPath,
@@ -38,6 +38,7 @@ function referenceFromInput(value: string) {
 
 export default function AppointmentReceipt() {
   const [input, setInput] = useState("");
+  const [savedToken, setSavedToken] = useState(getSavedReceiptOnDevice);
   const [token, setToken] = useState(readAppointmentReceiptToken);
   const [receipt, setReceipt] = useState<PublicAppointmentReceipt | null>(null);
   const [loading, setLoading] = useState(Boolean(token));
@@ -138,7 +139,7 @@ export default function AppointmentReceipt() {
       {receipt ? <article className="space-y-5 rounded-2xl border border-border bg-card p-5 shadow-sm sm:p-8 print:border-0 print:bg-white print:p-0 print:shadow-none">
         <header className="space-y-2">
           <p className="text-sm font-semibold">{receipt.location.name}</p>
-          <h1 className="font-display text-2xl font-bold">{confirmed ? "Comprovativo de marcação" : "Consulta de pedido ou marcação"}</h1>
+          <h1 className="font-display text-2xl font-bold">{confirmed ? "Comprovativo de marcação" : receipt.status === "pending" || receipt.status === "proposed" ? "Comprovativo do pedido de marcação" : "Consulta de pedido ou marcação"}</h1>
           <p className="font-semibold" role="status">{stateLabels[receipt.status]}</p>
           <p className="text-sm text-muted-foreground">Referência <span className="font-mono">{receipt.reference}</span></p>
           {receipt.location.address && <p className="break-words text-sm">{receipt.location.address}</p>}
@@ -158,13 +159,13 @@ export default function AppointmentReceipt() {
         </p>}
         {confirmed && <p className="text-xs text-muted-foreground">Comprovativo de agendamento. Não substitui uma fatura ou um recibo de pagamento.</p>}
         <div className="flex flex-wrap gap-2 print:hidden">
-          {confirmed && <Button onClick={() => {
+          <Button onClick={() => {
             if (window.location.pathname !== appointmentReceiptPath || window.location.search || window.location.hash) {
               setError("Atualize a consulta antes de imprimir o comprovativo.");
               return;
             }
             window.print();
-          }}>Imprimir ou guardar em PDF</Button>}
+          }}>Imprimir ou guardar em PDF</Button>
           <Button variant="outline" onClick={async () => {
             try {
               await navigator.clipboard.writeText(new URL(appointmentReceiptHref(token), window.location.origin).href);
@@ -174,6 +175,12 @@ export default function AppointmentReceipt() {
             }
           }}>{copied ? "Ligação copiada" : "Copiar ligação"}</Button>
           <Button variant="ghost" onClick={refreshReceipt}>Atualizar estado</Button>
+          {savedToken === token ? <Button variant="outline" onClick={() => { forgetSavedReceipt(); setSavedToken(""); }}>Esquecer neste dispositivo</Button>
+            : <Button variant="outline" onClick={() => {
+              if (saveReceiptOnDevice(token)) setSavedToken(token);
+              else setError("Não foi possível guardar a consulta neste dispositivo.");
+            }}>Guardar neste dispositivo</Button>}
+          {savedToken === token && <p className="w-full text-xs text-muted-foreground">Guardado neste navegador. Utilize esta opção apenas num dispositivo pessoal.</p>}
         </div>
         {manualCopy && <Input className="print:hidden" readOnly aria-label="Copiar ligação de consulta"
           value={new URL(appointmentReceiptHref(token), window.location.origin).href}
@@ -185,6 +192,14 @@ export default function AppointmentReceipt() {
           <Input id="receipt-reference" value={input} onChange={(event) => setInput(event.target.value)} maxLength={1024}
             autoComplete="off" autoCorrect="off" autoCapitalize="none" spellCheck={false} required />
           <Button type="submit">Consultar</Button>
+          {savedToken && <div className="space-y-2 border-t border-border pt-3">
+            <p className="text-sm">Existe uma consulta guardada neste dispositivo.</p>
+            <Button type="button" variant="outline" onClick={() => {
+              if (rememberAppointmentReceipt(savedToken)) { setToken(savedToken); refreshReceipt(); }
+              else setError("Não foi possível abrir a consulta guardada.");
+            }}>Consultar marcação guardada</Button>
+            <Button type="button" variant="ghost" onClick={() => { forgetSavedReceipt(); setSavedToken(""); }}>Esquecer</Button>
+          </div>}
           <p className="text-sm text-muted-foreground">Sem a ligação, contacte o estabelecimento.</p>
         </form>}
       </section>}
