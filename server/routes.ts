@@ -5176,6 +5176,7 @@ export async function registerRoutes(
       if (context) {
         const databaseStorage = storage;
         if (!(databaseStorage instanceof DatabaseStorage)) throw new Error("Booking recovery requires PostgreSQL");
+        const [receiptBarber, receiptLocation] = await Promise.all([storage.getBarber(finalBarberId), getLocation(locationId, true)]);
         const outcome = await finishBookingAttempt(context, async (tx) => {
           const [appointment] = await databaseStorage.createAppointmentsInTransaction(tx, [booking], "public-recovery");
           await tx.insert(auditLogs).values({
@@ -5184,7 +5185,11 @@ export async function registerRoutes(
             metadata: JSON.stringify({ locationId, barberId: finalBarberId, serviceId: input.serviceId,
               startTime: appointment.startTime, whatsappOptInSource: input.whatsappOptIn ? "public_booking" : null }),
           });
-          return { state: "confirmed", receipt: bookingReceipt(appointment) };
+          return { state: "confirmed", receipt: { ...bookingReceipt(appointment), details: {
+            serviceName: requestedServiceTerms.name, durationMinutes: requestedDuration, priceCents: requestedServiceTerms.priceCents,
+            professionalName: receiptBarber?.name, locationName: receiptLocation?.name, locationAddress: receiptLocation?.address ?? undefined,
+            timeZone: requestLocationTimeZone(res),
+          } } };
         });
         return sendBookingOutcome(res, outcome);
       }

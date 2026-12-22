@@ -193,8 +193,8 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         await dialog.getByLabel("Motivo").fill("Encerramento QA revisto");
         await dialog.getByRole("button", { name: "Guardar bloqueio" }).click();
         await page.getByText("Estabelecimento encerrado · Encerramento QA revisto", { exact: true }).waitFor();
-        page.once("dialog", (confirmation) => confirmation.accept());
         await page.getByRole("listitem").filter({ hasText: "Encerramento QA revisto" }).getByRole("button", { name: "Remover", exact: true }).click();
+        await page.getByRole("alertdialog").getByRole("button",{name:"Remover bloqueio"}).click();
         await page.getByText("Estabelecimento encerrado · Encerramento QA revisto", { exact: true }).waitFor({ state: "detached" });
 
         await page.getByRole("button", { name: "Gerir horários", exact: true }).click();
@@ -258,11 +258,42 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const confirmed=await confirm();assert.equal(confirmed.status,201,await confirmed.clone().text());
         const receipt=await confirmed.json();assert.equal(receipt.state,"confirmed");
         assert.deepEqual(await (await confirm()).json(),receipt);
+        assert.equal(receipt.receipt.details.serviceName,"QA Serviço");
+        assert.equal(receipt.receipt.details.durationMinutes,30);
+        assert.equal(receipt.receipt.details.priceCents,1500);
+        assert.equal(receipt.receipt.details.professionalName,"QA Professional");
+        assert.equal(receipt.receipt.details.locationName,"Loja A");
         const persisted=(await db.query("SELECT whatsapp_opt_in,whatsapp_opt_in_at FROM appointments WHERE id=$1",[receipt.receipt.id])).rows[0];
         assert.deepEqual(persisted,{whatsapp_opt_in:false,whatsapp_opt_in_at:null});
         await db.query("UPDATE appointments SET status='cancelled' WHERE id=$1",[receipt.receipt.id]);
-        page.once("dialog", (confirmation) => confirmation.accept());
+        // Recover a real committed booking after the HTTP response is lost.
+        const recoveryPage=await context.newPage();
+        let recoveredId:number|undefined;
+        let submissions=0;
+        await recoveryPage.route("**/api/public-booking/confirm",async route=>{
+          submissions++;
+          const upstream=await route.fetch();
+          assert.equal(upstream.status(),201);
+          recoveredId=(await upstream.json()).receipt.id;
+          await route.abort("connectionreset");
+        });
+        await recoveryPage.goto("/booking?location="+slug+"&barberId="+professional+"&serviceId="+service+"&date="+day+"&time=14:30");
+        await recoveryPage.getByPlaceholder("O seu nome").fill("QA Recovery Details");
+        await recoveryPage.getByPlaceholder("912 345 678").fill("912345678");
+        await recoveryPage.getByRole("button",{name:"Confirmar",exact:true}).click();
+        await recoveryPage.getByRole("heading",{name:"Marcação confirmada!",exact:true}).waitFor({timeout:30000});
+        assert.ok(await recoveryPage.getByText("QA Serviço · 30 min",{exact:true}).isVisible());
+        assert.ok(await recoveryPage.getByText("QA Professional",{exact:true}).isVisible());
+        assert.ok(await recoveryPage.getByText("Loja A",{exact:true}).isVisible());
+        assert.ok(await recoveryPage.getByText(/15,00\s*€/).isVisible());
+        assert.ok(recoveredId);
+        assert.equal(submissions,1);
+        assert.equal((await db.query("SELECT count(*)::int n FROM appointments WHERE customer_name='QA Recovery Details' AND id=$1",[recoveredId])).rows[0].n,1);
+        if(process.env.AUDIT_EVIDENCE_DIR) await recoveryPage.screenshot({path:path.join(process.env.AUDIT_EVIDENCE_DIR,"baptista-recovery-mobile.png"),fullPage:true});
+        await recoveryPage.close();
+        await db.query("UPDATE appointments SET status='cancelled' WHERE id=$1",[recoveredId]);
         await page.getByRole("listitem").filter({ hasText: day.split("-").reverse().join("/") + " · Estabelecimento" }).getByRole("button", { name: "Repor semanal" }).click();
+        await page.getByRole("alertdialog").getByRole("button",{name:"Repor horário semanal"}).click();
         await page.getByText(day.split("-").reverse().join("/") + " · Estabelecimento", { exact: true }).waitFor({ state: "detached" });
         assert.equal((await db.query("SELECT count(*)::int n FROM appointment_notification_events WHERE whatsapp_attempted_at IS NOT NULL OR email_attempted_at IS NOT NULL")).rows[0].n, 0);
         await context.close();

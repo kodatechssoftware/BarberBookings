@@ -583,7 +583,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
             try {
               const page = await context.newPage();
               const booking = input(week);
-              const notice = page.getByText("Não recebeu a confirmação por WhatsApp? A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true });
+              const notice = page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true });
               const localDate = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Lisbon",
                 year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(booking.startTime));
               const localTime = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Lisbon",
@@ -628,6 +628,10 @@ test("booking attempts survive dropped responses, concurrent instances and proce
               await page.getByRole("heading", { name: "Marcação confirmada!", exact: true }).waitFor();
               await notice.waitFor();
               assert.ok(await page.getByText("Referência da marcação " + committedId).isVisible());
+              assert.ok(await page.getByText("Estabelecimento", {exact:true}).isVisible());
+              assert.ok(await page.getByText("Serviço", {exact:true}).isVisible());
+              assert.ok(await page.getByText("Barbeiro", {exact:true}).isVisible());
+              assert.ok(await page.getByText("Preço", {exact:true}).isVisible());
               assert.equal(writes, 1);
               assert.deepEqual(await counts(booking.startTime), existing(1));
               assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
@@ -664,7 +668,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         const { rows: [serviceName] } = await pool.query("SELECT name FROM services WHERE id = $1", [service.id]);
         await page.getByText(serviceName.name, { exact: true }).first().click();
         await page.getByRole("button", { name: "Seguinte", exact: true }).click();
-        const availableSlots = page.getByRole("button", { name: /^\d{2}:\d{2}h$/ }).and(page.locator(":enabled"));
+        const availableSlots = page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).and(page.locator(":enabled"));
         const slot = availableSlots.first();
         await expect(slot).toBeVisible();
         await slot.click();

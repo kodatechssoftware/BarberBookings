@@ -351,7 +351,7 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   await expect(page.getByRole("heading", { name: "Selecione a Data" })).toBeVisible();
   await page.setViewportSize({ width: 820, height: 1180 });
   await page.screenshot({ path: testInfo.outputPath("multi-date-time-820.png"), fullPage: true, animations: "disabled" });
-  const enabledTimeSlot = page.locator("button:not(:disabled)").filter({ hasText: /^\d{2}:\d{2}h$/ }).first();
+  const enabledTimeSlot = page.locator("button:not(:disabled)").filter({ hasText: /^\d{2}h\d{2}$/ }).first();
   await expect(enabledTimeSlot).toBeVisible();
   await enabledTimeSlot.click();
   await page.getByRole("button", { name: "Seguinte" }).click();
@@ -1043,7 +1043,7 @@ test("[multi-location] horário semanal por loja: UI, cache, público, manual e 
     await page.getByText(services[index].name, { exact: true }).click();
     await page.getByRole("button", { name: "Seguinte" }).click();
     await expect(page.getByRole("heading", { name: "Selecione a Data" })).toBeVisible();
-    // The existing booking flow auto-selects the first available date. Select our test date afterwards.
+    // The requested date must remain selected after location-specific availability arrives.
     await page.waitForLoadState("networkidle");
     const month = new Intl.DateTimeFormat("pt-PT", { month: "long" }).format(day);
     const targetMonth = page.getByRole("grid", { name: new RegExp(`${month}.*${day.getFullYear()}`) });
@@ -1051,25 +1051,53 @@ test("[multi-location] horário semanal por loja: UI, cache, público, manual e 
       await page.getByRole("button", { name: "Go to next month" }).click();
     }
     await expect(targetMonth).toBeVisible();
-    await targetMonth.locator("[role='gridcell']:not(.day-outside)")
-      .filter({ hasText: new RegExp(`^${day.getDate()}$`) })
-      .click();
+    await expect(targetMonth.locator("[role='gridcell'][aria-selected='true']")).toHaveText(String(day.getDate()));
     await expect(page.locator("button[aria-selected='true']")).toHaveText(String(day.getDate()));
-    await expect(page.getByRole("button", { name: index === 0 ? "09:00h" : "10:00h", exact: true })).toBeEnabled();
-    if (index === 1) await expect(page.getByRole("button", { name: "09:00h", exact: true })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "12:00h", exact: true })).toBeDisabled();
+    await expect(page.getByRole("button", { name: index === 0 ? "09h00" : "10h00", exact: true })).toBeEnabled();
+    if (index === 1) await expect(page.getByRole("button", { name: "09h00", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "12h00", exact: true })).toBeDisabled();
     const closedDay = new Date(monday);
     closedDay.setDate(closedDay.getDate() + (index === 0 ? 3 : 0));
     await targetMonth.locator("[role='gridcell']:not(.day-outside)")
       .filter({ hasText: new RegExp(`^${closedDay.getDate()}$`) })
       .click();
-    await expect(page.getByRole("button", { name: /^\d{2}:\d{2}h$/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ })).toHaveCount(0);
   }
   for (const shop of [shopA, shopB]) {
     const persisted = (await (await request.get("/api/appointments", { headers: headersFor(shop.id) })).json())
       .filter((appointment: any) => appointment.barberId === barber.id);
     expect(persisted).toHaveLength(6); // 3 working days x public + manual, none on closed days.
   }
+  // An old range response from shop A must never restore its date or slots after switching to shop B.
+  let releaseOldRange!:()=>void;
+  const oldRangeGate=new Promise<void>(resolve=>{releaseOldRange=resolve;});
+  let oldRangeWaiting=false;
+  await page.route("**/api/appointments/public?*",async route=>{
+    const req=route.request();
+    if(new URL(req.url()).searchParams.has("startDate")&&req.headers()["x-location-id"]===String(shopA.id)){
+      const upstream=await route.fetch();
+      oldRangeWaiting=true;
+      await oldRangeGate;
+      return route.fulfill({response:upstream}).catch(()=>undefined);
+    }
+    return route.continue();
+  });
+  try {
+    await page.goto(`/book?location=${shopA.slug}&barberId=${barber.id}&serviceId=${services[0].id}&date=${dateKey(monday)}`);
+    await expect.poll(()=>oldRangeWaiting).toBe(true);
+    await page.getByRole("button",{name:"Mudar loja"}).click();
+    await page.getByRole("button",{name:shopB.name}).click();
+    await page.getByText(barber.name,{exact:true}).click();
+    await page.getByRole("button",{name:"Seguinte"}).click();
+    await page.getByText(services[1].name,{exact:true}).click();
+    await page.getByRole("button",{name:"Seguinte"}).click();
+    await expect(page.locator("button[aria-selected=true]")).toHaveText(String(monday.getDate()));
+    releaseOldRange();
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator("button[aria-selected=true]")).toHaveText(String(monday.getDate()));
+    await expect(page.getByRole("button",{name:/^\\d{2}h\\d{2}$/}).and(page.locator(":enabled"))).toHaveCount(0);
+    await expect(page.getByRole("button",{name:"Seguinte"})).toBeDisabled();
+  } finally {releaseOldRange();await page.unroute("**/api/appointments/public?*");}
   // Even deliberately overlapping schedules must not allow cross-location double booking.
   expect((await request.patch(path, { headers: headersFor(shopB.id), data: [
     { dayOfWeek: 1, startTime: "09:00", endTime: "20:00", isWorking: true },
