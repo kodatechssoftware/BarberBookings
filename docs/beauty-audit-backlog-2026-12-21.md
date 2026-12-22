@@ -57,3 +57,12 @@ Feriados informativos, possibilidade de abertura aos domingos e feriados, consen
 - **Decisão de negócio:** edição autónoma pela cliente adiada por decisão expressa. Preservadas desistência e propostas alternativas do salão.
 
 Testes dirigidos: TypeScript, build, PostgreSQL de pedidos e Agenda com browser real descartável, Playwright de triagem e navegação, validação do estado operacional da versão. Sem novas migrations, sem mudanças da cadeia dos três canais. A candidata Production prévia permanece preservada.
+## Auditoria independente de 22/12/2026 — correções finais
+
+Base `3ee84cbaf810dff98f60fd6b427d4a9bd5be1ec2` (público 8/10, Admin 7,5/10).
+
+- **P1 — Agenda:** as reservas mostram o intervalo horário e o estado Pendente de aprovação na coluna correspondente. Em mobile é apresentado cada período com o profissional, distinguindo bloqueios e reservas. O estado vazio deixa de sobrepor períodos ocupados. O filtro por profissional abrange também os períodos de reserva. A contagem de marcações e a receita continuam a excluir pedidos pendentes. Não houve alteração ao motor de reservas.
+- **P1 — Seleção de data:** auditada a Beauty com uma resposta atrasada de disponibilidade e uma segunda seleção explícita; o último dia manteve-se selecionado. A consulta já estava indexada pela data, profissionais, serviços, modo e localização.
+- **P2/P3 — contraste e texto:** CTA público com fundo rosa escuro e texto branco, preços e ligações escurecidos, ação de consulta legível e concordância no resumo de serviços concluídos.
+
+Validação local: TypeScript e build; Playwright com estados de disponibilidade, latência, contraste a 390/1440 e vários viewports, CTA, Agenda, Gestão do Salão; PostgreSQL descartável e browser real com reserva pendente, proteção de ocupação, desistência e ausência de tentativas externas. Capturas `beauty-reserva-desktop.png` e `beauty-reserva-mobile.png` no diretório privado `audit-final-polish-2026-12-22`. Sem migrations ou alterações de comunicações. Publicação exclusivamente DEV, condicionada ao preflight do ambiente.

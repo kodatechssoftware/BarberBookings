@@ -267,6 +267,12 @@
   box-shadow: 0 0 24px hsl(var(--primary) / 0.48);
 }
 
+:root[data-brand-theme="beauty-clean"]:not([data-admin-surface="true"]) .brand-primary-button,
+:root[data-brand-theme="beauty-clean"] .home-shell .brand-primary-button {
+  color: #fff;
+  background: linear-gradient(110deg, #9d425d, #87374e);
+}
+
 :root[data-brand-theme="beauty-clean"] .brand-primary-button {
   min-height: 2.875rem;
   border: 1px solid hsl(var(--brand-highlight) / 0.7);
@@ -824,6 +830,26 @@
  * Ana Isabel Beauty presentation. These selectors are deliberately scoped to
  * beauty-clean so classic-gold/barber-pole retain their established layout.
  */
+:root[data-brand-theme="beauty-clean"] .agenda-pending-label {
+  color: #174e72;
+}
+
+:root[data-brand-theme="beauty-clean"] .agenda-pending-band {
+  color: #174e72;
+  border-color: #3b7595;
+  background: #e2eff7;
+}
+
+:root[data-brand-theme="beauty-clean"] .home-shell .text-primary {
+  color: #913852;
+}
+
+:root[data-brand-theme="beauty-clean"] .home-shell .home-consult-booking {
+  color: #473b37;
+  background: #fff9f5;
+  border-color: #af9290;
+}
+
 :root[data-brand-theme="beauty-clean"] .home-shell {
   background:
     radial-gradient(circle at 8% 26%, hsl(348 42% 86% / 0.32), transparent 24rem),

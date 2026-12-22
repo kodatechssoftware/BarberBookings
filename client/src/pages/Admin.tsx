@@ -651,7 +651,7 @@ function SimpleBusinessDashboard({ data }: { data: DashboardData }) {
               <Euro className="h-4 w-4 text-green-300" /> {copy.completedRevenue}
             </p>
             <p className="mt-2 text-2xl font-bold text-white">{formatCents(data.summary.revenueCents)}</p>
-            <p className="mt-1 text-xs text-gray-400">{formatBusinessCopy(copy.completedServices, { count: data.summary.completed })}</p>
+            <p className="mt-1 text-xs text-gray-400">{data.summary.completed === 1 ? "1 serviço concluído" : formatBusinessCopy(copy.completedServices, { count: data.summary.completed })}</p>
           </div>
           <div className="rounded-xl border border-white/10 bg-background/60 p-4">
             <p className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500">

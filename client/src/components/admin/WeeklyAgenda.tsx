@@ -122,7 +122,7 @@ function BlockDayLabel({ blocks, date }: { blocks: CalendarBusyPeriod[]; date: D
   const normal = matches.filter(block=>block.requestId===undefined);
   return <>
     {normal.length>0&&<span className="block text-[10px] leading-tight text-orange-300">{normal.some(block=>block.barberId===null)?"Encerramento":normal.length===1?"1 bloqueio":`${normal.length} bloqueios`}</span>}
-    {pending>0&&<span className="block text-[10px] leading-tight text-sky-300">{pending===1?"1 pedido pendente":`${pending} pedidos pendentes`}</span>}
+    {pending>0&&<span className="block text-[10px] leading-tight agenda-pending-label text-sky-300">{pending===1?"1 pedido pendente":`${pending} pedidos pendentes`}</span>}
   </>;
 }
 
@@ -138,10 +138,10 @@ function BlockBands({ blocks, day, startMinutes, endMinutes, barberId }: {
       const starts = Math.max(startMinutes, from < midnight ? 0 : from.getHours() * 60 + from.getMinutes());
       const ends = Math.min(endMinutes, to >= nextDay ? 1440 : to.getHours() * 60 + to.getMinutes());
       if (ends <= starts) return null;
-      return <div key={block.id} title={block.reason} data-testid={block.requestId === undefined ? "agenda-block-band" : "agenda-pending-request-band"}
-        className={cn("pointer-events-none absolute inset-x-1 z-[1] overflow-hidden rounded border p-1 text-[10px]",block.requestId===undefined?"border-orange-400/40 bg-orange-400/15 text-orange-200":"border-sky-400/55 bg-sky-400/20 text-sky-100")}
+      return <div key={block.id} title={`${block.reason} · ${format(from,"HH:mm")}–${format(to,"HH:mm")}`} data-testid={block.requestId === undefined ? "agenda-block-band" : "agenda-pending-request-band"}
+        className={cn("pointer-events-none absolute inset-x-1 z-[1] overflow-hidden rounded border text-[10px]", block.requestId === undefined ? "p-1 border-orange-400/40 bg-orange-400/15 text-orange-200" : "agenda-pending-band flex items-center gap-1 px-1 leading-none border-sky-400/55 bg-sky-400/20 text-sky-100")}
         style={{ top: getAgendaTopPx(starts, startMinutes), height: getAgendaHeightPx(starts, ends) }}>
-        {block.requestId!==undefined ? "Pendente de aprovação" : <>{block.barberId === null ? "Encerrado" : "Bloqueado"} · {block.reason}</>}
+        {block.requestId!==undefined ? <><span className="shrink-0 font-semibold">{format(from,"HH:mm")}–{format(to,"HH:mm")}</span><span className="min-w-0 truncate">Pendente de aprovação</span></> : <>{block.barberId === null ? "Encerrado" : "Bloqueado"} · {block.reason}</>}
       </div>;
     });
 }
@@ -650,7 +650,7 @@ export function WeeklyAgenda({
   canFilterBarbers,
   canManageSchedule,
   canCreateManualAppointment = canManageSchedule,
-  calendarBlocks = [],
+  calendarBlocks: allCalendarBlocks = [],
   canBlockTime = canManageSchedule,
   onBarberFilterChange,
   onStatusFilterChange,
@@ -722,6 +722,7 @@ export function WeeklyAgenda({
     setInternalWeekStartDate(todayWeekStart);
     setSelectedDayKey(getDateKey(new Date()));
   };
+  const calendarBlocks = useMemo(() => allCalendarBlocks.filter(block => selectedBarberFilter === "all" || block.barberId === null || String(block.barberId) === selectedBarberFilter), [allCalendarBlocks, selectedBarberFilter]);
   const calendarDays = useMemo(
     () => Array.from({ length: 7 }, (_, index) => addDays(visibleWeekStartDate, index)),
     [visibleWeekStartDate],
@@ -1009,6 +1010,7 @@ export function WeeklyAgenda({
                   const key = getDateKey(day);
                   const dayAppointments = appointmentsByDay.get(key) || [];
                   const slotGroups = groupAppointmentsByStart(dayAppointments);
+                  const dayBlocks = blocksOnDay(calendarBlocks, day).sort((a,b) => Date.parse(a.startTime) - Date.parse(b.startTime));
 
                   return (
                     <div key={key} className="rounded-xl border border-white/10 bg-background/60 p-3" data-testid="day-agenda-mobile-barber">
@@ -1036,6 +1038,13 @@ export function WeeklyAgenda({
                           </span>
                         </div>
                       </div>
+                      {dayBlocks.length > 0 && <div className="mb-2 space-y-2">{dayBlocks.map(block => (
+                        <div key={block.id} data-testid={block.requestId === undefined ? "agenda-block-mobile" : "agenda-pending-request-mobile"} className={cn("rounded-lg border p-2 text-sm", block.requestId === undefined ? "border-orange-400/40 bg-orange-400/15 text-orange-200" : "agenda-pending-band border-sky-400/55 bg-sky-400/20 text-sky-100")}>
+                          <p className="font-semibold">{format(new Date(block.startTime), getDateKey(new Date(block.startTime)) === key ? "HH:mm" : "dd/MM HH:mm")}–{format(new Date(block.endTime), getDateKey(new Date(block.endTime)) === key ? "HH:mm" : "dd/MM HH:mm")} · {block.requestId !== undefined ? "Pendente de aprovação" : block.barberId === null ? "Encerrado" : "Bloqueado"}</p>
+                          <p className="break-words">{block.barberId === null ? "Estabelecimento" : barbersById.get(block.barberId)?.name ?? "Profissional"}</p>
+                          {block.requestId === undefined && block.reason && <p className="break-words text-xs">{block.reason}</p>}
+                        </div>
+                      ))}</div>}
                       {slotGroups.length > 0 ? (
                         <div className="space-y-2">
                           {slotGroups.map((group) => (
@@ -1065,11 +1074,11 @@ export function WeeklyAgenda({
                             </div>
                           ))}
                         </div>
-                      ) : (
+                      ) : dayBlocks.length === 0 ? (
                         <p className="rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-sm text-gray-500">
                           Sem marcações neste dia.
                         </p>
-                      )}
+                      ) : null}
                     </div>
                   );
                 })}
@@ -1304,7 +1313,7 @@ export function WeeklyAgenda({
                                     </button>
                                   );
                                 })}
-                                {barberAppointments.length === 0 && (
+                                {barberAppointments.length === 0 && !blocksOnDay(calendarBlocks, selectedDay).some(block => block.barberId === null || block.barberId === barber.id) && (
                                   <div className="pointer-events-none absolute inset-x-3 top-4 rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-xs text-gray-600">
                                     Sem marcações
                                   </div>
@@ -1642,7 +1651,7 @@ export function WeeklyAgenda({
                               </button>
                             );
                           })}
-                          {dayAppointments.length === 0 && (
+                          {dayAppointments.length === 0 && blocksOnDay(calendarBlocks, day).length === 0 && (
                             <div className="pointer-events-none absolute inset-x-3 top-4 rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-xs text-gray-600">
                               Sem marcações neste dia
                             </div>
