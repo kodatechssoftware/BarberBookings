@@ -616,11 +616,51 @@ test("Beauty v2 booking exposes loading, empty and error availability states", a
   await expect(page.getByRole("alert").filter({ hasText: "Não foi possível consultar os horários" })).toBeVisible();
 });
 
+test("Beauty keeps the explicitly selected day when availability replies arrive out of order", async ({ page }) => {
+  await page.clock.install({ time: new Date("2030-06-01T08:00:00+01:00") });
+  await mockBeautyV2(page);
+  await page.unroute("**/api/appointment-requests/availability");
+  let release!: () => void;
+  const gate = new Promise<void>(resolve => {release=resolve;});
+  let firstDate = "";
+  await page.route("**/api/appointment-requests/availability", async route => {
+    const {date} = route.request().postDataJSON();
+    if (!firstDate) firstDate=date;
+    if (date === firstDate) await gate;
+    await route.fulfill({json:{date,timeZone:"Europe/Lisbon",starts:[],durationMinutes:45,totalPriceCents:2500,segments:[]}}).catch(()=>undefined);
+  });
+  try {
+    await page.goto("/booking");
+    await page.getByRole("button",{name:/Manicure/}).click();
+    await page.getByRole("combobox",{name:"Profissional para Manicure"}).click();
+    await page.getByRole("option",{name:"Ana"}).click();
+    await expect.poll(()=>firstDate).not.toBe("");
+    const nextDay=page.locator("button.booking-calendar-day:not(.booking-calendar-day-selected):not(.booking-calendar-day-outside):not(:disabled)").first();
+    const label=await nextDay.innerText();
+    await nextDay.click();
+    await expect(page.getByText("Sem horários disponíveis")).toBeVisible();
+    release();
+    await page.waitForLoadState("networkidle");
+    await expect(page.locator(".booking-calendar-day-selected")).toHaveText(label);
+    await expect(page.getByText("Sem horários disponíveis")).toBeVisible();
+  } finally {release();}
+});
+
 test("home call to action follows the effective request or immediate-confirmation flow", async ({ page }) => {
   await mockBeautyV2(page);
   await page.goto("/");
   const requestAction = page.getByRole("link", { name: "Pedir marcação", exact: true });
   await expect(requestAction).toBeVisible();
+  for(const width of [390,1440]) {
+    await page.setViewportSize({width,height:900});
+    const colors = await requestAction.evaluate(element=>({foreground:getComputedStyle(element).color,gradient:getComputedStyle(element).backgroundImage}));
+    expect(colors.foreground).toBe("rgb(255, 255, 255)");
+    expect(colors.gradient).toContain("rgb(157, 66, 93)");
+    expect(colors.gradient).toContain("rgb(135, 55, 78)");
+    expect(await contrastRatio(page.getByRole("link",{name:"Consultar marcação",exact:true}))).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastRatio(page.locator(".home-service-card p.text-primary").first())).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastRatio(page.locator(".home-service-card a.text-primary").first())).toBeGreaterThanOrEqual(4.5);
+  }
   await requestAction.click();
   await expect(page.getByRole("heading", { name: "Faça o seu pedido de marcação" })).toBeVisible();
 

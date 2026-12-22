@@ -327,7 +327,7 @@ export default function Home() {
               <Button asChild variant="outline" size="lg" className="home-secondary-cta h-12 w-full border-white/15 bg-black/30 px-8 text-base text-white hover:bg-white/10 hover:text-white sm:w-auto">
                 <a href="#services">{shopBranding.heroSecondaryCtaLabel}</a>
               </Button>
-              {businessConfig.vertical === "beauty" && <Button asChild variant="outline" size="lg" className="h-12 w-full border-white/15 bg-black/30 px-5 text-white hover:bg-white/10 hover:text-white sm:w-auto"><Link href="/consultar-marcacao">Consultar marcação</Link></Button>}
+              {businessConfig.vertical === "beauty" && <Button asChild variant="outline" size="lg" className="home-consult-booking h-12 w-full border-white/15 bg-black/30 px-5 text-white hover:bg-white/10 hover:text-white sm:w-auto"><Link href="/consultar-marcacao">Consultar marcação</Link></Button>}
             </div>
 
             <div
