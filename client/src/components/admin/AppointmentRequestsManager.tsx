@@ -582,8 +582,8 @@ export function AppointmentRequestsManager({
   });
 
   return <div className="space-y-3" data-testid="appointment-requests-manager">
-    <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-      <h2 className="text-xl font-bold text-white">Pedidos de marcação</h2>
+    <div className="flex flex-wrap items-center justify-between gap-1">
+      <h2 className="text-lg font-bold text-white sm:text-xl">Pedidos de marcação</h2>
       {canManageNotificationSettings && <RequestNotificationSettingsDialog locationId={locationId} />}
     </div>
     <div role="group" aria-label="Filtrar pedidos por estado" className="flex flex-wrap items-center gap-2">
@@ -639,7 +639,7 @@ export function AppointmentRequestsManager({
                 </span>
               </TableCell>
               <TableCell role="cell" className="col-start-2 row-span-2 row-start-2 self-end p-0 text-right md:px-3 md:py-2">
-                <Button size="sm" variant="outline" className="min-h-10 whitespace-nowrap" onClick={() => setSelectedId(request.id)}>
+                <Button size="sm" variant={!readOnly && (request.status === "pending" || request.status === "proposed") ? "default" : "outline"} className="min-h-11 whitespace-nowrap" onClick={() => setSelectedId(request.id)}>
                   {!readOnly && (request.status === "pending" || request.status === "proposed") ? "Ver e decidir" : "Ver detalhe"}
                 </Button>
               </TableCell>

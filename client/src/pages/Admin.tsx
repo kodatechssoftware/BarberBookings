@@ -576,17 +576,16 @@ function TodayOverviewPanel({
 
   return (
     <Card className="border-white/10 bg-card text-white">
-      <CardHeader className={cn("pb-3", compact && "px-4 pt-3 pb-2")}>
-        <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
+      <CardHeader className="px-3 pt-3 pb-2 sm:px-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <div>
-            <p className="text-xs uppercase tracking-widest text-primary">{copy.today}</p>
-            <CardTitle className={cn("text-xl font-bold", compact && "text-lg")}>{copy.todaySummary}</CardTitle>
+            <CardTitle className="text-lg font-bold">{copy.todaySummary}</CardTitle>
           </div>
           <p className="text-sm text-gray-400">{format(startOfToday(), "dd 'de' MMMM", { locale: pt })}</p>
         </div>
       </CardHeader>
       <CardContent className={cn(
-        "grid min-w-0 grid-cols-2 gap-2 px-3 pb-3 md:gap-3 md:px-6 md:pb-6",
+        "grid min-w-0 grid-cols-2 gap-2 px-3 pb-3 md:px-4",
         compact && "px-4 md:gap-2 md:px-4 md:pb-3",
         showFinancialSummary
           ? "md:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))]"
@@ -595,7 +594,7 @@ function TodayOverviewPanel({
         <div className={cn("col-span-2 min-w-0 rounded-xl border border-white/10 bg-background/60 p-3 md:col-span-1", compact && "p-2.5")}>
           <p className="text-xs uppercase tracking-widest text-gray-400">{copy.nextAppointment}</p>
           {next && nextStart ? (
-            <div className="mt-2 min-w-0">
+            <div className="mt-1 min-w-0">
               <p className="[overflow-wrap:anywhere] text-lg font-bold text-white">{next.customerName}</p>
               <p className="mt-1 [overflow-wrap:anywhere] text-sm text-primary">{format(nextStart, "HH:mm")} · {getServiceName(next)}</p>
               <p className="mt-1 [overflow-wrap:anywhere] text-xs text-gray-400">{getBarberName(next.barberId)}</p>
@@ -605,8 +604,8 @@ function TodayOverviewPanel({
           )}
         </div>
         {metrics.map((item) => (
-          <div key={item.label} className="flex min-w-0 flex-col rounded-xl border border-white/10 bg-background/60 p-2.5 md:p-3">
-            <p className="min-h-8 text-[11px] uppercase leading-4 tracking-wide text-gray-400 md:text-xs md:tracking-widest [overflow-wrap:anywhere] lg:min-h-0">{item.label}</p>
+          <div key={item.label} className="flex min-w-0 flex-col justify-between rounded-xl border border-white/10 bg-background/60 px-2.5 py-2 md:justify-center md:px-3">
+            <p className="text-[11px] uppercase leading-4 tracking-wide text-gray-400 md:text-xs md:tracking-widest [overflow-wrap:anywhere] lg:min-h-0">{item.label}</p>
             <p className={cn("mt-1 text-lg font-bold tabular-nums [overflow-wrap:anywhere] md:mt-2 md:text-xl", item.tone)}>{item.value}</p>
           </div>
         ))}
@@ -636,7 +635,7 @@ function SimpleBusinessDashboard({ data }: { data: DashboardData }) {
 
   return (
     <Card className="border-white/10 bg-card text-white">
-      <CardHeader>
+      <CardHeader className="p-3 sm:p-5">
         <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
             <CardTitle className="text-xl font-bold">{copy.simpleTitle}</CardTitle>
@@ -647,36 +646,36 @@ function SimpleBusinessDashboard({ data }: { data: DashboardData }) {
           </span>
         </div>
       </CardHeader>
-      <CardContent className="space-y-5">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          <div className="rounded-xl border border-white/10 bg-background/60 p-4">
-            <p className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500">
+      <CardContent className="space-y-4 px-3 sm:px-5">
+        <div className="grid gap-2 min-[360px]:grid-cols-2 xl:grid-cols-4">
+          <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3 [overflow-wrap:anywhere]">
+            <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground [&_svg]:shrink-0 sm:text-xs">
               <Euro className="h-4 w-4 text-green-300" /> {copy.completedRevenue}
             </p>
-            <p className="mt-2 text-2xl font-bold text-white">{formatCents(data.summary.revenueCents)}</p>
+            <p className="mt-1 text-lg font-bold tabular-nums sm:text-xl text-white">{formatCents(data.summary.revenueCents)}</p>
             <p className="mt-1 text-xs text-gray-400">{data.summary.completed === 1 ? "1 serviço concluído" : formatBusinessCopy(copy.completedServices, { count: data.summary.completed })}</p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-background/60 p-4">
-            <p className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500">
+          <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3 [overflow-wrap:anywhere]">
+            <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground [&_svg]:shrink-0 sm:text-xs">
               <TrendingUp className="h-4 w-4 text-primary" /> {copy.projectedRevenue}
             </p>
-            <p className="mt-2 text-2xl font-bold text-primary">{formatCents(data.summary.projectedRevenueCents)}</p>
+            <p className="mt-1 text-lg font-bold tabular-nums sm:text-xl text-primary">{formatCents(data.summary.projectedRevenueCents)}</p>
             <p className="mt-1 text-xs text-gray-400">{formatBusinessCopy(copy.activeAppointments, { count: data.summary.booked })}</p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-background/60 p-4">
-            <p className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500">
+          <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3 [overflow-wrap:anywhere]">
+            <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground [&_svg]:shrink-0 sm:text-xs">
               <Users className="h-4 w-4 text-blue-300" /> {copy.busiestProfessional}
             </p>
-            <p className="mt-2 truncate text-xl font-bold text-white">{busiestBarber?.name || copy.noData}</p>
+            <p className="mt-1 text-lg sm:text-xl font-bold text-white">{busiestBarber?.name || copy.noData}</p>
             <p className="mt-1 text-xs text-gray-400">{busiestBarber
               ? formatBusinessCopy(copy.activeAppointments, { count: busiestBarber.booked })
               : copy.noAppointments}</p>
           </div>
-          <div className="rounded-xl border border-white/10 bg-background/60 p-4">
-            <p className="flex items-center gap-2 text-xs uppercase tracking-widest text-gray-500">
+          <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3 [overflow-wrap:anywhere]">
+            <p className="flex items-center gap-1.5 text-[11px] uppercase tracking-wide text-muted-foreground [&_svg]:shrink-0 sm:text-xs">
               <AlertTriangle className="h-4 w-4 text-rose-300" /> {copy.noShowsInPeriod}
             </p>
-            <p className="mt-2 text-2xl font-bold text-rose-300">{data.summary.noShows}</p>
+            <p className="mt-1 text-lg font-bold tabular-nums sm:text-xl text-rose-300">{data.summary.noShows}</p>
             <p className="mt-1 text-xs text-gray-400">{formatBusinessCopy(copy.riskRate, { rate: data.summary.noShowRate })}</p>
           </div>
         </div>
@@ -5191,7 +5190,7 @@ export default function Admin() {
           </TabsList>
           </div>
 
-          <TabsContent value="dashboard" className="space-y-6 outline-none">
+          <TabsContent value="dashboard" className="space-y-3 outline-none">
             {beautyV2Features?.notificationDeliveryStatus && canViewTeamCustomers && communicationAlerts.length > 0 && (
               <section aria-label="Comunicações a resolver" className="min-w-0 rounded-xl border border-amber-500/45 bg-card p-3">
                 <details open>
@@ -5220,29 +5219,31 @@ export default function Admin() {
               showFinancialSummary={canViewTeamFinance && !organizeBeautyNavigation}
             />
 
-            {activeLocation?.id && <AgendaBlocksManager
-              key={"blocks-" + activeLocation.id}
-              locationId={activeLocation.id}
-              timeZone={activeLocation.timezone || "Europe/Lisbon"}
-              professionals={activeBarbers}
-              canCloseShop={canManageShopHours}
-              canBlockTeam={canBlockTime}
-              ownProfessionalId={canBlockOwnTime && operationalProfessionalId ? operationalProfessionalId : undefined}
-              blocks={agendaBlocksQuery.data ?? []}
-              isLoading={agendaBlocksQuery.isLoading}
-              isError={agendaBlocksQuery.isError}
-              createRequest={agendaBlockRequest}
-              onCloseRequest={() => setAgendaBlockRequest(null)}
-            />}
-            {activeLocation?.id && (canManageShopHours || canManageTeamHours || canManageOwnHours) && <SpecialHoursManager
-              key={"special-hours-" + activeLocation.id}
-              locationId={activeLocation.id}
-              timeZone={activeLocation.timezone || "Europe/Lisbon"}
-              professionals={activeBarbers}
-              canManageShop={canManageShopHours}
-              canManageTeam={canManageTeamHours}
-              ownProfessionalId={canManageOwnHours && operationalProfessionalId ? operationalProfessionalId : undefined}
-            />}
+            <div className="grid items-start gap-2 [grid-template-columns:repeat(auto-fit,minmax(min(100%,21rem),1fr))] empty:hidden">
+              {activeLocation?.id && <AgendaBlocksManager
+                key={"blocks-" + activeLocation.id}
+                locationId={activeLocation.id}
+                timeZone={activeLocation.timezone || "Europe/Lisbon"}
+                professionals={activeBarbers}
+                canCloseShop={canManageShopHours}
+                canBlockTeam={canBlockTime}
+                ownProfessionalId={canBlockOwnTime && operationalProfessionalId ? operationalProfessionalId : undefined}
+                blocks={agendaBlocksQuery.data ?? []}
+                isLoading={agendaBlocksQuery.isLoading}
+                isError={agendaBlocksQuery.isError}
+                createRequest={agendaBlockRequest}
+                onCloseRequest={() => setAgendaBlockRequest(null)}
+              />}
+              {activeLocation?.id && (canManageShopHours || canManageTeamHours || canManageOwnHours) && <SpecialHoursManager
+                key={"special-hours-" + activeLocation.id}
+                locationId={activeLocation.id}
+                timeZone={activeLocation.timezone || "Europe/Lisbon"}
+                professionals={activeBarbers}
+                canManageShop={canManageShopHours}
+                canManageTeam={canManageTeamHours}
+                ownProfessionalId={canManageOwnHours && operationalProfessionalId ? operationalProfessionalId : undefined}
+              />}
+            </div>
             <WeeklyAgenda
               weekStartDate={agendaWeekStart}
               onPreviousWeek={() => setAgendaWeekStart((week) => addDays(week, -7))}
@@ -6266,12 +6267,9 @@ export default function Admin() {
                 </CardContent>
               ) : (
                 <CardContent className="space-y-4 p-4 md:p-5">
-                <div className="rounded-xl border border-white/10 bg-background/40 p-4">
-                  <div className="mb-3 flex items-center gap-2">
-                    <Clock className="h-4 w-4 text-primary" />
-                    <h3 className="font-bold text-white">{adminCopy.schedules.weeklySummary}</h3>
-                  </div>
-                  <div className="grid gap-2 md:grid-cols-2 xl:grid-cols-4">
+                <details className="rounded-xl border border-white/10 bg-background/40 px-3">
+                  <summary className="cursor-pointer py-3 text-sm font-semibold">{adminCopy.schedules.weeklySummary}</summary>
+                  <div className="grid gap-2 pb-3 md:grid-cols-2 xl:grid-cols-4">
                     {weekDays.map((day) => (
                       <div key={day.id} className="flex items-center justify-between gap-3 rounded-lg bg-white/[0.03] px-3 py-2">
                         <span className="text-sm font-medium text-white">{day.short}</span>
@@ -6281,7 +6279,7 @@ export default function Admin() {
                       </div>
                     ))}
                   </div>
-                </div>
+                </details>
 
                 {shopAvailabilityIssues.length > 0 && (
                   <div className="rounded-xl border border-red-500/20 bg-red-500/10 p-4 text-sm text-red-200">

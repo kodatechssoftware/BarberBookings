@@ -35,6 +35,7 @@ test("consultation UI remains read-only for requests and team schedules", async 
     readFile(new URL("../../client/src/components/admin/BarberLocationScheduleDialog.tsx", import.meta.url), "utf8"),
   ]);
   assert.match(admin, /readOnly=\{!canManageAppointmentRequests\}/);
-  assert.match(requests, /!readOnly && \(detail\.status === "pending"/);
+  assert.match(requests, /!readOnly && !loadingDetail && detail && \(detail\.status === "pending" \|\| detail\.status === "proposed"\)/);
+  assert.match(requests, /if \(readOnly\) throw new Error\(/);
   assert.match(schedule, /fieldset disabled=\{save\.isPending \|\| readOnly\}/);
 });

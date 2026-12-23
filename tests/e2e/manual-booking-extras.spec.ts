@@ -967,8 +967,8 @@ test.describe.serial("manual booking Extras", () => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1280, height: 900 });
     await loginAdminPage(page);
-    await page.getByRole("button", { name: "Marcação manual" }).click();
-    let dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    await page.getByRole("button", { name: "Nova marcação" }).click();
+    let dialog = page.getByRole("dialog", { name: "Nova marcação" });
     const extrasSection = dialog.getByTestId("manual-booking-extras");
     const extrasTrigger = dialog.getByTestId("manual-booking-extras-trigger");
     await expect(extrasSection).toBeVisible();
@@ -1058,8 +1058,8 @@ test.describe.serial("manual booking Extras", () => {
     await expect(dialog.getByLabel(`Selecionar ${runtimeExtrasCopy.singularLabel} ${specialExtra.name}`)).not.toBeChecked();
 
     await dialog.getByRole("button", { name: "Fechar" }).click();
-    await page.getByRole("button", { name: "Marcação manual" }).click();
-    dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    await page.getByRole("button", { name: "Nova marcação" }).click();
+    dialog = page.getByRole("dialog", { name: "Nova marcação" });
     await expect(dialog.getByTestId("manual-booking-extras-trigger")).toHaveAttribute("aria-expanded", "false");
     await dialog.getByTestId("manual-booking-extras-trigger").click();
     await expect(dialog.getByLabel(`Selecionar ${runtimeExtrasCopy.singularLabel} ${travelExtra.name}`)).not.toBeChecked();
@@ -1104,9 +1104,9 @@ test.describe.serial("manual booking Extras", () => {
     test.setTimeout(90_000);
     await page.setViewportSize({ width: 1280, height: 900 });
     await loginAdminPage(page);
-    await page.getByRole("button", { name: "Marcação manual" }).click();
+    await page.getByRole("button", { name: "Nova marcação" }).click();
 
-    let dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    let dialog = page.getByRole("dialog", { name: "Nova marcação" });
     await selectDialogOption(page, dialog, 0, barber.name);
     await selectDialogOption(page, dialog, 1, service.name);
     await dialog.getByLabel("Condições especiais desta marcação").click();
@@ -1207,8 +1207,8 @@ test.describe.serial("manual booking Extras", () => {
       extras: [{ extraId: travelExtra.id, amountCents: 550 }],
     });
 
-    await page.getByRole("button", { name: "Marcação manual" }).click();
-    dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    await page.getByRole("button", { name: "Nova marcação" }).click();
+    dialog = page.getByRole("dialog", { name: "Nova marcação" });
     await expect(dialog.getByLabel("Condições especiais desta marcação")).not.toBeChecked();
     await expect(dialog.getByRole("combobox").nth(1)).toContainText("Selecione");
     await expect(dialog.getByTestId("manual-booking-extras-trigger")).toHaveAttribute("aria-expanded", "false");
@@ -1221,8 +1221,8 @@ test.describe.serial("manual booking Extras", () => {
     await dialog.getByRole("button", { name: "Serviço personalizado" }).click();
     await dialog.locator("#manual-booking-custom-service").fill("Draft que deve ser limpo");
     await dialog.getByRole("button", { name: "Fechar" }).click();
-    await page.getByRole("button", { name: "Marcação manual" }).click();
-    dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    await page.getByRole("button", { name: "Nova marcação" }).click();
+    dialog = page.getByRole("dialog", { name: "Nova marcação" });
     await expect(dialog.getByLabel("Condições especiais desta marcação")).not.toBeChecked();
     await expect(dialog.getByRole("combobox").nth(1)).toContainText("Selecione");
   });

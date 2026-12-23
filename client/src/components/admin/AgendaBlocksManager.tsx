@@ -62,13 +62,13 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
   const canEdit = (block: AgendaBlock) => block.barberId === null
     ? canCloseShop : canBlockTeam || block.barberId === ownProfessionalId;
 
-  function openCreate(request?: AgendaBlockRequest) {
-    const day = request?.date ? format(request.date, "yyyy-MM-dd") : dateKeyInTimeZone(new Date(), timeZone);
-    const professional = eligible.some((person) => String(person.id) === request?.barberId)
-      ? request!.barberId! : eligible[0] ? String(eligible[0].id) : "shop";
+  function openCreate(request: AgendaBlockRequest) {
+    const day = request.date ? format(request.date, "yyyy-MM-dd") : dateKeyInTimeZone(new Date(), timeZone);
+    const professional = eligible.some((person) => String(person.id) === request.barberId)
+      ? request.barberId! : eligible[0] ? String(eligible[0].id) : "shop";
     if (professional === "shop" && !canCloseShop) return;
     setError("");
-    setForm({ professional, startDate: day, startHour: request?.time || "09:00",
+    setForm({ professional, startDate: day, startHour: request.time || "09:00",
       endDate: day, endHour: "18:00", reason: professional === "shop" ? "Encerramento" : "Ausência" });
   }
 
@@ -156,18 +156,20 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
 
   const visible = blocks.filter((block) => showPast || new Date(block.endTime).getTime() >= Date.now());
 
-  return <section className="rounded-xl border border-border bg-card p-3 sm:p-4" aria-label="Bloqueios da agenda">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-semibold">Bloqueios da agenda</h3>
-      <div className="flex gap-2">
-        <Button type="button" size="sm" variant="ghost" onClick={() => setShowPast(!showPast)}>{showPast ? "Futuros" : "Histórico"}</Button>
-        {(canCloseShop || eligible.length > 0) && <Button type="button" size="sm" variant="outline" onClick={() => openCreate()}>Novo bloqueio</Button>}
+  return <section className={`min-w-0 rounded-xl border border-border bg-card px-3 py-1.5 ${visible.length ? "col-span-full" : ""}`} aria-label="Bloqueios da agenda">
+    <div className="flex items-center justify-between gap-2">
+      <div>
+        <h3 className="text-sm font-semibold">Bloqueios</h3>
+        {!isLoading && !isError && visible.length === 0 && (
+          <p className="text-xs text-muted-foreground">{showPast ? "Sem registos." : "Sem bloqueios atuais ou futuros."}</p>
+        )}
       </div>
+      <Button type="button" size="sm" variant="ghost" className="min-h-10 shrink-0" aria-pressed={showPast} onClick={() => setShowPast(!showPast)}>{showPast ? "Futuros" : "Histórico"}</Button>
     </div>
-    <p className="mt-2 text-xs text-muted-foreground">Ausências e encerramentos registados como bloqueios. Consulte os bloqueios antigos na grelha e os horários semanais e especiais nas respetivas secções.</p>
-    {isLoading ? <p className="mt-2 text-sm text-muted-foreground">A carregar bloqueios…</p>
-      : isError ? <p role="alert" className="mt-2 text-sm text-red-400">Não foi possível carregar os bloqueios.</p>
-      : visible.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">{showPast ? "Sem registos neste painel." : "Sem bloqueios em curso ou futuros neste painel."}</p>
+    {showPast && <p className="mb-2 text-xs text-muted-foreground">Os bloqueios antigos registados como marcações estão na grelha.</p>}
+    {isLoading ? <p role="status" className="text-sm text-muted-foreground">A carregar bloqueios…</p>
+      : isError ? <p role="alert" className="text-sm text-red-400">Não foi possível carregar os bloqueios.</p>
+      : visible.length === 0 ? null
       : <ul className="mt-2 divide-y divide-border">{visible.map((block) => (
         <li key={block.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <div className="min-w-0">

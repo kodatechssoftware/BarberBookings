@@ -746,7 +746,7 @@ function EditAppointmentDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
         <Button data-testid="appointment-action-edit" disabled={disabled} size="sm" variant={emphasized ? "default" : "ghost"}
-          className={emphasized ? "h-9 text-xs text-white" : "h-8 text-xs text-primary hover:text-primary/80"}>
+          className={emphasized ? "h-10 text-sm text-white" : "h-10 text-sm text-primary hover:text-primary/80"}>
           <Pencil className="mr-1 h-3.5 w-3.5" /> Editar
         </Button>
       </DialogTrigger>
@@ -1764,12 +1764,12 @@ export function AppointmentDetailsDialog({
   const booked = appointment.status === "booked";
   const canCompleteNow = booked && canChangeStatus && !completeDisabledMessage;
   const callAction = canViewCustomer && contactLinks.tel && (
-    <Button asChild size="sm" variant="outline" className="h-9 border-white/10 text-xs">
+    <Button asChild size="sm" variant="outline" className="h-10 border-white/10 text-sm">
       <a href={contactLinks.tel}><Phone className="mr-1 h-3.5 w-3.5" /> Ligar</a>
     </Button>
   );
   const historyAction = canViewCustomer && (
-    <Button size="sm" variant="outline" onClick={handleOpenHistory} className="h-9 border-white/10 text-xs">
+    <Button size="sm" variant="outline" onClick={handleOpenHistory} className="h-10 border-white/10 text-sm">
       <User className="mr-1 h-3.5 w-3.5" /> Histórico
     </Button>
   );
@@ -1781,7 +1781,7 @@ export function AppointmentDetailsDialog({
       onClick={handleOpenCompletion}
       disabled={Boolean(completeDisabledMessage) || isAppointmentMutationPending}
       title={completeDisabledMessage || "Marcar como feita"}
-      className={cn("h-9 text-xs disabled:cursor-not-allowed disabled:opacity-50",
+      className={cn("h-10 text-sm disabled:cursor-not-allowed disabled:opacity-50",
         isBeautyCompletion && canCompleteNow ? "text-white" : "text-green-300 hover:text-green-200")}
     >
       <CheckCircle className="mr-1 h-3.5 w-3.5" /> {isBeautyCompletion ? "Concluir marcação" : "Feita"}
@@ -1795,14 +1795,14 @@ export function AppointmentDetailsDialog({
       onClick={() => handleStatusChange("no_show")}
       disabled={Boolean(noShowDisabledMessage) || isAppointmentMutationPending}
       title={noShowDisabledMessage || "Marcar falta"}
-      className="h-9 text-xs text-rose-300 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
+      className="h-10 text-sm text-rose-300 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
     >
       Falta
     </Button>
   );
   const cancelAction = booked && canCancelAppointment && (
     <ConfirmAction title="Cancelar marcação?" description={`${appointment.customerName}: a marcação será cancelada e o horário ficará disponível, se elegível.`} confirmLabel="Cancelar marcação" confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90" onConfirm={async () => handleStatusChange("cancelled")}>
-      <Button data-testid="appointment-action-cancel" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-9 text-xs text-red-300 hover:text-red-200">
+      <Button data-testid="appointment-action-cancel" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-10 text-sm text-red-300 hover:text-red-200">
         <XCircle className="mr-1 h-3.5 w-3.5" /> Cancelar
       </Button>
     </ConfirmAction>
@@ -1816,7 +1816,7 @@ export function AppointmentDetailsDialog({
       onConfirm={handleBlockCustomer}
     >
       <Button data-testid="appointment-action-block-customer" disabled={isAppointmentMutationPending} size="sm" variant="ghost"
-        className="h-9 text-xs text-destructive hover:text-red-300">Bloquear</Button>
+        className="h-10 text-sm text-destructive hover:text-red-300">Bloquear</Button>
     </ConfirmAction>
   );
   const editAction = booked && canEditAppointment && (
@@ -1844,7 +1844,7 @@ export function AppointmentDetailsDialog({
         {!booked && historyAction}
         {booked && (historyAction || completeAction || noShowAction || cancelAction || blockAction) && (
           <details className="group/more min-w-0 open:basis-full">
-            <summary className="flex min-h-9 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md px-2 text-xs font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
+            <summary className="flex min-h-10 w-fit cursor-pointer list-none items-center gap-1.5 rounded-md px-2 text-sm font-medium focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary [&::-webkit-details-marker]:hidden">
               Mais ações <ChevronDown className="h-3.5 w-3.5 group-open/more:rotate-180" aria-hidden="true" />
             </summary>
             <div className="flex flex-wrap gap-1.5 rounded-lg border border-border px-2 py-1.5">
@@ -2060,9 +2060,6 @@ export function AppointmentDetailsDialog({
                 <p className="mt-1 font-semibold text-white">
                   {isMultiServiceAppointment ? `${serviceSegments.length} serviços` : serviceName}
                 </p>
-                {!isMultiServiceAppointment && <p className="mt-1 text-xs text-gray-400">
-                  {appointmentExtras.length > 0 ? "Preço do serviço" : "Preço final"}: {formatAppointmentPrice(finalPrice)}
-                </p>}
                 {appointment.manualOutsideHours && (
                   <span className="mt-2 inline-flex rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200">
                     Marcação fora do horário
@@ -2089,7 +2086,7 @@ export function AppointmentDetailsDialog({
                   ...segment, name: segment.serviceNameSnapshot, professionalName: getBarberName(segment.barberId),
                   priceCents: segment.servicePriceCentsSnapshot,
                 })) : [{ name: serviceName, professionalName: getBarberName(appointment.barberId),
-                  startTime: appointment.startTime, durationMinutes: appointment.durationMinutes, priceCents: finalPrice, executionStage: 0 }]} />
+                  startTime: appointment.startTime, durationMinutes: appointment.durationMinutes, executionStage: 0 }]} />
               </section>
             )}
             {(appointment.availabilityWindows?.length ?? 0) > 0 && (
@@ -2116,7 +2113,7 @@ export function AppointmentDetailsDialog({
               </div>
             )}
             <div className="mt-3 space-y-2 rounded-xl border border-white/10 bg-card px-3 py-3 text-sm" data-testid="appointment-price-breakdown">
-              {((!isBeautyCompletion && !isMultiServiceAppointment) || appointmentExtras.length > 0) && (
+              {appointmentExtras.length > 0 && (
                 <div className="flex items-start justify-between gap-4">
                   <span className="min-w-0 break-words text-gray-300">{isMultiServiceAppointment ? "Serviços" : "Serviço"}</span>
                   <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(finalPrice)}</span>
@@ -2133,7 +2130,7 @@ export function AppointmentDetailsDialog({
                   ))}
                 </>
               )}
-              <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-2 font-bold">
+              <div className={cn("flex items-center justify-between gap-4 font-bold", appointmentExtras.length > 0 && "border-t border-white/10 pt-2")}>
                 <span className="text-white">Total</span>
                 <span className="shrink-0 text-primary">{formatAppointmentPrice(appointmentTotal)}</span>
               </div>

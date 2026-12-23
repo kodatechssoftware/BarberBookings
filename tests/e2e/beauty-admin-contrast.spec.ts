@@ -167,12 +167,12 @@ test.describe("Beauty Admin contrast", () => {
       expect(filterStyle.border).not.toBe(filterStyle.background);
       expect(filterStyle.color).not.toBe(filterStyle.background);
 
-      const primaryAction = page.getByRole("button", { name: "Marcação manual" });
+      const primaryAction = page.getByRole("button", { name: "Nova marcação" });
       await expect(primaryAction).toBeVisible();
       const primaryContrast = await contrastRatio(primaryAction, primaryAction);
       expect(primaryContrast.ratio).toBeGreaterThanOrEqual(4.5);
 
-      const secondaryAction = page.getByRole("button", { name: "Ausência" });
+      const secondaryAction = page.getByRole("button", { name: "Bloquear período" });
       const secondaryStyle = await secondaryAction.evaluate((element) => {
         const style = getComputedStyle(element);
         return { background: style.backgroundColor, border: style.borderTopColor };

@@ -81,8 +81,8 @@ export function RequestNotificationSettingsDialog({ locationId }: { locationId: 
   return (
     <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) setDraft(null); }}>
       <DialogTrigger asChild>
-        <Button type="button" variant="outline" size="sm" className="gap-2 border-white/10">
-          <Settings2 className="h-4 w-4" /> Configurar alertas
+        <Button type="button" variant="ghost" size="sm" className="min-h-10 gap-1.5 px-2 text-xs text-muted-foreground" aria-label="Configurar alertas" title="Configurar alertas">
+          <Settings2 className="h-4 w-4" aria-hidden="true" /> <span className="hidden sm:inline">Configurar alertas</span><span className="sm:hidden">Alertas</span>
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto border-white/10 bg-card text-white">

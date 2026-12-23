@@ -471,8 +471,8 @@ test.describe.serial("Beauty service-first and operational service buffers", () 
     ]) {
       await page.setViewportSize(viewport);
       await page.getByRole("tab", { name: "Agenda" }).click();
-      await page.getByRole("button", { name: "Marcação manual" }).click();
-      const dialog = page.getByRole("dialog", { name: "Marcação manual" });
+      await page.getByRole("button", { name: "Nova marcação" }).click();
+      const dialog = page.getByRole("dialog", { name: "Nova marcação" });
       const section = dialog.getByTestId("manual-booking-availability-windows");
       await expect(section).toBeVisible();
       const availabilitySwitch = section.getByRole("switch", { name: "Abrir disponibilidade durante o serviço" });

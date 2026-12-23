@@ -199,7 +199,11 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const auth = await page.request.post("/api/admin/login", { data: { username: "qa-agenda", password } });
         assert.ok(auth.ok(), await auth.text());
         await page.goto("/admin");
-        await page.getByRole("button", { name: "Novo bloqueio", exact: true }).click();
+        const createBlock = page.getByRole("button", { name: "Bloquear período", exact: true });
+        await createBlock.waitFor({ state: "visible" });
+        assert.equal(await createBlock.count(), 1);
+        assert.equal(await page.getByRole("button", { name: /^(Novo bloqueio|Ausência)$/ }).count(), 0);
+        await createBlock.click();
         const dialog = page.getByRole("dialog");
         await dialog.getByLabel("Âmbito").selectOption("shop");
         const closureDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);

@@ -794,9 +794,9 @@ test.describe.serial("manual outside-hours appointment terms", () => {
   test("keeps schedule access and special terms independent on mobile and clears hidden payload", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await loginAdminPage(page);
-    await page.getByRole("button", { name: "Marcação manual" }).click();
+    await page.getByRole("button", { name: "Nova marcação" }).click();
 
-    const dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    const dialog = page.getByRole("dialog", { name: "Nova marcação" });
     const outsideHoursSwitch = dialog.getByLabel("Permitir horários fora do horário normal");
     const specialTermsSwitch = dialog.getByLabel("Condições especiais desta marcação");
     await expect(dialog.getByText("Ative apenas quando precisar de registar uma marcação num horário em que o barbeiro normalmente não trabalha.")).toBeVisible();
@@ -844,7 +844,7 @@ test.describe.serial("manual outside-hours appointment terms", () => {
     expect(submittedPayload).toHaveProperty("startTime");
     expect(submittedPayload).not.toHaveProperty("startTimes");
 
-    await page.getByRole("button", { name: "Marcação manual" }).click();
+    await page.getByRole("button", { name: "Nova marcação" }).click();
     await expect(specialTermsSwitch).not.toBeChecked();
     await expect(dialog.getByTestId("manual-booking-special-terms")).toHaveCount(0);
     await specialTermsSwitch.click();
@@ -883,7 +883,7 @@ test.describe.serial("manual outside-hours appointment terms", () => {
     await appointmentRow.click();
     const dialog = page.getByRole("dialog", { name: "Detalhes da marcação" });
     await expect(dialog.getByText("Produção editorial personalizada")).toBeVisible();
-    await expect(dialog.getByText("Preço final: 30,00 €")).toBeVisible();
+    await expect(dialog.getByTestId("appointment-price-breakdown")).toHaveText(/Total\s*30,00\s*€/);
     await expect(dialog.getByText("Marcação fora do horário")).toBeVisible();
     await page.keyboard.press("Escape");
   });
@@ -911,7 +911,7 @@ test.describe.serial("manual outside-hours appointment terms", () => {
 
     const detailsDialog = page.getByRole("dialog", { name: "Detalhes da marcação" });
     await expect(detailsDialog.getByText("Corte ao domicílio")).toBeVisible();
-    await expect(detailsDialog.getByText("Preço final: 30,00 €")).toBeVisible();
+    await expect(detailsDialog.getByTestId("appointment-price-breakdown")).toHaveText(/Total\s*30,00\s*€/);
     await expect(detailsDialog.getByText("Marcação fora do horário")).toHaveCount(0);
     await detailsDialog.getByRole("button", { name: "Editar" }).click();
 

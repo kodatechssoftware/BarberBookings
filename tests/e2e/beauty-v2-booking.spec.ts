@@ -155,8 +155,8 @@ test("Beauty v2 operational and consultation profiles expose only their approved
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/admin");
-  await expect(page.getByRole("button", { name: "Marcação manual" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Ausência" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Nova marcação" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bloquear período" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Pedidos" })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Custos internos" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Relatórios" })).toHaveCount(0);
@@ -167,8 +167,8 @@ test("Beauty v2 operational and consultation profiles expose only their approved
   profile = "consultation";
   await page.reload();
   await expect(page.getByTestId("consultation-mode-badge")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Marcação manual" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Ausência" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Nova marcação" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Bloquear período" })).toHaveCount(0);
   await page.getByRole("tab", { name: "Pedidos" }).click();
   await page.getByRole("button", { name: "Ver detalhe" }).click();
   const detail = page.getByRole("dialog", { name: "Pedido de marcação" });
@@ -181,7 +181,7 @@ test("Beauty v2 operational and consultation profiles expose only their approved
   await page.keyboard.press("Escape");
 
   await page.getByRole("tab", { name: "Marcações", exact: true }).click();
-  await expect(page.getByRole("button", { name: /Marcação manual/i })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Nova marcação" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: /Editar|Reagendar|Cancelar|Concluir|Falta/i })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Equipa", exact: true }).click();
