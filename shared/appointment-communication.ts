@@ -30,10 +30,11 @@ export type AppointmentCommunication = {
   email: AppointmentEmailStatus | null;
   sms?: AppointmentSmsStatus;
   needsAttention: boolean;
+  channelsUnavailable?: boolean;
 };
 
 export type AppointmentCommunicationOmission =
-  | "no_phone" | "invalid_phone" | "no_email" | "no_consent"
+  | "no_phone" | "invalid_phone" | "no_email" | "invalid_email" | "no_consent"
   | "disabled" | "stale" | "reminder_expired" | "unavailable";
 
 type AppointmentCommunicationActivity = {

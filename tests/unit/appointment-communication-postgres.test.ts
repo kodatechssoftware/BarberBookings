@@ -125,6 +125,15 @@ test("PostgreSQL scopes and deduplicates active communication alerts with a larg
         { appointmentId: 13, notifications: [confirmation] },
       ]);
       assert.deepEqual(await listAlerts(101, now, 101), []);
+      // A future booking without consent or email was never submitted. Keep the event and manual contact option.
+      await pool.query(`
+        INSERT INTO appointments (id, location_id, barber_id, start_time, status, customer_name, customer_phone, cancel_token, notification_revision)
+        VALUES (99,100,100,'2031-06-03 18:00','booked','QA no channel','','fixture-99',2);
+        INSERT INTO appointment_notification_events (appointment_id,event_type,event_key,event_revision,appointment_start_time,whatsapp_status,error_code,email_status,email_error_code,processing_completed_at)
+        VALUES (99,'appointment_confirmation','no-channel-fixture',2,'2031-06-03 18:00','skipped','WHATSAPP_OPT_IN_MISSING','skipped','EMAIL_MISSING',now());
+      `);
+      assert.equal((await listAlerts(100, now)).some(alert => alert.appointmentId === 99), false);
+      assert.equal((await storage.getAppointmentNotificationEvents(99))[0].errorCode, "WHATSAPP_OPT_IN_MISSING");
       // A standalone accepted notification must enter the SQL candidate set after ten minutes.
       await pool.query(`UPDATE appointment_notification_events SET whatsapp_status='accepted',
         whatsapp_attempted_at='2031-06-03 07:51:00', whatsapp_accepted_at='2031-06-03 07:51:00'

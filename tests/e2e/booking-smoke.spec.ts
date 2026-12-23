@@ -7955,7 +7955,7 @@ test("Admin runtime identification, daily counters and mobile navigation stay co
   await loginAdminRequest(request);
   const runtime = await request.get("/api/admin/runtime-status");
   expect(runtime.status()).toBe(200);
-  expect(Object.keys(await runtime.json()).sort()).toEqual(["buildSha", "externalSendingDisabled"]);
+  expect(Object.keys(await runtime.json()).sort()).toEqual(["externalSendingDisabled"]);
   const [professionals, services] = await Promise.all([
     request.get("/api/barbers?includeHidden=true").then(r => r.json()),
     request.get("/api/services?includeHidden=true").then(r => r.json()),
@@ -7979,7 +7979,8 @@ test("Admin runtime identification, daily counters and mobile navigation stay co
   await page.route("**/api/admin/runtime-status", route => route.fulfill({json:{buildSha:"a".repeat(40),externalSendingDisabled:true}}));
   await page.setViewportSize({width:1366,height:900});
   await loginAdmin(page);
-  await expect(page.getByTestId("admin-build-version")).toHaveText("Versão aaaaaaaa");
+  await expect(page.getByTestId("admin-build-version")).toHaveCount(0);
+  await expect(page.getByText("Versão aaaaaaaa")).toHaveCount(0);
   await expect(page.getByText("Envios externos desligados",{exact:true})).toBeVisible();
   await expect(page.getByText("Marcadas hoje",{exact:true}).locator("..").getByText("2",{exact:true})).toBeVisible();
   await expect(page.getByTestId("today-status-breakdown")).toHaveText("1 concluída · 2 canceladas · 1 falta");

@@ -417,34 +417,23 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     assert.ok(contact);
     const alertsPath = "/api/admin/appointment-communication/alerts";
     const alerts = await (await restartedContext.request.get(alertsPath)).json();
-    assert.ok(alerts.some(alert => alert.appointmentId === manualId));
+    assert.ok(!alerts.some(alert => alert.appointmentId === manualId));
+    assert.equal(detail.current[0]?.channelsUnavailable, true);
     for (const resolvedId of [a, b, c]) assert.ok(!alerts.some(alert => alert.appointmentId === resolvedId));
     await adminPage.reload();
-    const intervention = adminPage.getByRole("region", { name: "Comunicações a resolver" });
-    const reveal = intervention.locator("button[aria-controls]").first();
-    await reveal.click();
-    await intervention.getByText("QA Simulation 6", { exact: true }).waitFor();
-    await adminPage.getByRole("tab", { name: "Agenda", exact: true }).click();
-    await adminPage.setViewportSize({ width: 1366, height: 900 });
-    const manualStart = new Date();
-    manualStart.setUTCDate(manualStart.getUTCDate() + 8);
-    const weeksAhead = Math.floor(((new Date().getUTCDay() + 6) % 7 + 8) / 7);
-    for (let week = 0; week < weeksAhead; week++) await adminPage.getByRole("button", { name: "Semana seguinte" }).click();
-    const dateInAgenda = new Intl.DateTimeFormat("pt-PT", {
-      day: "2-digit", month: "2-digit", timeZone: "Europe/Lisbon",
-    }).format(manualStart);
-    await adminPage.getByRole("button", { name: new RegExp(dateInAgenda) }).first().click();
-    const appointmentInAgenda = adminPage.getByRole("button", { name: /QA Simulation 6/ }).filter({
-      has: adminPage.getByText("Comunicação a resolver", { exact: true }),
-    });
-    await appointmentInAgenda.first().waitFor();
+    await adminPage.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await adminPage.getByRole("button", { name: "Próximas" }).click();
+    const omittedBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 6,/ });
+    await omittedBooking.waitFor();
+    assert.equal(await omittedBooking.getByTestId(`appointment-${manualId}-whatsapp-failure`).count(), 0);
+    await omittedBooking.click();
+    await dialog.getByText("Sem canal de comunicação disponível", { exact: true }).waitFor();
+    await dialog.getByRole("button", { name: "Marcar como contactado", exact: true }).waitFor();
     if (capture) for (const width of [390, 1366]) {
       await adminPage.setViewportSize({ width, height: 900 });
-      await intervention.screenshot({ path: path.join(capture, `comunicacoes-a-resolver-${width}.png`), animations: "disabled" });
-      await reveal.click();
-      await adminPage.screenshot({ path: path.join(capture, `agenda-${width}.png`), animations: "disabled" });
-      await reveal.click();
+      await dialog.screenshot({ path: path.join(capture, `sem-canal-${width}.png`), animations: "disabled" });
     }
+    await adminPage.keyboard.press("Escape");
     const attempts = await Promise.all([1, 2].map(() => restartedContext.request.post(detailRoute + "/manual-whatsapp", {
       data: { action:"contacted", eventId:contact.eventId, snapshot:contact.snapshot, method: "phone" },
     })));

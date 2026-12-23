@@ -143,7 +143,7 @@ export function CommunicationAlerts({
                         return <div key={contact.eventId} className="my-1 flex flex-wrap items-center gap-2">
                           <p className="text-xs leading-relaxed text-gray-300">
                             <span className="font-medium text-amber-200">
-                              {communicationKindLabels[kind]} · {waitingForSms ? "SMS por confirmar." : whatsapp === "failed" ? "WhatsApp falhou." : "Comunicação por confirmar."}
+                              {communicationKindLabels[kind]} · {waitingForSms ? "SMS por confirmar." : sms === "failed" ? "SMS não entregue." : whatsapp === "failed" ? "WhatsApp falhou." : whatsapp === "skipped" && (!email || email === "missing" || email === "not_sent") ? "Canais automáticos indisponíveis." : "Comunicação por confirmar."}
                             </span>{" "}
                             {waitingForSms ? "Resultado do SMS ainda desconhecido." : fallbackLabels[email ?? "not_sent"]}
                             {" Verifique se o cliente foi informado."}

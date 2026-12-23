@@ -2123,7 +2123,7 @@ export class DatabaseStorage implements IStorage {
         SELECT to_regclass(${notificationTable("appointment_sms_attempts")}) IS NOT NULL AS ready
       `);
       const attempts = schema.ready ? (await tx.execute(sql`
-        SELECT event_id, status, reserved_at < statement_timestamp() - interval '10 minutes' AS overdue
+        SELECT event_id, status, reason, reserved_at < statement_timestamp() - interval '10 minutes' AS overdue
         FROM ${sql.raw(notificationTable("appointment_sms_attempts"))} WHERE appointment_id=${appointment.id}
       `)).rows : [];
       const smsByEvent = new Map(attempts.map(row => [Number(row.event_id), row]));
@@ -2139,6 +2139,7 @@ export class DatabaseStorage implements IStorage {
         resendDelivery: resendByEvent.get(event.id),
         smsStatus: smsByEvent.get(event.id)?.status as import("@shared/appointment-sms").AppointmentSmsStatus | undefined,
         smsOverdue: smsByEvent.get(event.id)?.overdue === true,
+        smsReason: smsByEvent.get(event.id)?.reason as string | null | undefined,
       }));
       const available = log.action === manualWhatsAppAuditActions.contacted ? contactableNotifications : currentFailedWhatsApp;
       if (!available(current, states, new Date()).some(({ event }) => event.id === eventId)) return false;

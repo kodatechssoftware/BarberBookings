@@ -63,6 +63,7 @@ const omissionLabels: Record<AppointmentCommunicationOmission, string> = {
   no_phone: "Sem número de telemóvel associado à marcação.",
   invalid_phone: "O número de telemóvel associado não é válido para o envio.",
   no_email: "Sem email associado à marcação.",
+  invalid_email: "O email associado à marcação não é válido.",
   no_consent: "Sem autorização WhatsApp registada.",
   disabled: "O envio por este canal estava desativado.",
   stale: "Esta comunicação foi substituída por uma versão mais recente da marcação.",
@@ -122,7 +123,7 @@ function CommunicationChannel({ label, status, tone, omission }: {
 }
 
 function CommunicationRow({
-  kind, whatsapp, email, sms, needsAttention, whatsappOmission, emailOmission, activity, steps, manualContact, scheduledWhatsApp, startTime, revision, children,
+  kind, whatsapp, email, sms, needsAttention, channelsUnavailable, whatsappOmission, emailOmission, activity, steps, manualContact, scheduledWhatsApp, startTime, revision, children,
 }: CommunicationDisplay & { startTime?: string; children?: React.ReactNode }) {
   const whatsappUnsent = whatsappOmission !== undefined;
   const showAttention = needsAttention && !manualContact;
@@ -135,7 +136,7 @@ function CommunicationRow({
     && (!email || email === "pending" || email === "not_sent") && !manualContact && whatsapp !== "delivered" && whatsapp !== "read";
   const sharedOmission = whatsappOmission === emailOmission ? whatsappOmission : undefined;
   const outcome = manualContact ? "Contacto manual efetuado" : scheduledWhatsApp ? "Lembrete agendado"
-    : communicationOutcome({ whatsapp, sms, email });
+    : channelsUnavailable ? "Sem canal de comunicação disponível" : communicationOutcome({ whatsapp, sms, email });
   return (
     <li className="min-w-0 space-y-2 py-3 text-sm first:pt-0 last:pb-0">
       <h4 className="font-medium leading-snug text-white">{communicationKindTitle(kind)}</h4>
