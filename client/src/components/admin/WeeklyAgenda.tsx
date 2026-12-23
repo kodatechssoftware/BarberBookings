@@ -979,7 +979,7 @@ export function WeeklyAgenda({
                         data-testid={`weekly-agenda-day-${key}`}
                         onClick={() => setSelectedDayKey(key)}
                         className={cn(
-                          "flex h-[108px] flex-col items-stretch justify-start rounded-lg border p-3 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
+                          "flex min-h-[108px] min-w-0 flex-col items-stretch rounded-lg border px-3 py-2 text-left transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
                           isSelected
                             ? "brand-selection-ring border-primary bg-primary/10"
                             : "border-white/10 bg-background/50 hover:border-white/20 hover:bg-white/[0.04]",
@@ -989,8 +989,6 @@ export function WeeklyAgenda({
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-white">{format(day, "EEE", { locale: pt })}</p>
                             <p className="text-xs text-gray-500">{format(day, "dd/MM")}</p>
-                          <HolidayLabel date={day} />
-                          <BlockDayLabel blocks={calendarBlocks} date={day} />
                           </div>
                           <span
                             className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-bold uppercase text-gray-200"
@@ -1000,10 +998,12 @@ export function WeeklyAgenda({
                             {countAgendaAppointments(dayAppointments)}
                           </span>
                         </div>
-                        <p className="mt-3 text-[11px] font-semibold uppercase tracking-wide text-gray-500">
+                        <HolidayLabel date={day} />
+                        <BlockDayLabel blocks={calendarBlocks} date={day} />
+                        <p className="mt-auto break-words pt-1 text-[11px] font-semibold uppercase leading-tight tracking-wide text-gray-500">
                           {countAgendaAppointments(dayAppointments) === 0 ? (dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0 ? "Bloqueios" : "Sem registos") : appointmentStatusFilterOptions.find(option => option.value === selectedStatusFilter)?.label}
                         </p>
-                        <div className="mt-2 flex h-3 -space-x-1" aria-hidden={dayAppointments.length === 0}>
+                        <div className="mt-1 flex h-3 shrink-0 -space-x-1" aria-hidden={dayAppointments.length === 0}>
                           {dayAppointments.length > 0 &&
                             dayAppointments.slice(0, 6).map((appointment) => {
                               const barber = barbersById.get(appointment.barberId);
