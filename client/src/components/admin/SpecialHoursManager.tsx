@@ -102,7 +102,7 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
       {!draft && error && <p role="alert" className="text-sm text-red-400">{error}</p>}
     </div>}
     <Dialog open={draft !== null} onOpenChange={(open) => { if (!open && !saving) { setDraft(null); setError(""); } }}>
-      <DialogContent mobileViewportAware className="w-[calc(100%_-_1rem)] max-w-md bg-card text-foreground">
+      <DialogContent mobileViewportAware className="w-[calc(100%_-_1rem)] max-w-md grid-cols-[minmax(0,1fr)] overflow-y-auto bg-card text-foreground">
         {draft && <>
           <DialogHeader><DialogTitle>Horário especial</DialogTitle><DialogDescription>Substitui o horário semanal apenas nesta data.</DialogDescription></DialogHeader>
           <div className="space-y-3">

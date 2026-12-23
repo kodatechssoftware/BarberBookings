@@ -729,7 +729,7 @@ test.describe.serial("manual booking Extras", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(editor).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
-    await page.getByText("Login efetuado com sucesso", { exact: true }).waitFor({ state: "hidden", timeout: 10_000 });
+    await page.getByText("Sessão iniciada com sucesso", { exact: true }).waitFor({ state: "hidden", timeout: 10_000 });
     await editor.screenshot({ path: "test-results/appointment-extras-editor-mobile.png" });
     await editor.getByRole("button", { name: "Guardar alterações" }).click();
     await expect(editor).not.toBeVisible();

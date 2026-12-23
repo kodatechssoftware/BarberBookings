@@ -157,9 +157,10 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
         {(canCloseShop || eligible.length > 0) && <Button type="button" size="sm" variant="outline" onClick={() => openCreate()}>Novo bloqueio</Button>}
       </div>
     </div>
+    <p className="mt-2 text-xs text-muted-foreground">Ausências e encerramentos registados como bloqueios. Consulte os bloqueios antigos na grelha e os horários semanais e especiais nas respetivas secções.</p>
     {isLoading ? <p className="mt-2 text-sm text-muted-foreground">A carregar bloqueios…</p>
       : isError ? <p role="alert" className="mt-2 text-sm text-red-400">Não foi possível carregar os bloqueios.</p>
-      : visible.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">Sem bloqueios neste período.</p>
+      : visible.length === 0 ? <p className="mt-2 text-sm text-muted-foreground">{showPast ? "Sem registos neste painel." : "Sem bloqueios em curso ou futuros neste painel."}</p>
       : <ul className="mt-2 divide-y divide-border">{visible.map((block) => (
         <li key={block.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
           <div className="min-w-0">
@@ -175,7 +176,7 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
     {notice && <p role="status" className="mt-2 text-sm text-foreground">{notice}</p>}
     {!form && error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
     <Dialog open={form !== null} onOpenChange={(open) => { if (!open && !saving) close(); }}>
-      <DialogContent mobileViewportAware className="w-[calc(100%_-_1rem)] max-w-md bg-card text-foreground">
+      <DialogContent mobileViewportAware className="w-[calc(100%_-_1rem)] max-w-md grid-cols-[minmax(0,1fr)] overflow-y-auto bg-card text-foreground">
         {form && <>
           <DialogHeader>
             <DialogTitle>{form.id ? "Editar bloqueio" : "Bloquear período"}</DialogTitle>
