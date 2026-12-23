@@ -25,7 +25,7 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button-custom";
 import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent } from "@/components/ui/card";
-import { Checkbox } from "@/components/ui/checkbox";
+import { BookingConsent } from "@/components/BookingConsent";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -223,6 +223,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [receiptSaveError, setReceiptSaveError] = useState("");
   const idempotencyKey = useRef(crypto.randomUUID());
   const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
+  useEffect(() => setWhatsappOptIn(false), [locationId]);
   const activeLocation = locations.find((location) => location.id === locationId);
   const { data: locationFeatures } = useBeautyV2Features({ enabled: Boolean(activeLocation), locationId });
   const effectiveFeatures = locationFeatures ?? features;
@@ -375,7 +376,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         customerName: name.trim(),
         customerEmail: email.trim() || null,
         customerPhone: toStoredPhone(phone, phoneCountry),
-        whatsappOptIn,
+        whatsappOptIn, smsOptIn: whatsappOptIn,
         idempotencyKey: idempotencyKey.current,
         executionMode: requestedExecutionMode,
         services: selectedFlexiblePlan ? selectedFlexiblePlan.segments.map(({serviceId,barberId})=>({serviceId,barberId})) : completeSelections,
@@ -763,23 +764,11 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           </div>
           <div className="space-y-2 md:col-span-2 lg:col-span-1">
             <Label htmlFor="request-phone" className="text-sm font-semibold text-foreground">{requestCopy.customer.phone} <span aria-hidden="true">*</span></Label>
-            <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
+            <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setWhatsappOptIn(false); setPhone(value); setPhoneCountry(country); }} />
             {contactValidation && contactErrors.phone && <p id="request-phone-error" role="alert" className="text-sm text-destructive">{contactErrors.phone}</p>}
           </div>
         </div>
-        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-background p-4 text-sm">
-          <Checkbox
-            checked={whatsappOptIn}
-            onCheckedChange={(checked) => setWhatsappOptIn(checked === true)}
-            aria-describedby="request-whatsapp-help"
-          />
-          <span className="leading-relaxed text-foreground">
-            <strong className="block font-semibold">Aceito receber atualizações deste pedido por WhatsApp.</strong>
-            <span id="request-whatsapp-help" className="mt-1 block text-xs text-muted-foreground">
-              Opcional. Este consentimento aplica-se apenas a comunicações operacionais sobre esta marcação e não autoriza publicidade.
-            </span>
-          </span>
-        </label>
+        <div className="mt-4"><BookingConsent checked={whatsappOptIn} onChange={setWhatsappOptIn} /></div>
         <div className="mt-4"><BookingPolicies config={runtimeConfig} request /></div>
       </section>
 

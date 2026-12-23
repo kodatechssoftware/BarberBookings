@@ -1,3 +1,4 @@
+import { BookingConsent } from "@/components/BookingConsent";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { normalizePublicBookingLocationSlug } from "@/lib/public-booking-link";
 import { BookingPolicies } from "@/components/BookingPolicies";
@@ -330,6 +331,7 @@ function LegacyBooking() {
   const [selectedLocationId, setSelectedLocationId] = useState<number | null>(() => new URLSearchParams(window.location.search).has("location") ? null : getActiveLocationId());
   const requestedLocationSlug = useMemo(() => normalizePublicBookingLocationSlug(new URLSearchParams(window.location.search).get("location")), []);
   const hasAppliedRequestedLocation = useRef(false);
+  useEffect(() => setWhatsappOptIn(false), [selectedLocationId]);
   const activeLocation = locations.find((location) => location.id === selectedLocationId);
   const hasMultipleLocations = locations.length > 1;
 
@@ -792,7 +794,7 @@ function LegacyBooking() {
         customerName,
         customerEmail: customerEmail || undefined,
         customerPhone: normalizedPhone,
-        whatsappOptIn,
+        whatsappOptIn, smsOptIn: whatsappOptIn,
       });
       saveLastBookingPreference({
         barberId: selectedBarberId,
@@ -1368,6 +1370,7 @@ function LegacyBooking() {
                       countryCode={selectedPhoneCountry}
                       onValueChange={(phone, countryCode) => {
                         setSelectedPhoneCountry(countryCode);
+                        setWhatsappOptIn(false);
                         setCustomerDetails((previous) => ({ ...previous, phone }));
                       }}
                       onBlur={() => markCustomerTouched("phone")}
@@ -1414,10 +1417,7 @@ function LegacyBooking() {
                       </p>
                     )}
                   </div>
-                  <label className="flex items-start gap-3 rounded-xl border border-border p-3 text-sm text-foreground">
-                    <input type="checkbox" className="mt-1 h-4 w-4 accent-primary" checked={whatsappOptIn} onChange={(event) => setWhatsappOptIn(event.target.checked)} />
-                    <span>Quero receber confirmações, lembretes e alterações da marcação por WhatsApp. <span className="block text-xs text-muted-foreground">Opcional. A marcação pode ser concluída sem esta autorização.</span></span>
-                  </label>
+                  <BookingConsent checked={whatsappOptIn} onChange={setWhatsappOptIn} />
                   <BookingPolicies config={runtimeConfig} />
                 </div>
               </BookingStepContent>

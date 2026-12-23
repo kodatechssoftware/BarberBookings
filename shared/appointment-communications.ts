@@ -21,6 +21,10 @@ export type AppointmentCommunicationFailure = {
   eventType: AppointmentCommunicationEventType;
   whatsappStatus: "failed" | "unconfirmed" | "skipped" | "delivered" | "read";
   smsStatus?: AppointmentSmsStatus;
+  whatsappOmission?: string;
+  smsOmission?: string;
+  smsConsentMissing?: boolean;
+  emailOmission?: string;
   smsReconciliationOverdue?: boolean;
   failedAt: string;
   emailStatus: string;

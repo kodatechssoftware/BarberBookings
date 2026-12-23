@@ -330,10 +330,10 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await expect(schedule).toContainText("Em simultâneo");
     await expect(schedule).not.toContainText("1h15");
     await page.getByLabel("Nome *").fill("Cliente QA");
-    if (viewport.width > 1000) {
-      await page.getByLabel(/Aceito receber atualizações deste pedido por WhatsApp/i).check();
-    }
     await page.getByLabel("Telemóvel *").fill("912345678");
+    const channels = page.getByRole("checkbox", { name: /Quero receber confirmações.*WhatsApp ou SMS/ });
+    await expect(channels).not.toBeChecked();
+    if (viewport.width > 1000) await channels.check();
     await page.getByRole("button", { name: "Enviar pedido de marcação" }).click();
     await expect(page.getByRole("heading", { name: "Pedido enviado com sucesso!" })).toBeVisible();
     await expect(page.getByText(/só ficará confirmada depois de o pedido ser aprovado/i)).toBeVisible();
@@ -346,12 +346,12 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
   expect(submitted).toHaveLength(4);
   expect(submitted[0]).toMatchObject({
     executionMode: "parallel",
-    whatsappOptIn: false,
+    whatsappOptIn: false, smsOptIn: false,
     services: [{ serviceId: 11, barberId: 21 }, { serviceId: 12, barberId: 22 }],
   });
-  expect(submitted[1]).toMatchObject({ whatsappOptIn: false });
-  expect(submitted[2]).toMatchObject({ whatsappOptIn: true });
-  expect(submitted[3]).toMatchObject({ whatsappOptIn: true });
+  expect(submitted[1]).toMatchObject({ whatsappOptIn: false, smsOptIn: false });
+  expect(submitted[2]).toMatchObject({ whatsappOptIn: true, smsOptIn: true });
+  expect(submitted[3]).toMatchObject({ whatsappOptIn: true, smsOptIn: true });
   await page.getByRole("button", { name: "Guardar neste dispositivo" }).click();
   await expect(page.getByRole("button", { name: "Consulta guardada" })).toBeVisible();
   await page.route("**/api/appointment-receipts/inspect", async route => {

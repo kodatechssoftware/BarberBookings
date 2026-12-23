@@ -88,8 +88,8 @@ export const beautyBusinessCopy = {
     confirmation: {
       heading: "Marcação Confirmada!",
       reserved: "Obrigado, {customerName}. O seu horário está reservado para {date} às {time}h.",
-      deliveryNotice: "A confirmação e os detalhes da sua marcação serão enviados para o contacto indicado.",
-      deliveryFallbackWithEmail: "Se não receber a confirmação por WhatsApp nos próximos minutos, verifique o seu email. Se ainda assim não receber, contacte diretamente o estabelecimento.",
+      deliveryNotice: "Pode receber a confirmação da marcação por WhatsApp ou SMS.",
+      deliveryFallbackWithEmail: "Se não receber a confirmação no telemóvel, verifique o seu email. Se ainda assim não receber, contacte diretamente o estabelecimento.",
       deliveryFallbackWithoutEmail: "Se não receber a confirmação nos próximos minutos, contacte diretamente o estabelecimento.",
     },
   },

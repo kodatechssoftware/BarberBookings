@@ -577,6 +577,9 @@ export async function createManualSeparatedAppointmentWithPool(
   databasePool: Pool, locationId: number, input: ManualSeparatedAppointmentInput, actor: AppointmentRequestActor,
   options: AppointmentRequestEngineOptions = {},
 ) {
+  if (input.smsOptIn !== undefined && input.smsOptIn !== input.whatsappOptIn) {
+    throw new AppointmentRequestError(400, "INVALID_CONSENT", "Confirme a autorização de comunicações.");
+  }
   const table = tableFactory();
   const client = await databasePool.connect();
   try {
@@ -609,6 +612,12 @@ export async function createManualSeparatedAppointmentWithPool(
       ...input, locationId, startTime, cancelToken: randomUUID(),
       manualCommand: { key: input.commandKey, fingerprint },
     }, { ...options, requiredFeatures: ["multiServiceAppointments"], termsSnapshot: terms });
+    await client.query(`
+      INSERT INTO ${table("appointment_channel_consents")}
+        (location_id,appointment_id,source,notice_version,whatsapp_opt_in,sms_opt_in)
+      VALUES ($1,$2,'admin_manual',$3,$4,$5)
+    `, [locationId, appointment.id, input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1",
+      input.whatsappOptIn, input.smsOptIn === true]);
     await client.query(`
       INSERT INTO ${table("audit_logs")} (
         actor_type, actor_id, actor_name, actor_user_id, actor_professional_id,
@@ -729,6 +738,9 @@ export async function createAppointmentRequestWithPool(
   input: CreateAppointmentRequestInput,
   options: AppointmentRequestEngineOptions = {},
 ) {
+  if (input.smsOptIn !== undefined && input.smsOptIn !== input.whatsappOptIn) {
+    throw new AppointmentRequestError(400, "INVALID_CONSENT", "Confirme a autorização de comunicações.");
+  }
   const table = tableFactory();
   const client = await databasePool.connect();
   try {
@@ -748,6 +760,7 @@ export async function createAppointmentRequestWithPool(
       customerEmail: input.customerEmail ?? null,
       customerPhone: input.customerPhone,
       whatsappOptIn: input.whatsappOptIn,
+      ...(input.smsOptIn !== undefined && { smsOptIn: input.smsOptIn }),
       executionMode,
       services: input.services,
       ...(input.segmentStarts ? { segmentStarts: input.segmentStarts.map((start) => start.toISOString()) } : {}),
@@ -881,6 +894,12 @@ export async function createAppointmentRequestWithPool(
       return { request: mapRequest(request, rows, proposal), reused: true, ...(receipt && { receipt }) };
     }
     const request = created.rows[0];
+    await client.query(`
+      INSERT INTO ${table("appointment_channel_consents")}
+        (location_id,request_id,source,notice_version,whatsapp_opt_in,sms_opt_in)
+      VALUES ($1,$2,'public_request',$3,$4,$5)
+    `, [locationId, request.id, input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1",
+      input.whatsappOptIn, input.smsOptIn === true]);
     if (partial) {
       await client.query(`UPDATE ${table("appointment_requests")} SET partial_overlap = true WHERE id = $1`, [request.id]);
       request.partial_overlap = true;
@@ -1166,6 +1185,10 @@ async function approveLockedRequest(
     await releaseRequestOccupancy(client, table, request.id);
     const terms = agreement?.terms ?? termsForDecision(request, rows, startTime, { proposal });
     const created = await createConfirmedAppointment(client, request, terms, startTime, options);
+    await client.query(`
+      UPDATE ${table("appointment_channel_consents")} SET appointment_id=$1
+      WHERE request_id=$2 AND location_id=$3 AND appointment_id IS NULL
+    `, [created.appointment.id, request.id, request.location_id]);
     await inheritBeautyQaAppointment(client, request.id, created.appointment.id);
     const nextRevision = request.revision + 1;
     const acceptedProposal = agreement ? null : proposal;

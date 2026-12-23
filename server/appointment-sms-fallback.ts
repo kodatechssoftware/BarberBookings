@@ -1,3 +1,4 @@
+import { effectiveSmsConsent } from "./booking-consent";
 import { createHmac, randomUUID } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Pool, PoolClient } from "pg";
@@ -60,6 +61,7 @@ type LockedEvent = {
   location_id: number;
   event_type: AppointmentCommunicationEventType;
   event_revision: number;
+  booking_sms: boolean | null;
   event_created: Date;
   start_time: Date;
   available_at: Date;
@@ -154,6 +156,8 @@ async function lockEvent(client: PoolClient, id: number) {
 async function readEvent(client: PoolClient, id: number) {
   const result = await client.query<LockedEvent>(`
     SELECT e.id, e.appointment_id, a.location_id, e.event_type, e.event_revision,
+      CASE WHEN consent.contact_changed_at IS NOT NULL OR consent.location_id <> a.location_id
+        THEN false ELSE consent.sms_opt_in END AS booking_sms,
       e.created_at AT TIME ZONE 'UTC' AS event_created, e.available_at AT TIME ZONE 'UTC' AS available_at,
       a.start_time AT TIME ZONE 'UTC' AS start_time, a.customer_phone,
       l.timezone, l.name AS location_name,
@@ -169,6 +173,7 @@ async function readEvent(client: PoolClient, id: number) {
           AND r.status IN ('delivered', 'read'))) AS whatsapp_delivered
     FROM ${table("appointment_notification_events")} e
     JOIN ${table("appointments")} a ON a.id = e.appointment_id
+    LEFT JOIN ${table("appointment_channel_consents")} consent ON consent.appointment_id = a.id
     JOIN ${table("locations")} l ON l.id = a.location_id
     LEFT JOIN ${table("services")} service ON service.id = a.service_id
     WHERE e.id = $1
@@ -176,12 +181,15 @@ async function readEvent(client: PoolClient, id: number) {
   return result.rows[0];
 }
 
-async function hasPreference(client: PoolClient, locationId: number, key: string, lock = false) {
+async function hasPreference(client: PoolClient, event: LockedEvent, key: string, lock = false) {
+  const locationId = event.location_id;
+  // Serialize with administrative revocation even when the contact has no preference row yet.
+  if (lock) await client.query("SELECT pg_advisory_xact_lock($1, hashtext($2))", [locationId, key]);
   const result = await client.query<{ opted_in: boolean }>(`
     SELECT opted_in FROM ${table("appointment_sms_preferences")}
     WHERE location_id = $1 AND contact_key = $2 ${lock ? "FOR SHARE" : ""}
   `, [locationId, key]);
-  return result.rows[0]?.opted_in === true;
+  return effectiveSmsConsent(event.booking_sms, result.rows[0]?.opted_in) === true;
 }
 
 const receiptPrecedence = ["pending", "unknown", "accepted", "sent", "failed", "delivered"];
@@ -371,7 +379,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const body = eligibleType ? await message(client, event) : undefined;
       const segments = body ? measureSmsSegments(body).segments : 0;
       let reason = !eligibleType ? "EVENT_TYPE_DISABLED" : segments !== 1 ? "SMS_CONTENT_DOES_NOT_FIT" : !key ? "PHONE_INELIGIBLE" :
-        !await hasPreference(client, event.location_id, key) ? "SMS_OPT_IN_MISSING" : null;
+        !await hasPreference(client, event, key) ? "SMS_OPT_IN_MISSING" : null;
       const { rows: [{ month }] } = await client.query<{ month: string }>(
         `SELECT to_char(timezone($1, $2::timestamptz), 'YYYY-MM-01') AS month`, [policy.businessTimeZone ?? "Europe/Lisbon", at],
       );
@@ -437,7 +445,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
         `, [attempt.id, at]);
         return undefined;
       }
-      if (!skipReason && !await hasPreference(client, event.location_id, key, true)) skipReason = "SMS_OPT_IN_REVOKED";
+      if (!skipReason && !await hasPreference(client, event, key, true)) skipReason = "SMS_OPT_IN_REVOKED";
       if (!skipReason && (attempt.provider !== providerKey || await submissionsPaused(client))) skipReason = "SMS_SUBMISSIONS_PAUSED";
       if (!skipReason) {
         // A charge may have raised the total since this attempt was reserved.

@@ -1,3 +1,4 @@
+import { BookingConsent } from "@/components/BookingConsent";
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from "react";
 import { format, startOfToday } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -1100,7 +1101,7 @@ export function AppointmentBlockDialog({
                     value={blockData.phone}
                     countryCode={blockData.phoneCountryCode}
                     onValueChange={(phone, countryCode) => {
-                      onBlockDataChange({ ...blockData, phone, phoneCountryCode: countryCode });
+                      onBlockDataChange({ ...blockData, communicationOptIn: false, phone, phoneCountryCode: countryCode });
                     }}
                     countryAriaLabel="País do telemóvel da marcação manual"
                     autoComplete="tel"
@@ -1108,9 +1109,9 @@ export function AppointmentBlockDialog({
                     countryButtonClassName="text-primary"
                     inputClassName="text-white"
                   />
-                  <p className="text-xs leading-relaxed text-gray-400">
-                    Com um número válido, a confirmação e as atualizações serão enviadas por WhatsApp.
-                  </p>
+                  {blockData.phone.trim() && <BookingConsent manual series={blockData.isRecurring}
+                    checked={Boolean(blockData.communicationOptIn)}
+                    onChange={(communicationOptIn) => onBlockDataChange({ ...blockData, communicationOptIn })} />}
                 </div>
               )}
             </div>
@@ -1143,7 +1144,7 @@ export function AppointmentBlockDialog({
                   </p>
                 ) : (
                   <p id="manual-booking-email-help" className="text-xs leading-relaxed text-gray-400">
-                    Este email será utilizado como alternativa para receber confirmações e atualizações da marcação caso o envio por WhatsApp não seja possível.
+                    O email pode ser utilizado quando não for possível comunicar por WhatsApp ou SMS.
                   </p>
                 )}
               </div>

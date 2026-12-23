@@ -1,3 +1,4 @@
+import { omissionText } from "./communication-channel-availability";
 import type { Pool, PoolClient } from "pg";
 import { hasNoEligibleCommunicationChannel } from "./communication-channel-availability";
 import {
@@ -109,6 +110,10 @@ function mapFailureRow(row: FailureRow): AppointmentCommunicationFailure {
   });
   return {
     ...(channelsUnavailable && { channelsUnavailable: true }),
+    ...(row.whatsapp_status === "skipped" && { whatsappOmission: omissionText("whatsapp", row.whatsapp_error) }),
+    ...(["SMS_OPT_IN_MISSING","SMS_OPT_IN_REVOKED"].includes(row.sms_reason ?? "") && { smsConsentMissing: true }),
+    ...(row.sms_status === "skipped" && { smsOmission: omissionText("sms", row.sms_reason) }),
+    ...(row.email_status === "skipped" && { emailOmission: omissionText("email", row.email_error) }),
     eventId: Number(row.event_id),
     eventType: row.event_type,
     whatsappStatus: row.whatsapp_status,

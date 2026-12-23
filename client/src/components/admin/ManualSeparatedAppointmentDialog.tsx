@@ -1,3 +1,4 @@
+import { BookingConsent } from "@/components/BookingConsent";
 import { useId, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button-custom";
@@ -54,7 +55,7 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
     mutationFn: async () => {
       if (!chosen) throw new Error("Escolha o horário de cada serviço.");
       return apiRequest("POST", "/api/admin/separated-appointments", {
-        ...contact, customerEmail: contact.customerEmail.trim() || null,
+        ...contact, smsOptIn: contact.whatsappOptIn, customerEmail: contact.customerEmail.trim() || null,
         commandKey, segmentStarts: chosen, services: selections, ...(partial ? { executionMode } : {}),
       }, { headers });
     },
@@ -139,17 +140,13 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
             </label>
             <label className="space-y-1 text-sm font-medium">Telemóvel
               <Input type="tel" required={contact.whatsappOptIn} maxLength={32} value={contact.customerPhone}
-                onChange={(event) => setContact({ ...contact, customerPhone: event.target.value })} />
+                onChange={(event) => setContact({ ...contact, whatsappOptIn: false, customerPhone: event.target.value })} />
             </label>
             <label className="space-y-1 text-sm font-medium">Email
               <Input type="email" maxLength={120} value={contact.customerEmail}
                 onChange={(event) => setContact({ ...contact, customerEmail: event.target.value })} />
             </label>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={contact.whatsappOptIn}
-                onChange={(event) => setContact({ ...contact, whatsappOptIn: event.target.checked })} />
-              A cliente autorizou WhatsApp
-            </label>
+            <BookingConsent manual checked={contact.whatsappOptIn} onChange={(whatsappOptIn) => setContact({ ...contact, whatsappOptIn })} />
           </div>
         </fieldset>
         {create.isError && <p role="alert" className="text-sm text-destructive">{create.error.message}</p>}

@@ -1917,21 +1917,22 @@ export function AppointmentDetailsDialog({
             <div className="mt-3 space-y-1 text-xs text-gray-300">
               {failure.smsStatus && (
                 <>
-                  <p>{failure.whatsappStatus === "read" ? "WhatsApp lido"
+                  <p>{failure.whatsappOmission ?? (failure.whatsappStatus === "read" ? "WhatsApp lido"
                     : failure.whatsappStatus === "delivered" ? "WhatsApp entregue"
                     : failure.whatsappStatus === "skipped" ? "WhatsApp não utilizado"
-                    : failure.whatsappStatus === "failed" ? "WhatsApp não entregue" : "WhatsApp sem confirmação"}</p>
+                    : failure.whatsappStatus === "failed" ? "WhatsApp não entregue" : "WhatsApp sem confirmação")}</p>
                   <p>{failure.smsReconciliationOverdue && ["accepted", "sent", "pending"].includes(failure.smsStatus)
-                    ? `${smsStatusLabels[failure.smsStatus]} · entrega por confirmar` : smsStatusLabels[failure.smsStatus]}</p>
+                    ? `${smsStatusLabels[failure.smsStatus]} · entrega por confirmar` : failure.smsOmission ?? smsStatusLabels[failure.smsStatus]}</p>
                 </>
               )}
               {!failure.smsStatus && failure.whatsappStatus === "read" && <p>WhatsApp lido</p>}
-              <p>{getAlternativeEmailLabel(failure)}</p>
+              {!failure.smsStatus && failure.whatsappOmission && <p>{failure.whatsappOmission}</p>}
+              <p>{failure.emailOmission ?? getAlternativeEmailLabel(failure)}</p>
             </div>
 
             {(isPending || (failure.channelsUnavailable && canRecordContact)) && canViewCustomer && contactLinks.tel && (
               <div className="mt-3 flex flex-wrap gap-2">
-                {contactLinks.sms && (
+                {contactLinks.sms && !failure.smsConsentMissing && (
                   <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
                     <a href={contactLinks.sms} data-testid="appointment-open-sms">
                       <MessageSquareText className="mr-1 h-3.5 w-3.5" /> Abrir SMS

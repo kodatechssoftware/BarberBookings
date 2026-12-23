@@ -1980,6 +1980,7 @@ export const insertAppointmentSchema = createInsertSchema(appointments).omit({
   customerEmail: z.string().trim().email("Indique um email válido.").max(120, "O email não pode ter mais de 120 caracteres.").optional().nullable(),
   customerPhone: bookingPhoneSchema,
   whatsappOptIn: z.boolean().optional().default(false),
+  smsOptIn: z.boolean().optional(),
 });
 export const insertAdminSchema = createInsertSchema(admins).omit({ id: true });
 export const insertUserSchema = createInsertSchema(users).omit({

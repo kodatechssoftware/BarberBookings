@@ -21,6 +21,7 @@ export const createAppointmentRequestSchema = z.object({
     .refine((value) => Boolean(normalizePhoneNumber(value)), supportedPhoneValidationMessage)
     .transform((value) => normalizePhoneNumber(value)),
   whatsappOptIn: z.boolean().optional().default(false),
+  smsOptIn: z.boolean().optional(),
   idempotencyKey: z.string().trim().min(8).max(100),
   executionMode: appointmentRequestExecutionModeSchema.optional().default("sequential"),
   segmentStarts: separatedServiceStartsSchema.optional(),
@@ -32,7 +33,7 @@ export const appointmentRequestRefusalSchema = z.object({
 });
 
 export const manualSeparatedAppointmentSchema = createAppointmentRequestSchema.pick({
-  customerName: true, customerEmail: true, services: true, whatsappOptIn: true,
+  customerName: true, customerEmail: true, services: true, whatsappOptIn: true, smsOptIn: true,
 }).extend({
   customerPhone: z.string().trim().max(32).default("")
     .refine((value) => !value || Boolean(normalizePhoneNumber(value)), supportedPhoneValidationMessage)

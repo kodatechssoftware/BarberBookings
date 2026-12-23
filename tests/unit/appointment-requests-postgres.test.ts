@@ -101,6 +101,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "0046_agenda_blocks.sql",
       "0047_agenda_special_hours.sql",
       "0048_beauty_pending_request_reservations.sql",
+      "0049_booking_channel_consents.sql",
     ]) {
       await copyFile(path.resolve("migrations", migration), path.join(migrationsDirectory, migration));
     }
@@ -244,7 +245,7 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       "SELECT count(*) AS count FROM admin_notifications",
     )).rows[0].count), 0);
 
-    const simpleInput = input("2035-01-04T10:00:00.000Z");
+    const simpleInput = { ...input("2035-01-04T10:00:00.000Z"), smsOptIn: true };
     const simple = await engine.createAppointmentRequestWithPool(pool, 1, simpleInput, options);
     assert.equal(simple.request.status, "pending");
     assert.equal(simple.request.segments.length, 1);
@@ -394,6 +395,9 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
     assert.ok(approved.request.appointmentId);
     const approvedRetry = await engine.approveAppointmentRequestWithPool(pool, simple.request.id, 1, admin, approvalOptions);
     assert.equal(approvedRetry.reused, true);
+    assert.deepEqual((await pool.query("SELECT appointment_id,source,whatsapp_opt_in,sms_opt_in FROM appointment_channel_consents WHERE request_id=$1", [simple.request.id])).rows, [
+      { appointment_id: approved.request.appointmentId, source: "public_request", whatsapp_opt_in: true, sms_opt_in: true }
+    ]);
     assert.equal(approvedRetry.appointment.id, approved.request.appointmentId);
     assert.equal(Number((await pool.query(
       "SELECT count(*) AS count FROM appointments WHERE customer_name = $1",

@@ -51,8 +51,12 @@ export function NotificationOperations({ appointmentId, locationId, canEdit, his
     {preferences && <div className="mt-3 space-y-3">
       {!historyOnly && <section aria-label="Preferências da cliente">
         <p>WhatsApp · {preferences.whatsappOptIn ? "Autorizado" : "Sem autorização"}{!preferences.phoneEligible && " · Sem telefone válido"}</p>
-        <p>SMS · {preferences.smsOptIn === true ? "Autorizado" : preferences.smsOptIn === false ? "Recusado" : "Sem preferência registada"}</p>
+        <p>SMS nesta marcação · {preferences.bookingSmsOptIn ?? preferences.smsOptIn ? "Autorizado" : "Sem autorização"}</p>
+        <p>Preferência SMS do contacto · {preferences.smsOptIn === true ? "Autorizado" : preferences.smsOptIn === false ? "Recusado" : "Sem preferência registada"}</p>
         <p>Email · {preferences.emailEligible ? "Endereço válido" : "Sem endereço válido"}</p>
+        {preferences.bookingSmsOptIn === false && preferences.smsOptIn !== false && (
+          <p>Esta marcação não autoriza SMS, mesmo que o contacto tenha uma preferência geral.</p>
+        )}
         {canEdit && preferences.version && <div className="mt-2 flex flex-wrap items-end gap-2">
           <label className="grid gap-1">
             Origem da indicação da pessoa
@@ -75,7 +79,7 @@ export function NotificationOperations({ appointmentId, locationId, canEdit, his
           <summary className="cursor-pointer">{notificationLabels[event.type]} · {event.type === "appointment_recurring_confirmation" ? `Confirmação da série · Revisão ${event.revision}` : event.current ? "Revisão atual" : `Revisão ${event.revision} · ${date(event.startAt)}`}</summary>
           {event.reminderScheduledAt && <p className="mt-1">Agendado para {date(event.reminderScheduledAt)}.</p>}{!event.reminderScheduledAt && event.activity.length === 0 && <p className="mt-1">Sem tentativas registadas.</p>}
           <ul className="mt-1 space-y-1">
-            {event.activity.map((step, index) => <li key={index}>{date(step.at)} · {channels[step.channel]} · {statusLabels[step.status]}{step.actor ? ` · ${step.actor}` : ""}</li>)}
+            {event.activity.map((step, index) => <li key={index}>{date(step.at)} · {channels[step.channel]} · {step.omission ?? statusLabels[step.status]}{step.actor ? ` · ${step.actor}` : ""}</li>)}
           </ul>
         </details>
       ))}

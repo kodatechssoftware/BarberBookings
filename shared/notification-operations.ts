@@ -14,6 +14,7 @@ export type NotificationPreference = {
   emailEligible: boolean;
   whatsappOptIn: boolean;
   smsOptIn: boolean | null;
+  bookingSmsOptIn?: boolean | null;
   version: string | null;
 };
 
@@ -33,5 +34,5 @@ export type NotificationOperation = {
   current: boolean;
   startAt: string;
   reminderScheduledAt: string | null;
-  activity: { channel: "whatsapp" | "sms" | "email" | "manual"; status: string; at: string; actor?: string }[];
+  activity: { channel: "whatsapp" | "sms" | "email" | "manual"; status: string; at: string; omission?: string; actor?: string }[];
 };

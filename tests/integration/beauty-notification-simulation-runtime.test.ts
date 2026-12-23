@@ -191,8 +191,8 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
       start.setUTCHours(11, 0, 0, 0);
       const customerName = "QA Simulation " + suffix;
       const input = {
-        startTime: start.toISOString(), customerName, customerEmail: suffix === 6 ? undefined : "booking" + suffix + "@example.test",
-        customerPhone: "+44770090050" + suffix, whatsappOptIn: suffix !== 6, idempotencyKey: randomUUID(),
+        startTime: start.toISOString(), customerName, customerEmail: suffix === 6 || suffix === 8 ? undefined : "booking" + suffix + "@example.test",
+        customerPhone: "+44770090050" + (suffix === 8 ? 1 : suffix), whatsappOptIn: suffix !== 6 && suffix !== 7, smsOptIn: suffix !== 6 && suffix !== 7, idempotencyKey: randomUUID(),
         executionMode: "sequential", services: [{ serviceId: 1, barberId: 1 }],
       };
       const creation = await request.post("/api/appointment-requests", { data: input });
@@ -264,6 +264,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     })));
     assert.equal(state.preference.whatsappOptIn, true);
     assert.equal(state.preference.smsOptIn, null);
+    assert.equal(state.preference.bookingSmsOptIn, true);
     assert.ok(state.events.some(event => event.activity.some(step => step.status === "delivered")));
     assert.doesNotMatch(JSON.stringify(state), /contact_key|estimated_cost|monthly|budget|provider_message_id|wamid\./i);
     for (const method of ["GET","PUT"]) {
@@ -344,7 +345,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     assert.equal(await deliveredDialog.getByTestId("appointment-mark-contacted-phone").count(), 0);
     assert.equal(await communicationTitle.count(), 1);
     await communicationTitle.click();
-    await deliveredDialog.getByText("SMS · Autorizado", { exact: true }).waitFor();
+    await deliveredDialog.getByText("Preferência SMS do contacto · Autorizado", { exact: true }).waitFor();
     assert.equal(preferenceReads, 1, "opening the section issues exactly one read");
     const confirmationHistory = deliveredDialog.getByText("Confirmação da marcação · Revisão atual", { exact: true });
     await confirmationHistory.click();
@@ -355,7 +356,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await deliveredDialog.getByLabel("Origem da indicação da pessoa").selectOption("customer_phone");
     await deliveredDialog.getByRole("button", { name: "Registar recusa SMS" }).click();
     await deliveredDialog.getByRole("status").getByText("Preferência guardada.").waitFor();
-    await deliveredDialog.getByText("SMS · Recusado", { exact: true }).waitFor();
+    await deliveredDialog.getByText("Preferência SMS do contacto · Recusado", { exact: true }).waitFor();
     assert.equal(preferenceWrites, 1, "one UI action issues exactly one write");
     assert.equal(preferenceReads, 2, "one read refreshes the preference after the write");
     const updatedAudit = await db.query("SELECT opted_in,source,actor_id FROM appointment_sms_preference_audit WHERE appointment_id=$1 ORDER BY created_at, id", [a]);
@@ -368,7 +369,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await deliveredBooking.click();
     assert.equal(await communicationTitle.count(), 1);
     await communicationTitle.click();
-    await deliveredDialog.getByText("SMS · Recusado", { exact: true }).waitFor();
+    await deliveredDialog.getByText("Preferência SMS do contacto · Recusado", { exact: true }).waitFor();
 
     await adminPage.reload();
     await adminPage.getByRole("tab", { name: "Marcações", exact: true }).click();
@@ -377,7 +378,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await communicationTitle.waitFor();
     assert.equal(await communicationTitle.count(), 1);
     await communicationTitle.click();
-    await deliveredDialog.getByText("SMS · Recusado", { exact: true }).waitFor();
+    await deliveredDialog.getByText("Preferência SMS do contacto · Recusado", { exact: true }).waitFor();
     assert.equal(preferenceWrites, 1);
     const capture = process.env.NOTIFICATION_TEST_SCREENSHOTS;
     if (capture) for (const width of [320,390,1366]) {
@@ -513,6 +514,8 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await omittedBooking.click();
     await dialog.getByText("Sem canal de comunicação disponível", { exact: true }).waitFor();
     await dialog.getByText("Assinalar como contactada", { exact: true }).waitFor();
+    assert.equal(await dialog.getByTestId("appointment-open-sms").count(), 0);
+    await dialog.getByText("Sem autorização SMS.", {exact:true}).first().waitFor();
     if (capture) for (const width of [390, 1366]) {
       await adminPage.setViewportSize({ width, height: 900 });
       await dialog.screenshot({ path: path.join(capture, `sem-canal-${width}.png`), animations: "disabled" });
@@ -522,12 +525,18 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     assert.equal(savedContact.status(), 200, await savedContact.text());
     assert.equal((await db.query("SELECT count(*)::int AS n FROM appointment_communication_followups WHERE appointment_notification_event_id=$1", [omitted.event_id])).rows[0].n, 1);
     assert.equal((await read(omittedId)).email_id, null);
+    const onlyEmail = await book(7, restartedContext.request);
+    const emailOnlyOutcome = await expectOutcome(onlyEmail,"skipped","skipped","sent");
+    assert.equal(emailOnlyOutcome.started_at, null);
+    assert.equal(emailOnlyOutcome.reason, "SMS_OPT_IN_MISSING");
+    const noEmail = await book(8, restartedContext.request);
+    await expectOutcome(noEmail,"failed","delivered","not_needed");
     await stopChild(child);
     await db.query("UPDATE appointment_notification_events SET created_at='2000-01-01' WHERE id=$1", [delivered.event_id]);
     await expectBlocked(simulation, /pre-existing outbox/);
     await start({ ...common, DATABASE_URL: dsn + "/beauty_normal_test", BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "false" }, false);
     assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM appointment_sms_attempts")).rows[0].n, 0);
-    assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 48);
+    assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 49);
     assert.equal(await readFile(blockedPath, "utf8"), "", "the application attempted a non-loopback connection");
   } finally {
     await browser?.close();
