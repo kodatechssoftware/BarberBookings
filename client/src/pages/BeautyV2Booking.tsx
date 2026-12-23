@@ -560,17 +560,20 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             type="button"
             disabled={!canAddService && selections.length > 0}
             onClick={() => addService(service.id)}
-            className="group flex min-h-16 items-start justify-between gap-3 rounded-xl border border-border bg-background p-3 text-left transition hover:border-primary/70 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
+            className="group flex h-full min-w-0 flex-col items-stretch rounded-xl border border-border bg-background p-3 text-left transition hover:border-primary/70 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
           >
-            <span className="min-w-0">
-              <strong className="block text-base leading-tight text-foreground">{service.name}</strong>
-              {service.description && <small className="mt-1 line-clamp-2 block text-sm leading-snug text-muted-foreground">{service.description}</small>}
-              <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-foreground">
-                <ServiceDuration minutes={service.duration} /><span>{money(service.price)}</span>
+            <span className="flex items-center justify-between gap-2">
+              <strong className="min-w-0 text-base leading-tight text-foreground [overflow-wrap:anywhere]">{service.name}</strong>
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/10 text-primary transition group-hover:bg-primary group-hover:text-primary-foreground" aria-hidden="true">
+                <Plus className="h-4 w-4" />
               </span>
             </span>
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/10 text-primary transition group-hover:bg-primary group-hover:text-primary-foreground" aria-hidden="true">
-              <Plus className="h-4 w-4" />
+            {service.description && <small className="mt-1 text-sm leading-5 text-muted-foreground [overflow-wrap:anywhere]">{service.description}</small>}
+            <span className="mt-auto pt-3">
+              <span className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+                <ServiceDuration minutes={service.duration} />
+                <span className="ml-auto whitespace-nowrap text-base font-bold tabular-nums text-foreground">{money(service.price)}</span>
+              </span>
             </span>
           </button>)}</div></section>)}</div>}
         </div>}
