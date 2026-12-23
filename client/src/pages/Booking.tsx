@@ -4,7 +4,7 @@ import { BookingActions } from "@/components/BookingActions";
 import { channelChoice } from "@shared/booking-choice";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { BookingPolicies } from "@/components/BookingPolicies";
-import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, useMemo, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
@@ -290,8 +290,8 @@ const StepIndicator = ({ currentStep }: { currentStep: number }) => {
               {currentStep > i + 1 ? <Check className="h-3 w-3 sm:h-4 sm:w-4" /> : i + 1}
             </div>
             <span className={cn(
-              "px-0.5 text-center text-[10px] font-medium leading-tight transition-colors duration-300 sm:px-1 sm:text-xs",
-              currentStep >= i + 1 ? "text-white" : "text-gray-600"
+              "px-0.5 text-center text-[11px] font-semibold leading-tight transition-colors duration-300 min-[360px]:text-xs sm:px-1 sm:text-sm",
+              currentStep >= i + 1 ? "text-white" : "text-gray-400"
             )}>
               {step}
             </span>
@@ -335,7 +335,7 @@ export default function Booking() {
   const activeLocation = locations.find((location) => location.id === selectedLocationId);
   const hasMultipleLocations = locations.length > 1;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (loadingLocations || locationsError) return;
     if (locations.length > 0 && !hasAppliedRequestedLocation.current) {
       hasAppliedRequestedLocation.current = true;
@@ -477,7 +477,7 @@ export default function Booking() {
           "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border",
           selectedServiceId === service.id ? "border-primary text-primary" : "border-white/20 text-gray-400"
         )}>
-          <Scissors aria-hidden="true" className="h-4 w-4" />
+          {selectedServiceId === service.id ? <Check aria-hidden="true" className="h-4 w-4" /> : <Scissors aria-hidden="true" className="h-4 w-4" />}
         </span>
         <h3 className="min-w-0 text-base font-bold leading-tight text-white [overflow-wrap:anywhere] md:text-lg">{service.name}</h3>
       </div>
@@ -761,6 +761,22 @@ export default function Booking() {
     window.scrollTo(0, 0);
   };
   const handleBack = () => setStep(prev => prev - 1);
+  const renderEditSelection = (target: 1 | 2 | 3, label: string) => {
+    if (recovery.busy || recovery.outcome || recovery.unresolved || draining || createAppointment.isPending) return null;
+    return (
+      <button
+        type="button"
+        className="block min-h-8 text-xs font-medium text-primary underline underline-offset-4"
+        aria-label={`Alterar ${label}`}
+        onClick={() => {
+          setStep(target);
+          window.scrollTo(0, 0);
+        }}
+      >
+        Alterar
+      </button>
+    );
+  };
 
   const handleSubmit = async (notify: boolean) => {
     if (!activeLocation || selectedBarberId === null || !selectedServiceId || !selectedDate || !selectedTime) {
@@ -827,7 +843,8 @@ export default function Booking() {
   };
 
 
-  if (loadingLocations || (locations.length === 1 && !activeLocation)) {
+  const preparingTeam = step === 1 && initialPreference.serviceId !== null && canLoadLocationData && loadingBarbers;
+  if (loadingLocations || (locations.length === 1 && !activeLocation) || preparingTeam) {
     return <PublicBookingLoading />;
   }
 
@@ -1035,7 +1052,7 @@ export default function Booking() {
       <main data-testid="booking-flow" className={cn("mx-auto w-full max-w-6xl flex-1 px-4 pt-5 sm:px-6 sm:pt-7 md:pb-8 lg:px-8", step === 4 ? "pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "pb-28")}>
         <StepIndicator currentStep={step} />
 
-        <AnimatePresence mode="wait">
+        <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={step}
             initial={{ opacity: 0, x: 20 }}
@@ -1047,9 +1064,9 @@ export default function Booking() {
             {/* STEP 1: SELECT BARBER */}
             {step === 1 && (
               <BookingStepContent className="space-y-7 sm:space-y-8">
-                <BookingStepHeading title="Seleciona o barbeiro" description="Escolhe com quem queres marcar." />
+                <BookingStepHeading title="Selecione o barbeiro" description="Escolha um profissional ou marque sem preferência." />
 
-                {loadingBarbers || fetchingBarbers ? (
+                {loadingBarbers ? (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
                     {Array.from({ length: 4 }, (_, i) => <BarberCardSkeleton key={i} />)}
                   </div>
@@ -1068,7 +1085,7 @@ export default function Booking() {
                     visibleBarbers.length === 2 && "md:max-w-4xl md:grid-cols-3",
                     visibleBarbers.length >= 3 && "md:grid-cols-3 lg:grid-cols-4",
                   )}>
-                    <motion.div 
+                    <motion.button type="button" aria-pressed={selectedBarberId === 0}
                       whileHover={{ scale: 1.02 }}
                       whileTap={{ scale: 0.98 }}
                       onClick={() => {
@@ -1076,7 +1093,7 @@ export default function Booking() {
                         setSelectedBarberId(0);
                       }}
                       className={cn(
-                        "min-h-44 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 flex flex-col justify-center items-center text-center p-4 md:min-h-0 md:p-6",
+                        "min-h-44 min-w-0 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary flex flex-col justify-center items-center text-center p-4 md:min-h-0 md:p-6",
                         selectedBarberId === 0 
                           ? "brand-selection-glow border-primary bg-primary/5"
                           : "border-white/5 hover:border-primary/50"
@@ -1095,7 +1112,7 @@ export default function Booking() {
                         "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
                         selectedBarberId === 0 ? "text-primary" : "text-white group-hover:text-primary"
                       )}>Sem preferência</h3>
-                      <p className="text-[10px] md:text-sm text-gray-400">Qualquer barbeiro livre</p>
+                      <p className="text-xs md:text-sm text-gray-400">Qualquer barbeiro livre</p>
                       {selectedBarberId === 0 && (
                         <motion.div 
                           initial={{ scale: 0, opacity: 0 }}
@@ -1105,8 +1122,7 @@ export default function Booking() {
                           <Check className="w-4 h-4 font-bold" />
                         </motion.div>
                       )}
-                    </motion.div>
-
+                    </motion.button>
                     {visibleBarbers.map((barber) => {
                       const avatarSrc = getBarberAvatar(
                         barber,
@@ -1114,7 +1130,7 @@ export default function Booking() {
                       );
                       const fallbackAvatarSrc = getBarberAvatarFallback(barber);
                       return (
-                        <motion.div 
+                        <motion.button type="button" aria-pressed={selectedBarberId === barber.id}
                           key={barber.id}
                           whileHover={{ scale: 1.02 }}
                           whileTap={{ scale: 0.98 }}
@@ -1123,7 +1139,7 @@ export default function Booking() {
                             setSelectedBarberId(barber.id);
                           }}
                           className={cn(
-                            "cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300",
+                            "text-left min-w-0 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
                             selectedBarberId === barber.id 
                               ? "brand-selection-glow border-primary"
                               : "border-white/5 hover:border-primary/50"
@@ -1159,14 +1175,14 @@ export default function Booking() {
                              </motion.div>
                            )}
                         </div>
-                        <div className="p-3 md:p-4 relative bg-card">
+                        <div className="p-3 md:p-4 relative bg-card [overflow-wrap:anywhere]">
                           <h3 className={cn(
                             "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
                             selectedBarberId === barber.id ? "text-primary" : "text-white group-hover:text-primary"
                           )}>{barber.name}</h3>
-                          <p className="text-[10px] md:text-sm text-gray-400">{barber.specialty}</p>
+                          <p className="text-xs md:text-sm text-gray-400">{barber.specialty}</p>
                         </div>
-                      </motion.div>
+                      </motion.button>
                     )})}
                   </div>
                 )}
@@ -1178,7 +1194,7 @@ export default function Booking() {
               <BookingStepContent className="space-y-7 sm:space-y-8">
                 <BookingStepHeading title="Selecione o Serviço" description="O que vamos fazer hoje?" />
 
-                {loadingServices || fetchingServices ? (
+                {loadingServices ? (
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                     {Array.from({ length: 3 }, (_, i) => <ServiceCardSkeleton key={i} />)}
                   </div>
@@ -1242,13 +1258,22 @@ export default function Booking() {
                       locale={pt}
                       modifiers={{
                         hasAvailability: (date) => availableDateKeys.has(format(date, "yyyy-MM-dd")),
+                        shopClosed: (date) => !loadingShopAvailability && !shopAvailabilityError
+                          && isPublicDateAllowed(date) && isShopClosedDate(date),
+                        noSlots: (date) => !loadingInitialAvailability && !initialAvailabilityHasError
+                          && Boolean(bookingWindowAppointments && runtimeConfig && selectedService)
+                          && date >= calendarStart && date <= calendarEnd && isPublicDateAllowed(date)
+                          && !isShopClosedDate(date) && !availableDateKeys.has(format(date, "yyyy-MM-dd")),
                       }}
                       modifiersClassNames={{
                         hasAvailability: "booking-day-available",
+                        shopClosed: "line-through decoration-2",
+                        noSlots: "border border-dashed border-white/40",
                       }}
                       classNames={{
                         day_selected: "bg-primary text-primary-foreground hover:bg-primary hover:text-primary-foreground focus:bg-primary focus:text-primary-foreground",
                         day_today: "bg-white/10 text-white",
+                        day_disabled: "text-muted-foreground disabled:opacity-70",
                         months: "w-full",
                         month: "w-full space-y-4",
                         table: "w-full border-collapse",
@@ -1257,7 +1282,7 @@ export default function Booking() {
                         head_cell: "text-muted-foreground rounded-md w-auto font-normal text-[0.8rem]",
                         cell: "h-11 w-full text-center text-sm p-0 relative",
                         day: cn(
-                          "relative mx-auto h-10 w-10 p-0 pb-1 font-normal aria-selected:opacity-100 hover:bg-white/5 rounded-md transition-colors"
+                          "relative mx-auto h-10 w-10 max-w-full p-0 pb-1 font-normal aria-selected:opacity-100 hover:bg-white/5 rounded-md transition-colors"
                         ),
                       }}
                     />
@@ -1269,9 +1294,10 @@ export default function Booking() {
                           : formatPublicBookingMonthOpeningNotice(bookingMonthOpeningNotice!)}
                       </p>
                     )}
-                    <div className="mt-2 flex items-center justify-center gap-2 text-xs text-gray-300">
-                      <span className="h-1.5 w-1.5 rounded-full bg-primary shadow-[0_0_0.45rem_hsl(var(--primary)/0.45)]" />
-                      <span>Dias com horários disponíveis</span>
+                    <div className="mt-3 flex flex-wrap items-center justify-center gap-x-3 gap-y-2 text-xs text-gray-300">
+                      <span className="inline-flex items-center gap-1.5"><span className="h-1.5 w-1.5 rounded-full bg-primary shadow-[0_0_0.45rem_hsl(var(--primary)/0.45)]" />Disponível</span>
+                      <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="h-3 w-3 rounded-sm border border-dashed border-white/50" />Sem vagas</span>
+                      <span className="inline-flex items-center gap-1"><span aria-hidden="true" className="line-through">12</span>Encerrado</span>
                     </div>
                   </div>
                 </div>
@@ -1328,6 +1354,7 @@ export default function Booking() {
                             <button
                               key={time}
                               disabled={!available}
+                              aria-pressed={selectedTime === time}
                               onClick={() => {
                                 setSelectedTime(prev => prev === time ? null : time);
                                 setLostSlot(null);
@@ -1365,22 +1392,22 @@ export default function Booking() {
             {/* STEP 4: CUSTOMER DETAILS */}
             {step === 4 && (
               <BookingStepContent className="space-y-4 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-start lg:gap-6 lg:space-y-0">
-                <div className="bg-card border border-white/10 rounded-xl p-4 sm:p-5 space-y-3">
-                  <h3 className="font-bold text-lg mb-4 border-b border-white/10 pb-2">Resumo da Marcação</h3>
+                <div className="bg-card border border-white/10 rounded-xl p-4 sm:p-5 space-y-2 sm:space-y-3">
+                  <h3 className="font-bold text-lg mb-2 border-b border-white/10 pb-2">Resumo da Marcação</h3>
                   {activeLocation && <div className="min-w-0 rounded-lg bg-background/50 px-3 py-2 text-sm">
                     <p className="font-medium break-words">{activeLocation.name}</p>
                     <p className="text-xs text-gray-400 break-words">{activeLocation.address}</p>
                   </div>}
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-400">Profissional:</span>
-                    <span className="min-w-0 text-right font-medium break-words">{selectedBarberLabel}</span>
+                  <div className="flex justify-between gap-3 text-sm">
+                    <div className="shrink-0 text-gray-400">Profissional:{renderEditSelection(1, "profissional")}</div>
+                    <span className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">{selectedBarberLabel}</span>
                   </div>
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-400">Serviço:</span>
-                    <span className="min-w-0 text-right font-medium break-words">{selectedService?.name}</span>
+                  <div className="flex justify-between gap-3 text-sm">
+                    <div className="shrink-0 text-gray-400">Serviço:{renderEditSelection(2, "serviço")}</div>
+                    <span className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">{selectedService?.name}</span>
                   </div>
-                  <div className="flex justify-between text-sm">
-                    <span className="text-gray-400">Data e hora:</span>
+                  <div className="flex justify-between gap-3 text-sm">
+                    <div className="shrink-0 text-gray-400">Data e hora:{renderEditSelection(3, "data e hora")}</div>
                     <span className="min-w-0 text-right font-medium">
                       {selectedDate && format(selectedDate, "dd/MM/yyyy")} ·{" "}
                       <span className="whitespace-nowrap">

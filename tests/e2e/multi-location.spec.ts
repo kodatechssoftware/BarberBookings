@@ -248,7 +248,7 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   }
   await page.getByRole("button", { name: "Mudar loja" }).click();
   await page.getByRole("button", { name: initial[0].name }).click();
-  await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
   await expect(page.getByText("Rui Porto", { exact: true })).toHaveCount(0);
   await expect(page.getByText(defaultVisibleBarber.name, { exact: true })).toBeVisible();
   for (const viewport of [

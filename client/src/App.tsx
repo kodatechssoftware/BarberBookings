@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect } from "react";
+import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { Redirect, Switch, Route } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -29,13 +30,22 @@ function PageLoader() {
   );
 }
 
+function BookingRoute() {
+  // Start at the top even when the previous page was scrolled to a service card.
+  useLayoutEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: "instant" });
+  }, []);
+
+  return <Suspense fallback={<PublicBookingLoading />}><Booking /></Suspense>;
+}
+
 function Router() {
   return (
     <Suspense fallback={<PageLoader />}>
       <Switch>
         <Route path="/">{() => <Home />}</Route>
-        <Route path="/book">{() => <Booking />}</Route>
-        <Route path="/booking">{() => <Booking />}</Route>
+        <Route path="/book">{() => <BookingRoute />}</Route>
+        <Route path="/booking">{() => <BookingRoute />}</Route>
         <Route path="/admin/login"><Redirect to="/admin" replace /></Route>
         <Route path="/admin">{() => <Admin />}</Route>
         <Route path="/cancel/:token">{() => <Cancellation />}</Route>

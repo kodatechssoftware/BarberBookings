@@ -726,7 +726,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       }
       try {
         await page.goto(resolvePublicBookingUrl(first.base));
-        await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+        await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
         await page.getByText("Sem preferência", { exact: true }).click();
         await page.getByRole("button", { name: "Seguinte", exact: true }).click();
         const { rows: [serviceName] } = await pool.query("SELECT name FROM services WHERE id = $1", [service.id]);
