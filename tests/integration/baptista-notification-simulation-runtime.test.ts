@@ -431,6 +431,19 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     assert.equal(await omittedBooking.getByTestId(`appointment-${manualId}-whatsapp-failure`).count(), 0);
     await omittedBooking.click();
     await dialog.getByText("Sem canal de comunicação disponível", { exact: true }).waitFor();
+    // Dismissing the explicit confirmation must not record a contact or send a message.
+    let confirmedPrompt = false;
+    let contactWrites = 0;
+    adminPage.on("request", request => {
+      if (request.method() === "POST" && /manual-whatsapp|communication-failures/.test(request.url())) contactWrites++;
+    });
+    adminPage.once("dialog", async prompt => {
+      confirmedPrompt = prompt.type() === "confirm" && prompt.message().includes("não envia mensagens");
+      await prompt.dismiss();
+    });
+    await dialog.getByRole("button", { name: "Marcar como contactado", exact: true }).click();
+    assert.ok(confirmedPrompt);
+    assert.equal(contactWrites, 0);
     await dialog.getByRole("button", { name: "Marcar como contactado", exact: true }).waitFor();
     if (capture) for (const width of [390, 1366]) {
       await adminPage.setViewportSize({ width, height: 900 });

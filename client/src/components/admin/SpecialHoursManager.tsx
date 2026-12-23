@@ -114,9 +114,9 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
         {draft && <>
           <DialogHeader><DialogTitle>Horário especial</DialogTitle><DialogDescription>Substitui o horário semanal apenas nesta data.</DialogDescription></DialogHeader>
           <div className="space-y-3">
-            <label className="block text-sm">Âmbito
+            <label className="block text-sm">A quem se aplica este horário?
               <select disabled={!!draft.id} value={draft.barberId ?? "shop"} onChange={(event) => setDraft({ ...draft, barberId: event.target.value === "shop" ? null : Number(event.target.value) })} className="mt-1 h-10 w-full rounded-md border border-border bg-background px-2">
-                {canManageShop && <option value="shop">Estabelecimento</option>}
+                {canManageShop && <option value="shop">Todo o estabelecimento</option>}
                 {eligible.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
               </select>
             </label>

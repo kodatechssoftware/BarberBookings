@@ -126,21 +126,30 @@ function CommunicationRow({
   kind, whatsapp, email, sms, needsAttention, channelsUnavailable, whatsappOmission, emailOmission, smsOmission, activity, steps, manualContact, scheduledWhatsApp, startTime, revision, children,
 }: CommunicationDisplay & { startTime?: string; children?: React.ReactNode }) {
   const whatsappUnsent = whatsappOmission !== undefined;
-  const showAttention = needsAttention && !manualContact;
+  const delivered = whatsapp === "delivered" || whatsapp === "read" || sms === "delivered"
+    || email === "delivered" || email === "complained";
+  const showAttention = needsAttention && !manualContact && !channelsUnavailable && !delivered;
   const smsLabel = sms && {
     pending: "Pendente", accepted: "Aceite pelo fornecedor", sent: "Enviado",
     delivered: "Entrega confirmada", failed: "Falhou", unknown: "A aguardar confirmação de entrega",
     skipped: "Indisponível", suppressed: "Não enviado",
   }[sms];
   const waitingForSms = sms && ["pending", "accepted", "sent", "unknown"].includes(sms)
-    && (!email || email === "pending" || email === "not_sent") && !manualContact && whatsapp !== "delivered" && whatsapp !== "read";
+    && (!email || email === "pending" || email === "not_sent") && !manualContact && !delivered;
   const sharedOmission = whatsappOmission === emailOmission ? whatsappOmission : undefined;
-  const outcome = manualContact ? "Contacto manual efetuado" : scheduledWhatsApp ? "Lembrete agendado"
+  const outcome = manualContact && !delivered ? "Contacto manual efetuado" : scheduledWhatsApp ? "Lembrete agendado"
     : channelsUnavailable ? "Sem canal de comunicação disponível" : communicationOutcome({ whatsapp, sms, email });
+  const uncertain = waitingForSms || whatsapp === "unknown" || whatsapp === "sent" || whatsapp === "accepted"
+    || email === "sent" || email === "unknown" || email === "delayed";
+  const failed = !manualContact && !delivered && !uncertain && !channelsUnavailable
+    && email !== "pending" && email !== "sending" && whatsapp !== "pending"
+    && (email === "failed" || email === "bounced" || sms === "failed" || (whatsapp === "failed" && !whatsappUnsent));
   return (
     <li className="min-w-0 space-y-2 py-3 text-sm first:pt-0 last:pb-0">
       <h4 className="font-medium leading-snug text-white">{communicationKindTitle(kind)}</h4>
-      <p className="text-xs text-gray-200">{outcome}</p>
+      <p className={cn("text-sm font-medium", delivered ? "text-emerald-200" : "text-gray-200")}>
+        {failed ? "Envio falhado · sem entrega confirmada" : outcome}
+      </p>
       {scheduledWhatsApp && <p className="text-xs text-gray-300"><ReminderTime schedule={scheduledWhatsApp} /></p>}
       {startTime && <p className="text-xs text-gray-300">{revision && `Revisão ${revision} · `}<CommunicationTime at={startTime} /></p>}
       <details className="min-w-0">
@@ -181,9 +190,9 @@ function CommunicationRow({
       {showAttention && (
         <p className="flex items-start gap-1.5 pt-1 text-xs text-amber-200">
           <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>{email === "pending" || email === "sending" || email === "sent"
-            ? "Entrega ao cliente ainda por confirmar."
-            : "Sem entrega confirmada. Verifique se o cliente foi informado."}</span>
+          <span>{uncertain
+            ? "A entrega ainda pode ser confirmada. Verifique com o cliente antes de repetir a mensagem."
+            : "Verifique se o cliente foi informado. Se necessário, contacte-o por outro meio."}</span>
         </p>
       )}
       {manualContact && (
@@ -290,8 +299,8 @@ function ManualWhatsAppContact({ draft, contact, appointment, refresh, handled }
         </label>
         {draft.unavailable ? (
           <p className="text-xs text-gray-300">{draft.unavailable === "no_phone"
-            ? "Sem número válido. Pode copiar a mensagem para outro canal."
-            : "Sem autorização WhatsApp registada. Pode copiar a mensagem para outro canal."}</p>
+            ? "Sem número válido. Copie a mensagem apenas para um canal autorizado."
+            : "Sem autorização para WhatsApp. Utilize apenas um meio de contacto autorizado."}</p>
         ) : (
           <p className="text-xs text-gray-300">Confirme o envio no WhatsApp antes de registar o contacto.</p>
         )}
@@ -322,7 +331,7 @@ export function ManualContactMethodSelect({ value, onChange, disabled }: {
   disabled?: boolean;
 }) {
   return (
-    <label className="grid gap-1 text-xs">
+    <label className="grid min-w-0 gap-1 text-xs">
       Como contactou o cliente?
       <select value={value} onChange={(event) => onChange(event.currentTarget.value as AppointmentManualContactMethod | "")}
         disabled={disabled} className="w-full max-w-52 rounded border border-border bg-background px-2 py-1.5">
@@ -341,10 +350,14 @@ function RecordContactButton({ appointment, contact, disabled }: {
   const mutation = useRecordCommunicationContact(appointment.locationId);
   const [method, setMethod] = useState<AppointmentManualContactMethod | "">("");
   return (
-    <div className="flex flex-wrap items-end gap-2">
+    <div className="flex w-full min-w-0 flex-wrap items-end gap-2">
       <ManualContactMethodSelect value={method} onChange={setMethod} disabled={disabled || mutation.isPending} />
       <Button type="button" size="sm" variant="outline" disabled={disabled || mutation.isPending}
-        onClick={() => mutation.mutate({ appointmentId: appointment.id, ...contact, method: method || undefined })}>
+        onClick={() => {
+          if (window.confirm(communicationKindLabels[contact.kind] + " — já transmitiu esta informação ao cliente? Este registo não envia mensagens.")) {
+            mutation.mutate({ appointmentId: appointment.id, ...contact, method: method || undefined });
+          }
+        }}>
         {mutation.isPending ? "A registar…" : "Marcar como contactado"}
       </Button>
       {mutation.error && <p role="alert" className="text-xs text-amber-200">{mutation.error.message}</p>}
@@ -423,8 +436,8 @@ export function AppointmentCommunicationPanel({
             <ul className="divide-y divide-white/10" aria-label="Comunicação atual">
               {communication.data.current.map((item) => {
                 const manual = communication.data?.manualWhatsApp;
-                const draft = manual?.drafts.find(({ kind }) => kind === item.kind);
-                const contact = communication.data?.contacts?.find(({ kind }) => kind === item.kind);
+                const draft = manual?.drafts.find(({ kind, eventId }) => kind === item.kind && (item.eventId == null || item.eventId === eventId));
+                const contact = communication.data?.contacts?.find(({ kind, eventId }) => kind === item.kind && (item.eventId == null || item.eventId === eventId));
                 const eventId = item.eventId ?? draft?.eventId ?? contact?.eventId;
                 const manualContact = item.manualContact ?? manual?.history.find(
                   ({ action, eventId: auditEventId }) => action === "contacted" && auditEventId === eventId,
@@ -439,7 +452,7 @@ export function AppointmentCommunicationPanel({
                       appointment={appointment}
                       refresh={() => { void communication.refetch(); }}
                     />}
-                    {!readOnly && !draft && contact && <RecordContactButton appointment={appointment} contact={contact} />}
+                    {!readOnly && !draft && contact && <RecordContactButton key={contact.snapshot} appointment={appointment} contact={contact} />}
                   </CommunicationRow>
                 );
               })}

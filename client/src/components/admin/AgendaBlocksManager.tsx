@@ -192,15 +192,16 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
             <DialogDescription>As marcações existentes serão verificadas antes de guardar.</DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
-            <label className="block text-sm">Âmbito
+            <label className="block text-sm">A quem se aplica o bloqueio?
               <select value={form.professional} onChange={(event) => {
                 const professional = event.target.value;
                 setForm({ ...form, professional, reason: professional === "shop" ? "Encerramento" : "Ausência" });
-              }} className="mt-1 h-10 w-full rounded-md border border-border bg-background px-2">
+              }} className="mt-1 h-10 w-full min-w-0 max-w-full rounded-md border border-border bg-background px-2">
                 {eligible.map((professional) => <option key={professional.id} value={professional.id}>{professional.name}</option>)}
-                {canCloseShop && <option value="shop">Encerrar todo o estabelecimento</option>}
+                {canCloseShop && <option value="shop">Todo o estabelecimento</option>}
               </select>
             </label>
+            {form.professional === "shop" && <p role="status" className="text-sm font-medium">O estabelecimento fica encerrado neste período para toda a equipa.</p>}
             <Button type="button" size="sm" variant="outline" onClick={() => setForm({ ...form,
               startHour: "00:00", endDate: format(addDays(new Date(form.startDate + "T12:00:00"), 1), "yyyy-MM-dd"), endHour: "00:00" })}>Dia inteiro</Button>
             <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-2">

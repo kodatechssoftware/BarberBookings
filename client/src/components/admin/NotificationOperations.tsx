@@ -37,7 +37,7 @@ export function NotificationOperations({ appointmentId, locationId, canEdit }: P
     {read.isLoading && open && <p className="mt-2">A carregar…</p>}
     {read.isError && <p role="alert" className="mt-2">Não foi possível consultar os dados de comunicação.</p>}
     {preferences && <div className="mt-3 space-y-3">
-      <section aria-label="Preferências da cliente">
+      <section aria-label="Preferências do cliente">
         <p>WhatsApp · {preferences.whatsappOptIn ? "Autorizado" : "Sem autorização"}{!preferences.phoneEligible && " · Sem telefone válido"}</p>
         <p>SMS nesta marcação · {preferences.bookingSmsOptIn ?? preferences.smsOptIn ? "Autorizado" : "Sem autorização"}</p>
         <p>Preferência SMS do contacto · {preferences.smsOptIn === true ? "Autorizado" : preferences.smsOptIn === false ? "Recusado" : "Sem preferência registada"}</p>
@@ -49,10 +49,10 @@ export function NotificationOperations({ appointmentId, locationId, canEdit }: P
         )}
         {canEdit && preferences.version && <div className="mt-2 flex flex-wrap items-end gap-2">
           <label className="grid gap-1">
-            Origem da indicação da pessoa
+            Como é que o cliente indicou a preferência de SMS?
             <select className="max-w-full rounded border border-border bg-background p-1" value={source}
               onChange={event => setSource(event.target.value as Source | "")}>
-              <option value="">Escolher origem</option>
+              <option value="">Selecione uma opção</option>
               <option value="customer_in_person">Presencial</option>
               <option value="customer_phone">Por telefone</option>
               <option value="customer_written">Por escrito</option>

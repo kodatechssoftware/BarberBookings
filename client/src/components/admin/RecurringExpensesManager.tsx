@@ -432,9 +432,9 @@ export function RecurringExpenseOccurrenceDialog({
         </DialogHeader>
         <div className="space-y-4 py-2">
           <div className="space-y-2">
-            <Label>Âmbito</Label>
+            <Label>Que despesas pretende alterar?</Label>
             <Select value={scope} onValueChange={(value) => setScope(value as typeof scope)}>
-              <SelectTrigger aria-label="Âmbito da alteração"><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label="Que despesas pretende alterar?"><SelectValue /></SelectTrigger>
               <SelectContent>
                 <SelectItem value="only">Apenas esta ocorrência</SelectItem>
                 <SelectItem value="following" disabled={Boolean(occurrence && occurrence.scheduledDate <= today)}>Esta e as seguintes</SelectItem>
