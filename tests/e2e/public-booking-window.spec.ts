@@ -102,12 +102,12 @@ test.describe("janela mensal de marcações públicas", () => {
     const noticePattern = /As marcações para .* ficam disponíveis a partir de/;
     await expect(page.getByText(noticePattern)).toHaveCount(0);
 
-    await page.getByRole("button", { name: "Go to next month" }).click();
+    await page.getByRole("button", { name: "Mês seguinte" }).click();
     const octoberNotice = getPublicBookingMonthOpeningNotice(bookingWindow, "2026-10-01");
     expect(octoberNotice).not.toBeNull();
     await expect(page.getByText(formatPublicBookingMonthOpeningNotice(octoberNotice!))).toBeVisible();
 
-    await page.getByRole("button", { name: "Go to previous month" }).click();
+    await page.getByRole("button", { name: "Mês anterior" }).click();
     await expect(page.getByText(noticePattern)).toHaveCount(0);
   });
 

@@ -739,11 +739,11 @@ test.describe("public booking flow", () => {
     await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
     expect(appointmentRequests).toHaveLength(2);
 
-    const nextMonth = page.getByRole("button", { name: "Go to next month" });
+    const nextMonth = page.getByRole("button", { name: "Mês seguinte" });
     if (await nextMonth.isEnabled()) {
       await nextMonth.click();
       expect(appointmentRequests).toHaveLength(2);
-      await page.getByRole("button", { name: "Go to previous month" }).click();
+      await page.getByRole("button", { name: "Mês anterior" }).click();
     }
 
     if (initiallySelectedLabel) {
@@ -805,7 +805,7 @@ test.describe("public booking flow", () => {
       const target = new Date(targetDate + "T12:00:00");
       const initialMonth = new Date();
       while (initialMonth.getFullYear() * 12 + initialMonth.getMonth() < target.getFullYear() * 12 + target.getMonth()) {
-        await page.getByRole("button", { name: "Go to next month" }).click();
+        await page.getByRole("button", { name: "Mês seguinte" }).click();
         initialMonth.setDate(1);
         initialMonth.setMonth(initialMonth.getMonth() + 1);
       }
@@ -2585,7 +2585,7 @@ test.describe("admin navigation", () => {
     await expect(page.getByText("As notas internas do cliente foram atualizadas.").first()).toBeVisible();
     await expectNoHorizontalOverflow(page);
 
-    await mobileDialog.getByRole("button", { name: "Close" }).click();
+    await mobileDialog.getByRole("button", { name: "Fechar" }).click();
     await expect(mobileDialog).not.toBeVisible();
     await page.setViewportSize({ width: 1440, height: 900 });
     await selectAgendaDay(page);
@@ -2883,7 +2883,7 @@ test.describe("admin navigation", () => {
       await expect(dialog.getByRole("button", { name: "07:00", exact: true })).toBeDisabled();
       await page.setViewportSize({ width: 390, height: 844 });
       await expectNoHorizontalOverflow(page);
-      await dialog.getByRole("button", { name: "Close" }).click();
+      await dialog.getByRole("button", { name: "Fechar" }).click();
       await expect(dialog).not.toBeVisible();
 
       const cancelResponse = await request.patch(`/api/appointments/${firstBusy.id}/status`, {
@@ -2909,7 +2909,7 @@ test.describe("admin navigation", () => {
       expect(publicCreateResponse.ok(), await publicCreateResponse.text()).toBe(true);
       const publicAppointment = await saveAppointmentId(`Público sincronizado QA ${suffix}`);
 
-      await dialog.getByRole("button", { name: "Close" }).click();
+      await dialog.getByRole("button", { name: "Fechar" }).click();
       dialog = await openManualBookingFromAgendaSlot(page, publicAppointmentStart, "09:00");
       await selectDialogOption(page, dialog, 0, barber.name);
       await selectDialogOption(page, dialog, 1, shortService.name);

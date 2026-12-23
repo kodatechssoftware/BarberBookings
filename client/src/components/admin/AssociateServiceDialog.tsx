@@ -116,7 +116,7 @@ export function AssociateServiceDialog({ locationName, onChanged }: Props) {
               <div className="space-y-2">
                 <Label htmlFor="associate-service-price">Preço nesta loja (€)</Label>
                 <Input id="associate-service-price" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />
-                <p className="text-xs text-gray-500">Base global: {((selected.basePrice ?? selected.price) / 100).toFixed(2)} €</p>
+                <p className="text-xs text-gray-500">Base global: {((selected.basePrice ?? selected.price) / 100).toLocaleString("pt-PT", { style: "currency", currency: "EUR" })}</p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="associate-service-duration">Duração nesta loja (min)</Label>

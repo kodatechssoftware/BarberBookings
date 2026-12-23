@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
-import { Switch, Route } from "wouter";
+import { Redirect, Switch, Route } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
@@ -37,6 +37,7 @@ function Router() {
         <Route path="/">{() => <Home />}</Route>
         <Route path="/book">{() => <Booking />}</Route>
         <Route path="/booking">{() => <Booking />}</Route>
+        <Route path="/admin/login"><Redirect to="/admin" replace /></Route>
         <Route path="/admin">{() => <Admin />}</Route>
         <Route path="/cancel/:token">{() => <Cancellation />}</Route>
         <Route path="/reschedule/:token">{() => <Reschedule />}</Route>
