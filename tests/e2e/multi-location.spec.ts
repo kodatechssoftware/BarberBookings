@@ -2390,3 +2390,30 @@ test("[multi-location] keeps public booking and Admin location preferences indep
   await page.goto("/admin");
   await expect(managed).toContainText(second.name);
 });
+
+test("[multi-location] avatar cache respects visibility in the selected shop", async ({ request, playwright, baseURL }) => {
+  await loginAdmin(request);
+  const photo = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6bpIAAAAASUVORK5CYII=";
+  const locations = await (await request.get("/api/admin/locations")).json();
+  const headers = { "X-Location-Id": String(locations[0].id) };
+  const creation = await request.post("/api/barbers", { headers, data: {
+    name: "QA avatar location visibility", specialty: "QA", avatar: photo, isVisible: true, serviceIds: [],
+  } });
+  expect(creation.status()).toBe(201);
+  const barber = await creation.json();
+  const anonymous = await playwright.request.newContext({ baseURL, extraHTTPHeaders: headers });
+  const barberPath = `/api/barbers/${barber.id}`;
+  try {
+    const catalogue = await (await anonymous.get("/api/barbers?avatarMode=reference")).json();
+    const avatar = catalogue.find((record: { id: number }) => record.id === barber.id).avatar as string;
+    expect((await anonymous.get(avatar)).headers()["cache-control"]).toBe("private, max-age=86400, immutable");
+    expect((await request.patch(barberPath, { headers, data: { isVisible: false } })).ok()).toBe(true);
+    expect((await anonymous.get(avatar)).status()).toBe(404);
+    const administrative = await request.get(avatar, { headers });
+    expect(administrative.status()).toBe(200);
+    expect(administrative.headers()["cache-control"]).toBe("no-store");
+  } finally {
+    await request.delete(barberPath, { headers });
+    await anonymous.dispose();
+  }
+});
