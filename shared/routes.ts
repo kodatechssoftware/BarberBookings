@@ -178,7 +178,11 @@ export const api = {
       input: z.object({
         barberId: z.string().optional(),
         date: z.string().optional(),
+        startDate: z.string().optional(),
+        endDate: z.string().optional(),
         scope: z.enum(["team", "busy"]).optional(),
+        appointmentId: z.string().optional(),
+        attentionOnly: z.literal("true").optional(),
       }).optional(),
       responses: {
         200: z.array(z.custom<typeof appointments.$inferSelect>()),

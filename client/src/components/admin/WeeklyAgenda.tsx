@@ -716,6 +716,7 @@ export function WeeklyAgenda({
   const handleToday = () => {
     if (onToday) {
       onToday();
+      setSelectedDayKey(getDateKey(new Date()));
       return;
     }
     const todayWeekStart = startOfWeek(new Date(), { weekStartsOn: 1 });

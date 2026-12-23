@@ -1,3 +1,4 @@
+import { isPendingAppointmentCommunicationFailure } from "@shared/appointment-communications";
 import { getAdminRuntimeStatus } from "./admin-runtime-status";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { beautyNotificationSimulation } from "./beauty-notification-simulation-config";
@@ -27,7 +28,7 @@ import {
   type AppointmentInternalCostInput,
   type AppointmentAvailabilityWindowInput,
 } from "./storage";
-import { barberAvatarVersion, decodeBarberAvatar, referencedBarberId } from "./barber-avatars";
+import { loadBarberAvatar, referencedBarberId } from "./barber-avatars";
 import { teamProfileUpdateSchema } from "@shared/team-profiles";
 import {
   getAdminTeamProfile,
@@ -170,6 +171,7 @@ import {
 import {
   AppointmentCommunicationFollowupError,
   attachAppointmentCommunicationFailures,
+  getAppointmentCommunicationFailures,
   markAppointmentCommunicationContacted,
 } from "./appointment-communication-followups";
 import {
@@ -761,7 +763,7 @@ async function getAuditActor(req: Request) {
   const appSession = getAppSession(req);
 
   if (appSession.role === "barber" && appSession.barberId) {
-    const barber = await storage.getBarber(appSession.barberId);
+    const barber = await storage.getBarber(appSession.barberId, { avatarReferences: true });
     return {
       actorType: "barber",
       actorId: appSession.barberId,
@@ -1201,7 +1203,7 @@ async function rejectInvalidAppointmentStatusTransition(
 
 async function getFutureBookedCustomerAppointments(locationId: number, phone: string, email?: string) {
   const now = new Date();
-  return (await storage.getAppointments(undefined, undefined, locationId))
+  return (await storage.getAppointmentsForContact(phone, email ?? "", undefined, locationId))
     .filter((appointment) =>
       appointment.status === "booked" &&
       new Date(appointment.startTime).getTime() >= now.getTime() &&
@@ -1212,7 +1214,7 @@ async function getFutureBookedCustomerAppointments(locationId: number, phone: st
 
 async function getBlacklistAppointmentSummaries(appointments: Appointment[]) {
   const [barbers, services] = await Promise.all([
-    storage.getBarbers(),
+    storage.getBarbers({ avatarReferences: true }),
     storage.getServices(),
   ]);
   const barbersById = new Map(barbers.map((barber) => [barber.id, barber]));
@@ -1295,7 +1297,7 @@ function normalizeBarberEmail<T extends { email?: string | null }>(barberInput: 
 async function findBarberByEmail(email: string, excludedBarberId?: number) {
   const normalizedEmail = email.trim().toLowerCase();
   if (!normalizedEmail) return undefined;
-  return (await storage.getBarbers()).find((barber) =>
+  return (await storage.getBarbers({ avatarReferences: true })).find((barber) =>
     barber.id !== excludedBarberId && barber.email?.trim().toLowerCase() === normalizedEmail,
   );
 }
@@ -1453,6 +1455,13 @@ function validateAppointmentFilters(query: Request["query"]) {
     return "Âmbito de agenda inválido.";
   }
 
+  if (query.appointmentId !== undefined && (typeof query.appointmentId !== "string" || parsePositiveInteger(query.appointmentId) === null)) {
+    return "Identificador de marcação inválido.";
+  }
+  if (query.appointmentId !== undefined && query.scope === "busy") return "Âmbito de agenda inválido.";
+  if (query.attentionOnly !== undefined && query.attentionOnly !== "true") return "Filtro de comunicações inválido.";
+  if (query.attentionOnly !== undefined && (query.appointmentId !== undefined || query.scope === "busy")) return "Filtro de comunicações inválido.";
+
   const barberIdValue = query.barberId;
   if (barberIdValue !== undefined) {
     const barberId = Number(barberIdValue);
@@ -1541,7 +1550,7 @@ function sendAppointmentAvailabilityWindowsError(res: Response, error: unknown) 
   return true;
 }
 
-async function attachAppointmentAvailabilityWindows<T extends Appointment>(
+async function attachAppointmentAvailabilityWindows<T extends { id: number }>(
   appointments: T[],
 ): Promise<Array<T & { availabilityWindows?: Array<{ startTime: Date; endTime: Date }> }>> {
   if (!resolvedBusinessConfig.features.appointmentAvailabilityWindows) return appointments;
@@ -1618,7 +1627,7 @@ async function loadAppointmentServiceSegments(appointmentIds: number[]) {
   }));
 }
 
-async function attachAppointmentServiceSegments<T extends Appointment>(appointments: T[]) {
+async function attachAppointmentServiceSegments<T extends { id: number }>(appointments: T[]) {
   const segments = await loadAppointmentServiceSegments(appointments.map((appointment) => appointment.id));
   const byAppointment = new Map<number, AppointmentServiceSegmentView[]>();
   for (const segment of segments) {
@@ -2834,7 +2843,7 @@ export async function registerRoutes(
     
     let userDetails = {};
     if (role === "barber") {
-      const barber = appSession.barberId ? await storage.getBarber(appSession.barberId) : undefined;
+      const barber = appSession.barberId ? await storage.getBarber(appSession.barberId, { avatarReferences: true }) : undefined;
       if (!barber || barber.isVisible === false || !barber.password) {
         return req.session.destroy((error) => {
           if (error) console.warn("Could not clear invalid barber session:", error);
@@ -2875,7 +2884,7 @@ export async function registerRoutes(
       return res.status(401).json({ message: "Não autorizado" });
     }
 
-    const barber = await storage.getBarber(appSession.barberId);
+    const barber = await storage.getBarber(appSession.barberId, { avatarReferences: true });
     if (barber && barber.isVisible !== false && barber.password) return next();
 
     return req.session.destroy((error) => {
@@ -5157,7 +5166,7 @@ export async function registerRoutes(
   app.get("/api/admin/available-barbers", requireTeamLocationAssignment, async (_req, res) => {
     if (!MULTI_LOCATION_CONFIG.enabled) return res.status(404).json({ message: "Funcionalidade indisponível." });
     const assignedIds = new Set(await getBarberIdsForLocation(Number(res.locals.locationId)));
-    const barbers = await storage.getBarbers();
+    const barbers = await storage.getBarbers({ avatarReferences: true });
     res.json(barbers.filter((barber) => barber.isVisible !== false && !assignedIds.has(barber.id))
       .map((barber) => ({ id: barber.id, name: barber.name, specialty: barber.specialty })));
   });
@@ -5167,7 +5176,7 @@ export async function registerRoutes(
     const barberId = parsePositiveInteger(req.body?.barberId);
     if (barberId === null) return res.status(400).json({ message: TEAM_PUBLIC_COPY.invalidProfessional });
     const locationId = Number(res.locals.locationId);
-    const barber = await storage.getBarber(barberId);
+    const barber = await storage.getBarber(barberId, { avatarReferences: true });
     if (!barber || barber.isVisible === false) return res.status(404).json({ message: TEAM_PUBLIC_COPY.unavailableProfessional });
     const previouslyAssociated = (await getBarberIdsForLocation(locationId, true)).includes(barberId);
     if (previouslyAssociated) {
@@ -5431,7 +5440,7 @@ export async function registerRoutes(
     try {
       const barberId = parsePositiveInteger(req.params.id);
       if (barberId === null) return res.status(400).json({ message: TEAM_PUBLIC_COPY.invalidProfessional });
-      const barber = await storage.getBarber(barberId);
+      const barber = await storage.getBarber(barberId, { avatarReferences: true });
       const locationId = Number(res.locals.locationId);
       if (!barber || !await isBarberAssignedToLocation(barberId, locationId)) {
         return res.status(404).json({ message: TEAM_PUBLIC_COPY.professionalNotFound });
@@ -5476,7 +5485,7 @@ export async function registerRoutes(
         return res.status(400).json({ message: TEAM_PUBLIC_COPY.invalidProfessional });
       }
 
-      const barber = await storage.getBarber(barberId);
+      const barber = await storage.getBarber(barberId, { avatarReferences: true });
       const locationId = Number(res.locals.locationId);
       if (!barber || !await isBarberAssignedToLocation(barberId, locationId, true)) {
         return res.status(404).json({ message: TEAM_PUBLIC_COPY.professionalNotFound });
@@ -5503,7 +5512,7 @@ export async function registerRoutes(
       if (barberId === null) {
         return res.status(400).json({ message: TEAM_PUBLIC_COPY.invalidProfessional });
       }
-      const barber = await storage.getBarber(barberId);
+      const barber = await storage.getBarber(barberId, { avatarReferences: true });
       const locationId = Number(res.locals.locationId);
       if (authRuntimeMode === "canonical") {
         const capability = MULTI_LOCATION_CONFIG.enabled ? "team.assign_location" : "team.manage_global";
@@ -5598,7 +5607,7 @@ export async function registerRoutes(
     try {
       const barberId = parsePositiveInteger(req.params.id);
       if (barberId === null) return res.status(400).json({ message: PUBLIC_CYCLE_COPY.invite.backend.invalidProfessional });
-      const barber = await storage.getBarber(barberId);
+      const barber = await storage.getBarber(barberId, { avatarReferences: true });
       if (!barber || !await isBarberAssignedToLocation(barberId, Number(res.locals.locationId))) {
         return res.status(404).json({ message: PUBLIC_CYCLE_COPY.invite.backend.professionalNotFound });
       }
@@ -5663,7 +5672,7 @@ export async function registerRoutes(
       return res.status(404).json({ message: PUBLIC_CYCLE_COPY.invite.backend.invalidOrExpired });
     }
 
-    const barber = await storage.getBarber(invite.barberId);
+    const barber = await storage.getBarber(invite.barberId, { avatarReferences: true });
     if (!barber || barber.isVisible === false) {
       return res.status(404).json({ message: PUBLIC_CYCLE_COPY.invite.backend.invalidOrExpired });
     }
@@ -5690,7 +5699,7 @@ export async function registerRoutes(
       }
       const { password } = parsedPassword.data;
 
-      const barber = await storage.getBarber(invite.barberId);
+      const barber = await storage.getBarber(invite.barberId, { avatarReferences: true });
       if (!barber || barber.isVisible === false) {
         return res.status(404).json({ message: PUBLIC_CYCLE_COPY.invite.backend.invalidOrExpired });
       }
@@ -6241,7 +6250,7 @@ export async function registerRoutes(
   app.get("/api/barbers/:id/avatar", async (req, res) => {
     const barberId = parsePositiveInteger(req.params.id);
     if (barberId === null) return res.status(400).end();
-    const barber = await storage.getBarber(barberId);
+    const barber = await storage.getBarberAvatarMetadata(barberId);
     const appSession = getAppSession(req);
     const locationId = Number(res.locals.locationId);
     const canonicalContext = getCanonicalRequestAuthContext(req);
@@ -6262,10 +6271,12 @@ export async function registerRoutes(
       || !await isBarberAssignedToLocation(barberId, locationId, canViewTeam || isOwnBarber)) {
       return res.status(404).end();
     }
-    const image = decodeBarberAvatar(barber.avatar);
+    const currentVersion = barber.version;
+    if (!currentVersion) return res.status(404).end();
+    const image = await loadBarberAvatar(barberId, currentVersion, barber.isVisible === true,
+      () => storage.getBarberAvatarData(barberId, currentVersion));
     if (!image) return res.status(404).end();
     const requestedVersion = typeof req.query.v === "string" ? req.query.v : undefined;
-    const currentVersion = barberAvatarVersion(barber.avatar);
     if (barber.isVisible !== false && requestedVersion && requestedVersion === currentVersion) {
       // The URL is content-addressed. Keep it in this browser only: hidden
       // profiles and authenticated reads must never enter shared caches.
@@ -6352,7 +6363,7 @@ export async function registerRoutes(
     const barberId = parsePositiveInteger(req.params.id);
     if (barberId === null) return res.status(400).json({ message: TEAM_PUBLIC_COPY.invalidProfessional });
     const locationId = Number(res.locals.locationId);
-    const barber = await storage.getBarber(barberId);
+    const barber = await storage.getBarber(barberId, { avatarReferences: true });
     if (!barber || !await isBarberAssignedToLocation(barberId, locationId)) {
       return res.status(404).json({ message: TEAM_PUBLIC_COPY.professionalNotFound });
     }
@@ -6378,7 +6389,7 @@ export async function registerRoutes(
       ownerProfessionalId: barberId,
       locationId,
     })) return;
-    const barber = await storage.getBarber(barberId);
+    const barber = await storage.getBarber(barberId, { avatarReferences: true });
     if (!barber || !await isBarberAssignedToLocation(barberId, locationId)) {
       return res.status(404).json({ message: TEAM_PUBLIC_COPY.professionalNotFound });
     }
@@ -6808,13 +6819,35 @@ export async function registerRoutes(
     // segment, not only to the legacy primary professional stored on the parent.
     // Load the location view first and apply the professional filter after the
     // immutable segment snapshots have been attached.
+    const appointmentId = typeof req.query.appointmentId === "string" ? Number(req.query.appointmentId) : undefined;
+    const startDate = req.query.startDate as string | undefined;
+    const endDate = req.query.endDate as string | undefined;
+    const requestedAppointment = appointmentId === undefined ? undefined : await storage.getAppointment(appointmentId);
+    const attentionOnly = req.query.attentionOnly === "true";
+    if (attentionOnly && (authRuntimeMode === "canonical"
+      ? !(canonicalContext && hasCanonicalCapability(canonicalContext, "customers.view_team", locationId)
+        && hasCanonicalCapability(canonicalContext, "agenda.view_team", locationId))
+      : appSession.role !== "admin")) {
+      return res.status(403).json({ message: "Não autorizado" });
+    }
+    const attentionFailures = attentionOnly
+      ? await getAppointmentCommunicationFailures(pool, locationId, undefined, appointmentCommunicationOptions)
+      : undefined;
+    const attentionIds = attentionFailures && Array.from(attentionFailures.entries())
+      .filter(([, failures]) => failures.some(isPendingAppointmentCommunicationFailure))
+      .map(([id]) => id);
     const locationAppointments = await attachAppointmentServiceSegments(
-      await storage.getAppointments(undefined, date, locationId),
+      attentionIds ? await storage.getAppointmentsByIds(attentionIds, locationId)
+        : appointmentId !== undefined ? (requestedAppointment?.locationId === locationId ? [requestedAppointment] : [])
+        : date ? await storage.getAppointments(undefined, date, locationId)
+        : await storage.getAppointmentsRange(undefined, startDate, endDate, locationId),
     );
     const appointments = effectiveBarberId
       ? locationAppointments.filter((appointment) => appointmentIncludesProfessional(appointment, effectiveBarberId))
       : locationAppointments;
-    const appointmentsWithCommunicationFailures = await attachAppointmentCommunicationFailures(
+    const appointmentsWithCommunicationFailures = attentionFailures
+      ? appointments.map((appointment) => ({ ...appointment, communicationFailures: attentionFailures.get(appointment.id) ?? [] }))
+      : await attachAppointmentCommunicationFailures(
       pool,
       locationId,
       appointments,
@@ -6974,7 +7007,7 @@ export async function registerRoutes(
       if (finalBarberId === 0) {
         const locationBarberIds = await getBarberIdsForLocation(locationId);
         const allowedBarberIds = locationBarberIds === undefined ? null : new Set(locationBarberIds);
-        const barbers = (await storage.getBarbers()).filter((barber) => !allowedBarberIds || allowedBarberIds.has(barber.id));
+        const barbers = (await storage.getBarbers({ avatarReferences: true })).filter((barber) => !allowedBarberIds || allowedBarberIds.has(barber.id));
         const existingAppointments = await getAppointmentsForConflictChecks(dateStr);
         
         const visibleBarbers = barbers.filter((barber) =>
@@ -7026,7 +7059,7 @@ export async function registerRoutes(
         })[0];
         finalBarberId = availableBarber.id;
       } else {
-        const selectedBarber = await storage.getBarber(finalBarberId);
+        const selectedBarber = await storage.getBarber(finalBarberId, { avatarReferences: true });
         const locationBarberIds = await getBarberIdsForLocation(locationId);
         if (!selectedBarber?.isVisible || (locationBarberIds !== undefined && !locationBarberIds.includes(finalBarberId))) {
           return res.status(400).json({ message: AGENDA_PUBLIC_COPY.backend.professionalUnavailableOnline });
@@ -7103,7 +7136,7 @@ export async function registerRoutes(
       const service = services.find(s => s.id === input.serviceId);
 
       if (!appointmentNotificationEventsEnabled) runNotificationJob("Booking confirmation", async () => {
-        const barber = await storage.getBarber(finalBarberId);
+        const barber = await storage.getBarber(finalBarberId, { avatarReferences: true });
 
         return sendBookingCreatedNotification({
           appointmentId: appointment.id,
@@ -7264,7 +7297,7 @@ export async function registerRoutes(
 
       const barberIdNumber = Number(barberId);
       const selectedBarber = Number.isInteger(barberIdNumber) && barberIdNumber > 0
-        ? await storage.getBarber(barberIdNumber)
+        ? await storage.getBarber(barberIdNumber, { avatarReferences: true })
         : undefined;
       const locationBarberIds = await getBarberIdsForLocation(locationId);
       if (!selectedBarber || (locationBarberIds !== undefined && !locationBarberIds.includes(barberIdNumber))) {
@@ -7748,12 +7781,12 @@ export async function registerRoutes(
     }
     const effectiveBarberId = barberId === 0 ? undefined : barberId;
     const appointments = await attachAppointmentServiceSegments(await attachAppointmentAvailabilityWindows(date
-      ? await storage.getAppointmentsRange(
+      ? await storage.getBookedAppointmentOccupancy(
           undefined,
           shiftCalendarDateKey(date, -1),
           shiftCalendarDateKey(date, 1),
         )
-      : await storage.getAppointmentsRange(
+      : await storage.getBookedAppointmentOccupancy(
           undefined,
           startDate ? shiftCalendarDateKey(startDate, -1) : startDate,
           endDate ? shiftCalendarDateKey(endDate, 1) : endDate,
@@ -7761,7 +7794,7 @@ export async function registerRoutes(
     const locationBarberIds = await getBarberIdsForLocation(locationId);
     const allowedBarberIds = locationBarberIds === undefined ? null : new Set(locationBarberIds);
     const visibleBarberIds = new Set(
-      (await storage.getBarbers())
+      (await storage.getBarbers({ avatarReferences: true }))
         .filter((barber) => barber.isVisible && (!allowedBarberIds || allowedBarberIds.has(barber.id)))
         .map((barber) => barber.id),
     );
@@ -8158,7 +8191,7 @@ export async function registerRoutes(
       }
 
       if (hasBarberPatch) {
-        const selectedBarber = await storage.getBarber(newBarberId);
+        const selectedBarber = await storage.getBarber(newBarberId, { avatarReferences: true });
         const locationBarberIds = await getBarberIdsForLocation(locationId);
         if (!selectedBarber || (locationBarberIds !== undefined && !locationBarberIds.includes(newBarberId))) {
           return res.status(400).json({ message: AGENDA_PUBLIC_COPY.backend.professionalNotFound });
@@ -8796,7 +8829,7 @@ export async function registerRoutes(
     }
 
     const [barber, service, location, appointmentExtras, serviceSegments] = await Promise.all([
-      storage.getBarber(appointment.barberId),
+      storage.getBarber(appointment.barberId, { avatarReferences: true }),
       appointment.serviceId ? storage.getService(appointment.serviceId) : Promise.resolve(undefined),
       getLocation(appointment.locationId, true),
       storage.getAppointmentExtras([appointment.id]),
@@ -8813,7 +8846,7 @@ export async function registerRoutes(
           })
         : Promise.resolve(false),
       Promise.all(Array.from(new Set(serviceSegments.map((segment) => segment.barberId)))
-        .map(async (professionalId) => [professionalId, (await storage.getBarber(professionalId))?.name || "Profissional"] as const)),
+        .map(async (professionalId) => [professionalId, (await storage.getBarber(professionalId, { avatarReferences: true }))?.name || "Profissional"] as const)),
     ]);
     const segmentProfessionalNames = new Map(segmentProfessionals);
     const price = resolveAppointmentPriceCents(
@@ -9149,7 +9182,7 @@ export async function registerRoutes(
 
     if (!appointmentNotificationEventsEnabled) runNotificationJob("Booking cancellation", async () => {
       const [barber, service] = await Promise.all([
-        storage.getBarber(appointment.barberId),
+        storage.getBarber(appointment.barberId, { avatarReferences: true }),
         appointment.serviceId ? storage.getService(appointment.serviceId) : Promise.resolve(undefined),
       ]);
 
@@ -9244,7 +9277,7 @@ export async function registerRoutes(
     const location = await getLocation(locationId, true);
     const [allAppointments, rawBarbers, allServices, locationBarberIds, businessExpenses] = await Promise.all([
       storage.getAppointments(barberId, undefined, locationId),
-      storage.getBarbers(),
+      storage.getBarbers({ avatarReferences: true }),
       loadLocationServiceCatalogue(locationId, true),
       getBarberIdsForLocation(locationId, true),
       includesBusinessExpenses
@@ -9633,11 +9666,7 @@ export async function registerRoutes(
         context.professionalId,
         locationId,
       )) return false;
-      const professionalAppointments = await storage.getAppointments(
-        context.professionalId,
-        undefined,
-        locationId,
-      );
+      const professionalAppointments = await storage.getAppointmentsForContact(phone, email ?? "", context.professionalId, locationId);
       return professionalAppointments.some((appointment) =>
         customerIdentityMatches(appointment, phone, email, customerNameKey),
       );
@@ -9646,7 +9675,7 @@ export async function registerRoutes(
     if (appSession.role === "admin") return true;
     if (appSession.role !== "barber" || !appSession.barberId) return false;
 
-    const barberAppointments = await storage.getAppointments(Number(appSession.barberId), undefined, locationId);
+    const barberAppointments = await storage.getAppointmentsForContact(phone, email ?? "", Number(appSession.barberId), locationId);
     return barberAppointments.some((appointment) =>
       customerIdentityMatches(appointment, phone, email, customerNameKey),
     );
@@ -9709,9 +9738,8 @@ export async function registerRoutes(
     }
     const locationBarberIds = await getBarberIdsForLocation(locationId, true);
     const allowedBarbers = locationBarberIds === undefined ? null : new Set(locationBarberIds);
-    const [allAppointments, allBarbers, allServices, requestedAppointment] = await Promise.all([
-      storage.getAppointments(barberId, undefined, locationId),
-      storage.getBarbers(),
+    const [allBarbers, allServices, requestedAppointment] = await Promise.all([
+      storage.getBarbers({ avatarReferences: true }),
       loadLocationServiceCatalogue(locationId, true),
       options.appointmentId === undefined
         ? Promise.resolve(undefined)
@@ -9728,10 +9756,7 @@ export async function registerRoutes(
         ownerProfessionalId: requestedAppointment.barberId,
         locationId,
       })) return;
-    const anchorAppointment = requestedAppointment
-      ?? (options.appointmentId === undefined
-        ? undefined
-        : allAppointments.find((appointment) => appointment.id === options.appointmentId));
+    const anchorAppointment = requestedAppointment;
     if (options.appointmentId !== undefined && !anchorAppointment) {
       return res.status(403).json({ message: "Não autorizado" });
     }
@@ -9748,7 +9773,7 @@ export async function registerRoutes(
     const locationServicePrices = new Map(allServices.map((service) => [service.id, service.price]));
 
     const matchingAppointments = (phone || email
-      ? allAppointments.filter((appointment) => customerIdentityMatches(appointment, phone, email, customerNameKey))
+      ? (await storage.getAppointmentsForContact(phone, email, barberId, locationId)).filter((appointment) => customerIdentityMatches(appointment, phone, email, customerNameKey))
       : [anchorAppointment!])
       .sort((a, b) => new Date(b.startTime).getTime() - new Date(a.startTime).getTime());
 
@@ -10018,7 +10043,7 @@ export async function registerRoutes(
     const { endExclusive } = getShopDateBounds(endDateKey);
     const [barbers, appointments, activeLocationBarberIds] = await Promise.all([
       storage.getBarbers({ avatarReferences: true }),
-      storage.getAppointments(undefined, undefined, locationId),
+      storage.getAppointmentsRange(undefined, startDateKey, endDateKey, locationId),
       getBarberIdsForLocation(locationId),
     ]);
     const activeLocationIds = new Set(activeLocationBarberIds);
@@ -10113,9 +10138,9 @@ export async function registerRoutes(
     try {
       const location = await getLocation(locationId, true);
       const [rawBarbers, effectiveServices, allAppointments, businessExpenses, activeLocationBarberIds] = await Promise.all([
-        storage.getBarbers(),
+        storage.getBarbers({ avatarReferences: true }),
         loadLocationServiceCatalogue(locationId, true),
-        storage.getAppointments(selectedBarberId, undefined, locationId),
+        storage.getAppointmentsRange(selectedBarberId, startDateKey, endDateKey, locationId),
         storage.getBusinessExpenses({
           startDate: startDateKey,
           endDate: endDateKey,
@@ -11537,7 +11562,7 @@ async function synchronizePowerhouseDemoData() {
     isActive: true,
   });
 
-  const existingBarbers = await storage.getBarbers();
+  const existingBarbers = await storage.getBarbers({ avatarReferences: true });
   const legacyPrimaryBarber = existingBarbers.find((barber) => barber.name === "Tiago Martins");
   const currentPrimaryBarber = existingBarbers.find((barber) => barber.name === "André");
   const primaryBarber = currentPrimaryBarber

@@ -15,7 +15,7 @@ import {
   useUpdateAppointmentStatus,
 } from "@/hooks/use-appointments";
 import { useQuery } from "@tanstack/react-query";
-import { format, parseISO, startOfToday, subDays } from "date-fns";
+import { format, parseISO, startOfToday, subDays, addDays, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Users, FileDown, Copy, Menu, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Boxes, Inbox, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
@@ -1828,19 +1828,49 @@ export default function Admin() {
   const usesOwnOperationalView = Boolean(
     operationalProfessionalId && !canManageTeamAppointments,
   );
+  const [agendaWeekStart, setAgendaWeekStart] = useState(() => startOfWeek(startOfToday(), { weekStartsOn: 1 }));
+  const agendaStartDate = format(agendaWeekStart, "yyyy-MM-dd");
+  const agendaEndDate = format(addDays(agendaWeekStart, 6), "yyyy-MM-dd");
+  const todayDateKey = format(startOfToday(), "yyyy-MM-dd");
+  const todayIsInWeek = todayDateKey >= agendaStartDate && todayDateKey <= agendaEndDate;
+  const agendaActive = activeTab === "dashboard";
   const appointmentQueryDate = appointmentViewMode === "day" ? format(selectedDateFilter, 'yyyy-MM-dd') : undefined;
-  const { data: appointments, isLoading: isLoadingAppointments, refetch } = useAppointments({ 
-    enabled: user?.authorized === true && canViewTeamAgenda,
+  const { data: appointments, isLoading: isLoadingAppointments } = useAppointments({
+    enabled: user?.authorized === true && canViewTeamAgenda && activeTab === "appointments",
     date: appointmentQueryDate,
+    startDate: appointmentViewMode === "upcoming" ? todayDateKey : undefined,
     barberId: usesOwnOperationalView
       ? String(operationalProfessionalId)
       : (selectedBarberFilter === "all" ? undefined : selectedBarberFilter),
-    refetchInterval: 10000,
+    refetchInterval: 15000,
   });
   const { data: weeklyAppointments, isLoading: isLoadingWeeklyAppointments } = useAppointments({
-    enabled: user?.authorized === true && canViewTeamAgenda,
+    enabled: user?.authorized === true && canViewTeamAgenda && agendaActive,
     scope: canViewTeamAgenda ? "team" : undefined,
-    refetchInterval: 10000,
+    startDate: agendaStartDate,
+    endDate: agendaEndDate,
+    refetchInterval: 15000,
+  });
+  const { data: todayAppointmentsOutsideWeek } = useAppointments({
+    enabled: user?.authorized === true && canViewTeamAgenda && agendaActive && !todayIsInWeek,
+    scope: canViewTeamAgenda ? "team" : undefined,
+    date: todayDateKey,
+    refetchInterval: 15000,
+  });
+  const selectedAppointmentInActiveList = selectedAppointment !== null && (
+    (agendaActive && weeklyAppointments?.some((appointment) => appointment.id === selectedAppointment.id))
+    || (activeTab === "appointments" && appointments?.some((appointment) => appointment.id === selectedAppointment.id))
+  );
+  const { data: selectedAppointmentData } = useAppointments({
+    enabled: user?.authorized === true && canViewTeamAgenda && selectedAppointment !== null && !selectedAppointmentInActiveList,
+    scope: canViewTeamAgenda ? "team" : undefined,
+    appointmentId: selectedAppointment?.id,
+    refetchInterval: selectedAppointment ? 15000 : false,
+  });
+  const { data: reassignmentAppointments } = useAppointments({
+    enabled: user?.authorized === true && canViewTeamAgenda && (barberRemovalCandidate !== null || absenceConflict !== null),
+    scope: canViewTeamAgenda ? "team" : undefined,
+    startDate: format(addDays(startOfToday(), -1), "yyyy-MM-dd"),
   });
   const {
     data: barbers,
@@ -1879,8 +1909,8 @@ export default function Admin() {
   });
   const { data: auditLogs, isLoading: isLoadingAuditLogs } = useQuery<AuditLogItem[]>({
     queryKey: ["/api/admin/audit-logs", { locationId: activeLocationId }],
-    enabled: canViewAudit && !isLoadingAgenda,
-    refetchInterval: 15000,
+    enabled: canViewAudit && agendaActive && !isLoadingAgenda,
+    refetchInterval: 60000,
   });
   const { data: multiLocationConfig } = useRuntimeConfig({ enabled: user?.authorized === true });
   const canManageSingleBeautyLocation = canManageLocations
@@ -1895,10 +1925,16 @@ export default function Admin() {
   const activeLocation = availableLocations.find((location) => location.id === activeLocationId)
     ?? availableLocations.find((location) => location.isDefault)
     ?? availableLocations[0];
-  const agendaBlocksQuery = useAgendaBlocks(activeLocation?.id, user?.authorized === true && canViewTeamAgenda);
+  const agendaBlocksQuery = useAgendaBlocks(activeLocation?.id, user?.authorized === true && canViewTeamAgenda && agendaActive);
   const { data: beautyV2Features } = useBeautyV2Features({
     enabled: user?.authorized === true && businessConfig.vertical === "beauty",
     locationId: activeLocation?.id ?? activeLocationId,
+  });
+  const { data: attentionAppointments } = useAppointments({
+    enabled: user?.authorized === true && canViewTeamAgenda && agendaActive && canViewTeamCustomers && beautyV2Features?.notificationDeliveryStatus === true,
+    scope: "team",
+    attentionOnly: true,
+    refetchInterval: 15000,
   });
   const canManageAppointmentRequests = canManageTeamAppointments
     && beautyV2Features?.appointmentRequests === true;
@@ -1910,13 +1946,13 @@ export default function Admin() {
   )) && beautyV2Features?.appointmentRequests === true;
   const pendingReservations = useQuery<Array<{id:number;requestId:number;locationId:number;barberId:number;startTime:string;endTime:string;revision:number;expiresAt:string}>>({
     queryKey:["admin-request-reservations",activeLocation?.id],
-    enabled:user?.authorized===true && canViewAppointmentRequests && canViewTeamAgenda && Boolean(activeLocation?.id),
+    enabled:user?.authorized===true && agendaActive && canViewAppointmentRequests && canViewTeamAgenda && Boolean(activeLocation?.id),
     queryFn:async()=>{
       const response=await apiFetch("/api/admin/appointment-request-reservations",{headers:locationHeaders(activeLocation?.id)});
       if(!response.ok)throw new Error("Não foi possível consultar os pedidos pendentes.");
       return response.json();
     },
-    refetchInterval:10000,
+    refetchInterval:15000,
   });
   const canManageRequestNotificationSettings = canUseRuntimeCapability(
     user,
@@ -1986,7 +2022,7 @@ export default function Admin() {
   const { data: dashboardData, isLoading: isLoadingDashboard } = useQuery<DashboardData>({
     queryKey: ["/api/admin/dashboard", dashboardDays, dashboardBarberFilter, user?.role, user?.professionalId ?? user?.id, { locationId: activeLocationId }],
     enabled: user?.authorized === true && canUseOwnOrTeamFinance
-      && (organizeBeautyNavigation ? activeTab === "salon-management" : !isLoadingAgenda),
+      && (organizeBeautyNavigation ? activeTab === "salon-management" : agendaActive && !isLoadingAgenda),
     queryFn: async () => {
       const params = new URLSearchParams({ days: dashboardDays });
       if (dashboardBarberFilter !== "all") {
@@ -2074,9 +2110,9 @@ export default function Admin() {
     const list = Array.isArray(weeklyAppointments) ? (weeklyAppointments as AdminAppointment[]) : [];
     return [...list].sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
   }, [weeklyAppointments]);
-  const communicationAlerts = useMemo(() => agendaAppointmentList.flatMap(appointment =>
+  const communicationAlerts = useMemo(() => ((attentionAppointments ?? []) as AdminAppointment[]).flatMap(appointment =>
     (appointment.communicationFailures ?? []).filter(isPendingAppointmentCommunicationFailure)
-      .map(failure => ({ appointment, failure }))), [agendaAppointmentList]);
+      .map(failure => ({ appointment, failure }))), [attentionAppointments]);
   const agendaDisplayAppointmentList = useMemo(() => agendaAppointmentList.flatMap((appointment) => {
     if (!appointment.serviceSegments || appointment.serviceSegments.length < 2) return [appointment];
     return appointment.serviceSegments.map((segment) => ({
@@ -2100,10 +2136,11 @@ export default function Admin() {
       return matchesBarber && matchesStatus;
     });
   }, [agendaDisplayAppointmentList, selectedAgendaStatusFilter, selectedBarberFilter]);
+  const appointmentsForToday = todayIsInWeek ? agendaAppointmentList : (todayAppointmentsOutsideWeek ?? []) as AdminAppointment[];
   const todaySummary = useMemo<TodaySummary>(() => {
     const now = new Date();
     const todayKey = format(startOfToday(), "yyyy-MM-dd");
-    const todayAppointments = agendaAppointmentList.filter((appointment) => {
+    const todayAppointments = appointmentsForToday.filter((appointment) => {
       const matchesDay = format(parseISO(appointment.startTime), "yyyy-MM-dd") === todayKey;
       const matchesBarber = selectedBarberFilter === "all"
         || String(appointment.barberId) === selectedBarberFilter
@@ -2126,12 +2163,12 @@ export default function Admin() {
         .reduce((total, appointment) => total + getAppointmentServicePriceCents(appointment, services), 0),
       nextAppointment,
     };
-  }, [agendaAppointmentList, selectedBarberFilter, services]);
+  }, [appointmentsForToday, selectedBarberFilter, services]);
   const selectedAppointmentDetails = useMemo(() => {
     if (!selectedAppointment) return null;
-    const candidates = [...agendaAppointmentList, ...appointmentList];
+    const candidates = [...(agendaActive ? agendaAppointmentList : []), ...(activeTab === "appointments" ? appointmentList : []), ...((selectedAppointmentData ?? []) as AdminAppointment[])];
     return candidates.find((appointment) => appointment.id === selectedAppointment.id) || selectedAppointment;
-  }, [agendaAppointmentList, appointmentList, selectedAppointment]);
+  }, [agendaActive, activeTab, agendaAppointmentList, appointmentList, selectedAppointmentData, selectedAppointment]);
   const selectedAppointmentIsOwn = Boolean(
     selectedAppointmentDetails
     && operationalProfessionalId
@@ -3047,6 +3084,7 @@ export default function Admin() {
     [
       ...agendaAppointmentList,
       ...appointmentList,
+      ...((reassignmentAppointments ?? []) as AdminAppointment[]),
       ...futureRemovalAppointments,
       ...(absenceConflict?.appointments ?? []),
     ].forEach((appointment) => {
@@ -3068,6 +3106,7 @@ export default function Admin() {
     barberId: number,
     proposedAssignments: Record<number, string> = barberReassignments,
   ) => {
+    if (!reassignmentAppointments) return false;
     const appointmentStart = parseISO(appointment.startTime);
     const startMinutes = timeToMinutes(format(appointmentStart, "HH:mm"));
     const durationMinutes = Math.max(15, appointment.durationMinutes || 30);
@@ -3999,7 +4038,6 @@ export default function Admin() {
         isRecurring: false,
       });
       await Promise.all([
-        refetch(),
         queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/appointments/public"] }),
       ]);
@@ -4058,6 +4096,21 @@ export default function Admin() {
       setIsResolvingManualBookingBlacklistWarning(false);
     }
   };
+
+  const availableAdminTabs = [
+    ...(canViewTeamAgenda ? ["dashboard", "appointments"] : []), ...(canViewAppointmentRequests ? ["appointment-requests"] : []),
+    ...(organizeBeautyNavigation && canUseOwnOrTeamFinance ? ["salon-management"] : []), ...(canPromoteAvailability ? ["promote-availability"] : []),
+    ...(canOpenTeamManagement ? ["barbers"] : []), ...(canOpenCatalogManagement ? ["services"] : []), ...(canManageExtras ? ["extras"] : []),
+    ...(canManageExpenses ? ["internal-costs"] : []), ...(canBlockCustomers ? ["blacklist"] : []), ...(canUseOwnOrTeamReports ? ["reports"] : []),
+    ...(canManageShopHours ? ["settings"] : []), ...(canManageLocations && (multiLocationConfig?.enabled || canManageSingleBeautyLocation) ? ["locations"] : []),
+    ...(usesCanonicalAuth && canManageUsers ? ["users"] : []), ...(canManageBeautyV2Features && notificationLocationId ? ["features"] : []),
+  ];
+  const visibleAdminTab = availableAdminTabs.includes(activeTab) ? activeTab : availableAdminTabs[0] ?? "dashboard";
+  useEffect(() => {
+    if (user?.authorized && multiLocationConfig !== undefined && (beautyV2Features !== undefined || !canViewTeamAgenda) && visibleAdminTab !== activeTab) {
+      setActiveTab(visibleAdminTab);
+    }
+  }, [activeTab, visibleAdminTab, user?.authorized, multiLocationConfig, beautyV2Features, canViewTeamAgenda]);
 
   if (user === null) {
     return <div className="admin-shell min-h-screen bg-background flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
@@ -4345,15 +4398,7 @@ export default function Admin() {
     locations: multiLocationConfig?.enabled ? "Localizações" : "Estabelecimento",
     users: "Utilizadores", features: "Funcionalidades",
   };
-  const availableAdminTabs = [
-    ...(canViewTeamAgenda ? ["dashboard", "appointments"] : []), ...(canViewAppointmentRequests ? ["appointment-requests"] : []),
-    ...(organizeBeautyNavigation && canUseOwnOrTeamFinance ? ["salon-management"] : []), ...(canPromoteAvailability ? ["promote-availability"] : []),
-    ...(canOpenTeamManagement ? ["barbers"] : []), ...(canOpenCatalogManagement ? ["services"] : []), ...(canManageExtras ? ["extras"] : []),
-    ...(canManageExpenses ? ["internal-costs"] : []), ...(canBlockCustomers ? ["blacklist"] : []), ...(canUseOwnOrTeamReports ? ["reports"] : []),
-    ...(canManageShopHours ? ["settings"] : []), ...(canManageLocations && (multiLocationConfig?.enabled || canManageSingleBeautyLocation) ? ["locations"] : []),
-    ...(usesCanonicalAuth && canManageUsers ? ["users"] : []), ...(canManageBeautyV2Features && notificationLocationId ? ["features"] : []),
-  ];
-  const visibleAdminTab = availableAdminTabs.includes(activeTab) ? activeTab : availableAdminTabs[0] ?? "dashboard";
+
   const activeTabIsDaily = ["dashboard", "appointments", "appointment-requests"].includes(visibleAdminTab);
   const hasSecondaryAdminAreas = canPromoteAvailability || (organizeBeautyNavigation && canUseOwnOrTeamFinance) || canOpenTeamManagement || canOpenCatalogManagement || canManageExtras || canManageExpenses
     || canBlockCustomers || canUseOwnOrTeamReports || canManageShopHours
@@ -4815,7 +4860,6 @@ export default function Admin() {
           }}
           barbers={barbers}
           services={services}
-          appointments={[...agendaAppointmentList, ...appointmentList]}
           availabilityRows={(allAvailabilityRows as AvailabilityRow[] | undefined) ?? []}
           shopAvailabilityRows={(shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? []}
           bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
@@ -5136,6 +5180,10 @@ export default function Admin() {
               ownProfessionalId={canManageOwnHours && operationalProfessionalId ? operationalProfessionalId : undefined}
             />}
             <WeeklyAgenda
+              weekStartDate={agendaWeekStart}
+              onPreviousWeek={() => setAgendaWeekStart((week) => addDays(week, -7))}
+              onNextWeek={() => setAgendaWeekStart((week) => addDays(week, 7))}
+              onToday={() => setAgendaWeekStart(startOfWeek(startOfToday(), { weekStartsOn: 1 }))}
               calendarBlocks={[...(agendaBlocksQuery.data ?? []), ...(pendingReservations.data ?? []).filter(period=>Date.parse(period.expiresAt)>Date.now()).map(period=>({...period,reason:"Pendente de aprovação"}))]}
               appointments={filteredAgendaAppointmentList}
               barbers={weeklyAgendaBarberOptions}

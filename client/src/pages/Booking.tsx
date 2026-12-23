@@ -383,12 +383,12 @@ function LegacyBooking() {
     data: availabilityRows,
     isLoading: loadingAvailability,
     isError: availabilityError,
-  } = useBarberAvailability({ includeSpecialHours: true, locationId: activeLocation?.id, enabled: canLoadLocationData, refetchInterval: step >= 3 && step <= 4 ? 30_000 : false });
+  } = useBarberAvailability({ includeSpecialHours: true, locationId: activeLocation?.id, enabled: canLoadLocationData, refetchInterval: step >= 3 && step <= 4 ? 60_000 : false });
   const {
     data: shopAvailabilityRows,
     isLoading: loadingShopAvailability,
     isError: shopAvailabilityError,
-  } = useShopAvailability({ includeSpecialHours: true, locationId: activeLocation?.id ?? null, enabled: canLoadLocationData, refetchInterval: step >= 3 && step <= 4 ? 30_000 : false });
+  } = useShopAvailability({ includeSpecialHours: true, locationId: activeLocation?.id ?? null, enabled: canLoadLocationData, refetchInterval: step >= 3 && step <= 4 ? 60_000 : false });
   const { data: publicBookingWindow, isLoading: loadingPublicBookingWindow } = usePublicBookingWindow();
   const {
     data: runtimeConfig,
@@ -496,7 +496,7 @@ function LegacyBooking() {
     startDate: publicBookingWindow?.today,
     endDate: publicBookingWindow?.maxDate,
     enabled: step === 3 && selectedBarberId !== null && Boolean(selectedServiceId && publicBookingWindow),
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
   });
 
   // Keep the small daily request as the fast path until the complete booking

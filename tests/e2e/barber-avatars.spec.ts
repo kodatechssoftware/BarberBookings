@@ -110,7 +110,7 @@ test("Agenda skips photo bytes; team, edit, homepage and booking retain usable p
     }, avatarUrl);
     expect(reloadEntry).toBe(0);
     await card.getByRole("button", { name: "Editar", exact: true }).click();
-    const dialog = page.getByRole("dialog", { name: "Editar Barbeiro" });
+    const dialog = page.getByRole("dialog", { name: /Editar (Barbeiro|Profissional)/i });
     const update = page.waitForRequest((request) => request.method() === "PATCH" && new URL(request.url()).pathname === path);
     await dialog.getByRole("button", { name: "Guardar", exact: true }).click();
     expect((await update).postDataJSON()).not.toHaveProperty("avatar");
@@ -124,7 +124,16 @@ test("Agenda skips photo bytes; team, edit, homepage and booking retain usable p
       await expect.poll(() => publicTeamImage.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
     }
     await page.goto("/booking");
+    // The Beauty flow starts with a service, then shows compatible professionals.
+    const serviceHeading = page.getByRole("heading", { name: "Selecione o Serviço" });
     const bookingImage = page.locator(`img[src*="/barbers/${barber.id}/avatar?"]`).first();
+    await expect(serviceHeading.or(bookingImage).first()).toBeVisible();
+    if (await serviceHeading.isVisible()) {
+      const services = await (await page.request.get("/api/services")).json();
+      const service = services.find((item: any) => barber.allServicesAllowed || barber.serviceIds?.includes(item.id)) ?? services[0];
+      await page.getByRole("heading", { name: service.name, exact: true }).click();
+      await page.getByRole("button", { name: "Seguinte", exact: true }).click();
+    }
     await expect(bookingImage).toBeVisible();
     await expect.poll(() => bookingImage.evaluate((image: HTMLImageElement) => image.complete && image.naturalWidth > 0)).toBe(true);
   } finally {

@@ -373,7 +373,7 @@ export async function processMetaLateFailureEmailFallback(
 
 async function getNotificationDetails(appointment: Appointment, deps: AppointmentNotificationDependencies) {
   const [barber, service, location, serviceSchedule] = await Promise.all([
-    deps.storage.getBarber(appointment.barberId),
+    deps.storage.getBarber(appointment.barberId, { avatarReferences: true }),
     appointment.serviceId ? deps.storage.getService(appointment.serviceId) : Promise.resolve(undefined),
     deps.getLocation(appointment.locationId, true),
     deps.storage.getSeparatedAppointmentSchedule?.(appointment.id) ?? [],

@@ -153,12 +153,12 @@ async function featureEnabled(
 export async function getAppointmentCommunicationFailures(
   databasePool: Pool,
   locationId: number,
-  appointmentIds: readonly number[],
+  appointmentIds: readonly number[] | undefined,
   options: FeatureOptions = {},
 ) {
-  const ids = Array.from(new Set(appointmentIds.filter((id) => Number.isInteger(id) && id > 0)));
+  const ids = appointmentIds === undefined ? null : Array.from(new Set(appointmentIds.filter((id) => Number.isInteger(id) && id > 0)));
   const failures = new Map<number, AppointmentCommunicationFailure[]>();
-  if (ids.length === 0) return failures;
+  if (ids?.length === 0) return failures;
   if (!canUseCommunicationFollowups(options)) return failures;
 
   const table = tableFactory();
@@ -200,7 +200,9 @@ export async function getAppointmentCommunicationFailures(
       LEFT JOIN ${table("users")} user_account
         ON user_account.id = followup.contacted_by_user_id
       WHERE appointment.location_id = $1
-        AND appointment.id = ANY($2::int[])
+        AND ($2::int[] IS NULL OR appointment.id = ANY($2::int[]))
+        AND ($2::int[] IS NOT NULL OR (appointment.start_time > (statement_timestamp() AT TIME ZONE 'UTC')
+          AND appointment.status IN ('booked', 'cancelled', 'late_cancelled') AND followup.contacted_at IS NULL))
         AND (event.whatsapp_status IN ('failed', 'delivered', 'read') OR ${unconfirmedWhatsApp} OR sms.status IS NOT NULL OR resend.event_id IS NOT NULL
           OR (event.whatsapp_status = 'skipped' AND event.processing_completed_at IS NOT NULL
             AND event.email_status IN ('failed', 'skipped', 'unknown', 'sent')

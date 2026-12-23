@@ -211,6 +211,8 @@ test("Beauty SMS pilot uses PostgreSQL, fake providers and the existing outbox",
       assert.equal(event.whatsappStatus, "failed");
       assert.equal(event.smsStatus, "failed");
       assert.equal(isPendingAppointmentCommunicationFailure(event), false);
+      const locationFailures = await getAppointmentCommunicationFailures(database, row.locationId, undefined, options);
+      assert.equal(locationFailures.get(row.appointmentId)?.some(isPendingAppointmentCommunicationFailure), false);
       assert.doesNotMatch(JSON.stringify(event), new RegExp(emailId));
       assert.equal((await getAppointmentCommunicationFailures(database, other.id, [row.appointmentId], options)).size, 0);
       await assert.rejects(followup(row), /já não é atual/);
@@ -326,6 +328,9 @@ test("Beauty SMS pilot uses PostgreSQL, fake providers and the existing outbox",
       assert.equal((await eventFor(row.eventId)).emailErrorCode, "EMAIL_MISSING");
       const alerts = await getAppointmentCommunicationFailures(database, main.id, [row.appointmentId]);
       assert.equal(isPendingAppointmentCommunicationFailure(alerts.get(row.appointmentId)![0]), true);
+      const allLocationFailures = await getAppointmentCommunicationFailures(database, main.id, undefined);
+      assert.equal(allLocationFailures.get(row.appointmentId)?.some(isPendingAppointmentCommunicationFailure), true);
+      assert.equal((await getAppointmentCommunicationFailures(database, other.id, undefined)).has(row.appointmentId), false);
       assert.equal((await getAppointmentCommunicationFailures(database, other.id, [row.appointmentId])).size, 0);
       assert.equal(smsCalls.length, 0);
       assert.equal(emailCalls.length, 3);
@@ -372,6 +377,7 @@ test("Beauty SMS pilot uses PostgreSQL, fake providers and the existing outbox",
       const pilot = sms(fail);
       await pilot.setPreference(before.locationId, before.phone, true);
       assert.equal((await followup(before)).created, true);
+      assert.equal((await getAppointmentCommunicationFailures(database, before.locationId, undefined)).has(before.appointmentId), false);
       await processMetaLateFailureEmailFallback(before.eventId, deps(pilot));
       assert.equal(smsCalls.length, 0);
       const during = await fixture();
