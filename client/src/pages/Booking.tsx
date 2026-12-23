@@ -465,29 +465,31 @@ export default function Booking() {
         setSelectedServiceId(service.id);
       }}
       className={cn(
-        "flex min-h-[112px] w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary items-stretch justify-between p-4 md:p-6 rounded-xl border bg-card cursor-pointer transition-all duration-200",
+        "flex h-full min-w-0 flex-col items-stretch w-full text-left focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary p-4 md:p-5 rounded-xl border bg-card cursor-pointer transition-all duration-200",
         selectedServiceId === service.id
           ? "border-primary bg-primary/5"
           : "border-white/5 hover:border-white/20 hover:bg-white/5"
       )}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-3 md:gap-4">
-        <div className={cn(
-          "w-8 h-8 md:w-10 md:h-10 rounded-full flex items-center justify-center border shrink-0",
+      <div className="flex w-full items-center gap-2.5">
+        <span className={cn(
+          "flex h-7 w-7 shrink-0 items-center justify-center rounded-full border",
           selectedServiceId === service.id ? "border-primary text-primary" : "border-white/20 text-gray-400"
         )}>
-          <Scissors className="w-4 h-4 md:w-5 md:h-5" />
-        </div>
-        <div className="flex min-h-full min-w-0 flex-col justify-between">
-          <h3 className="font-bold text-sm md:text-lg text-white leading-tight">{service.name}</h3>
-          <p className="mt-1 text-xs md:text-sm text-gray-400 line-clamp-2">{service.description}</p>
-          <ServiceDuration minutes={service.duration} className="mt-3" />
-        </div>
-      </div>
-      <div className="self-center text-right pl-2">
-        <span className="block text-base md:text-xl font-bold text-primary font-display whitespace-nowrap">
-          {bookingCurrency.format(service.price / 100)}
+          <Scissors aria-hidden="true" className="h-4 w-4" />
         </span>
+        <h3 className="min-w-0 text-base font-bold leading-tight text-white [overflow-wrap:anywhere] md:text-lg">{service.name}</h3>
+      </div>
+      {service.description && (
+        <p className="mt-2 text-sm leading-5 text-gray-400 [overflow-wrap:anywhere]">{service.description}</p>
+      )}
+      <div className="mt-auto w-full pt-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
+          <ServiceDuration minutes={service.duration} />
+          <span className="ml-auto whitespace-nowrap font-display text-lg font-bold tabular-nums text-primary md:text-xl">
+            {bookingCurrency.format(service.price / 100)}
+          </span>
+        </div>
       </div>
     </button>
   );
