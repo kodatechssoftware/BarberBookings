@@ -17,7 +17,7 @@ function runtimeStatus(overrides: Record<string, string> = {}) {
 }
 
 test("Admin runtime status is minimal and the disabled indicator follows the actual guards", () => {
-  assert.deepEqual(runtimeStatus(), {buildSha: "a".repeat(40), externalSendingDisabled: true});
+  assert.deepEqual(runtimeStatus(), {externalSendingDisabled: true});
   for (const flags of [
     {NOTIFICATION_OUTBOX_WORKER_ENABLED:"true"}, {APPOINTMENT_NOTIFICATION_EVENTS_ENABLED:"false"},
     {WHATSAPP_NOTIFICATIONS_ENABLED:"true"}, {RESEND_API_KEY:"fake",RESEND_FROM_EMAIL:"qa@example.test"},

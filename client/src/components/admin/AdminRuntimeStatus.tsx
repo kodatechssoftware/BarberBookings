@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 
-type AdminRuntimeStatusData = { buildSha: string | null; externalSendingDisabled: boolean };
+type AdminRuntimeStatusData = { externalSendingDisabled: boolean };
 
 export function AdminRuntimeStatus() {
   const { data } = useQuery<AdminRuntimeStatusData>({
@@ -14,11 +14,10 @@ export function AdminRuntimeStatus() {
     staleTime: 60_000,
     retry: false,
   });
-  if (!data) return null;
+  if (!data?.externalSendingDisabled) return null;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="Estado da aplicação">
-      {data.buildSha && <span title={data.buildSha} data-testid="admin-build-version">Versão {data.buildSha.slice(0, 8)}</span>}
-      {data.externalSendingDisabled && <span className="font-medium text-amber-300" role="status">Envios externos desligados</span>}
+      <span className="font-medium text-amber-300" role="status">Envios externos desligados</span>
     </div>
   );
 }

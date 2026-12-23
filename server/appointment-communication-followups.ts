@@ -1,4 +1,5 @@
 import type { Pool, PoolClient } from "pg";
+import { hasNoEligibleCommunicationChannel } from "./communication-channel-availability";
 import {
   appointmentCommunicationEventTypes,
   type AppointmentCommunicationEventType,
@@ -28,6 +29,10 @@ type FailureRow = {
   event_type: AppointmentCommunicationEventType;
   whatsapp_status: AppointmentCommunicationFailure["whatsappStatus"];
   sms_status: AppointmentSmsStatus | null;
+  sms_reason: string | null;
+  whatsapp_error: string | null;
+  email_error: string | null;
+  completed: boolean;
   sms_overdue: boolean | null;
   actionable: boolean;
   failed_at: Date | string;
@@ -98,7 +103,12 @@ const unconfirmedWhatsApp = `(
 
 function mapFailureRow(row: FailureRow): AppointmentCommunicationFailure {
   const emailStatus = row.resend_status === "accepted" ? "sent" : row.resend_status ?? row.email_status;
+  const channelsUnavailable = !row.resend_tracked && hasNoEligibleCommunicationChannel({
+    whatsappStatus: row.whatsapp_status, whatsappError: row.whatsapp_error, emailStatus: row.email_status,
+    emailError: row.email_error, smsStatus: row.sms_status, smsReason: row.sms_reason, completed: row.completed,
+  });
   return {
+    ...(channelsUnavailable && { channelsUnavailable: true }),
     eventId: Number(row.event_id),
     eventType: row.event_type,
     whatsappStatus: row.whatsapp_status,
@@ -124,7 +134,7 @@ async function smsJoin(client: PoolClient, table: ReturnType<typeof tableFactory
   )).rows;
   return relation.sms
     ? `LEFT JOIN ${table("appointment_sms_attempts")} sms ON sms.event_id = event.id`
-    : "LEFT JOIN (SELECT NULL::text AS status, NULL::timestamptz AS reserved_at) sms ON false";
+    : "LEFT JOIN (SELECT NULL::text AS status, NULL::text AS reason, NULL::timestamptz AS reserved_at) sms ON false";
 }
 
 async function resendJoin(client: PoolClient, table: ReturnType<typeof tableFactory>) {
@@ -174,6 +184,8 @@ export async function getAppointmentCommunicationFailures(
         CASE WHEN event.whatsapp_status IN ('failed', 'skipped', 'delivered', 'read')
           THEN event.whatsapp_status ELSE 'unconfirmed' END AS whatsapp_status,
         sms.status AS sms_status,
+        sms.reason AS sms_reason, event.error_code AS whatsapp_error, event.email_error_code AS email_error,
+        event.processing_completed_at IS NOT NULL AS completed,
         (appointment.start_time > (statement_timestamp() AT TIME ZONE 'UTC')
           AND appointment.status IN ('booked', 'cancelled', 'late_cancelled')) AS actionable,
         sms.reserved_at <= statement_timestamp() - interval '10 minutes' AS sms_overdue,

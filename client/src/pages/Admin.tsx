@@ -5132,7 +5132,7 @@ export default function Admin() {
             {beautyV2Features?.notificationDeliveryStatus && canViewTeamCustomers && communicationAlerts.length > 0 && (
               <section aria-label="Comunicações a resolver" className="min-w-0 rounded-xl border border-amber-500/45 bg-card p-3">
                 <details open>
-                  <summary className="cursor-pointer font-semibold text-amber-200">Comunicações a resolver ({communicationAlerts.length})</summary>
+                  <summary className="cursor-pointer font-semibold text-amber-200">Comunicações a resolver ({new Set(communicationAlerts.map(({ appointment }) => appointment.id)).size})</summary>
                   <ul className="mt-2 max-h-60 space-y-2 overflow-y-auto">
                     {communicationAlerts.map(({ appointment, failure }) => <li key={failure.eventId} className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2" data-testid={`communication-alert-${appointment.id}`}>
                       <div className="min-w-0 break-words text-sm">
@@ -5141,7 +5141,8 @@ export default function Admin() {
                         <p className="text-xs">{failure.smsReconciliationOverdue && ["pending", "accepted", "sent", "unknown"].includes(failure.smsStatus ?? "")
                           ? "SMS sem confirmação de entrega" : failure.emailReconciliationOverdue && ["sent", "unknown", "delayed", "sending"].includes(failure.emailStatus)
                           ? "Email sem confirmação de entrega" : failure.whatsappStatus === "unconfirmed"
-                          ? "WhatsApp sem confirmação de entrega" : "Comunicação por resolver. Verificar com a cliente."}</p>
+                          ? "WhatsApp sem confirmação de entrega" : failure.whatsappStatus === "skipped" && failure.smsStatus !== "failed" && ["skipped", "not_needed"].includes(failure.emailStatus)
+                          ? "Canais automáticos indisponíveis. Verificar com a cliente." : "Comunicação por resolver. Verificar com a cliente."}</p>
                       </div>
                       <Button size="sm" variant="outline" onClick={() => setSelectedAppointment(appointment)}>Ver comunicação</Button>
                     </li>)}

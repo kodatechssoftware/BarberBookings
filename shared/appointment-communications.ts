@@ -27,6 +27,7 @@ export type AppointmentCommunicationFailure = {
   emailSentAt: string | null;
   emailReconciliationOverdue?: boolean;
   actionable?: boolean;
+  channelsUnavailable?: boolean;
   contactedAt: string | null;
   contactedByUserId: number | null;
   contactedByName: string | null;
@@ -36,7 +37,7 @@ export type AppointmentCommunicationFailure = {
 export function isPendingAppointmentCommunicationFailure(
   failure: AppointmentCommunicationFailure,
 ) {
-  if (failure.actionable === false || failure.contactedAt || failure.whatsappStatus === "delivered" || failure.whatsappStatus === "read"
+  if (failure.channelsUnavailable || failure.actionable === false || failure.contactedAt || failure.whatsappStatus === "delivered" || failure.whatsappStatus === "read"
     || failure.smsStatus === "delivered" || failure.smsStatus === "suppressed" || isResendDeliveryConfirmed(failure.emailStatus)) return false;
   if (failure.emailReconciliationOverdue !== undefined) {
     if (failure.smsStatus && ["pending", "accepted", "sent", "unknown"].includes(failure.smsStatus)

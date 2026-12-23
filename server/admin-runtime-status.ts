@@ -1,4 +1,3 @@
-import { getSafeBuildSha } from "./build-identity";
 import { areWhatsappNotificationsEnabled } from "./whatsapp";
 import {
   appointmentNotificationEventsEnabled, appointmentNotificationWorkerEnabled,
@@ -17,5 +16,5 @@ export function getAdminRuntimeStatus() {
     && !enabled("NOTIFICATION_BULKGATE_ENABLED") && !enabled("META_WHATSAPP_INBOUND_AUTO_REPLY_ENABLED")
     && !staffRequestEmailsEnabled && !appointmentRequestProposalEmailsEnabled
     && !appointmentRequestClientEmailsEnabled && !appointmentRequestClientEmailWorkerEnabled;
-  return { buildSha: getSafeBuildSha(), externalSendingDisabled };
+  return { externalSendingDisabled };
 }

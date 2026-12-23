@@ -185,20 +185,20 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     const login = await context.request.post("/api/admin/login", { data: { username: "admin", password } });
     assert.equal(login.status(), 200, await login.text());
 
-    async function book(suffix: number) {
+    async function book(suffix: number, request = context.request) {
       const start = new Date();
       start.setUTCDate(start.getUTCDate() + 2 + suffix);
       start.setUTCHours(11, 0, 0, 0);
       const customerName = "QA Simulation " + suffix;
       const input = {
-        startTime: start.toISOString(), customerName, customerEmail: "booking" + suffix + "@example.test",
-        customerPhone: "+44770090050" + suffix, whatsappOptIn: true, idempotencyKey: randomUUID(),
+        startTime: start.toISOString(), customerName, customerEmail: suffix === 6 ? undefined : "booking" + suffix + "@example.test",
+        customerPhone: "+44770090050" + suffix, whatsappOptIn: suffix !== 6, idempotencyKey: randomUUID(),
         executionMode: "sequential", services: [{ serviceId: 1, barberId: 1 }],
       };
-      const creation = await context.request.post("/api/appointment-requests", { data: input });
+      const creation = await request.post("/api/appointment-requests", { data: input });
       assert.equal(creation.status(), 201, await creation.text());
       const requestId = (await creation.json()).request.id;
-      const approval = await context.request.post("/api/admin/appointment-requests/" + requestId + "/approve");
+      const approval = await request.post("/api/admin/appointment-requests/" + requestId + "/approve");
       assert.equal(approval.status(), 200, await approval.text());
       const { rows: [linked] } = await db.query("SELECT appointment_id FROM appointment_requests WHERE id=$1", [requestId]);
       return linked.appointment_id as number;
@@ -494,12 +494,40 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await dialog.getByText("SMS aceite pelo fornecedor", { exact: true }).waitFor();
     await dialog.getByText("Email a aguardar resultado do SMS", { exact: true }).waitFor();
 
+    await adminPage.keyboard.press("Escape");
+    const omittedId = await book(6, restartedContext.request);
+    const omitted = await expectOutcome(omittedId, "skipped", "skipped", "skipped");
+    assert.equal(omitted.email_id, null);
+    assert.equal(omitted.started_at, null);
+    await adminPage.reload();
+    assert.equal(await adminPage.getByTestId("admin-build-version").count(), 0);
+    const runtime = await restartedContext.request.get("/api/admin/runtime-status");
+    assert.deepEqual(Object.keys(await runtime.json()), ["externalSendingDisabled"]);
+    await adminPage.getByRole("tab", { name: "Agenda", exact: true }).click();
+    assert.equal(await adminPage.getByTestId(`communication-alert-${omittedId}`).count(), 0);
+    await adminPage.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await adminPage.getByRole("button", { name: "Próximas" }).click();
+    const omittedBooking = adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 6,/ });
+    await omittedBooking.waitFor();
+    assert.equal(await omittedBooking.getByTestId(`appointment-${omittedId}-whatsapp-failure`).count(), 0);
+    await omittedBooking.click();
+    await dialog.getByText("Sem canal de comunicação disponível", { exact: true }).waitFor();
+    await dialog.getByText("Assinalar como contactada", { exact: true }).waitFor();
+    if (capture) for (const width of [390, 1366]) {
+      await adminPage.setViewportSize({ width, height: 900 });
+      await dialog.screenshot({ path: path.join(capture, `sem-canal-${width}.png`), animations: "disabled" });
+    }
+    const contactRoute = "/api/admin/appointments/" + omittedId + "/communication-failures/" + omitted.event_id + "/contacted";
+    const savedContact = await restartedContext.request.post(contactRoute, { data: { contactMethod: "phone" } });
+    assert.equal(savedContact.status(), 200, await savedContact.text());
+    assert.equal((await db.query("SELECT count(*)::int AS n FROM appointment_communication_followups WHERE appointment_notification_event_id=$1", [omitted.event_id])).rows[0].n, 1);
+    assert.equal((await read(omittedId)).email_id, null);
     await stopChild(child);
     await db.query("UPDATE appointment_notification_events SET created_at='2000-01-01' WHERE id=$1", [delivered.event_id]);
     await expectBlocked(simulation, /pre-existing outbox/);
     await start({ ...common, DATABASE_URL: dsn + "/beauty_normal_test", BEAUTY_NOTIFICATION_SIMULATION_ENABLED: "false" }, false);
     assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM appointment_sms_attempts")).rows[0].n, 0);
-    assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 47);
+    assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 48);
     assert.equal(await readFile(blockedPath, "utf8"), "", "the application attempted a non-loopback connection");
   } finally {
     await browser?.close();

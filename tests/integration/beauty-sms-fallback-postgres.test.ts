@@ -236,6 +236,19 @@ test("Beauty SMS pilot uses PostgreSQL, fake providers and the existing outbox",
       assert.equal(smsCalls.length + emailCalls.length + whatsappCalls, 0);
     });
 
+    await t.test("missing consent and email stay informational and preserve manual contact and history", async () => {
+      resetCounters();
+      const row = await fixture({ whatsapp: "skipped", whatsappError: "WHATSAPP_OPT_IN_MISSING", email: null });
+      await database.query("UPDATE appointment_notification_events SET email_status='skipped',email_error_code='EMAIL_MISSING' WHERE id=$1", [row.eventId]);
+      const options = { masterEnabled: true, businessVertical: "beauty" };
+      const current = (await getAppointmentCommunicationFailures(database, row.locationId, [row.appointmentId], options)).get(row.appointmentId)![0];
+      assert.equal(current.channelsUnavailable, true);
+      assert.equal(isPendingAppointmentCommunicationFailure(current), false);
+      const location = await getAppointmentCommunicationFailures(database, row.locationId, undefined, options);
+      assert.equal(location.get(row.appointmentId)?.some(isPendingAppointmentCommunicationFailure), false);
+      assert.equal(Object.keys(current).some(key => /reason|error|cost|budget/i.test(key)), false);
+      assert.equal(smsCalls.length + emailCalls.length + whatsappCalls, 0);
+    });
     await t.test("a new WhatsApp rejection advances to SMS while an invalid phone skips both", async () => {
       resetCounters();
       const pilot = sms(deliver);

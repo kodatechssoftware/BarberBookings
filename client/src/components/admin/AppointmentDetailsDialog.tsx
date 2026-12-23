@@ -1871,12 +1871,13 @@ export function AppointmentDetailsDialog({
           : failure.smsStatus === "delivered" ? "SMS"
           : ["delivered", "complained"].includes(failure.emailStatus) ? "email" : null;
         const resolved = Boolean(failure.contactedAt || deliveredChannel);
-        const canRecordContact = failure.actionable !== false && !resolved && (failure.emailReconciliationOverdue === undefined || isPending);
+        const canRecordContact = failure.actionable !== false && !resolved && (failure.emailReconciliationOverdue === undefined || isPending || failure.channelsUnavailable);
         const emailAccepted = failure.emailStatus === "sent";
         const emailReconciling = failure.emailReconciliationOverdue !== undefined
           && ["delayed", "unknown", "pending", "sending"].includes(failure.emailStatus);
         const title = failure.contactedAt ? "Cliente contactada manualmente"
           : deliveredChannel ? `Entrega confirmada por ${deliveredChannel}`
+          : failure.channelsUnavailable ? "Sem canal de comunicação disponível"
           : emailAccepted ? "Email alternativo aceite"
           : emailReconciling ? "Entrega do email por confirmar"
           : failure.smsStatus
@@ -1901,7 +1902,7 @@ export function AppointmentDetailsDialog({
                 </p>
                 <p className="mt-1 text-sm text-white">{communicationEventLabels[failure.eventType]}</p>
                 <p className="mt-1 text-xs text-gray-300">
-                  {failure.smsStatus || deliveredChannel ? "Comunicação de" : isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
+                  {failure.channelsUnavailable ? "Registo em" : failure.smsStatus || deliveredChannel ? "Comunicação de" : isUnconfirmed ? "Tentativa em" : "Falha em"} {format(parseISO(failure.failedAt), "d 'de' MMMM 'de' yyyy, 'às' HH:mm", { locale: pt })}
                 </p>
               </div>
               <span className={cn(
@@ -1910,7 +1911,7 @@ export function AppointmentDetailsDialog({
                   ? "border-rose-400/40 bg-rose-200/25 text-rose-800"
                   : resolved ? "border-emerald-400/40 bg-emerald-200/25 text-emerald-800" : "border-border text-foreground",
               )}>
-                {isPending ? "Ação pendente" : resolved ? "Resolvido" : emailAccepted ? "Entrega por confirmar" : "Em acompanhamento"}
+                {isPending ? "Ação pendente" : resolved ? "Resolvido" : failure.channelsUnavailable ? "Sem canal disponível" : emailAccepted ? "Entrega por confirmar" : "Em acompanhamento"}
               </span>
             </div>
             <div className="mt-3 space-y-1 text-xs text-gray-300">
@@ -1928,7 +1929,7 @@ export function AppointmentDetailsDialog({
               <p>{getAlternativeEmailLabel(failure)}</p>
             </div>
 
-            {isPending && canViewCustomer && contactLinks.tel && (
+            {(isPending || (failure.channelsUnavailable && canRecordContact)) && canViewCustomer && contactLinks.tel && (
               <div className="mt-3 flex flex-wrap gap-2">
                 {contactLinks.sms && (
                   <Button asChild size="sm" variant="outline" className="h-9 border-white/15 text-xs">
