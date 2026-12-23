@@ -1,3 +1,4 @@
+import { ScheduleField } from "@/components/ui/schedule-field";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -100,6 +101,10 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
 
   async function save() {
     if (!form || saving) return;
+    if (!form.startDate || !form.startHour || !form.endDate || !form.endHour) {
+      setError("Indique um período válido e o motivo.");
+      return;
+    }
     const start = calendarTimeInTimeZone(new Date(form.startDate + "T12:00:00"), form.startHour, timeZone);
     const end = calendarTimeInTimeZone(new Date(form.endDate + "T12:00:00"), form.endHour, timeZone);
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || start >= end || !form.reason.trim()
@@ -188,11 +193,11 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
             </label>
             <Button type="button" size="sm" variant="outline" onClick={() => setForm({ ...form,
               startHour: "00:00", endDate: format(addDays(new Date(form.startDate + "T12:00:00"), 1), "yyyy-MM-dd"), endHour: "00:00" })}>Dia inteiro</Button>
-            <div className="grid grid-cols-2 gap-2">
-              <label className="min-w-0 text-sm">Data de início<Input type="date" value={form.startDate} onChange={(event) => setForm({ ...form, startDate: event.target.value })} /></label>
-              <label className="min-w-0 text-sm">Hora de início<Input type="time" value={form.startHour} onChange={(event) => setForm({ ...form, startHour: event.target.value })} /></label>
-              <label className="min-w-0 text-sm">Data de fim<Input type="date" value={form.endDate} onChange={(event) => setForm({ ...form, endDate: event.target.value })} /></label>
-              <label className="min-w-0 text-sm">Hora de fim<Input type="time" value={form.endHour} onChange={(event) => setForm({ ...form, endHour: event.target.value })} /></label>
+            <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)] gap-2">
+              <div className="min-w-0 text-sm">Data de início<ScheduleField aria-label="Data de início" type="date" value={form.startDate} onValueChange={(next) => setForm({ ...form, startDate: next })} /></div>
+              <div className="min-w-0 text-sm">Hora de início<ScheduleField aria-label="Hora de início" type="time" value={form.startHour} onValueChange={(next) => setForm({ ...form, startHour: next })} /></div>
+              <div className="min-w-0 text-sm">Data de fim<ScheduleField aria-label="Data de fim" type="date" value={form.endDate} onValueChange={(next) => setForm({ ...form, endDate: next })} /></div>
+              <div className="min-w-0 text-sm">Hora de fim<ScheduleField aria-label="Hora de fim" type="time" value={form.endHour} onValueChange={(next) => setForm({ ...form, endHour: next })} /></div>
             </div>
             <label className="block text-sm">Motivo<Input value={form.reason} maxLength={160} onChange={(event) => setForm({ ...form, reason: event.target.value })} /></label>
             {error && <p role="alert" className="text-sm text-red-400">{error}</p>}

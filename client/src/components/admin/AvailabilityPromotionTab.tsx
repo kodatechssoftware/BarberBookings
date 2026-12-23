@@ -1,3 +1,4 @@
+import { schedulePopoverClass } from "@/components/ui/schedule-field";
 import { apiFetch } from "@/lib/api";
 import { locationHeaders } from "@/lib/location-context";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -586,7 +587,7 @@ export default function AvailabilityPromotionTab({
                         <CalendarDays className="mr-2 h-4 w-4 text-primary" /> Escolher data
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent align="start" className="w-auto max-w-[calc(100vw-2rem)] p-0">
+                    <PopoverContent collisionPadding={8} align="start" className={schedulePopoverClass}>
                       <Calendar
                         mode="single"
                         selected={selectedDate ?? undefined}

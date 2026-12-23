@@ -1,3 +1,4 @@
+import { schedulePopoverClass } from "@/components/ui/schedule-field";
 import { BookingActions } from "@/components/BookingActions";
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { format, startOfToday } from "date-fns";
@@ -214,8 +215,9 @@ export function AppointmentBlockDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
+        mobileViewportAware
         aria-busy={isSubmitting}
-        className="grid max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-2xl border-white/10 bg-card p-0 text-white shadow-2xl backdrop-blur-md sm:w-[94vw] sm:max-w-2xl"
+        className="grid sm:pb-0 sm:max-h-[calc(100dvh-1rem)] w-[calc(100vw-1rem)] grid-rows-[auto_minmax(0,1fr)_auto] gap-0 overflow-hidden rounded-2xl border-white/10 bg-card p-0 text-white shadow-2xl backdrop-blur-md sm:w-[94vw] sm:max-w-2xl"
       >
         <DialogHeader className="border-b border-white/10 px-5 py-5 pr-12 sm:px-6">
           <DialogTitle className="text-xl font-display font-bold text-primary">
@@ -374,7 +376,7 @@ export function AppointmentBlockDialog({
                       <CalendarIcon className="h-4 w-4" />{format(blockData.date, "dd/MM/yyyy")}
                     </Button>
                   </PopoverTrigger>
-                  <PopoverContent className="w-auto p-0 bg-card border-white/10">
+                  <PopoverContent collisionPadding={8} className={schedulePopoverClass}>
                     <Calendar
                       mode="single"
                       selected={blockData.date}
@@ -403,7 +405,7 @@ export function AppointmentBlockDialog({
                         <CalendarIcon className="h-4 w-4" />{format(blockData.endDate, "dd/MM/yyyy")}
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent className="w-auto p-0 bg-card border-white/10">
+                    <PopoverContent collisionPadding={8} className={schedulePopoverClass}>
                       <Calendar
                         mode="single"
                         selected={blockData.endDate}
@@ -917,7 +919,7 @@ export function AppointmentBlockDialog({
             )}
           </div>
         </div>
-        <div className="max-h-[48dvh] overflow-y-auto border-t border-border bg-card px-4 py-3 sm:px-6">
+        <div className="max-h-[min(42dvh,calc(var(--dialog-visual-viewport-height,100dvh)*0.45))] overflow-y-auto overscroll-contain border-t border-border bg-card px-4 py-2.5 sm:px-6">
           {blockData.isManualBooking && !blockData.isAlreadyCompleted ? (
             <BookingActions mode={blockData.isRecurring ? "series" : "manual"}
               busy={isSubmitting} disabled={unavailable} hasPhone={Boolean(blockData.phone.trim())}
