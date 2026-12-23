@@ -4380,17 +4380,21 @@ export async function registerRoutes(
         && hasCanonicalCapability(canonicalContext, "agenda.view_own", locationId),
       )
       : appSession.role === "barber" && Number(appSession.barberId) === barberId;
-    if (!barber || (!barber.isVisible && !canViewTeam && !isOwnBarber)
-      || !await isBarberAssignedToLocation(barberId, locationId, canViewTeam || isOwnBarber)) {
+    if (!barber) return res.status(404).end();
+    const publicVisibility = barber.isVisible === true
+      && await isBarberAssignedToLocation(barberId, locationId);
+    if (!publicVisibility
+      && (!(canViewTeam || isOwnBarber)
+        || !await isBarberAssignedToLocation(barberId, locationId, true))) {
       return res.status(404).end();
     }
     const currentVersion = barber.version;
     if (!currentVersion) return res.status(404).end();
-    const image = await loadBarberAvatar(barberId, currentVersion, barber.isVisible === true,
+    const image = await loadBarberAvatar(barberId, currentVersion, publicVisibility,
       () => storage.getBarberAvatarData(barberId, currentVersion));
     if (!image) return res.status(404).end();
     const requestedVersion = typeof req.query.v === "string" ? req.query.v : undefined;
-    if (barber.isVisible !== false && requestedVersion && requestedVersion === currentVersion) {
+    if (publicVisibility && requestedVersion && requestedVersion === currentVersion) {
       // The URL is content-addressed. Keep it in this browser only: hidden
       // profiles and authenticated reads must never enter shared caches.
       res.setHeader("Cache-Control", "private, max-age=86400, immutable");
