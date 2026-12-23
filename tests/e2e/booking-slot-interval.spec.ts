@@ -99,7 +99,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   await expect(homeServices.getByRole("heading", { name: categoryB.name, exact: true })).toBeVisible();
   await expect(homeServices.getByRole("heading", { name: "Outros serviços", exact: true })).toBeVisible();
   await page.getByRole("link", { name: "Marcar agora", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
   await page.getByRole("heading", { name: "Sem preferência", exact: true }).click();
   await page.getByRole("button", { name: "Seguinte" }).click();
   await expect(page.getByRole("heading", { name: "Selecione o Serviço" })).toBeVisible();

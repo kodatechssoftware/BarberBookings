@@ -682,7 +682,7 @@ test.describe("public booking flow", () => {
       await page.setViewportSize(viewport);
       await page.goto("/booking");
 
-      await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
       await expect(page.getByRole("heading", { name: "Onde quer marcar?" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Mudar loja" })).toHaveCount(0);
       await expect(page.getByTestId("public-booking-header")).toBeVisible();
@@ -717,7 +717,7 @@ test.describe("public booking flow", () => {
     });
 
     await page.goto("/booking");
-    await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
     await page.waitForLoadState("networkidle");
     expect(appointmentRequests).toEqual([]);
 
@@ -942,7 +942,7 @@ test.describe("public booking flow", () => {
       await page.locator("nav button").first().click();
       await expect(page.getByRole("heading", { name: "Selecione o Serviço" })).toBeVisible();
       await page.locator("nav button").first().click();
-      await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+      await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
       await page.getByText("Sem preferência", { exact: true }).click();
       await page.getByRole("button", { name: "Seguinte" }).click();
       await page.getByRole("button", { name: "Seguinte" }).click();

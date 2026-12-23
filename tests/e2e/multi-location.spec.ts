@@ -73,7 +73,7 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   expect(initial).toHaveLength(1);
   expect(initial[0]).toMatchObject({ isDefault: true, isActive: true });
   await page.goto("/book");
-  await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Onde quer marcar?" })).toHaveCount(0);
 
   const created: any[] = [];
@@ -156,7 +156,7 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   await page.goto(`/booking?location=${created[0].slug}`);
   await expect(page.getByRole("heading", { name: "Onde quer marcar?" })).toHaveCount(0);
   await expect(page.getByTestId("public-booking-header")).toContainText(created[0].name);
-  await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
 
   await page.goto("/booking?location=localizacao-inexistente");
   await expect(page.getByRole("heading", { name: "Onde quer marcar?" })).toBeVisible();
@@ -336,7 +336,7 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
 
   await page.getByRole("button", { name: "Mudar loja" }).click();
   await page.getByRole("button", { name: /Loja Porto/ }).click();
-  await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
   await expect(page.getByText("Rui Porto", { exact: true })).toBeVisible();
   await expect(page.getByText("Tiago Martins", { exact: true })).not.toBeVisible();
   await page.setViewportSize({ width: 390, height: 844 });
@@ -371,7 +371,7 @@ test("[multi-location] isola quatro lojas, mapas, equipa, reservas, permissões 
   }
   await page.getByRole("button", { name: "Mudar loja" }).click();
   await page.getByRole("button", { name: initial[0].name }).click();
-  await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
   await expect(page.getByText("Rui Porto", { exact: true })).toHaveCount(0);
   await expect(page.getByText(defaultVisibleBarber.name, { exact: true })).toBeVisible();
   for (const viewport of [
@@ -1037,7 +1037,7 @@ test("[multi-location] horário semanal por loja: UI, cache, público, manual e 
     await page.goto(`/book?barberId=${barber.id}&serviceId=${services[index].id}&date=${dateKey(day)}`);
     await expect(page.getByRole("heading", { name: "Onde quer marcar?" })).toBeVisible();
     await page.getByRole("button", { name: shop.name }).click();
-    await expect(page.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
     await page.getByText(barber.name, { exact: true }).click();
     await page.getByRole("button", { name: "Seguinte" }).click();
     await page.getByText(services[index].name, { exact: true }).click();

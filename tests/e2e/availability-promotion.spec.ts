@@ -532,7 +532,7 @@ test("Instagram preparation keeps download and canonical booking-link copy as se
   const publicBookingPage = await context.newPage();
   await publicBookingPage.goto(expectedBookingUrl);
   await expect(publicBookingPage).toHaveURL(expectedBookingUrl);
-  await expect(publicBookingPage.getByRole("heading", { name: "Seleciona o barbeiro" })).toBeVisible();
+  await expect(publicBookingPage.getByRole("heading", { name: "Selecione o barbeiro" })).toBeVisible();
   await publicBookingPage.close();
 
   const downloadPromise = page.waitForEvent("download");
