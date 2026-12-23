@@ -344,7 +344,7 @@ test.describe("canonical User & Access Management UI", () => {
     await dialog.getByRole("button", { name: "Fechar" }).click();
 
     await page.getByTestId("managed-user-105").getByRole("button", { name: "Reativar" }).click();
-    await expect(page.getByLabel("Notifications (F8)")).toContainText("O utilizador não tem palavra-passe definida.");
+    await expect(page.getByLabel("Notificações (F8)")).toContainText("O utilizador não tem palavra-passe definida.");
   });
 
   test("last Administrator and grant ceiling are blocked visibly before the API", async ({ page }) => {

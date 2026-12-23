@@ -413,7 +413,7 @@ function getAuditActorLabel(log: AuditLogItem) {
   return log.actorName || "Sistema";
 }
 
-const adminTabTriggerClass = "h-10 shrink-0 gap-2 whitespace-nowrap px-3 text-white data-[state=active]:text-primary max-md:justify-start max-md:whitespace-normal max-md:text-xs";
+const adminTabTriggerClass = "h-10 shrink-0 gap-2 whitespace-nowrap px-3 text-white data-[state=active]:text-primary max-md:min-w-0 max-md:justify-start max-md:gap-1.5 max-md:whitespace-normal max-md:px-1.5 max-md:text-xs max-md:[&_svg]:shrink-0";
 
 function AuditLogPanel({
   logs,
@@ -584,7 +584,7 @@ function SimpleBusinessDashboard({ data }: { data: DashboardData }) {
       <CardHeader>
         <div className="flex flex-col gap-1 sm:flex-row sm:items-end sm:justify-between">
           <div>
-            <CardTitle className="text-xl font-bold">Dashboard simples</CardTitle>
+            <CardTitle className="text-xl font-bold">Indicadores principais</CardTitle>
             <p className="mt-1 text-sm text-gray-400">Receita, marcações e faltas num só lugar.</p>
           </div>
           <span className="w-fit rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">
@@ -1683,7 +1683,7 @@ export default function Admin() {
   const todayIsInWeek = todayDateKey >= agendaStartDate && todayDateKey <= agendaEndDate;
   const agendaActive = activeTab === "dashboard";
   const appointmentQueryDate = appointmentViewMode === "day" ? format(selectedDateFilter, 'yyyy-MM-dd') : undefined;
-  const { data: appointments, isLoading: isLoadingAppointments } = useAppointments({
+  const { data: appointments, isLoading: isLoadingAppointments, dataUpdatedAt: appointmentsUpdatedAt } = useAppointments({
     enabled: user?.authorized === true && activeTab === "appointments",
     date: appointmentQueryDate,
     startDate: appointmentViewMode === "upcoming" ? todayDateKey : undefined,
@@ -1879,11 +1879,16 @@ export default function Admin() {
       (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime(),
     );
   }, [appointments, appointmentViewMode]);
+  // Apply the customer list filter only to the view, never to occupancy or reassignment.
+  const customerAppointments = useMemo(() => {
+    const now = Date.now();
+    return appointmentList.filter((item) => isOperationalAdminAppointment(item) &&
+      (appointmentViewMode === "day" || (item.status === "booked" && Date.parse(item.startTime) >= now)));
+  }, [appointmentList, appointmentViewMode, appointmentsUpdatedAt, activeTab]);
+  const listStatus = appointmentViewMode === "day" ? selectedStatusFilter : "all";
   const filteredAppointmentList = useMemo(
-    () => selectedStatusFilter === "all"
-      ? appointmentList
-      : appointmentList.filter((appointment) => appointment.status === selectedStatusFilter),
-    [appointmentList, selectedStatusFilter],
+    () => listStatus === "all" ? customerAppointments : customerAppointments.filter((item) => item.status === listStatus),
+    [customerAppointments, listStatus],
   );
   const agendaAppointmentList = useMemo(() => {
     const list = Array.isArray(weeklyAppointments) ? (weeklyAppointments as AdminAppointment[]) : [];
@@ -2025,7 +2030,7 @@ export default function Admin() {
       const response = await apiFetch("/api/admin/blacklist", {
         headers: locationHeaders(blockLocationId),
       });
-      if (!response.ok) throw new Error("Não foi possível carregar a blacklist desta localização.");
+      if (!response.ok) throw new Error("Não foi possível carregar a lista de bloqueio desta localização.");
       return response.json();
     },
   });
@@ -2101,6 +2106,7 @@ export default function Admin() {
   const [isSubmittingBlacklist, setIsSubmittingBlacklist] = useState(false);
   const [isResolvingManualBookingBlacklistWarning, setIsResolvingManualBookingBlacklistWarning] = useState(false);
   const [shopAvailabilityForm, setShopAvailabilityForm] = useState<AvailabilityForm>(() => createDefaultAvailabilityForm());
+  const [savedShopHours, setSavedShopHours] = useState<AvailabilityForm>();
   const [isSavingShopAvailability, setIsSavingShopAvailability] = useState(false);
   const [customerHistory, setCustomerHistory] = useState<any | null>(null);
   const [historyAppointment, setHistoryAppointment] = useState<AdminAppointment | null>(null);
@@ -2372,13 +2378,13 @@ export default function Admin() {
           email: data.email,
         });
         queryClient.invalidateQueries();
-        toast({ title: "Bem-vindo", description: data.message });
+        toast({ title: "Bem-vindo", description: data.message === "Login efetuado com sucesso" ? "Sessão iniciada com sucesso" : data.message });
       } else {
         const data = await res.json().catch(() => null);
         toast({ title: "Erro", description: data?.message || "Utilizador ou palavra-passe incorretos.", variant: "destructive" });
       }
     } catch {
-      toast({ title: "Erro", description: "Erro ao tentar fazer login.", variant: "destructive" });
+      toast({ title: "Erro", description: "Não foi possível iniciar sessão.", variant: "destructive" });
     } finally {
       setIsLoggingIn(false);
     }
@@ -2462,9 +2468,16 @@ export default function Admin() {
 
   useEffect(() => {
     if (shopAvailabilityRows) {
-      setShopAvailabilityForm(availabilityRowsToForm(shopAvailabilityRows.filter((row: ShopAvailabilityRow) => !row.dateKey), "isOpen"));
+      const saved = availabilityRowsToForm(shopAvailabilityRows.filter((row: ShopAvailabilityRow) => !row.dateKey), "isOpen");
+      setSavedShopHours(saved);
+      setShopAvailabilityForm(saved);
     }
   }, [shopAvailabilityRows]);
+
+  // Closed days do not submit their editable time ranges.
+  const shopHoursChanged = !!savedShopHours && weekDays.some(({ id }) =>
+    formatAvailabilitySummary(shopAvailabilityForm[id]) !== formatAvailabilitySummary(savedShopHours[id]),
+  );
 
   const handleSaveShopAvailability = async () => {
     setIsSavingShopAvailability(true);
@@ -2482,6 +2495,7 @@ export default function Admin() {
       }));
 
       await apiRequest("PATCH", "/api/shop/availability", rows);
+      setSavedShopHours(shopAvailabilityForm);
       queryClient.invalidateQueries({ queryKey: ["/api/shop/availability"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
       toast({ title: "Sucesso", description: "Horário da barbearia atualizado." });
@@ -3784,7 +3798,7 @@ export default function Admin() {
               />
               <h1 className="text-lg md:text-3xl font-display font-bold">Painel Administrativo</h1>
               <div className="flex items-center gap-2">
-                <Link href="/"><Button variant="outline" size="sm" className="text-primary border-primary/20 hover:bg-primary/10 h-8">Ver Site</Button></Link>
+                <Link href="/"><Button variant="outline" size="sm" className="text-primary border-primary/20 hover:bg-primary/10 h-8">Ver site</Button></Link>
                 <Button variant="ghost" size="sm" onClick={handleLogout} className="text-gray-500 hover:text-white w-fit px-0 sm:px-3"><LogOut className="w-4 h-4 mr-2" /> Sair</Button>
               </div>
             </div>
@@ -4261,14 +4275,14 @@ export default function Admin() {
         >
           <AlertDialogContent className="border-white/10 bg-card text-white">
             <AlertDialogHeader>
-              <AlertDialogTitle>Cliente na blacklist</AlertDialogTitle>
+              <AlertDialogTitle>Cliente bloqueado</AlertDialogTitle>
               <AlertDialogDescription className="text-gray-400">
                 {pendingManualBookingBlacklistWarning?.matchedByEmail
-                  ? `Este email (${pendingManualBookingBlacklistWarning.email}) está na blacklist.`
+                  ? `Este email (${pendingManualBookingBlacklistWarning.email}) está na lista de bloqueio.`
                   : `Este número (${pendingManualBookingBlacklistWarning
                     ? getAppointmentContactLinks(pendingManualBookingBlacklistWarning.phone).displayPhone
-                    : ""}) está na blacklist.`}{" "}
-                Para criar esta marcação, remova primeiro o cliente da blacklist.
+                    : ""}) está na lista de bloqueio.`}{" "}
+                Para criar esta marcação, remova primeiro o cliente da lista de bloqueio.
               </AlertDialogDescription>
             </AlertDialogHeader>
             <AlertDialogFooter className="gap-2 sm:gap-2">
@@ -4284,7 +4298,7 @@ export default function Admin() {
                 disabled={isResolvingManualBookingBlacklistWarning}
                 onClick={() => handleCreateManualBookingWithBlacklistedCustomer({ removeFromBlacklist: true })}
               >
-                {isResolvingManualBookingBlacklistWarning ? "A processar..." : "Remover da blacklist e criar"}
+                {isResolvingManualBookingBlacklistWarning ? "A processar..." : "Desbloquear e criar"}
               </Button>
             </AlertDialogFooter>
           </AlertDialogContent>
@@ -4334,12 +4348,15 @@ export default function Admin() {
           hasLocationDataError={hasManualBookingLocationDataError}
         />
 
-        <Tabs value={visibleAdminTab} activationMode={compactNavigation ? "manual" : "automatic"} onValueChange={(value) => {
+        <Tabs data-admin-areas="" value={visibleAdminTab} activationMode={compactNavigation ? "manual" : "automatic"} onValueChange={(value) => {
+          if (compactNavigation && adminMenuButton.current && adminMenuButton.current.getBoundingClientRect().top <= 8) {
+            adminMenuButton.current.closest("[data-admin-areas]")?.scrollIntoView({ block: "start" });
+          }
           if (adminMenuOpen && compactNavigation && document.activeElement?.closest("[data-admin-secondary-navigation]")) adminMenuButton.current?.focus();
           setActiveTab(value);
           setAdminMenuOpen(false);
         }} className="space-y-4 md:space-y-6">
-          <div className="sticky top-2 z-30 w-full max-w-full overflow-hidden rounded-xl md:static" onKeyDown={(event) => {
+          <div className="sticky top-0 z-30 w-full max-w-full rounded-xl bg-background py-1 md:static md:bg-transparent md:py-0" onKeyDown={(event) => {
             if (event.key === "Escape" && adminMenuOpen && compactNavigation) {
               event.preventDefault();
               event.stopPropagation();
@@ -4348,10 +4365,10 @@ export default function Admin() {
             }
           }}>
             <div className="mb-1.5 flex min-h-9 items-center justify-between gap-2 md:hidden">
-              {!["dashboard", "appointments"].includes(visibleAdminTab) && <span className="min-w-0 text-sm font-semibold text-primary" aria-current="page">{adminAreaLabels[visibleAdminTab]}</span>}
-              <Button ref={adminMenuButton} type="button" variant="outline" size="sm" className="ml-auto shrink-0" aria-expanded={adminMenuOpen} aria-controls="admin-area-navigation" onClick={()=>setAdminMenuOpen(open=>!open)}>Menu</Button>
+              {!["dashboard", "appointments"].includes(visibleAdminTab) && <span className="min-w-0 text-sm font-semibold text-primary [overflow-wrap:anywhere]" aria-current="page">{adminAreaLabels[visibleAdminTab]}</span>}
+              <Button ref={adminMenuButton} type="button" aria-label="Menu" aria-description={availableAdminTabs.length + " áreas disponíveis"} variant="outline" size="sm" className="ml-auto h-10 shrink-0 gap-1.5" aria-expanded={adminMenuOpen} aria-controls="admin-area-navigation" onClick={()=>setAdminMenuOpen(open=>!open)}>{adminMenuOpen ? "Menu · fechar" : `Menu · ${availableAdminTabs.length} áreas`}</Button>
             </div>
-                    <TabsList id="admin-area-navigation" aria-label="Áreas da administração" className="admin-tabs-horizontal-scroll scrollbar-none w-full justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 max-md:grid max-md:h-auto max-md:grid-cols-2 max-md:gap-1 md:shadow-none" onClick={(event) => {
+            <TabsList id="admin-area-navigation" aria-label="Áreas da administração" className="h-auto w-full flex-wrap gap-1 whitespace-normal justify-start rounded-xl border border-white/10 bg-card/95 p-1 shadow-lg shadow-black/20 backdrop-blur supports-[backdrop-filter]:bg-card/85 max-md:grid max-md:max-h-[65dvh] max-md:grid-cols-2 max-md:overflow-y-auto max-md:overscroll-contain md:shadow-none" onClick={(event) => {
             if (adminMenuOpen && compactNavigation && event.target instanceof Element && event.target.closest('[role="tab"][aria-selected="true"]')) {
               adminMenuButton.current?.focus();
               setAdminMenuOpen(false);
@@ -4481,7 +4498,7 @@ export default function Admin() {
               <>
             <div ref={businessDashboardRef} className="scroll-mt-24 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
               <div>
-                <h2 className="text-xl font-bold text-white">Dashboard de negócio</h2>
+                <h2 className="text-xl font-bold text-white">Resumo do negócio</h2>
                 <p className="text-sm text-gray-400">
                   Receita, procura, faltas e clientes a recuperar num só lugar.
                 </p>
@@ -4535,7 +4552,7 @@ export default function Admin() {
               communicationAlertIds={communicationAlertIds}
               user={user}
               barbers={activeBarbers}
-              appointmentList={appointmentList}
+              appointmentList={customerAppointments}
               filteredAppointmentList={filteredAppointmentList}
               appointmentViewMode={appointmentViewMode}
               onAppointmentViewModeChange={setAppointmentViewMode}
@@ -4543,7 +4560,7 @@ export default function Admin() {
               onSelectedDateFilterChange={setSelectedDateFilter}
               selectedBarberFilter={selectedBarberFilter}
               onSelectedBarberFilterChange={setSelectedBarberFilter}
-              selectedStatusFilter={selectedStatusFilter}
+              selectedStatusFilter={listStatus}
               onSelectedStatusFilterChange={setSelectedStatusFilter}
               isLoadingAppointments={isLoadingAppointments || isLoadingBarbers || isLoadingServices}
               dayAppointmentSummary={dayAppointmentSummary}
@@ -4634,7 +4651,7 @@ export default function Admin() {
                       />
                     </div>
                     <div>
-                      <Label>Email (para login)</Label>
+                      <Label>Email de acesso</Label>
                       <Input 
                         type="email"
                         value={barberFormData.email} 
@@ -4770,7 +4787,7 @@ export default function Admin() {
                         <DialogTrigger asChild>
                           <Button variant="outline" size="sm" className="flex-1 min-h-10 text-sm md:min-h-8 md:text-xs">Editar</Button>
                         </DialogTrigger>
-                        <DialogContent className="bg-card border-white/10 text-white w-[95vw] max-h-[90vh] overflow-y-auto">
+                        <DialogContent className="bg-card border-white/10 text-white w-[95vw] max-h-[90vh] overflow-y-auto transition-none">
                           <DialogHeader><DialogTitle>Editar Barbeiro</DialogTitle></DialogHeader>
                           <div className="space-y-4 pt-4" data-edit-barber-form>
                             {canManageTeamGlobal && <div><Label>Nome</Label><Input defaultValue={barber.name} id={`edit-barber-name-${barber.id}`} className="bg-background border-white/10" /></div>}
@@ -5079,15 +5096,15 @@ export default function Admin() {
 
           <TabsContent value="blacklist" className="outline-none">
             <Card className="bg-card border-white/10 text-white">
-              <CardHeader>
+              <CardHeader className="max-sm:p-4">
                 <CardTitle className="flex items-center gap-2 text-red-400">
-                  <User className="w-5 h-5" /> Clientes Bloqueados
+                  <User className="w-5 h-5" /> Clientes bloqueados
                 </CardTitle>
                 <p className="text-sm text-gray-400">Clientes nesta lista não conseguirão fazer marcações online através do site.</p>
               </CardHeader>
-              <CardContent>
+              <CardContent className="max-sm:px-3">
                 <div className="space-y-4">
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 bg-white/5 rounded-xl border border-white/10">
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 p-3 bg-white/5 rounded-xl border border-white/10">
                     <div className="space-y-2">
                       <Label htmlFor="bl-phone" className="text-xs">Telemóvel (obrigatório)</Label>
                       <InternationalPhoneInput
@@ -5098,13 +5115,15 @@ export default function Admin() {
                           setBlacklistPhoneCountryCode(countryCode);
                           setBlacklistForm((current) => ({ ...current, phone }));
                         }}
-                        countryAriaLabel="País do telemóvel da blacklist"
+                        countryAriaLabel="País do número a bloquear"
+                        countryButtonClassName="max-sm:w-[108px] max-sm:gap-1 max-sm:px-2"
+                        inputClassName="max-sm:px-2"
                         autoComplete="tel"
                         className="h-10 focus-within:border-red-400/60 focus-within:ring-red-400/30"
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label className="text-xs">Email (opcional)</Label>
+                      <Label htmlFor="bl-email" className="text-xs">Email (opcional)</Label>
                       <Input
                         id="bl-email"
                         type="email"
@@ -5116,28 +5135,28 @@ export default function Admin() {
                       />
                     </div>
                     <div className="flex items-end">
-                      <Button variant="destructive" className="w-full" disabled={isSubmittingBlacklist} onClick={handleAddBlacklistEntryWithFutureCheck}>Bloquear Cliente</Button>
+                      <Button variant="destructive" className="w-full" disabled={isSubmittingBlacklist} onClick={handleAddBlacklistEntryWithFutureCheck}>Bloquear cliente</Button>
                     </div>
                   </div>
 
-                  <div className="rounded-xl border border-white/10 overflow-x-auto">
-                    <table className="w-full text-left text-sm">
-                      <thead className="bg-white/5 uppercase text-xs font-bold text-gray-400">
+                  <div className="rounded-xl lg:border lg:border-white/10">
+                    <table className="w-full text-left text-sm max-lg:block">
+                      <thead className="max-lg:sr-only bg-white/5 uppercase text-xs font-bold text-gray-400">
                         <tr>
                           <th className="px-6 py-4">Telemóvel</th>
                           <th className="px-6 py-4">Email</th>
                           <th className="px-6 py-4">Data do bloqueio</th>
-                          <th className="px-6 py-4 text-right">Ação</th>
+                          <th className="text-right lg:px-6 lg:py-4">Ação</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-white/5">
+                      <tbody className="max-lg:grid max-lg:gap-3 lg:divide-y lg:divide-white/5">
                         {blacklistEntries?.map((entry: any) => (
-                          <tr key={entry.id} className="hover:bg-white/5">
-                            <td className="px-6 py-4 font-mono whitespace-nowrap">{formatPhoneForDisplay(entry.phone)}</td>
-                            <td className="px-6 py-4">{entry.email || "-"}</td>
-                            <td className="px-6 py-4 text-gray-400">{format(parseISO(entry.createdAt), "dd/MM/yyyy")}</td>
-                            <td className="px-6 py-4 text-right">
-                              <Button variant="ghost" size="sm" className="text-gray-400 hover:text-white" onClick={async () => {
+                          <tr key={entry.id} className="hover:bg-white/5 max-lg:grid max-lg:min-w-0 max-lg:gap-1 max-lg:rounded-xl max-lg:border max-lg:border-border max-lg:p-3">
+                            <td className="font-mono font-semibold lg:px-6 lg:py-4">{formatPhoneForDisplay(entry.phone)}</td>
+                            <td className="min-w-0 [overflow-wrap:anywhere] lg:px-6 lg:py-4">{entry.email || "Sem email"}</td>
+                            <td className="text-muted-foreground max-lg:text-xs lg:px-6 lg:py-4"><span className="lg:hidden">Bloqueio desde </span>{format(parseISO(entry.createdAt), "dd/MM/yyyy")}</td>
+                            <td className="text-right lg:px-6 lg:py-4">
+                              <Button variant="ghost" size="sm" className="text-foreground max-lg:mt-1 max-lg:h-10 max-lg:w-full max-lg:border max-lg:border-border" onClick={async () => {
                                 try {
                                   await apiRequest("DELETE", `/api/admin/blacklist/${entry.id}`);
                                   queryClient.invalidateQueries({ queryKey: ["/api/admin/blacklist"] });
@@ -5146,7 +5165,7 @@ export default function Admin() {
                                 } catch (err: any) {
                                   toast({ title: "Erro", description: err.message || "Não foi possível remover o cliente da lista de bloqueio.", variant: "destructive" });
                                 }
-                              }}>Remover</Button>
+                              }}>Desbloquear</Button>
                             </td>
                           </tr>
                         ))}
@@ -5543,12 +5562,15 @@ export default function Admin() {
                     <p className="mt-2 max-w-2xl text-sm text-gray-400">
                       Este horário define quando a loja aceita marcações. Ausências, férias e ajustes pontuais são geridos na Agenda.
                     </p>
+                    <p role="status" className={cn("mt-2 text-sm font-medium", shopHoursChanged ? "text-primary" : "text-muted-foreground")}>
+                      {isSavingShopAvailability ? "A guardar…" : shopHoursChanged ? "Alterações por guardar" : savedShopHours ? "Sem alterações" : ""}
+                    </p>
                   </div>
                   <div className="flex flex-col gap-2 sm:flex-row">
                     <Button
                       variant="gold"
                       className="gap-2"
-                      disabled={isSavingShopAvailability || shopAvailabilityIssues.length > 0}
+                      disabled={!shopHoursChanged || isSavingShopAvailability || shopAvailabilityIssues.length > 0}
                       onClick={handleSaveShopAvailability}
                     >
                       {isSavingShopAvailability ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
@@ -5618,6 +5640,7 @@ export default function Admin() {
                           <div className="flex items-center justify-between gap-3 md:justify-end">
                             <span className="text-sm text-gray-400">{isWorking ? "Aberta" : "Fechada"}</span>
                             <Switch
+                              aria-label={"Aberto · " + day.label}
                               checked={isWorking}
                               onCheckedChange={(checked) => updateShopDay(day.id, (current) => ({
                                 ...current,
@@ -5689,7 +5712,7 @@ export default function Admin() {
                 <Button
                   variant="gold"
                   className="w-full gap-2 md:hidden"
-                  disabled={isSavingShopAvailability || shopAvailabilityIssues.length > 0}
+                  disabled={!shopHoursChanged || isSavingShopAvailability || shopAvailabilityIssues.length > 0}
                   onClick={handleSaveShopAvailability}
                 >
                   {isSavingShopAvailability ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}

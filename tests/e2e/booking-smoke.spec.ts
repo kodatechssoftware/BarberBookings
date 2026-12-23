@@ -654,7 +654,7 @@ test.describe("public booking flow", () => {
     const rejectedResponse = await rejectedResponsePromise;
     expect(rejectedResponse.status()).toBe(403);
     await expect(page.getByText("Erro na marcação", { exact: true })).toBeVisible();
-    await expect(page.getByLabel("Notifications (F8)").getByText(
+    await expect(page.getByLabel("Notificações (F8)").getByText(
       "Não é possível realizar a marcação online. Contacte a barbearia.",
       { exact: true },
     )).toBeVisible();
@@ -1094,7 +1094,7 @@ test.describe("admin navigation", () => {
     await page.locator('input[type="password"]').fill("Playwright-Test-Admin-2026!");
     await page.getByRole("button", { name: "Entrar" }).click();
 
-    await expect(page.getByText("Login efetuado com sucesso", { exact: true })).toBeVisible();
+    await expect(page.getByText("Sessão iniciada com sucesso", { exact: true })).toBeVisible();
     await expect(page.getByRole("tab", { name: "Agenda" })).toBeVisible();
     await expect(page.getByText("Acesso para Administradores e Barbeiros")).not.toBeVisible();
     await expect(page.getByLabel("Loja em gestão")).toHaveCount(0);
@@ -1151,14 +1151,14 @@ test.describe("admin navigation", () => {
     await loginAdmin(page);
     await page.getByRole("tab", { name: "Bloqueados" }).click();
 
-    const countrySelect = page.getByLabel("País do telemóvel da blacklist");
+    const countrySelect = page.getByLabel("País do número a bloquear");
     const phoneInput = page.locator("#bl-phone");
     await selectPhoneCountry(page, countrySelect, "+34", "+34");
     await expect(phoneInput).toHaveAttribute("placeholder", "612 34 56 78");
 
     await phoneInput.fill(localPhone);
     expect((await phoneInput.inputValue()).replace(/\D/g, "")).toBe(localPhone);
-    await page.getByRole("button", { name: "Bloquear Cliente" }).click();
+    await page.getByRole("button", { name: "Bloquear cliente" }).click();
 
     await expect(page.getByText("Cliente bloqueado", { exact: true })).toBeVisible();
     await expect(page.getByRole("cell", { name: "+34 612 69 87 64" })).toBeVisible();
@@ -1167,9 +1167,9 @@ test.describe("admin navigation", () => {
 
     await selectPhoneCountry(page, countrySelect, "Espanha", "+34");
     await phoneInput.fill(localPhone);
-    await page.getByRole("button", { name: "Bloquear Cliente" }).click();
+    await page.getByRole("button", { name: "Bloquear cliente" }).click();
     await expect(page.getByText("Cliente já bloqueado", { exact: true })).toBeVisible();
-    await expect(page.getByLabel("Notifications (F8)").getByText(
+    await expect(page.getByLabel("Notificações (F8)").getByText(
       "Este contacto já se encontrava na lista de bloqueio. Não foi criado um duplicado.",
       { exact: true },
     )).toBeVisible();
@@ -1177,7 +1177,7 @@ test.describe("admin navigation", () => {
     await expectNoHorizontalOverflow(page);
 
     if (process.env.VISUAL_QA === "true") {
-      await page.getByText("Clientes Bloqueados").locator("..").locator("..").screenshot({
+      await page.getByText("Clientes bloqueados").locator("..").locator("..").screenshot({
         path: "test-results/blacklist-country-select-desktop.png",
       });
     }
@@ -1185,7 +1185,10 @@ test.describe("admin navigation", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(countrySelect).toBeVisible();
     await expect(phoneInput).toBeVisible();
-    await expect(page.getByRole("button", { name: "Bloquear Cliente" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Bloquear cliente" })).toBeVisible();
+    const unblock = page.getByRole("row").filter({ hasText: "+34 612 69 87 64" }).getByRole("button", { name: "Desbloquear" });
+    await expect(unblock).toBeVisible();
+    expect(await unblock.evaluate((el) => el.getBoundingClientRect().right <= innerWidth)).toBe(true);
     await expectNoHorizontalOverflow(page);
 
     if (process.env.VISUAL_QA === "true") {
@@ -1268,7 +1271,7 @@ test.describe("admin navigation", () => {
       { name: "Equipa", visibleText: "Equipa de Barbeiros" },
       { name: "Serviços", visibleText: "Serviços Disponíveis" },
       { name: "Horário", visibleText: "Horário base da barbearia" },
-      { name: "Bloqueados", visibleText: "Clientes Bloqueados" },
+      { name: "Bloqueados", visibleText: "Clientes bloqueados" },
       { name: "Relatórios", visibleText: "Exportar Relatório Excel" },
     ];
 
@@ -1509,7 +1512,7 @@ test.describe("admin navigation", () => {
     await expect(modal).not.toBeVisible();
     await page.getByRole("tab", { name: "Marcações", exact: true }).click();
     await page.getByRole("button", { name: "Próximas", exact: true }).click();
-    await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Comunicação a resolver/ })).toBeVisible();
     await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("tab", { name: "Divulgar vagas" }).click();
     await expect(page.getByRole("tabpanel", { name: "Divulgar vagas" })).toBeVisible();
@@ -2294,10 +2297,10 @@ test.describe("admin navigation", () => {
     await clickFirstEnabledManualTime(dialog);
     await dialog.getByRole("button", { name: /Criar/i }).click();
 
-    const warningDialog = page.getByRole("alertdialog", { name: "Cliente na blacklist" });
+    const warningDialog = page.getByRole("alertdialog", { name: "Cliente bloqueado" });
     await expect(warningDialog).toBeVisible();
     await expect(warningDialog).toContainText(blacklistedPhone);
-    await expect(warningDialog).toContainText("Para criar esta marcação, remova primeiro o cliente da blacklist.");
+    await expect(warningDialog).toContainText("Para criar esta marcação, remova primeiro o cliente da lista de bloqueio.");
     await expect(warningDialog.getByRole("button", { name: "Criar na mesma" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(warningDialog).not.toBeVisible();
@@ -2308,7 +2311,7 @@ test.describe("admin navigation", () => {
     const [removed, created] = await Promise.all([
       page.waitForResponse((response) => response.request().method() === "DELETE" && new URL(response.url()).pathname === blacklistPath),
       page.waitForResponse((response) => response.request().method() === "POST" && new URL(response.url()).pathname === bookingPath),
-      warningDialog.getByRole("button", { name: "Remover da blacklist e criar" }).click(),
+      warningDialog.getByRole("button", { name: "Desbloquear e criar" }).click(),
     ]);
     expect(removed.status()).toBe(200);
     expect(created.status()).toBe(201);
@@ -2485,7 +2488,7 @@ test.describe("admin navigation", () => {
     await selectAgendaDay(page);
 
     await expect(page.getByText("Resumo do dia")).toBeVisible();
-    await expect(page.getByText("Dashboard simples")).toBeVisible();
+    await expect(page.getByText("Indicadores principais")).toBeVisible();
     await expectNoHorizontalOverflow(page);
 
     const appointmentButton = page.getByRole("button", {
@@ -3514,17 +3517,49 @@ test.describe("agenda interaction", () => {
     expect(appointmentMutationRequests).toEqual([]);
   });
 
-  test("locks the admin navigation tabs to horizontal panning", async ({ page }) => {
-    await page.setViewportSize({ width: 390, height: 844 });
+  test("reaches secondary admin tabs on mobile without horizontal panning", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 780 });
     await loginAdmin(page);
+    const tabs = page.getByRole("tablist", { name: "Áreas da administração" });
+    const menu = page.getByRole("button", { name: "Menu", exact: true });
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    const secondary = tabs.getByRole("tab", { name: "Bloqueados", exact: true });
+    await expect(secondary).toBeVisible();
+    expect(await tabs.evaluate(el => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+    await secondary.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(page.getByText("Clientes bloqueados", { exact: true })).toBeVisible();
+    await menu.click();
+    await menu.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expectNoHorizontalOverflow(page);
+  });
 
-    const adminTabs = page.locator(".admin-tabs-horizontal-scroll");
-    await expect(adminTabs).toBeVisible();
-    await expect(adminTabs).toHaveCSS("overflow-x", "auto");
-    await expect(adminTabs).toHaveCSS("overflow-y", "hidden");
-    await expect(adminTabs).toHaveCSS("overscroll-behavior-y", "auto");
-    await expect(adminTabs).toHaveCSS("touch-action", "auto");
-    await expect(adminTabs).toHaveCSS("height", "48px");
+  test("supports keyboard slot selection and excludes historical blocks and elapsed times from Próximas", async ({ page }) => {
+    const now = Date.now();
+    const records = ["QA futura", "QA anterior", "QA bloqueio", "QA cancelada", "QA concluída"].map((customerName, i) => ({
+      id: 100 + i, locationId: 1, barberId: 1, serviceId: i === 2 ? null : 1,
+      customerPhone: "", customerName, durationMinutes: 30,
+      status: ["booked", "booked", "booked", "cancelled", "completed"][i],
+      startTime: new Date(now + [1, -1, 2, 1, -2][i] * 3600000).toISOString(),
+    }));
+    await page.route(url => url.pathname === "/api/appointments", route => route.fulfill({ json: records }));
+    await page.setViewportSize({ width: 1366, height: 900 });
+    await loginAdmin(page);
+    const slots = page.getByTestId("day-agenda-grid").locator("button[data-agenda-time]");
+    await expect(slots.first()).toHaveAttribute("tabindex", "0");
+    await expect(slots.nth(1)).toHaveAttribute("tabindex", "-1");
+    await slots.first().press("ArrowDown");
+    await expect(slots.nth(1)).toBeFocused();
+    await slots.nth(1).press("Enter");
+    await expect(page.getByRole("dialog")).toBeVisible();
+    await page.keyboard.press("Escape");
+    await page.getByRole("tab", { name: "Marcações", exact: true }).click();
+    await page.getByRole("button", { name: "Próximas", exact: true }).click();
+    const list = page.getByRole("tabpanel", { name: "Marcações" });
+    await expect(list.getByText("QA futura", { exact: true })).toBeVisible();
+    await expect(list).not.toContainText(/QA (anterior|bloqueio|cancelada|concluída)/);
   });
 
   test("keeps horizontal agenda panning without trapping the page scroll", async ({ page }) => {
@@ -4289,7 +4324,7 @@ test.describe("booking rules", () => {
           })).toEqual("visible");
         }
         if (process.env.AUDIT_EVIDENCE_DIR) {
-          await expect(page.getByText("Login efetuado com sucesso", {exact:true})).toHaveCount(0, {timeout:10000});
+          await expect(page.getByText("Sessão iniciada com sucesso", {exact:true})).toHaveCount(0, {timeout:10000});
           await dialog.locator("#manual-booking-email").evaluate(el=>el.scrollIntoView({block:"center"}));
           await dialog.screenshot({path:process.env.AUDIT_EVIDENCE_DIR + "/manual-" + width + ".png",animations:"disabled"});
         }
@@ -4664,9 +4699,9 @@ test.describe("booking rules", () => {
       await clickFirstEnabledManualTime(dialog);
       await dialog.getByTestId("appointment-block-submit").click();
 
-      const warning = page.getByRole("alertdialog", { name: "Cliente na blacklist" });
+      const warning = page.getByRole("alertdialog", { name: "Cliente bloqueado" });
       await expect(warning).toBeVisible();
-      await expect(warning).toContainText(`Este email (${email}) está na blacklist.`);
+      await expect(warning).toContainText(`Este email (${email}) está na lista de bloqueio.`);
     } finally {
       await request.delete(`/api/admin/blacklist/${blacklistEntry.id}`);
     }
@@ -7087,7 +7122,7 @@ test.describe("booking rules", () => {
       await dialog.getByRole("button", { name: "Guardar" }).click();
       await expect(dialog).not.toBeVisible();
       await expect(
-        page.getByLabel("Notifications (F8)").getByText(
+        page.getByLabel("Notificações (F8)").getByText(
           "Email atualizado. O acesso anterior foi revogado; crie um novo convite para o barbeiro.",
         ),
       ).toBeVisible();
@@ -7596,7 +7631,7 @@ test.describe("booking rules", () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(page.getByText("Exportar Relatório Excel")).toBeVisible();
       await expect(page.getByText(barber.name, { exact: true })).toBeVisible();
-      await expect(page.locator(".admin-tabs-horizontal-scroll")).toHaveCSS("overflow-x", "auto");
+      await expect(page.getByRole("tab", { name: "Marcações", exact: true })).toBeInViewport();
       await expectNoHorizontalOverflow(page);
 
       await page.getByRole("tab", { name: "Marcações" }).click();
