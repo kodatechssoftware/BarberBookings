@@ -9,6 +9,6 @@ export function BookingPolicies({ config, request = false }: { config?: PublicRu
     )}
     <p>{config?.lateArrivalPolicy || "Caso preveja um atraso, contacte o estabelecimento."}</p>
     <p>Os dados de contacto são utilizados para gerir a marcação.</p>
-    {config?.privacyPolicyUrl && <a className="inline-block text-primary underline underline-offset-4" href={config.privacyPolicyUrl} target="_blank" rel="noopener noreferrer">Política de privacidade</a>}
+    <a className="inline-block text-primary underline underline-offset-4" href={config?.privacyPolicyUrl || "/privacidade"} target="_blank" rel="noopener noreferrer">Política de Privacidade</a>
   </section>;
 }

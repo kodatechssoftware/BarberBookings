@@ -45,7 +45,7 @@ export default function Privacy() {
         <Section title="2. Dados tratados">
           <p>Para gerir marcações podem ser tratados nome, número de telemóvel, email opcional, serviço, profissional, localização, data, hora, estado da marcação, valores, extras, método de pagamento e histórico de alterações.</p>
           <p>O backoffice permite guardar notas operacionais sobre preferências de atendimento. Não devem ser registados dados de saúde nem outra informação sensível.</p>
-          <p>Para segurança e entrega de notificações são ainda tratados identificadores técnicos, estados de envio, registos de auditoria, sessões administrativas e links de gestão da marcação.</p>
+          <p>Para gerir as notificações, registamos as escolhas de comunicação e respetivas alterações, identificadores técnicos e estados de envio e de entrega. Para proteger o acesso à plataforma e às marcações, tratamos também registos de auditoria, sessões administrativas e ligações de gestão da marcação.</p>
         </Section>
 
         <Section title="3. Finalidades e bases legais">
@@ -58,10 +58,12 @@ export default function Privacy() {
           <p>O fluxo atual não autoriza marketing. Uma utilização futura para fins promocionais deverá ser separada das comunicações transacionais e ter informação e fundamento próprios.</p>
         </Section>
 
-        <Section title="4. WhatsApp e email">
-          <p>O telemóvel pode ser utilizado para comunicações operacionais da marcação através do WhatsApp. O email opcional pode ser utilizado como alternativa quando o envio por WhatsApp não for possível.</p>
-          <p>Estas mensagens são transacionais: incluem confirmações, alterações, cancelamentos e lembretes relacionados com a marcação. O atual mecanismo não deve ser reutilizado para marketing.</p>
-          <p>Não foi identificado um fluxo de campanhas promocionais nesta versão da aplicação. Uma utilização futura para marketing exigirá informação, escolha e fundamento próprios, quando legalmente necessários.</p>
+        <Section title="4. WhatsApp, SMS e email">
+          <p>Usamos o número de telemóvel para enviar confirmações, lembretes, alterações e cancelamentos da marcação por WhatsApp ou SMS, de acordo com a sua escolha. Estas mensagens não incluem publicidade.</p>
+          <p>Pode escolher «Confirmar e receber notificações» ou «Confirmar sem WhatsApp/SMS». Em ambos os casos pode concluir a marcação.</p>
+          <p>Quando a equipa faz a marcação por si, regista a sua escolha para essa marcação ou, no caso de uma série, para as marcações da série. A escolha não altera as restantes marcações.</p>
+          <p>Quando autorizado e disponível, o WhatsApp é a primeira opção. Se não puder ser usado ou a entrega falhar de forma definitiva, podemos enviar um SMS se estiver autorizado. Se indicar um email, poderá receber informações da marcação por esse canal em qualquer das opções.</p>
+          <p>Pode retirar a autorização para futuras notificações por WhatsApp ou SMS a qualquer momento, contactando a barbearia pelos meios indicados na secção 1. Se tiver recusado SMS para o seu número neste estabelecimento, essa recusa prevalece. A alteração não retira mensagens já enviadas aos fornecedores.</p>
         </Section>
 
         <Section title="5. Conservação">
@@ -72,19 +74,21 @@ export default function Privacy() {
             <li>backups operacionais: 14 dias;</li>
             <li>preferência <code className="text-gray-200">baptista:lastBooking</code> guardada neste browser: remoção automática após {LAST_BOOKING_RETENTION_DAYS} dias;</li>
           </ul>
+          <p>A BulkGate indica um prazo máximo de 12 meses para o histórico de mensagens e relatórios de entrega na sua plataforma. O conteúdo da mensagem pode deixar de estar disponível mais cedo.</p>
           <p>Alguns dados podem ser conservados durante mais tempo quando exista uma obrigação legal, litígio ou necessidade de proteção de direitos.</p>
         </Section>
 
         <Section title="6. Fornecedores e destinatários">
-          <p>A KodaTechs pode recorrer aos seguintes subcontratantes posteriores, de acordo com os serviços efetivamente utilizados em Production:</p>
+          <p>A KodaTechs recorre aos seguintes fornecedores consoante os serviços utilizados.</p>
           <ul className="list-disc space-y-2 pl-5">
             <li><strong className="text-white">Supabase:</strong> alojamento e operação da base de dados PostgreSQL;</li>
             <li><strong className="text-white">Render:</strong> alojamento e execução da aplicação;</li>
             <li><strong className="text-white">Meta / WhatsApp:</strong> envio e estado de comunicações transacionais;</li>
-            <li><strong className="text-white">Resend:</strong> envio de emails transacionais e de fallback;</li>
-            <li><strong className="text-white">Cloudflare:</strong> serviços de rede e armazenamento dos backups operacionais em R2;</li>
+            <li><strong className="text-white">BulkGate (TOPefekt s.r.o.):</strong> envio de SMS e comunicação do estado de entrega. Para esse efeito, trata o número de telemóvel, o texto da mensagem e identificadores técnicos. Podem intervir operadores móveis e outros prestadores de telecomunicações.</li>
+            <li><strong className="text-white">Resend:</strong> envio de emails da marcação e comunicação do estado de entrega;</li>
+            <li><strong className="text-white">Cloudflare:</strong> serviços de rede, encaminhamento de recibos de entrega e armazenamento dos backups operacionais em R2;</li>
           </ul>
-          <p>Alguns fornecedores podem tratar dados fora do Espaço Económico Europeu. Quando aplicável, são utilizadas as salvaguardas previstas na legislação de proteção de dados.</p>
+          <p>Alguns fornecedores podem tratar dados fora do Espaço Económico Europeu. No caso dos SMS, o percurso da mensagem pode depender do país de destino e dos operadores envolvidos. Pode pedir informações sobre as transferências e as salvaguardas aplicáveis através do contacto da secção 1.</p>
         </Section>
 
         <Section title="7. Direitos">
@@ -101,7 +105,7 @@ export default function Privacy() {
         </Section>
 
         <footer className="border-t border-white/10 pt-5 text-xs leading-6 text-gray-500">
-          Última atualização: 21 de outubro de 2026.
+          Última atualização: 23 de dezembro de 2026.
         </footer>
       </article>
     </main>
