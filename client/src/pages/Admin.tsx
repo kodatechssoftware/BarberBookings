@@ -527,27 +527,27 @@ function TodayOverviewPanel({
         </div>
       </CardHeader>
       <CardContent className={cn(
-        "grid min-w-0 grid-cols-1 gap-3",
+        "grid min-w-0 grid-cols-2 gap-2 px-3 pb-3 md:gap-3 md:px-6 md:pb-6",
         showFinancialSummary
           ? "md:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))]"
           : "md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]",
       )}>
-        <div className="min-w-0 rounded-xl border border-white/10 bg-background/60 p-3">
-          <p className="text-xs uppercase tracking-widest text-gray-500">Próxima marcação</p>
+        <div className="col-span-2 min-w-0 md:col-span-1 rounded-xl border border-white/10 bg-background/60 p-3">
+          <p className="text-xs uppercase tracking-widest text-gray-400">Próxima marcação</p>
           {next && nextStart ? (
             <div className="mt-2 min-w-0">
-              <p className="truncate text-lg font-bold text-white">{next.customerName}</p>
-              <p className="mt-1 break-words text-sm text-primary">{format(nextStart, "HH:mm")} · {getServiceName(next)}</p>
-              <p className="mt-1 truncate text-xs text-gray-400">{getBarberName(next.barberId)}</p>
+              <p className="[overflow-wrap:anywhere] text-lg font-bold text-white">{next.customerName}</p>
+              <p className="mt-1 [overflow-wrap:anywhere] text-sm text-primary">{format(nextStart, "HH:mm")} · {getServiceName(next)}</p>
+              <p className="mt-1 [overflow-wrap:anywhere] text-xs text-gray-400">{getBarberName(next.barberId)}</p>
             </div>
           ) : (
             <p className="mt-3 text-sm font-semibold text-gray-400">Sem próximas marcações hoje</p>
           )}
         </div>
         {metrics.map((item) => (
-          <div key={item.label} className="rounded-xl border border-white/10 bg-background/60 p-3">
-            <p className="text-xs uppercase tracking-widest text-gray-500">{item.label}</p>
-            <p className={cn("mt-2 text-xl font-bold", item.tone)}>{item.value}</p>
+          <div key={item.label} className="flex min-w-0 flex-col rounded-xl border border-white/10 bg-background/60 p-2.5 md:p-3">
+            <p className="min-h-8 text-[11px] uppercase leading-4 tracking-wide text-gray-400 md:text-xs md:tracking-widest [overflow-wrap:anywhere] lg:min-h-0">{item.label}</p>
+            <p className={cn("mt-1 text-lg font-bold tabular-nums [overflow-wrap:anywhere] md:mt-2 md:text-xl", item.tone)}>{item.value}</p>
           </div>
         ))}
       </CardContent>
@@ -4349,10 +4349,10 @@ export default function Admin() {
                   key={barber.id}
                   data-testid="team-barber-card"
                   data-barber-id={barber.id}
-                  className="bg-card border-white/10 overflow-hidden text-white"
+                  className="relative min-w-0 overflow-hidden border-white/10 bg-card text-white"
                 >
-                  <div className="aspect-square bg-muted relative">
-                    <img src={getBarberAvatar(barber)} className="w-full h-full object-cover" />
+                  <div className="contents">
+                    <img src={getBarberAvatar(barber)} alt="" className="absolute left-4 top-4 h-14 w-14 rounded-lg bg-muted object-cover md:h-16 md:w-16" />
                     <ConfirmAction
                       title={`Remover ${barber.name}?`}
                       description="Se tiver marcações futuras, reatribua-as primeiro. Se tiver apenas histórico, será ocultado para preservar relatórios."
@@ -4369,7 +4369,7 @@ export default function Admin() {
                       <Button
                         variant="destructive"
                         size="icon"
-                        className="absolute top-2 right-2 h-8 w-8"
+                        className="absolute right-2 top-2 h-10 w-10"
                         aria-label={`Remover ${barber.name}`}
                       >
                         <XCircle className="w-4 h-4" />
@@ -4377,11 +4377,13 @@ export default function Admin() {
                     </ConfirmAction>
                   </div>
                   <CardContent className="p-4">
-                    <div className="mb-1 flex items-center gap-2">
-                      <span className="h-3 w-3 rounded-full" style={{ backgroundColor: normalizeBarberColor(barber.color) }} />
-                      <h3 className="font-bold text-lg">{barber.name}</h3>
+                    <div className="mb-3 min-h-14 pl-[4.25rem] pr-9 [overflow-wrap:anywhere] md:min-h-16 md:pl-20">
+                      <div className="flex items-center gap-2">
+                        <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: normalizeBarberColor(barber.color) }} />
+                        <h3 className="min-w-0 font-bold leading-tight md:text-lg">{barber.name}</h3>
+                      </div>
+                      <p className="mt-1 text-sm text-primary">{barber.specialty}</p>
                     </div>
-                    <p className="text-sm text-primary mb-2">{barber.specialty}</p>
                     {multiLocationConfig?.enabled && (barber.locationCount ?? 0) > 1 && (
                       <p className="mb-3 text-xs text-gray-400">Partilhado entre lojas: perfil, acesso e remuneração comuns; serviços e horário próprios de cada loja.</p>
                     )}
@@ -4404,7 +4406,7 @@ export default function Admin() {
                         setEditingBarberId(open ? barber.id : null);
                       }}>
                         <DialogTrigger asChild>
-                          <Button variant="outline" size="sm" className="flex-1 h-8 text-xs">Editar</Button>
+                          <Button variant="outline" size="sm" className="flex-1 min-h-10 text-sm md:min-h-8 md:text-xs">Editar</Button>
                         </DialogTrigger>
                         <DialogContent className="bg-card border-white/10 text-white w-[95vw] max-h-[90vh] overflow-y-auto">
                           <DialogHeader><DialogTitle>Editar Barbeiro</DialogTitle></DialogHeader>
@@ -4564,7 +4566,7 @@ export default function Admin() {
                         <Button
                           variant="outline"
                           size="sm"
-                          className="flex-1 h-8 text-[10px] border-red-500/20 text-red-400 hover:bg-red-500/10"
+                          className="flex-1 min-h-10 text-xs md:min-h-8 border-red-500/20 text-red-400 hover:bg-red-500/10"
                         >
                           <Copy className="mr-1 h-3 w-3" /> Convite
                         </Button>
@@ -4572,7 +4574,7 @@ export default function Admin() {
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10px] text-gray-400 border-white/5"
+                        className="min-h-10 text-xs text-gray-400 border-white/5 md:min-h-8"
                         onClick={async () => {
                           try {
                             const response = await apiRequest("PATCH", `/api/barbers/${barber.id}`, { isVisible: !barber.isVisible });
@@ -4878,7 +4880,7 @@ export default function Admin() {
                         </span>
                       )}
                     </div>
-                    <span className="shrink-0 text-primary font-bold">{(service.price / 100).toFixed(2)}€</span>
+                    <span className="shrink-0 text-primary font-bold">{formatCents(service.price)}</span>
                   </CardHeader>
                   <CardContent>
                     <div className="mb-4 space-y-1 text-sm text-gray-400">
@@ -4903,7 +4905,7 @@ export default function Admin() {
                         }
                       }}>
                         <DialogTrigger asChild>
-                          <Button variant="outline" size="sm" className="flex-1 h-8 text-xs">Editar</Button>
+                          <Button variant="outline" size="sm" className="flex-1 min-h-10 text-sm md:min-h-8 md:text-xs">Editar</Button>
                         </DialogTrigger>
                         <DialogContent className="bg-card border-white/10 text-white">
                           <DialogHeader><DialogTitle>Editar Serviço</DialogTitle></DialogHeader>
@@ -5006,14 +5008,14 @@ export default function Admin() {
                           }
                         }}
                       >
-                        <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-400">
+                        <Button variant="ghost" size="sm" className="min-h-10 text-red-400 hover:text-red-300 md:min-h-8">
                           Remover
                         </Button>
                       </ConfirmAction>
                       <Button
                         variant="outline"
                         size="sm"
-                        className="h-8 text-[10px] text-gray-400 border-white/5"
+                        className="min-h-10 text-xs text-gray-400 border-white/5 md:min-h-8"
                         onClick={async () => {
                           try {
                             await apiRequest("PATCH", `/api/services/${service.id}`, { isVisible: !service.isVisible });

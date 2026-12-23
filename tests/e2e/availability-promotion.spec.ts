@@ -53,7 +53,7 @@ async function showCalendarMonth(calendar: Locator, value: string) {
     if (!Number.isFinite(year) || month < 0) throw new Error(`Unrecognized calendar month: ${label}`);
     const currentIndex = year * 12 + month;
     if (currentIndex === targetIndex) return;
-    const navigation = calendar.getByRole("button", { name: currentIndex < targetIndex ? /next month/i : /previous month/i });
+    const navigation = calendar.getByRole("button", { name: currentIndex < targetIndex ? /mês seguinte/i : /mês anterior/i });
     if (await navigation.isDisabled()) {
       throw new Error(`Calendar navigation is disabled: ${label} -> ${value} (${currentIndex} -> ${targetIndex})`);
     }
@@ -346,7 +346,7 @@ test("visual date picker is localized, mobile safe and preserves only valid sele
   if (yesterday.slice(0, 7) === bookingWindow.today.slice(0, 7)) {
     await expect(calendarDay(calendar, yesterday, false)).toBeDisabled();
   } else {
-    await expect(calendar.getByRole("button", { name: /previous month/i })).toBeDisabled();
+    await expect(calendar.getByRole("button", { name: /mês anterior/i })).toBeDisabled();
   }
   const calendarBox = await calendar.boundingBox();
   expect(calendarBox).not.toBeNull();

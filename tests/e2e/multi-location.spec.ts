@@ -890,7 +890,7 @@ test("[multi-location] horário semanal por loja: UI, cache, público, manual e 
     const month = new Intl.DateTimeFormat("pt-PT", { month: "long" }).format(day);
     const targetMonth = page.getByRole("grid", { name: new RegExp(`${month}.*${day.getFullYear()}`) });
     for (let next = 0; next < 3 && !await targetMonth.count(); next++) {
-      await page.getByRole("button", { name: "Go to next month" }).click();
+      await page.getByRole("button", { name: "Mês seguinte" }).click();
     }
     await expect(targetMonth).toBeVisible();
     await expect(targetMonth.locator("[role='gridcell'][aria-selected='true']")).toHaveText(String(day.getDate()));
@@ -1311,7 +1311,7 @@ test("[multi-location] isolates the Extras catalogue and rejects cross-location 
   await expect(reopenedBookingDialog.getByLabel(`Selecionar Extra ${extraB.name}`)).toHaveCount(0);
   await expect(reopenedBookingDialog.getByLabel("Condições especiais desta marcação")).not.toBeChecked();
   await expect(reopenedBookingDialog.getByRole("combobox").nth(1)).toContainText("Selecione");
-  await reopenedBookingDialog.getByRole("button", { name: "Close" }).click();
+  await reopenedBookingDialog.getByRole("button", { name: "Fechar" }).click();
 
   expect((await request.patch(`/api/appointments/${localBookingBody.appointments[0].id}/status`, {
     headers: headersB,

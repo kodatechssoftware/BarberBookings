@@ -850,7 +850,7 @@ test.describe.serial("manual booking Extras", () => {
     await expect(dialog.getByLabel(`Selecionar Extra ${travelExtra.name}`)).not.toBeChecked();
     await expect(dialog.getByLabel(`Selecionar Extra ${specialExtra.name}`)).not.toBeChecked();
 
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Fechar" }).click();
     await page.getByRole("button", { name: "Marcação manual" }).click();
     dialog = page.getByRole("dialog", { name: "Marcação manual" });
     await expect(dialog.getByTestId("manual-booking-extras-trigger")).toHaveAttribute("aria-expanded", "false");
@@ -1013,7 +1013,7 @@ test.describe.serial("manual booking Extras", () => {
     await dialog.getByLabel("Condições especiais desta marcação").click();
     await dialog.getByRole("button", { name: "Serviço personalizado" }).click();
     await dialog.locator("#manual-booking-custom-service").fill("Draft que deve ser limpo");
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Fechar" }).click();
     await page.getByRole("button", { name: "Marcação manual" }).click();
     dialog = page.getByRole("dialog", { name: "Marcação manual" });
     await expect(dialog.getByLabel("Condições especiais desta marcação")).not.toBeChecked();

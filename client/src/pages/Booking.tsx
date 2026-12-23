@@ -1,3 +1,4 @@
+import { revealPublicFocus } from "@/lib/public-focus";
 import { ServiceDuration, formatServiceDuration } from "@/components/ServiceDuration";
 import { BookingActions } from "@/components/BookingActions";
 import { channelChoice } from "@shared/booking-choice";
@@ -282,7 +283,7 @@ const StepIndicator = ({ currentStep }: { currentStep: number }) => {
               className={cn(
                 "flex h-7 w-7 items-center justify-center rounded-full border-2 bg-background text-xs font-bold transition-colors duration-300 sm:h-8 sm:w-8 sm:text-sm",
                 currentStep > i + 1 ? "border-primary bg-primary text-background" : 
-                currentStep === i + 1 ? "border-primary text-primary" : "border-white/20 text-gray-500"
+                currentStep === i + 1 ? "border-primary text-primary" : "border-white/20 text-gray-400"
               )}
               aria-current={currentStep === i + 1 ? "step" : undefined}
             >
@@ -559,6 +560,10 @@ export default function Booking() {
   const calendarStart = startOfWeek(monthStart, { weekStartsOn: 1 });
   const calendarEnd = endOfWeek(monthEnd, { weekStartsOn: 1 });
   const selectedService = availableServices.find((service) => service.id === selectedServiceId);
+  const expectedEnd = step === 4 && selectedDate && selectedTime && selectedService
+    ? new Intl.DateTimeFormat("pt-PT", { timeZone: locationTimeZone, hour: "2-digit", minute: "2-digit" })
+        .format(calendarTimeInTimeZone(selectedDate, selectedTime, locationTimeZone).getTime() + selectedService.duration * 60_000)
+    : null;
   const selectedBarberLabel = selectedBarberId === 0 ? "Sem preferência" : selectedBarber?.name;
   const selectedPhoneCountryData = getPhoneCountry(selectedPhoneCountry);
   const customerFieldErrors = useMemo(() => {
@@ -952,7 +957,7 @@ export default function Booking() {
           <p className="text-gray-400 mb-3">
             Obrigado, {customerDetails.name}. O seu horário está reservado para {format(selectedDate!, "dd 'de' MMMM", { locale: pt })} às {selectedTime?.replace(":", "h")}.
           </p>
-          <p className="mb-3 text-sm text-gray-500">
+          <p className="mb-3 text-sm text-gray-400">
             A marcação foi registada. Se indicou um canal de comunicação, poderá receber a confirmação por esse canal.
           </p>
           <p className="mb-8 text-sm leading-relaxed text-muted-foreground">{bookingConfirmationNotice}</p>
@@ -969,7 +974,7 @@ export default function Booking() {
 
 
   return (
-    <div className="flex min-h-screen flex-col overflow-x-hidden bg-background font-body text-foreground">
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-background font-body text-foreground" onFocusCapture={revealPublicFocus} onBlurCapture={revealPublicFocus}>
       {recovery.policy?.message && (
         <aside role="status" className="border-b border-primary/30 bg-card px-4 py-4 text-center text-sm text-foreground">
           <span className="font-semibold">{activeLocation?.name ?? shopBranding.name}</span>
@@ -984,7 +989,7 @@ export default function Booking() {
           </Button>
         </aside>
       )}
-      <nav data-testid="public-booking-header" className="sticky top-0 z-50 border-b border-white/10 bg-background/95 py-3 backdrop-blur sm:py-4">
+      <nav data-public-header data-testid="public-booking-header" className="sticky top-0 z-50 border-b border-white/10 bg-background/95 py-3 backdrop-blur sm:py-4">
         <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8">
           <Button 
             variant="ghost" 
@@ -1083,14 +1088,14 @@ export default function Booking() {
                       )}>
                         <User className={cn(
                           "w-6 h-6 md:w-8 md:h-8 transition-colors duration-300",
-                          selectedBarberId === 0 ? "text-primary" : "text-gray-500 group-hover:text-primary"
+                          selectedBarberId === 0 ? "text-primary" : "text-gray-400 group-hover:text-primary"
                         )} />
                       </div>
                       <h3 className={cn(
                         "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
                         selectedBarberId === 0 ? "text-primary" : "text-white group-hover:text-primary"
                       )}>Sem preferência</h3>
-                      <p className="text-[10px] md:text-sm text-gray-500">Qualquer barbeiro livre</p>
+                      <p className="text-[10px] md:text-sm text-gray-400">Qualquer barbeiro livre</p>
                       {selectedBarberId === 0 && (
                         <motion.div 
                           initial={{ scale: 0, opacity: 0 }}
@@ -1264,7 +1269,7 @@ export default function Booking() {
                           : formatPublicBookingMonthOpeningNotice(bookingMonthOpeningNotice!)}
                       </p>
                     )}
-                    <div className="mt-2 flex items-center justify-center gap-2 text-[11px] text-gray-500">
+                    <div className="mt-2 flex items-center justify-center gap-2 text-xs text-gray-300">
                       <span className="h-1.5 w-1.5 rounded-full bg-primary shadow-[0_0_0.45rem_hsl(var(--primary)/0.45)]" />
                       <span>Dias com horários disponíveis</span>
                     </div>
@@ -1294,25 +1299,25 @@ export default function Booking() {
                     ) : selectedDate && !isPublicDateAllowed(selectedDate) ? (
                       <p role="status" className="text-center mt-10 text-muted-foreground">A data selecionada deixou de estar disponível. Escolha outra data.</p>
                     ) : noAvailabilityInBookingWindow ? (
-                      <p className="text-gray-500 text-center mt-10">
+                      <p className="text-gray-400 text-center mt-10">
                         Não existem horários disponíveis dentro do período de marcações atual.
                       </p>
                     ) : !selectedDate ? (
-                      <p className="text-gray-500 text-center mt-10">Selecione uma data primeiro.</p>
+                      <p className="text-gray-400 text-center mt-10">Selecione uma data primeiro.</p>
                     ) : loadingAppointments ? (
                       <div className="flex justify-center mt-10">
                         <Loader2 className="w-6 h-6 animate-spin text-primary" />
                       </div>
                     ) : appointmentsError ? (
-                      <p className="text-gray-500 text-center mt-10">
+                      <p className="text-gray-400 text-center mt-10">
                         Não foi possível carregar os horários desta data. Atualize a página ou tente novamente.
                       </p>
                     ) : selectedDateIsShopClosed ? (
-                      <p className="text-gray-500 text-center mt-10">
+                      <p className="text-gray-400 text-center mt-10">
                         A barbearia está fechada neste dia. Escolha outro dia com horários disponíveis.
                       </p>
                     ) : timeSlots.length === 0 ? (
-                      <p className="text-gray-500 text-center mt-10">
+                      <p className="text-gray-400 text-center mt-10">
                         Não existem horários disponíveis para esta data. Escolha outro dia.
                       </p>
                     ) : (
@@ -1331,7 +1336,7 @@ export default function Booking() {
                               className={cn(
                                 "py-3 md:py-2 px-1 rounded-lg text-sm font-medium transition-all duration-200 border",
                                 !available 
-                                  ? "bg-white/5 text-gray-600 border-transparent cursor-not-allowed" 
+                                  ? "bg-white/5 text-gray-400 line-through border-transparent cursor-not-allowed"
                                   : selectedTime === time 
                                     ? "bg-primary text-background border-primary shadow-lg scale-105" 
                                     : "bg-transparent text-gray-300 border-white/10 hover:border-primary/50 hover:bg-white/5"
@@ -1376,8 +1381,11 @@ export default function Booking() {
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-400">Data e hora:</span>
-                    <span className="font-medium">
-                      {selectedDate && format(selectedDate, "dd/MM/yyyy")} às {selectedTime?.replace(":", "h")}
+                    <span className="min-w-0 text-right font-medium">
+                      {selectedDate && format(selectedDate, "dd/MM/yyyy")} ·{" "}
+                      <span className="whitespace-nowrap">
+                        {selectedTime?.replace(":", "h")}{expectedEnd && <>–{expectedEnd.replace(":", "h")}</>}
+                      </span>
                     </span>
                   </div>
                   <div className="flex justify-between text-sm"><span className="text-gray-400">Duração:</span><span className="font-medium">{selectedService && formatServiceDuration(selectedService.duration)}</span></div>
@@ -1391,7 +1399,7 @@ export default function Booking() {
                   <div className="space-y-2">
                     <Label htmlFor="name">Nome Completo *</Label>
                     <div className="relative">
-                      <User className="absolute left-3 top-3 h-4 w-4 text-gray-500" />
+                      <User className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                       <Input 
                         id="name" 
                         placeholder="O seu nome" 
@@ -1481,7 +1489,7 @@ export default function Booking() {
               <Button 
                 variant="gold" 
                 onClick={handleNext}
-                className="w-full disabled:opacity-40 sm:w-auto sm:min-w-32"
+                className="booking-next w-full disabled:opacity-100 sm:w-auto sm:min-w-32"
                 disabled={
                   Boolean(recovery.outcome) ||
                   (step === 1 && selectedBarberId === null) ||

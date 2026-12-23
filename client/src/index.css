@@ -241,3 +241,21 @@
   background: hsl(var(--primary-foreground));
   box-shadow: none;
 }
+
+/* Keep section links and keyboard focus clear of the public navigation. */
+html:has([data-public-header]) {
+  scroll-padding-top: 6rem;
+}
+
+@media (max-width: 767px) {
+  html:has(.booking-next) {
+    scroll-padding-bottom: calc(5rem + env(safe-area-inset-bottom));
+  }
+}
+
+button.booking-next:disabled {
+  background: hsl(var(--muted));
+  border: 1px solid hsl(var(--muted-foreground) / 0.6);
+  color: hsl(var(--foreground) / 0.85);
+  box-shadow: none;
+}

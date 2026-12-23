@@ -1,3 +1,4 @@
+import { revealPublicFocus } from "@/lib/public-focus";
 import { ServiceDuration } from "@/components/ServiceDuration";
 import { professionalBookingHref, serviceBookingHref } from "@/lib/public-booking-link";
 import { normalizeSupportedPhone } from "@shared/phone-countries";
@@ -257,8 +258,8 @@ export default function Home() {
   }, [warmBookingFlow]);
 
   return (
-    <div className="flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground font-body">
-      <nav className="fixed top-0 z-50 w-full border-b border-white/5 bg-background/85 backdrop-blur-xl">
+    <div className="flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground font-body" onFocusCapture={revealPublicFocus} onBlurCapture={revealPublicFocus}>
+      <nav data-public-header className="fixed top-0 z-50 w-full border-b border-white/5 bg-background/85 backdrop-blur-xl">
         <div className="container mx-auto flex min-w-0 items-center justify-between px-4 py-3 md:px-6 md:py-4">
           <a href="#top" className="flex items-center gap-3">
             <img
@@ -361,7 +362,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="services" aria-busy={showServicesSkeleton} className="scroll-mt-20 border-b border-white/5 bg-white/[0.02] py-14 md:py-20">
+      <section id="services" aria-busy={showServicesSkeleton} className="border-b border-white/5 bg-white/[0.02] py-14 md:py-20">
         <div className="container mx-auto px-4">
           <div className="mb-8 max-w-2xl">
             <div className="max-w-2xl">
@@ -431,7 +432,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="team" className="scroll-mt-20 bg-white/[0.03] py-16 md:py-24">
+      <section id="team" className="bg-white/[0.03] py-16 md:py-24">
         <div className="container mx-auto px-4">
           <div className="mb-10 max-w-2xl">
             <div>
@@ -479,7 +480,7 @@ export default function Home() {
         </div>
       </section>
 
-      <section id="location" className="scroll-mt-20 py-16 md:py-24">
+      <section id="location" className="py-16 md:py-24">
         <div className="container mx-auto px-4">
           <div className="mb-10 text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">Morada</p>
@@ -585,7 +586,7 @@ export default function Home() {
       <footer className="mt-auto border-t border-white/10 bg-black/50 py-10">
         <div className="container mx-auto flex flex-col items-center gap-5 px-4 text-center">
           <img src={shopBranding.logoUrl} alt={shopBranding.name} className="h-10 w-10 rounded-full object-contain" />
-          <p className="text-sm text-gray-500">© 2026 {shopBranding.name}. {selectedLocation.address}.</p>
+          <p className="text-sm text-gray-400">© 2026 {shopBranding.name}. {selectedLocation.address}.</p>
           {(selectedContactPhone || canEmailLocation) && (
             <div className="flex min-w-0 flex-wrap justify-center gap-x-4 gap-y-2 text-sm" aria-label="Contactos do estabelecimento">
               {selectedContactPhone && <a className="underline underline-offset-4 text-primary" href={`tel:${selectedContactPhone}`}>{selectedLocation.phone}</a>}
@@ -603,7 +604,7 @@ export default function Home() {
             )}
             <a
               href={adminUrl}
-              className="text-gray-500 hover:text-primary"
+              className="text-gray-400 hover:text-primary"
               onFocus={() => {
                 if (shouldPreloadAdminPage) void preloadAdminPage();
               }}

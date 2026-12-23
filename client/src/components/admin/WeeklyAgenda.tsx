@@ -755,7 +755,7 @@ export function WeeklyAgenda({
       >
         <div>
           <p className="text-sm font-bold text-primary">{format(start, "HH:mm")}</p>
-          <p className="text-[11px] text-gray-500">{format(end, "HH:mm")}</p>
+          <p className="text-[11px] text-gray-400">{format(end, "HH:mm")}</p>
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -769,7 +769,7 @@ export function WeeklyAgenda({
               <span className="min-w-0 truncate">{serviceBadge}</span>
             </span>
           </div>
-          <p className="mt-1 text-[11px] uppercase tracking-wide text-gray-500">{isLegacyAgendaBlock(appointment) ? (appointment.status === "booked" ? "Bloqueio" : "Bloqueio removido") : getStatusLabel(appointment.status)}</p>
+          <p className="mt-1 text-[11px] uppercase tracking-wide text-gray-400">{isLegacyAgendaBlock(appointment) ? (appointment.status === "booked" ? "Bloqueio" : "Bloqueio removido") : getStatusLabel(appointment.status)}</p>
         </div>
       </button>
     );
@@ -794,7 +794,7 @@ export function WeeklyAgenda({
       >
         <div>
           <p className="text-sm font-bold text-primary">{format(start, "HH:mm")}</p>
-          <p className="text-[11px] text-gray-500">{format(end, "HH:mm")}</p>
+          <p className="text-[11px] text-gray-400">{format(end, "HH:mm")}</p>
         </div>
         <div className="min-w-0">
           <div className="flex items-center gap-2">
@@ -905,7 +905,7 @@ export function WeeklyAgenda({
                       <div className="mb-3 flex items-center justify-between gap-3">
                         <div>
                           <p className="font-bold text-white">{format(day, "EEEE", { locale: pt })}</p>
-                          <p className="text-xs text-gray-500">{format(day, "dd/MM/yyyy")}</p>
+                          <p className="text-xs text-gray-400">{format(day, "dd/MM/yyyy")}</p>
                           <HolidayLabel date={day} />
                           <BlockDayLabel blocks={calendarBlocks} date={day} />
                         </div>
@@ -956,7 +956,7 @@ export function WeeklyAgenda({
                           ))}
                         </div>
                       ) : (
-                        <p className="rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-sm text-gray-500">
+                        <p className="rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-sm text-gray-400">
                           Sem marcações neste dia.
                         </p>
                       )}
@@ -988,7 +988,7 @@ export function WeeklyAgenda({
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <p className="truncate text-sm font-bold text-white">{format(day, "EEE", { locale: pt })}</p>
-                            <p className="text-xs text-gray-500">{format(day, "dd/MM")}</p>
+                            <p className="text-xs text-gray-400">{format(day, "dd/MM")}</p>
                           </div>
                           <span
                             className="shrink-0 rounded-full border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[10px] font-bold uppercase text-gray-200"
@@ -1000,7 +1000,7 @@ export function WeeklyAgenda({
                         </div>
                         <HolidayLabel date={day} />
                         <BlockDayLabel blocks={calendarBlocks} date={day} />
-                        <p className="mt-auto break-words pt-1 text-[11px] font-semibold uppercase leading-tight tracking-wide text-gray-500">
+                        <p className="mt-auto break-words pt-1 text-[11px] font-semibold uppercase leading-tight tracking-wide text-gray-400">
                           {countAgendaAppointments(dayAppointments) === 0 ? (dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0 ? "Bloqueios" : "Sem registos") : appointmentStatusFilterOptions.find(option => option.value === selectedStatusFilter)?.label}
                         </p>
                         <div className="mt-1 flex h-3 shrink-0 -space-x-1" aria-hidden={dayAppointments.length === 0}>
@@ -1037,7 +1037,7 @@ export function WeeklyAgenda({
                   </div>
 
                   {resourceBarbers.length === 0 ? (
-                    <div className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-sm text-gray-500">
+                    <div className="rounded-xl border border-dashed border-white/10 px-4 py-8 text-center text-sm text-gray-400">
                       Não há barbeiros ativos para mostrar na agenda.
                     </div>
                   ) : (
@@ -1078,7 +1078,7 @@ export function WeeklyAgenda({
                             {selectedDayAgendaHours.slice(0, -1).map((hour) => (
                               <span
                                 key={hour}
-                                className="absolute right-3 -translate-y-2 text-xs text-gray-500"
+                                className="absolute right-3 -translate-y-2 text-xs text-gray-400"
                                 style={{ top: getAgendaTopPx(hour * 60, selectedDayAgendaStartMinutes) }}
                               >
                                 {String(hour).padStart(2, "0")}:00
@@ -1193,7 +1193,7 @@ export function WeeklyAgenda({
                                   );
                                 })}
                                 {barberAppointments.length === 0 && (
-                                  <div className="pointer-events-none absolute inset-x-3 top-4 rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-xs text-gray-600">
+                                  <div className="pointer-events-none absolute inset-x-3 top-4 rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-xs text-gray-400">
                                     Sem marcações
                                   </div>
                                 )}
@@ -1214,7 +1214,7 @@ export function WeeklyAgenda({
                     {calendarDays.map((day) => (
                       <div key={getDateKey(day)} className="border-b border-white/10 px-3 pb-3 text-center">
                         <p className="text-sm font-bold text-white">{format(day, "EEE", { locale: pt })}</p>
-                        <p className="text-xs text-gray-500">{format(day, "dd/MM")}</p>
+                        <p className="text-xs text-gray-400">{format(day, "dd/MM")}</p>
                           <HolidayLabel date={day} />
                           <BlockDayLabel blocks={calendarBlocks} date={day} />
                         <span className="mt-2 inline-flex h-6 items-center whitespace-nowrap rounded-full border border-white/10 bg-white/[0.04] px-2.5 text-[10px] font-semibold uppercase tracking-wide text-gray-300">
@@ -1228,7 +1228,7 @@ export function WeeklyAgenda({
                       {weeklyAgendaHours.slice(0, -1).map((hour) => (
                         <span
                           key={hour}
-                          className="absolute right-3 -translate-y-2 text-xs text-gray-500"
+                          className="absolute right-3 -translate-y-2 text-xs text-gray-400"
                           style={{ top: getAgendaTopPx(hour * 60, globalAgendaStartMinutes) }}
                         >
                           {String(hour).padStart(2, "0")}:00
@@ -1528,7 +1528,7 @@ export function WeeklyAgenda({
                             );
                           })}
                           {dayAppointments.length === 0 && (
-                            <div className="pointer-events-none absolute inset-x-3 top-4 rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-xs text-gray-600">
+                            <div className="pointer-events-none absolute inset-x-3 top-4 rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-xs text-gray-400">
                               Sem marcações neste dia
                             </div>
                           )}

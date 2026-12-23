@@ -54,7 +54,7 @@ test.describe("service categories", () => {
       await page.getByRole("button", { name: /Adicionar Servi/, exact: true }).click();
       const serviceDialog = page.getByRole("dialog", { name: /Novo Servi/ });
       const referenceStyle = await focusedInputStyle(serviceDialog.locator("input").first());
-      await serviceDialog.getByRole("button", { name: "Close" }).click();
+      await serviceDialog.getByRole("button", { name: "Fechar" }).click();
 
       await page.getByRole("button", { name: "Gerir categorias", exact: true }).click();
       const categoriesDialog = page.getByRole("dialog", { name: "Gerir categorias" });
@@ -169,7 +169,7 @@ test.describe("service categories", () => {
     expect(mobileManagerBox!.height).toBeLessThanOrEqual(844 * 0.85 + 1);
     await expect(manageCategoriesDialog.getByTestId("service-categories-manager"))
       .toHaveCSS("overflow-y", "auto");
-    await manageCategoriesDialog.getByRole("button", { name: "Close" }).click();
+    await manageCategoriesDialog.getByRole("button", { name: "Fechar" }).click();
     await expect(manageCategoriesDialog).toHaveCount(0);
     await expect(page.getByTestId("service-categories-manager")).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 900 });
@@ -274,13 +274,13 @@ test.describe("service categories", () => {
       .find((item: any) => item.id === legacyServices[0].id);
     expect(serviceAfterRename.categoryId).toBe(category.id);
 
-    await manageCategoriesDialog.getByRole("button", { name: "Close" }).click();
+    await manageCategoriesDialog.getByRole("button", { name: "Fechar" }).click();
     await expect(manageCategoriesDialog).toHaveCount(0);
     await page.getByRole("button", { name: "Gerir categorias", exact: true }).click();
     manageCategoriesDialog = page.getByRole("dialog", { name: "Gerir categorias" });
     await expect(manageCategoriesDialog.getByTestId(`service-category-${category.id}`)
       .getByText("Categoria Renomeada Admin UI QA", { exact: true })).toBeVisible();
-    await manageCategoriesDialog.getByRole("button", { name: "Close" }).click();
+    await manageCategoriesDialog.getByRole("button", { name: "Fechar" }).click();
 
     await page.goto("/");
     await expect(page.locator("#services").getByRole("heading", {
