@@ -317,7 +317,7 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await expect(page.getByRole("radio", { name: /Consecutivos/ })).toBeChecked();
     await expect(page.getByRole("radio", { name: /Em horários separados/ })).toHaveCount(0);
     await expect(page.getByText("Duração prevista: 1 h 15 min")).toBeVisible();
-    await page.getByRole("button", { name: /10:00/ }).click();
+    await page.getByRole("button", { name: /10h00/ }).click();
     const schedule = page.getByTestId("appointment-service-schedule");
     await expect(schedule).toContainText("Serviços consecutivos");
     await expect(schedule).not.toContainText("Intervalos livres");
@@ -326,7 +326,7 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await parallelChoice.click();
     await expect(page.getByText("Duração prevista: 45 min")).toBeVisible();
     await expect(page.getByTestId("parallel-service-plan").getByText("Ao mesmo tempo", { exact: true })).toBeVisible();
-    await page.getByRole("button", { name: /10:00/ }).click();
+    await page.getByRole("button", { name: /10h00/ }).click();
     await expect(schedule).toContainText("Em simultâneo");
     await expect(schedule).not.toContainText("1 h 15 min");
     await page.getByLabel("Nome *").fill("Cliente QA");
@@ -434,8 +434,8 @@ test("Beauty keeps staggered starts inside the parallel booking mode", async ({ 
     await secondSelect.selectOption(second);
     const schedule = times.getByTestId("appointment-service-schedule");
     await expect(schedule).toContainText("Duração da marcação: 45 min");
-    await expect(schedule).toContainText("10:00–10:45");
-    await expect(schedule).toContainText("10:15–10:45");
+    await expect(schedule).toContainText("10h00–10h45");
+    await expect(schedule).toContainText("10h15–10h45");
     await expect(schedule).toContainText("34,00");
     if (sameStart) await times.screenshot({ path: testInfo.outputPath(`beauty-partial-booking-${width}.png`) });
     await page.getByLabel("Nome *").fill("Cliente QA");
@@ -2620,7 +2620,7 @@ test("a lost Beauty request response is retried using the original payload despi
    await page.getByRole("button",{name:/Manicure/}).click();
    await page.getByRole("combobox").first().click();
    await page.getByRole("option",{name:"Ana"}).click();
-   await page.getByRole("button",{name:/10:00/}).click();
+   await page.getByRole("button",{name:/10h00/}).click();
    await page.getByLabel("Nome *").fill("QA pedido original");
    await page.getByLabel("Telemóvel *").fill("912345678");
    await page.getByRole("button",{name: "Enviar pedido sem WhatsApp/SMS"}).click();

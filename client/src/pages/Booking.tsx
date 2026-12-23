@@ -5,7 +5,7 @@ import { channelChoice } from "@shared/booking-choice";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { normalizePublicBookingLocationSlug } from "@/lib/public-booking-link";
 import { BookingPolicies } from "@/components/BookingPolicies";
-import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useState, useMemo, useRef, type ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { useBarberAvailability, useBarbers, useShopAvailability } from "@/hooks/use-barbers";
 import { useServices } from "@/hooks/use-services";
@@ -293,8 +293,8 @@ const StepIndicator = ({
               {currentStep > i + 1 ? <Check className="h-3 w-3 sm:h-4 sm:w-4" /> : i + 1}
             </div>
             <span className={cn(
-              "px-0.5 text-center text-[10px] font-medium leading-tight transition-colors duration-300 sm:px-1 sm:text-xs",
-              currentStep >= i + 1 ? "text-white" : "text-gray-600"
+              "px-0.5 text-center text-[11px] font-semibold leading-tight transition-colors duration-300 min-[360px]:text-xs sm:px-1 sm:text-sm",
+              currentStep >= i + 1 ? "text-white" : "text-gray-400"
             )}>
               {step}
             </span>
@@ -338,7 +338,7 @@ function LegacyBooking() {
   const activeLocation = locations.find((location) => location.id === selectedLocationId);
   const hasMultipleLocations = locations.length > 1;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (loadingLocations || locationsError) return;
     if (locations.length && !hasAppliedRequestedLocation.current) {
       hasAppliedRequestedLocation.current = true;
@@ -828,7 +828,8 @@ function LegacyBooking() {
   };
 
 
-  if (loadingLocations || (locations.length === 1 && !activeLocation)) {
+  const preparingTeam = step === 1 && initialPreference.serviceId !== null && canLoadLocationData && loadingBarbers;
+  if (loadingLocations || (locations.length === 1 && !activeLocation) || preparingTeam) {
     return <PublicBookingLoading />;
   }
 
@@ -987,7 +988,7 @@ function LegacyBooking() {
       <main data-testid="booking-flow" className={cn("mx-auto w-full max-w-6xl flex-1 px-4 pt-5 sm:px-6 sm:pt-7 md:pb-8 lg:px-8", currentStepKey === "customer" ? "pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "pb-28")}>
         <StepIndicator currentStep={step} steps={copy.steps} />
 
-        <AnimatePresence mode="wait">
+        <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={step}
             initial={{ opacity: 0, x: 20 }}
@@ -1001,7 +1002,7 @@ function LegacyBooking() {
               <BookingStepContent className="space-y-7 sm:space-y-8">
                 <BookingStepHeading title={copy.professional.heading} description={copy.professional.description} />
 
-                {loadingBarbers || fetchingBarbers ? (
+                {loadingBarbers ? (
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5 md:grid-cols-3 lg:grid-cols-4">
                     {Array.from({ length: 4 }, (_, i) => <BarberCardSkeleton key={i} />)}
                   </div>
@@ -1020,12 +1021,12 @@ function LegacyBooking() {
                     selectableBarbers.length === 2 && "md:max-w-4xl md:grid-cols-3",
                     selectableBarbers.length >= 3 && "md:grid-cols-3 lg:grid-cols-4",
                   )}>
-                    <motion.div 
+                    <motion.button type="button" aria-pressed={selectedBarberId === 0}
                       whileHover={{ scale: 1.02 }}
                       whileTap={{ scale: 0.98 }}
                       onClick={() => setSelectedBarberId(0)}
                       className={cn(
-                        "min-h-44 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 flex flex-col justify-center items-center text-center p-4 md:min-h-0 md:p-6",
+                        "min-h-44 min-w-0 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary flex flex-col justify-center items-center text-center p-4 md:min-h-0 md:p-6",
                         selectedBarberId === 0 
                           ? "brand-selection-glow border-primary bg-primary/5"
                           : "border-white/5 hover:border-primary/50"
@@ -1044,7 +1045,7 @@ function LegacyBooking() {
                         "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
                         selectedBarberId === 0 ? "text-primary" : "text-white group-hover:text-primary"
                       )}>{copy.professional.noPreference}</h3>
-                      <p className="text-[10px] md:text-sm text-gray-400">{copy.professional.anyAvailable}</p>
+                      <p className="text-xs md:text-sm text-gray-400">{copy.professional.anyAvailable}</p>
                       {selectedBarberId === 0 && (
                         <motion.div 
                           initial={{ scale: 0, opacity: 0 }}
@@ -1054,8 +1055,7 @@ function LegacyBooking() {
                           <Check className="w-4 h-4 font-bold" />
                         </motion.div>
                       )}
-                    </motion.div>
-
+                    </motion.button>
                     {selectableBarbers.map((barber) => {
                       const avatarSrc = getProfessionalAvatar(
                         barber,
@@ -1064,13 +1064,13 @@ function LegacyBooking() {
                       );
                       const fallbackAvatarSrc = getProfessionalAvatar({ ...barber, avatar: null }, shopBranding);
                       return (
-                        <motion.div 
+                        <motion.button type="button" aria-pressed={selectedBarberId === barber.id}
                           key={barber.id}
                           whileHover={{ scale: 1.02 }}
                           whileTap={{ scale: 0.98 }}
                           onClick={() => setSelectedBarberId(barber.id)}
                           className={cn(
-                            "cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300",
+                            "text-left min-w-0 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
                             selectedBarberId === barber.id 
                               ? "brand-selection-glow border-primary"
                               : "border-white/5 hover:border-primary/50"
@@ -1106,14 +1106,14 @@ function LegacyBooking() {
                              </motion.div>
                            )}
                         </div>
-                        <div className="p-3 md:p-4 relative bg-card">
+                        <div className="p-3 md:p-4 relative bg-card [overflow-wrap:anywhere]">
                           <h3 className={cn(
                             "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
                             selectedBarberId === barber.id ? "text-primary" : "text-white group-hover:text-primary"
                           )}>{barber.name}</h3>
-                          <p className="text-[10px] md:text-sm text-gray-400">{barber.specialty}</p>
+                          <p className="text-xs md:text-sm text-gray-400">{barber.specialty}</p>
                         </div>
-                      </motion.div>
+                      </motion.button>
                     )})}
                   </div>
                 )}
@@ -1125,7 +1125,7 @@ function LegacyBooking() {
               <BookingStepContent className="space-y-7 sm:space-y-8">
                 <BookingStepHeading title={copy.service.heading} description={copy.service.description} />
 
-                {loadingServices || fetchingServices ? (
+                {loadingServices ? (
                   <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
                     {Array.from({ length: 3 }, (_, i) => <ServiceCardSkeleton key={i} />)}
                   </div>
@@ -1464,7 +1464,7 @@ export default function Booking() {
   const linkedSlug = useMemo(() => normalizePublicBookingLocationSlug(new URLSearchParams(window.location.search).get("location")), []);
   const [linkApplied, setLinkApplied] = useState(!linkedSlug);
   const { data: locations, isError: locationError } = useLocations({purpose:"booking"});
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (linkApplied || (!locations && !locationError)) return;
     const linked = locations?.find((location) => location.slug === linkedSlug);
     if (linked) setActiveLocationId(linked.id);

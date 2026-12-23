@@ -77,7 +77,7 @@ export function SeparatedServiceTimes({ availability, values, onChange, disabled
           onChange={(event) => onChange([...values.slice(0, index), event.target.value].filter(Boolean))}>
           <option value="">{starts.length ? "Selecione uma hora" : index && !values[index - 1]
             ? "Escolha o horário anterior" : "Sem horário disponível"}</option>
-          {starts.map((start) => <option key={start} value={start}>{formatServiceScheduleClock(start, availability.timeZone)}</option>)}
+          {starts.map((start) => <option key={start} value={start}>{showPeriod ? formatServiceScheduleClock(start, availability.timeZone).replace(":", "h") : formatServiceScheduleClock(start, availability.timeZone)}</option>)}
         </select>
       </div>;
     })}

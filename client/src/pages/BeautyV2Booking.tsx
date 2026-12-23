@@ -4,9 +4,10 @@ import { saveReceiptOnDevice } from "@/lib/appointment-receipt-session";
 import { BookingPolicies } from "@/components/BookingPolicies";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
 import { normalizePublicBookingLocationSlug } from "@/lib/public-booking-link";
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { format, parseISO, startOfToday } from "date-fns";
+import { formatServiceScheduleClock } from "@shared/appointment-service-schedule";
+import { format, startOfToday } from "date-fns";
 import { pt } from "date-fns/locale";
 import {
   AlertCircle,
@@ -229,7 +230,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const { data: locationFeatures } = useBeautyV2Features({ enabled: Boolean(activeLocation), locationId });
   const effectiveFeatures = locationFeatures ?? features;
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (loadingLocations || locationsError) return;
     if (locations.length && !appliedLocationLink.current) {
       appliedLocationLink.current = true;
@@ -346,7 +347,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     }
   };
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (linkedServiceApplied.current || !activeLocation || loadingServices || loadingBarbers) return;
     if (requestedLocationSlug && activeLocation.slug !== requestedLocationSlug) return;
     linkedServiceApplied.current = true;
@@ -412,7 +413,9 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     }
   };
 
-  if (loadingLocations) return <PublicBookingLoading message={requestCopy.loadingForm} />;
+  const preparingService = linkedServiceId > 0 && !linkedServiceApplied.current && activeLocation
+    && (loadingServices || loadingBarbers);
+  if (loadingLocations || preparingService) return <PublicBookingLoading />;
 
   if (submitted) return <main className="booking-shell flex min-h-screen items-center justify-center bg-background p-5 text-foreground">
     <Card className="w-full max-w-lg border-primary/30 bg-card shadow-xl shadow-primary/10">
@@ -464,7 +467,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
       </div>
     </header>
 
-    <main className="mx-auto max-w-5xl space-y-5 px-4 py-5 sm:space-y-6 sm:py-7">
+    <main className="mx-auto max-w-5xl [overflow-wrap:anywhere] space-y-5 px-4 py-5 sm:space-y-6 sm:py-7">
       <Link href={appointmentReceiptPath} className="inline-block text-sm font-medium underline underline-offset-4">Consultar um pedido ou marcação</Link>
       {locations.length > 1 && <section className="rounded-3xl border border-border bg-card p-4 shadow-sm sm:p-5">
         <h2 className="font-semibold text-foreground">Estabelecimento</h2>
@@ -502,7 +505,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           icon={<Sparkles className="h-5 w-5" />}
         />
 
-        {selections.length > 0 && <div className="mt-4 grid gap-2 md:grid-cols-2">{selections.map((selection, index) => {
+        {selections.length > 0 && <div className="mt-4 grid grid-cols-1 gap-2 md:grid-cols-2">{selections.map((selection, index) => {
           const service = visibleServices.find((item) => item.id === selection.serviceId);
           const professionals = visibleBarbers.filter((barber) => canBarberPerformService(barber, selection.serviceId));
           return <Card key={`${selection.serviceId}-${index}`} className="border-primary/45 bg-primary/5 shadow-none">
@@ -510,7 +513,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               <div className="flex items-start gap-3">
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">{index + 1}</span>
                 <div className="min-w-0 flex-1">
-                  <strong className="block text-base leading-tight text-foreground">{service?.name}</strong>
+                  <strong className="block text-base leading-tight text-foreground [overflow-wrap:anywhere]">{service?.name}</strong>
                   <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
                     {service && <ServiceDuration minutes={service.duration} className="rounded-full border border-border bg-card px-2.5 py-1" />}
                     <span className="rounded-full border border-border bg-card px-2.5 py-1">{service ? money(service.price) : ""}</span>
@@ -532,10 +535,10 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                   value={selection.barberId!==null ? String(selection.barberId) : ""}
                   onValueChange={(value) => setSelections((current) => current.map((item, position) => position === index ? { ...item, barberId: Number(value) } : item))}
                 >
-                  <SelectTrigger className="h-11 border-border bg-card text-foreground" aria-label={`Profissional para ${service?.name ?? "serviço"}`}>
+                  <SelectTrigger className="h-auto min-h-11 gap-2 [&>svg]:shrink-0 border-border bg-card text-left text-foreground [&>span]:line-clamp-none [&>span]:whitespace-normal [&>span]:[overflow-wrap:anywhere]" aria-label={`Profissional para ${service?.name ?? "serviço"}`}>
                     <SelectValue placeholder={requestCopy.services.professionalPlaceholder} />
                   </SelectTrigger>
-                  <SelectContent>{professionals.length>0&&<SelectItem value="0">Sem preferência</SelectItem>}{professionals.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}</SelectContent>
+                  <SelectContent className="w-[var(--radix-select-trigger-width)] [overflow-wrap:anywhere]">{professionals.length>0&&<SelectItem value="0">Sem preferência</SelectItem>}{professionals.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}</SelectContent>
                 </Select>
               </div>
             </CardContent>
@@ -588,7 +591,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         />
         {!canChooseTime ? <p role="status" className="mt-3 text-sm text-muted-foreground">
           {selections.length ? requestCopy.schedule.chooseProfessionalsDescription : requestCopy.schedule.chooseServiceDescription}
-        </p> : <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(290px,340px)_1fr] lg:items-start">
+        </p> : <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-[minmax(290px,340px)_minmax(0,1fr)] lg:items-start">
           <div className="booking-calendar-card overflow-hidden rounded-2xl border bg-card p-2 sm:p-3">
             <Calendar
               mode="single"
@@ -607,12 +610,12 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 nav_button: "h-9 w-9 rounded-full border border-border bg-background p-0 text-foreground opacity-100 transition hover:border-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 nav_button_previous: "absolute left-0",
                 nav_button_next: "absolute right-0",
-                table: "w-full border-collapse",
+                table: "w-full table-fixed border-collapse",
                 head_row: "grid grid-cols-7",
                 row: "mt-1 grid w-full grid-cols-7",
                 head_cell: "w-auto rounded-md py-1 text-center text-xs font-semibold uppercase text-muted-foreground",
                 cell: "relative h-10 w-full p-0 text-center text-sm",
-                day: "booking-calendar-day mx-auto h-9 w-9 rounded-lg p-0 font-medium aria-selected:opacity-100",
+                day: "booking-calendar-day mx-auto h-9 w-9 max-w-full rounded-lg p-0 font-medium aria-selected:opacity-100",
                 day_selected: "booking-calendar-day-selected",
                 day_today: "booking-calendar-day-today",
                 day_outside: "booking-calendar-day-outside day-outside",
@@ -678,7 +681,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
               Escolher inícios diferentes para os dois serviços
             </label>}
             <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h3 className="flex items-center gap-2 font-bold text-foreground"><Clock className="h-5 w-5 text-primary" />{requestCopy.schedule.availableTimes}</h3>
+              <h3 className="flex items-center gap-2 font-bold text-foreground"><Clock className="h-5 w-5 text-primary" />{requestCopy.schedule.availableTimes}</h3>
               {bookingWindow && <p className="mt-1 text-xs text-muted-foreground">Pode pedir marcações até {bookingWindow.maxDate.split("-").reverse().join("/")}.</p>}
               <div className="flex gap-3 text-xs font-medium text-muted-foreground" aria-label="Legenda dos horários">
                 <span className="flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full border border-primary bg-card" />{requestCopy.schedule.available}</span>
@@ -695,8 +698,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 tone="error"
               /> : flexible && preview?.flexiblePlans ? (preview.flexiblePlans.length ? <div className="grid gap-2" role="region" aria-label="Horários com profissionais atribuídos">
                 {preview.flexiblePlans.map(plan=><button type="button" key={flexiblePlanKey(plan)} aria-pressed={flexibleKey===flexiblePlanKey(plan)} className={cn("rounded-xl border p-3 text-left",flexibleKey===flexiblePlanKey(plan)?"border-primary bg-primary/10":"border-border bg-card")} onClick={()=>{setFlexibleKey(flexiblePlanKey(plan));setStartTime(plan.startTime);setSegmentStarts(plan.segmentStarts);setLostSlot(null);}}>
-                  <span className="font-semibold">{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.startTime))} · {formatServiceDuration(plan.durationMinutes)}</span>
-                  {plan.segments.map((segment,index)=><span key={index} className="block text-xs text-muted-foreground">{segment.serviceName} · {visibleBarbers.find(person=>person.id===segment.barberId)?.name??"Profissional"} · {new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.segmentStarts[index]))}</span>)}
+                  <span className="font-semibold">{formatServiceScheduleClock(plan.startTime, preview.timeZone).replace(":", "h")} · {formatServiceDuration(plan.durationMinutes)}</span>
+                  {plan.segments.map((segment,index)=><span key={index} className="block text-xs text-muted-foreground">{segment.serviceName} · {visibleBarbers.find(person=>person.id===segment.barberId)?.name??"Profissional"} · {formatServiceScheduleClock(plan.segmentStarts[index], preview.timeZone).replace(":", "h")}</span>)}
                 </button>)}
               </div> : <PanelMessage icon={<Clock className="h-5 w-5"/>} title={requestCopy.schedule.emptyTitle} description={preview.searchLimited?"Não foi encontrado um plano neste conjunto de combinações. Experimente escolher uma profissional ou outra data.":requestCopy.schedule.emptyDescription}/>) : separatedPreview ? <SeparatedServiceTimes showPeriod availability={separatedPreview} values={segmentStarts} onChange={setSegmentStarts} disabled={submitting} />
                 : preview?.starts.length === 0 ? <PanelMessage
@@ -714,11 +717,11 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                     "booking-time-slot rounded-xl border px-2 py-3 text-sm font-bold",
                     isSelected ? "booking-time-slot-selected" : "booking-time-slot-available",
                   )}
-                >{new Intl.DateTimeFormat("pt-PT", { timeZone: preview.timeZone, hour: "2-digit", minute: "2-digit" }).format(parseISO(instant))}</button>;
+                >{formatServiceScheduleClock(instant, preview.timeZone).replace(":", "h")}</button>;
               })}</div>}
             </div>
             {lostSlot && !selectedStart && <div role="status" className="space-y-2 rounded-xl border border-amber-500/30 p-3 text-sm text-foreground"><p>O horário selecionado deixou de estar disponível. Escolha um dos horários apresentados ou outra data.</p>
-              {!flexible && !individualStarts && preview && <div className="flex flex-wrap gap-2">{[...preview.starts].sort((a,b)=>Math.abs(Date.parse(a)-Date.parse(lostSlot))-Math.abs(Date.parse(b)-Date.parse(lostSlot))).slice(0,3).map(instant=><Button key={instant} size="sm" variant="outline" onClick={()=>{setStartTime(instant);setLostSlot(null);}}>{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(instant)).replace(":","h")}</Button>)}</div>}
+              {!flexible && !individualStarts && preview && <div className="flex flex-wrap gap-2">{[...preview.starts].sort((a,b)=>Math.abs(Date.parse(a)-Date.parse(lostSlot))-Math.abs(Date.parse(b)-Date.parse(lostSlot))).slice(0,3).map(instant=><Button key={instant} size="sm" variant="outline" onClick={()=>{setStartTime(instant);setLostSlot(null);}}>{formatServiceScheduleClock(instant, preview.timeZone).replace(":", "h")}</Button>)}</div>}
             </div>}
             {activeLocation && selectedStart && <div className="rounded-xl border border-border px-4 py-2 text-sm" aria-label="Estabelecimento selecionado"><p className="font-semibold break-words">{activeLocation.name}</p><p className="text-muted-foreground break-words">{activeLocation.address}</p></div>}
             {flexible&&individualStarts&&<p className="text-xs text-muted-foreground">Escolha um plano completo. Para definir individualmente as horas de cada serviço, selecione os profissionais.</p>}

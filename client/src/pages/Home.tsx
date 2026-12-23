@@ -172,6 +172,12 @@ export default function Home() {
   const selectedContactPhone = normalizeSupportedPhone(selectedLocation.phone);
   const selectedContactEmail = selectedLocation.email?.trim();
   const canEmailLocation = Boolean(selectedContactEmail && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(selectedContactEmail));
+  const contactLinks = (selectedContactPhone || canEmailLocation) && (
+    <div className="flex min-w-0 max-w-full flex-wrap justify-center gap-x-4 gap-y-2 text-sm" aria-label="Contactos do estabelecimento">
+      {selectedContactPhone && <a className="underline underline-offset-4 text-primary" href={`tel:${selectedContactPhone}`}>{selectedLocation.phone}</a>}
+      {canEmailLocation && selectedContactEmail && <a className="break-all underline underline-offset-4 text-primary" href={`mailto:${encodeURIComponent(selectedContactEmail).replace("%40", "@")}`}>{selectedContactEmail}</a>}
+    </div>
+  );
   const selectedMapLinks = resolveLocationMapLinks(selectedLocation);
   const selectedMapKey = `${selectedLocation.id}:${selectedMapLinks.mapEmbedUrl}`;
 
@@ -416,8 +422,8 @@ export default function Home() {
                               <ServiceIcon className="h-5 w-5" />
                             </span>
                             <div className="min-w-0">
-                              <h4 className="text-lg font-bold text-white">{service.name}</h4>
-                              <p className="mt-2 text-sm leading-relaxed text-gray-400">{service.description}</p>
+                              <h4 className="text-lg font-bold text-white [overflow-wrap:anywhere]">{service.name}</h4>
+                              <p className="mt-2 text-sm leading-relaxed text-gray-400 [overflow-wrap:anywhere]">{service.description}</p>
                             </div>
                           </div>
                           <p className="shrink-0 font-display text-2xl font-bold text-primary">
@@ -476,7 +482,7 @@ export default function Home() {
                       />
                       <div className="flex min-w-0 flex-col justify-center p-4 sm:p-5">
                         <div className="min-w-0">
-                          <h3 className={cn("text-2xl font-bold text-white", !profile && "truncate")}>
+                          <h3 className="text-2xl font-bold text-white [overflow-wrap:anywhere]">
                             {profile ? <Link href={`/equipa/${profile.slug}`} className="flex items-start justify-between gap-2 outline-none before:absolute before:inset-0 group-hover:text-primary group-focus-within:text-primary">
                               <span className="min-w-0 break-words">{barber.name}</span><ChevronRight aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-primary" />
                             </Link> : barber.name}
@@ -507,10 +513,10 @@ export default function Home() {
           <div className="mb-10 text-center">
             <p className="text-xs font-semibold uppercase tracking-[0.24em] text-primary">Morada</p>
             <h2 className="home-section-title mt-2 text-3xl font-bold text-white md:text-5xl">{homeCopy.locationTitle}</h2>
-            <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-gray-400">
+            <p className="mx-auto mt-4 max-w-xl text-sm leading-relaxed text-gray-300 [overflow-wrap:anywhere]">
               {publicLocations.length > 1
-                ? "Escolhe a localização mais conveniente e consulta a respetiva morada e mapa."
-                : `${selectedLocation.address}${shopBranding.showMap ? ", com acesso direto ao mapa para chegares sem voltas." : "."}`}
+                ? "Selecione o estabelecimento para consultar a morada e os contactos."
+                : selectedLocation.address}
             </p>
             {publicLocations.length > 1 && (
               <div className="mx-auto mt-7 grid max-w-5xl gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -541,17 +547,11 @@ export default function Home() {
               </div>
             )}
             {publicLocations.length > 1 && (
-              <p className="mx-auto mt-6 max-w-xl text-sm leading-relaxed text-gray-300">
+              <p className="mx-auto mt-6 max-w-xl text-sm leading-relaxed text-gray-300 [overflow-wrap:anywhere]">
                 <strong className="text-white">{selectedLocation.name}</strong><br />{selectedLocation.address}
               </p>
             )}
-            {shopBranding.showMap && <div className="mt-5 flex flex-wrap justify-center gap-2">
-              {["Estacionamento nas proximidades", "Fácil acesso"].map((item) => (
-                <span key={item} className="rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 text-xs font-semibold text-gray-300">
-                  {item}
-                </span>
-              ))}
-            </div>}
+            {contactLinks && <div className="mt-4">{contactLinks}</div>}
             {businessConfig.vertical === "beauty" && selectedMapLinks.mapUrl && (
               <a
                 href={selectedMapLinks.mapUrl}
@@ -603,12 +603,7 @@ export default function Home() {
           <p className="text-sm text-gray-400">
             © 2026 {shopBranding.name}. {selectedLocation.address}.
           </p>
-          {(selectedContactPhone || canEmailLocation) && (
-            <div className="flex min-w-0 flex-wrap justify-center gap-x-4 gap-y-2 text-sm" aria-label="Contactos do estabelecimento">
-              {selectedContactPhone && <a className="underline underline-offset-4 text-primary" href={`tel:${selectedContactPhone}`}>{selectedLocation.phone}</a>}
-              {canEmailLocation && selectedContactEmail && <a className="break-all underline underline-offset-4 text-primary" href={`mailto:${encodeURIComponent(selectedContactEmail).replace("%40", "@")}`}>{selectedContactEmail}</a>}
-            </div>
-          )}
+          {contactLinks}
           <div className="flex flex-wrap justify-center gap-5 text-sm">
             {instagramUrl && (
               <a href={instagramUrl} target="_blank" rel="noreferrer" className="text-gray-400 hover:text-primary">

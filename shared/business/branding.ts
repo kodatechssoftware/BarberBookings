@@ -186,8 +186,8 @@ const anaIsabelBranding: BusinessBrandingProfile = {
     ...genericBeautyBranding.home,
     servicesTitle: "Nail art e cuidados personalizados",
     teamTitle: "Cuidado em cada detalhe",
-    locationTitle: "Um espaço pensado para ti",
-    teamDescription: "Profissionais dedicados a realçar a tua personalidade com técnica, delicadeza e atenção.",
+    locationTitle: "Um espaço pensado para si",
+    teamDescription: "Profissionais dedicados a realçar a sua personalidade com técnica, delicadeza e atenção.",
   },
   metadata: {
     title: "Ana Isabel Nail Art & Design",
