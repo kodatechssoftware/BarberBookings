@@ -1,3 +1,4 @@
+import { ScheduleField } from "@/components/ui/schedule-field";
 import { useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Clock, Loader2, Plus, Trash2 } from "lucide-react";
@@ -8,7 +9,6 @@ import { periodsForShop, type AvailabilityRow, type ShopAvailabilityRow } from "
 import { useToast } from "@/hooks/use-toast";
 import { Button } from "@/components/ui/button-custom";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { useBusinessCopy } from "@/business/use-business-copy";
 import { formatBusinessCopy } from "@shared/business/copy/types";
@@ -141,15 +141,14 @@ function ScheduleForm({ barber, location, readOnly = false, rows, shopRows, onSa
         </div>
         {days[day].isWorking ? <>
           {days[day].periods.map((period, index) => <div className="flex min-w-0 items-center gap-2" key={index}>
-            {(["startTime", "endTime"] as const).map((field) => <Input
+            {(["startTime", "endTime"] as const).map((field) => <ScheduleField
               key={field} type="time" required value={period[field]}
               aria-label={formatBusinessCopy(
                 field === "startTime" ? copy.startAria : copy.endAria,
                 { day: weekdays[day], period: index + 1 },
               )}
-              className="min-w-0 flex-1 bg-background px-2"
-              onChange={(event) => updateDay(day, { periods: days[day].periods.map((row, rowIndex) => rowIndex === index ? { ...row, [field]: event.target.value } : row) })}
-            />)}
+              onValueChange={(next) => updateDay(day, { periods: days[day].periods.map((row, rowIndex) => rowIndex === index ? { ...row, [field]: next } : row) })}
+              />)}
             <Button type="button" variant="ghost" size="icon" className="shrink-0" aria-label={formatBusinessCopy(copy.removePeriodAria, { period: index + 1, day: weekdays[day] })} disabled={days[day].periods.length === 1} onClick={() => updateDay(day, { periods: days[day].periods.filter((_, rowIndex) => rowIndex !== index) })}><Trash2 className="h-4 w-4" /></Button>
           </div>)}
           <Button type="button" variant="ghost" size="sm" onClick={() => updateDay(day, { periods: [...days[day].periods, { startTime: "14:00", endTime: "19:00" }] })}><Plus className="mr-1 h-3 w-3" />{copy.addPeriod}</Button>

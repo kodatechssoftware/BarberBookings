@@ -203,7 +203,33 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const dialog = page.getByRole("dialog");
         await dialog.getByLabel("Âmbito").selectOption("shop");
         const closureDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
-        await dialog.getByLabel("Data de início").fill(closureDate);
+        const startDay = dialog.getByLabel("Data de início", { exact: true });
+        const startHour = dialog.getByLabel("Hora de início", { exact: true });
+        for (const [trigger, name] of [["Abrir calendário · Data de início", "Abrir calendário"], ["Escolher hora · Hora de início", "Escolher hora"]]) {
+          await dialog.getByRole("button", { name: trigger }).click();
+          const panel = page.getByRole("dialog", { name, exact: true });
+          await panel.waitFor();
+          await panel.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+          assert.ok(await panel.evaluate(el => {
+            const rect = el.getBoundingClientRect();
+            return rect.left >= 0 && rect.top >= 0 && rect.right <= innerWidth + 1 && rect.bottom <= innerHeight + 1
+              && el.scrollWidth <= el.clientWidth + 1;
+          }));
+          if (name === "Escolher hora") {
+            await panel.getByLabel("Horas", { exact: true }).fill("09");
+            await panel.getByLabel("Minutos", { exact: true }).fill("16");
+            await panel.getByLabel("Minutos", { exact: true }).press("ArrowUp");
+            await panel.getByRole("button", { name: "Aplicar hora" }).click();
+          } else {
+            await page.keyboard.press("Escape");
+          }
+          await panel.waitFor({state:"hidden"});
+        }
+        assert.equal(await startHour.inputValue(), "09:17");
+        await startHour.fill("08:43");
+        await startHour.blur();
+        assert.equal(await startHour.inputValue(), "08:43");
+        await startDay.fill(closureDate.split("-").reverse().join("/"));
         await dialog.getByRole("button", { name: "Dia inteiro" }).click();
         await dialog.getByLabel("Motivo").fill("Encerramento QA");
         const bounds = await dialog.boundingBox();
@@ -256,7 +282,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const slug=(await db.query("SELECT slug FROM locations WHERE id=$1",[main])).rows[0].slug;
         await bookingPage.goto("/booking?location="+slug+"&barberId="+professional+"&serviceId="+service+"&date="+day+"&time=11:00");
         const notify = bookingPage.getByRole("button",{name:"Confirmar e receber notificações",exact:true});
-        const silent = bookingPage.getByRole("button",{name:"Confirmar sem notificações WhatsApp/SMS",exact:true});
+        const silent = bookingPage.getByRole("button",{name:"Confirmar sem WhatsApp/SMS",exact:true});
         await notify.waitFor();
         assert.equal(await bookingPage.getByRole("checkbox",{name:/WhatsApp/}).count(),0);
         const policies = bookingPage.getByRole("region",{ name:"Condições da marcação" });

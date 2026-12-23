@@ -1,3 +1,4 @@
+import { ScheduleField } from "@/components/ui/schedule-field";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, startOfToday } from "date-fns";
@@ -309,7 +310,7 @@ export function RecurringExpensesManager() {
               : "Esta série ainda não teve impacto financeiro e pode ser editada livremente."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4 py-2">
-            <div className="space-y-2"><Label>{editing?.hasOccurrences ? "Aplicar a partir de" : "Data de início"}</Label><Input aria-label={editing?.hasOccurrences ? "Data de efeito da série" : "Data de início da série"} type="date" min={editing?.hasOccurrences ? [editing.minimumFutureEffectiveFrom, editing.versions.at(-1)?.effectiveFrom ?? ""].sort().at(-1) : undefined} value={draft.effectiveFrom} onChange={(event) => setDraft({ ...draft, effectiveFrom: event.target.value })} /></div>
+            <div className="space-y-2"><Label>{editing?.hasOccurrences ? "Aplicar a partir de" : "Data de início"}</Label><ScheduleField aria-label={editing?.hasOccurrences ? "Data de efeito da série" : "Data de início da série"} type="date" min={editing?.hasOccurrences ? [editing.minimumFutureEffectiveFrom, editing.versions.at(-1)?.effectiveFrom ?? ""].sort().at(-1) : undefined} value={draft.effectiveFrom} onValueChange={(next) => setDraft({ ...draft, effectiveFrom: next })} /></div>
             <div className="space-y-2"><Label>Descrição</Label><Input aria-label="Descrição da série" value={draft.description} onChange={(event) => setDraft({ ...draft, description: event.target.value })} /></div>
             <div className="space-y-2"><Label>Categoria</Label><Select value={draft.category} onValueChange={(value) => setDraft({ ...draft, category: value as Category })}><SelectTrigger aria-label="Categoria da série"><SelectValue /></SelectTrigger><SelectContent>{categoryLabels.map((category) => <SelectItem key={category.value} value={category.value}>{category.label}</SelectItem>)}</SelectContent></Select></div>
             <div className="grid gap-4 sm:grid-cols-2">
@@ -333,18 +334,18 @@ export function RecurringExpensesManager() {
           <div className="grid gap-4 py-2">
             <div className="space-y-2">
               <Label>{stateAction?.action === "pause" ? "Início da pausa" : "Terminar a partir de"}</Label>
-              <Input
+              <ScheduleField
                 aria-label={stateAction?.action === "pause" ? "Data de início da pausa" : "Data de término da série"}
                 type="date"
                 min={stateAction?.item.minimumFutureEffectiveFrom}
                 value={stateDates.effectiveFrom}
-                onChange={(event) => setStateDates({ ...stateDates, effectiveFrom: event.target.value })}
+                onValueChange={(next) => setStateDates({ ...stateDates, effectiveFrom: next })}
               />
             </div>
             {stateAction?.action === "pause" && (
               <div className="space-y-2">
                 <Label>Retomar em <span className="text-gray-400">(opcional)</span></Label>
-                <Input aria-label="Data de retoma da série" type="date" min={stateDates.effectiveFrom} value={stateDates.resumeOn} onChange={(event) => setStateDates({ ...stateDates, resumeOn: event.target.value })} />
+                <ScheduleField aria-label="Data de retoma da série" type="date" min={stateDates.effectiveFrom} value={stateDates.resumeOn} onValueChange={(next) => setStateDates({ ...stateDates, resumeOn: next })} />
                 <p className="text-xs text-gray-400">Sem data de retoma, a série fica pausada até usar “Retomar”.</p>
               </div>
             )}

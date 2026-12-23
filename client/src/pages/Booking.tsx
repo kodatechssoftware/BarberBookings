@@ -976,7 +976,7 @@ function LegacyBooking() {
         </div>
       </nav>
 
-      <main data-testid="booking-flow" className="mx-auto w-full max-w-6xl flex-1 px-4 pb-28 pt-5 sm:px-6 sm:pt-7 md:pb-8 lg:px-8">
+      <main data-testid="booking-flow" className={cn("mx-auto w-full max-w-6xl flex-1 px-4 pt-5 sm:px-6 sm:pt-7 md:pb-8 lg:px-8", currentStepKey === "customer" ? "pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "pb-28")}>
         <StepIndicator currentStep={step} steps={copy.steps} />
 
         <AnimatePresence mode="wait">
@@ -1308,8 +1308,8 @@ function LegacyBooking() {
 
             {/* STEP 4: CUSTOMER DETAILS */}
             {currentStepKey === "customer" && (
-              <BookingStepContent className="space-y-7 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-7 lg:space-y-0">
-                <div className="bg-card border border-white/10 rounded-xl p-6 space-y-4">
+              <BookingStepContent className="space-y-4 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-start lg:gap-6 lg:space-y-0">
+                <div className="bg-card border border-white/10 rounded-xl p-4 sm:p-5 space-y-3">
                   <h3 className="font-bold text-lg mb-4 border-b border-white/10 pb-2">{copy.details.summaryTitle}</h3>
                   {activeLocation && <div className="min-w-0 rounded-lg bg-background/50 px-3 py-2 text-sm">
                     <p className="font-medium break-words">{activeLocation.name}</p>
@@ -1336,7 +1336,7 @@ function LegacyBooking() {
                   </div>
                 </div>
 
-                <div className="space-y-4">
+                <div className="min-w-0 space-y-3">
                   <div className="space-y-2">
                     <Label htmlFor="name">{copy.details.nameLabel}</Label>
                     <div className="relative">
@@ -1378,12 +1378,9 @@ function LegacyBooking() {
                       onBlur={() => markCustomerTouched("phone")}
                       countryAriaLabel={copy.details.phoneCountryAriaLabel}
                       aria-invalid={showCustomerError("phone")}
-                      aria-describedby={`${showCustomerError("phone") ? "phone-error " : ""}phone-whatsapp-notice`}
+                      aria-describedby={showCustomerError("phone") ? "phone-error" : undefined}
                       className="h-12"
                     />
-                    <p id="phone-whatsapp-notice" className="text-xs leading-relaxed text-gray-400">
-                      Este número permite ao estabelecimento contactar consigo sobre a marcação.
-                    </p>
                     {showCustomerError("phone") && (
                       <p id="phone-error" className="text-xs font-medium text-red-400">
                         {customerFieldErrors.phone}
@@ -1404,22 +1401,23 @@ function LegacyBooking() {
                       )}
                       maxLength={MAX_EMAIL_LENGTH}
                       aria-invalid={showCustomerError("email")}
-                      aria-describedby={showCustomerError("email") ? "email-error" : "email-help"}
+                      aria-describedby={showCustomerError("email") ? "email-error" : undefined}
                       value={customerDetails.email}
                       onChange={(e) => setCustomerDetails(prev => ({ ...prev, email: e.target.value }))}
                       onBlur={() => markCustomerTouched("email")}
                     />
-                    {showCustomerError("email") ? (
+                    {showCustomerError("email") && (
                       <p id="email-error" className="text-xs font-medium text-red-400">
                         {customerFieldErrors.email}
-                      </p>
-                    ) : (
-                      <p id="email-help" className="text-xs leading-relaxed text-gray-400">
-                        Pode indicar email para receber informações sobre a marcação.
                       </p>
                     )}
                   </div>
                   <BookingPolicies config={runtimeConfig} />
+                  <div data-testid="booking-actions" className="pb-3">
+                    <BookingActions mode="booking" sender={shopBranding.name} location={activeLocation?.name}
+                      busy={createAppointment.isPending}
+                      onChoose={handleSubmit} />
+                  </div>
                 </div>
               </BookingStepContent>
             )}
@@ -1427,9 +1425,9 @@ function LegacyBooking() {
         </AnimatePresence>
 
         {/* Footer Actions */}
-        <div data-testid="booking-actions" className={currentStepKey === "customer" ? "mt-5 pb-6" : "fixed bottom-0 left-0 z-40 w-full border-t border-white/10 bg-card/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_30px_rgba(0,0,0,0.18)] backdrop-blur sm:px-6 md:static md:mt-8 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none"}>
-          <div className="mx-auto flex w-full max-w-5xl justify-end">
-            {currentStepKey !== "customer" ? (
+        {currentStepKey !== "customer" && (
+          <div data-testid="booking-actions" className="fixed bottom-0 left-0 z-40 w-full border-t border-white/10 bg-card/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_30px_rgba(0,0,0,0.18)] backdrop-blur sm:px-6 md:static md:mt-8 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
+            <div className="mx-auto flex w-full max-w-5xl justify-end">
               <Button 
                 variant="gold" 
                 onClick={handleNext}
@@ -1442,13 +1440,9 @@ function LegacyBooking() {
               >
                 {copy.navigation.next}
               </Button>
-            ) : (
-              <BookingActions mode="booking" sender={shopBranding.name} location={activeLocation?.name}
-                busy={createAppointment.isPending}
-                onChoose={handleSubmit} />
-            )}
+            </div>
           </div>
-        </div>
+        )}
       </main>
     </div>
   );

@@ -1,3 +1,4 @@
+import { ScheduleField } from "@/components/ui/schedule-field";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { NotificationOperations } from "@/components/admin/NotificationOperations";
 import { AppointmentReceiptLink } from "@/components/admin/AppointmentReceiptLink";
@@ -758,15 +759,14 @@ function EditAppointmentDialog({
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Data</Label>
-              <Input
+              <ScheduleField aria-label="Data"
                 type="date"
                 value={dateValue}
-                onChange={(event) => {
-                  setDateValue(event.target.value);
+                onValueChange={(next) => {
+                  setDateValue(next);
                   if (isMultiServiceAppointment) setMultiServiceStartTime("");
                   setMultiServiceSegmentStarts([]);
                 }}
-                className="bg-background border-white/10 text-white"
               />
             </div>
             {!separatedAvailability && <div className="space-y-2">

@@ -1,20 +1,22 @@
 # Autorizações operacionais de marcação
 
-## Declaração em vigor · actions_v2
+## Declaração em vigor · actions_v2 · revisão de apresentação 2
 
-O nome do negócio e a localização aparecem junto das ações públicas. O cliente lê a seguinte declaração antes de escolher.
+A identificação do negócio integra a declaração. Esta revisão editorial mantém a finalidade, os canais, as opções e a versão de autorização registada (actions_v2). O histórico Git permite consultar o texto de cada versão publicada.
 
-> Receba confirmações, lembretes e alterações da sua marcação por WhatsApp ou SMS. Estas mensagens não incluem publicidade.
+> Receba confirmações, lembretes e alterações da sua marcação na [nome do estabelecimento] por WhatsApp ou SMS, sem publicidade.
+>
+> As notificações por WhatsApp/SMS são opcionais. Se indicar email, poderá receber informações da marcação por esse canal.
 
 - «Confirmar e receber notificações» regista notify.
-- «Confirmar sem notificações WhatsApp/SMS» regista silent.
+- «Confirmar sem WhatsApp/SMS» regista silent.
 - No pedido de aprovação, «Enviar pedido» substitui «Confirmar». A equipa ainda tem de aprovar a marcação. A autorização fica associada ao pedido e acompanha a aprovação.
 
-No Admin, a indicação é «Selecione a opção de acordo com a preferência manifestada pelo cliente.»
+No Admin, a indicação é «Respeite a preferência de comunicação do cliente.»
 
-- «Criar marcação e enviar notificações» declara que o cliente autorizou as comunicações desta marcação. O profissional deve identificar o estabelecimento e explicar os canais e a finalidade ao recolher essa autorização.
-- «Criar marcação sem notificações WhatsApp/SMS» limita a escolha a esta marcação. Em caso de dúvida, usar esta opção.
-- «Criar série» substitui «Criar marcação» na recorrência. A escolha aplica-se às ocorrências criadas. Ausências e registos já concluídos não recolhem autorização para envios.
+- «Criar e enviar notificações» declara que o cliente autorizou as comunicações desta marcação. O profissional deve identificar o estabelecimento e explicar os canais e a finalidade ao recolher essa autorização.
+- «Criar sem WhatsApp/SMS» limita a escolha a esta marcação. Em caso de dúvida, usar esta opção.
+- «Criar série» substitui «Criar» na recorrência. A escolha aplica-se às ocorrências criadas. Ausências e registos já concluídos não recolhem autorização para envios.
 - Um email válido continua elegível em qualquer opção. Os avisos são operacionais. Uma escolha positiva não garante envio nem prevalece sobre uma recusa SMS do contacto.
 - O servidor valida a coerência da ação e dos canais. A coluna selected_action corresponde à ação v2 e fica nula nas declarações antigas. actor_type e actor_id identificam o utilizador da sessão administrativa ou o perfil autenticado em sessões anteriores. O pedido público não fornece a identidade do profissional responsável.
 - A autorização de uma marcação não se estende às outras. A preferência de contacto válida é consultada para o número e a localização respetivos, sem copiar autorizações de WhatsApp para SMS.

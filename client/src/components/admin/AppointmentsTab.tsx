@@ -1,3 +1,4 @@
+import { schedulePopoverClass } from "@/components/ui/schedule-field";
 import { format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
 import { AlertTriangle, Bell, Calendar as CalendarIcon, Loader2, Plus } from "lucide-react";
@@ -193,7 +194,7 @@ export function AppointmentsTab({
                 <CalendarIcon className="h-4 w-4" /> {format(selectedDateFilter, "dd 'de' MMMM", { locale: pt })}
               </Button>
             </PopoverTrigger>
-            <PopoverContent className="w-auto p-0 bg-card border-white/10" align="end">
+            <PopoverContent collisionPadding={8} className={schedulePopoverClass} align="end">
               <Calendar
                 mode="single"
                 selected={selectedDateFilter}

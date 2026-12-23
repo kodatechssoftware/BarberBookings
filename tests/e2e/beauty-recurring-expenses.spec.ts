@@ -112,7 +112,7 @@ test("Beauty manages recurring series and scoped occurrence edits on mobile and 
   await expect(page.getByTestId("recurring-expense-series-9").getByText("Ativa", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Pausar" }).click();
   const pauseDialog = page.getByRole("dialog", { name: "Pausar recorrência" });
-  await expect(pauseDialog.getByLabel("Data de início da pausa")).toHaveValue(minimumFutureEffectiveFrom);
+  await expect(pauseDialog.getByLabel("Data de início da pausa", { exact: true })).toHaveValue(minimumFutureEffectiveFrom.split("-").reverse().join("/"));
   await pauseDialog.getByRole("button", { name: "Confirmar pausa" }).click();
   await expect.poll(() => mutationBodies.some((entry) => entry.url.endsWith("/api/admin/expense-series/9/state")
     && entry.body.action === "pause"
@@ -131,7 +131,7 @@ test("Beauty manages recurring series and scoped occurrence edits on mobile and 
 
   await page.getByTestId("recurring-expense-series-9").getByRole("button", { name: "Editar futuro" }).click();
   const futureDialog = page.getByRole("dialog", { name: "Alterar esta e as ocorrências seguintes" });
-  await futureDialog.getByLabel("Data de efeito da série").fill(futureEffectiveDate);
+  await futureDialog.getByLabel("Data de efeito da série", { exact: true }).fill(futureEffectiveDate);
   await futureDialog.getByLabel("Valor da série").fill("500,00");
   await futureDialog.getByRole("button", { name: "Guardar alteração futura" }).click();
   await expect.poll(() => mutationBodies.some((entry) => entry.url.endsWith("/api/admin/expense-series/9/versions")

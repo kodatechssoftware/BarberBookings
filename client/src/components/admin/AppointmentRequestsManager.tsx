@@ -1,3 +1,4 @@
+import { ScheduleField } from "@/components/ui/schedule-field";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
@@ -815,14 +816,14 @@ export function AppointmentRequestsManager({
             : <div className="space-y-5 pb-24 sm:pb-0">
               <div className="space-y-2">
                 <Label htmlFor="proposal-date">Data</Label>
-                <Input
+                <ScheduleField
                   id="proposal-date"
                   type="date"
                   min={dateKeyInTimeZone(new Date(), timeZone)}
                   value={proposalDate}
                   disabled={mutation.isPending}
-                  onChange={(event) => {
-                    setProposalDate(event.target.value);
+                  onValueChange={(next) => {
+                    setProposalDate(next);
                     setProposalTime("");
                     setSegmentStarts([]);
                     setDecisionError("");

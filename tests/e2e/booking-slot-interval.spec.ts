@@ -130,7 +130,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   const categorizedBookingResponse = page.waitForResponse((response) =>
     response.url().endsWith("/api/appointments") && response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Confirmar sem notificações WhatsApp/SMS" }).click();
+  await page.getByRole("button", { name: "Confirmar sem WhatsApp/SMS" }).click();
   const categorizedBooking = await categorizedBookingResponse;
   expect(categorizedBooking.status(), await categorizedBooking.text()).toBe(201);
   expect(await categorizedBooking.json()).toMatchObject({ serviceId: service.id, barberId: barber.id });

@@ -1,3 +1,4 @@
+import { schedulePopoverClass, ScheduleField } from "@/components/ui/schedule-field";
 import { AdminRuntimeStatus } from "@/components/admin/AdminRuntimeStatus";
 import { parseServicePriceInput } from "@/lib/service-price-input";
 import { isPendingAppointmentCommunicationFailure, type AppointmentCommunicationFailure } from "@shared/appointment-communications";
@@ -6248,20 +6249,18 @@ export default function Admin() {
                               <div key={index} className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_40px] items-end gap-2 sm:max-w-xl">
                                 <div className="min-w-0">
                                   <Label className="text-[11px] text-gray-400">{adminCopy.schedules.opensLabel}</Label>
-                                  <Input
+                                  <ScheduleField aria-label="Abre"
                                     type="time"
                                     value={period.startTime}
-                                    onChange={(e) => updateShopPeriod(day.id, index, { startTime: e.target.value })}
-                                    className="h-10 w-full bg-background border-white/10 px-2 text-white"
+                                    onValueChange={(next) => updateShopPeriod(day.id, index, { startTime: next })}
                                   />
                                 </div>
                                 <div className="min-w-0">
                                   <Label className="text-[11px] text-gray-400">{adminCopy.schedules.closesLabel}</Label>
-                                  <Input
+                                  <ScheduleField aria-label="Fecha"
                                     type="time"
                                     value={period.endTime}
-                                    onChange={(e) => updateShopPeriod(day.id, index, { endTime: e.target.value })}
-                                    className="h-10 w-full bg-background border-white/10 px-2 text-white"
+                                    onValueChange={(next) => updateShopPeriod(day.id, index, { endTime: next })}
                                   />
                                 </div>
                                 <Button
@@ -6405,7 +6404,7 @@ export default function Admin() {
                           {format(exportDates.start, "dd/MM/yyyy")}
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0 bg-card border-white/10">
+                      <PopoverContent collisionPadding={8} className={schedulePopoverClass}>
                         <Calendar mode="single" selected={exportDates.start} onSelect={(d) => d && setExportDates({...exportDates, start: d})} locale={pt} initialFocus />
                       </PopoverContent>
                     </Popover>
@@ -6419,7 +6418,7 @@ export default function Admin() {
                           {format(exportDates.end, "dd/MM/yyyy")}
                         </Button>
                       </PopoverTrigger>
-                      <PopoverContent className="w-auto p-0 bg-card border-white/10">
+                      <PopoverContent collisionPadding={8} className={schedulePopoverClass}>
                         <Calendar mode="single" selected={exportDates.end} onSelect={(d) => d && setExportDates({...exportDates, end: d})} locale={pt} initialFocus />
                       </PopoverContent>
                     </Popover>
@@ -6507,7 +6506,7 @@ export default function Admin() {
                               {format(expenseForm.expenseDate, "dd/MM/yyyy")}
                             </Button>
                           </PopoverTrigger>
-                          <PopoverContent className="w-auto p-0 bg-card border-white/10">
+                          <PopoverContent collisionPadding={8} className={schedulePopoverClass}>
                             <Calendar mode="single" selected={expenseForm.expenseDate} onSelect={(d) => d && setExpenseForm({...expenseForm, expenseDate: d})} locale={pt} initialFocus />
                           </PopoverContent>
                         </Popover>

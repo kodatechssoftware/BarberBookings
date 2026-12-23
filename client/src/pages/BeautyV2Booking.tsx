@@ -752,39 +752,40 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           description={requestCopy.customer.instruction}
           icon={<UserRound className="h-5 w-5" />}
         />
-        <div className="mt-5 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          <div className="space-y-2">
-            <Label htmlFor="request-name" className="text-sm font-semibold text-foreground">{requestCopy.customer.name} <span aria-hidden="true">*</span></Label>
-            <Input id="request-name" aria-invalid={contactValidation && Boolean(contactErrors.name)} aria-describedby={contactValidation && contactErrors.name ? "request-name-error" : undefined} className="h-11 border-border bg-background text-foreground shadow-sm" autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
-            {contactValidation && contactErrors.name && <p id="request-name-error" role="alert" className="text-sm text-destructive">{contactErrors.name}</p>}
+        <div className="mt-5 grid items-start gap-4 lg:grid-cols-2 lg:gap-6">
+          <div className="min-w-0 space-y-3">
+            <div className="space-y-2">
+              <Label htmlFor="request-name" className="text-sm font-semibold text-foreground">{requestCopy.customer.name} <span aria-hidden="true">*</span></Label>
+              <Input id="request-name" aria-invalid={contactValidation && Boolean(contactErrors.name)} aria-describedby={contactValidation && contactErrors.name ? "request-name-error" : undefined} className="h-11 border-border bg-background text-foreground shadow-sm" autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
+              {contactValidation && contactErrors.name && <p id="request-name-error" role="alert" className="text-sm text-destructive">{contactErrors.name}</p>}
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="request-email" className="text-sm font-semibold text-foreground">{requestCopy.customer.email} <span className="font-normal text-muted-foreground">({requestCopy.customer.optional})</span></Label>
+              <Input id="request-email" aria-invalid={contactValidation && Boolean(contactErrors.email)} aria-describedby={contactValidation && contactErrors.email ? "request-email-error" : undefined} className="h-11 border-border bg-background text-foreground shadow-sm" type="email" autoComplete="email" maxLength={120} value={email} onChange={(event) => setEmail(event.target.value)} />
+              {contactValidation && contactErrors.email && <p id="request-email-error" role="alert" className="text-sm text-destructive">{contactErrors.email}</p>}
+            </div>
+            <div className="space-y-2 md:col-span-2 lg:col-span-1">
+              <Label htmlFor="request-phone" className="text-sm font-semibold text-foreground">{requestCopy.customer.phone} <span aria-hidden="true">*</span></Label>
+              <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
+              {contactValidation && contactErrors.phone && <p id="request-phone-error" role="alert" className="text-sm text-destructive">{contactErrors.phone}</p>}
+            </div>
+            <div className="space-y-1 rounded-xl bg-primary/5 px-3 py-2">
+              <p className="text-sm font-medium leading-relaxed text-foreground">{requestReviewText(selections.length)}</p>
+              <p className="text-xs leading-relaxed text-muted-foreground">{requestCopy.approvalNotice}</p>
+              {pendingRequest && <p role="status" className="text-sm font-medium text-foreground">O resultado do pedido anterior está por confirmar. Consulte primeiro esse pedido. Se continuar sem confirmação, contacte o estabelecimento.</p>}
+            </div>
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="request-email" className="text-sm font-semibold text-foreground">{requestCopy.customer.email} <span className="font-normal text-muted-foreground">({requestCopy.customer.optional})</span></Label>
-            <Input id="request-email" aria-invalid={contactValidation && Boolean(contactErrors.email)} aria-describedby={contactValidation && contactErrors.email ? "request-email-error" : undefined} className="h-11 border-border bg-background text-foreground shadow-sm" type="email" autoComplete="email" maxLength={120} value={email} onChange={(event) => setEmail(event.target.value)} />
-            {contactValidation && contactErrors.email && <p id="request-email-error" role="alert" className="text-sm text-destructive">{contactErrors.email}</p>}
-          </div>
-          <div className="space-y-2 md:col-span-2 lg:col-span-1">
-            <Label htmlFor="request-phone" className="text-sm font-semibold text-foreground">{requestCopy.customer.phone} <span aria-hidden="true">*</span></Label>
-            <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
-            {contactValidation && contactErrors.phone && <p id="request-phone-error" role="alert" className="text-sm text-destructive">{contactErrors.phone}</p>}
-          </div>
+          {showContactStep && <div className="min-w-0 space-y-3">
+            <BookingPolicies config={runtimeConfig} request />
+            {pendingRequest ? (
+              <Button type="button" disabled={submitting} onClick={() => void submit(false)}>
+                {submitting ? "A consultar…" : "Consultar pedido anterior"}
+              </Button>
+            ) : <BookingActions mode="request" sender={shopBranding.name} location={activeLocation?.name}
+              busy={submitting} disabled={!selectedStart} onChoose={submit} />}
+          </div>}
         </div>
-        <div className="mt-4"><BookingPolicies config={runtimeConfig} request /></div>
       </section>
-
-      {showContactStep && <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4">
-        <div className="space-y-1">
-          <p className="text-sm font-medium leading-relaxed text-foreground">{requestReviewText(selections.length)}</p>
-          <p className="text-xs leading-relaxed text-muted-foreground">{requestCopy.approvalNotice}</p>
-          {pendingRequest && <p role="status" className="text-sm font-medium text-foreground">O resultado do pedido anterior está por confirmar. Consulte primeiro esse pedido. Se continuar sem confirmação, contacte o estabelecimento.</p>}
-        </div>
-        {pendingRequest ? (
-          <Button type="button" disabled={submitting} onClick={() => void submit(false)}>
-            {submitting ? "A consultar…" : "Consultar pedido anterior"}
-          </Button>
-        ) : <BookingActions mode="request" sender={shopBranding.name} location={activeLocation?.name}
-          busy={submitting} disabled={!selectedStart} onChoose={submit} />}
-      </div>}
     </main>
   </div>;
 }

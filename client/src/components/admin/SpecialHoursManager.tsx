@@ -1,9 +1,9 @@
+import { ScheduleField } from "@/components/ui/schedule-field";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button-custom";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { apiFetch } from "@/lib/api";
 import { locationHeaders } from "@/lib/location-context";
 import { dateKeyInTimeZone } from "@/lib/availability";
@@ -112,10 +112,10 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
                 {eligible.map((person) => <option key={person.id} value={person.id}>{person.name}</option>)}
               </select>
             </label>
-            <label className="block text-sm">Data<Input disabled={!!draft.id} type="date" value={draft.date} onChange={(event) => setDraft({ ...draft, date: event.target.value })} /></label>
+            <div className="block text-sm">Data<ScheduleField aria-label="Data" disabled={!!draft.id} type="date" value={draft.date} onValueChange={(next) => setDraft({ ...draft, date: next })} /></div>
             {draft.periods.map((period, index) => <div key={index} className="flex items-end gap-2">
-              <label className="min-w-0 flex-1 text-sm">Início {index + 1}<Input type="time" value={period.startTime} onChange={(event) => setDraft({ ...draft, periods: draft.periods.map((item, current) => current === index ? { ...item, startTime: event.target.value } : item) })} /></label>
-              <label className="min-w-0 flex-1 text-sm">Fim {index + 1}<Input type="time" value={period.endTime} onChange={(event) => setDraft({ ...draft, periods: draft.periods.map((item, current) => current === index ? { ...item, endTime: event.target.value } : item) })} /></label>
+              <div className="min-w-0 flex-1 text-sm">Início {index + 1}<ScheduleField aria-label={`Início ${index + 1}`} type="time" value={period.startTime} onValueChange={(next) => setDraft({ ...draft, periods: draft.periods.map((item, current) => current === index ? { ...item, startTime: next } : item) })} /></div>
+              <div className="min-w-0 flex-1 text-sm">Fim {index + 1}<ScheduleField aria-label={`Fim ${index + 1}`} type="time" value={period.endTime} onValueChange={(next) => setDraft({ ...draft, periods: draft.periods.map((item, current) => current === index ? { ...item, endTime: next } : item) })} /></div>
               {draft.periods.length > 1 && <Button type="button" size="sm" variant="ghost" aria-label={`Remover período ${index + 1}`} onClick={() => setDraft({ ...draft, periods: draft.periods.filter((_, current) => current !== index) })}>×</Button>}
             </div>)}
             {draft.periods.length < 8 && <Button type="button" size="sm" variant="outline" onClick={() => setDraft({ ...draft, periods: [...draft.periods, { startTime: "18:00", endTime: "20:00" }] })}>Adicionar período</Button>}

@@ -1,3 +1,4 @@
+import { ScheduleField } from "@/components/ui/schedule-field";
 import { BookingActions } from "@/components/BookingActions";
 import { channelChoice } from "@shared/booking-choice";
 import { useId, useRef, useState } from "react";
@@ -101,10 +102,10 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
       </DialogHeader>
       <form ref={form} className="space-y-4" onSubmit={(event) => event.preventDefault()}>
         <fieldset className="min-w-0 space-y-3" disabled={create.isPending}>
-          <label className="block space-y-1 text-sm font-medium">Data
-            <Input required type="date" min={dateKeyInTimeZone(new Date(), timeZone)} value={date}
-              onChange={(event) => { setDate(event.target.value); setStarts([]); create.reset(); }} />
-          </label>
+          <div className="block space-y-1 text-sm font-medium">Data
+            <ScheduleField aria-label="Data" required type="date" min={dateKeyInTimeZone(new Date(), timeZone)} value={date}
+              onValueChange={(next) => { setDate(next); setStarts([]); create.reset(); }} />
+          </div>
           {selections.map((selection, index) => <div key={index} className="grid gap-2 sm:grid-cols-2">
             <div className="space-y-1 text-sm font-medium">
               <label htmlFor={`${fieldId}-servico-${index}`}>Serviço {index + 1}</label>
