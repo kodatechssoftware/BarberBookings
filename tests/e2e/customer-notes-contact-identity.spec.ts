@@ -215,6 +215,18 @@ test.describe.serial("customer-note contact identities", () => {
     });
     expect(acceptResponse.ok(), await acceptResponse.text()).toBe(true);
 
+    const ownDetails = await page.request.get(`/api/appointments?appointmentId=${ownAppointment.id}`);
+    expect(ownDetails.ok()).toBe(true);
+    expect((await ownDetails.json()).map((row: { id: number }) => row.id)).toEqual([ownAppointment.id]);
+    const otherDetails = await page.request.get(`/api/appointments?appointmentId=${otherAppointment.id}`);
+    expect(otherDetails.ok()).toBe(true);
+    expect(await otherDetails.json()).toEqual([]);
+    const range = await request.get("/api/appointments?startDate=2033-01-10&endDate=2033-01-10");
+    expect(range.ok()).toBe(true);
+    const rangeIds = (await range.json()).map((row: { id: number }) => row.id);
+    expect(rangeIds).toContain(ownAppointment.id);
+    expect(rangeIds).not.toContain(otherAppointment.id);
+
     const ownSave = await page.request.patch("/api/admin/customers/notes", {
       data: { appointmentId: ownAppointment.id, notes: "Nota autorizada" },
     });

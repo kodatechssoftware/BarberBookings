@@ -6,7 +6,7 @@ import { lazy, Suspense, useState, useEffect, useMemo, useRef } from "react";
 import { Link } from "wouter";
 import { type AppointmentPaymentMethod, type AppointmentStatus, useAppointments, useUpdateAppointmentStatus } from "@/hooks/use-appointments";
 import { useQuery } from "@tanstack/react-query";
-import { format, parseISO, startOfToday, subDays } from "date-fns";
+import { format, parseISO, startOfToday, subDays, addDays, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Loader2, CheckCircle, XCircle, Plus, Calendar as CalendarIcon, Clock, User, LogOut, Scissors, Users, FileDown, Copy, TrendingUp, Euro, AlertTriangle, Upload, Trash2, MapPin, Sparkles, Pencil, Megaphone } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
@@ -63,7 +63,7 @@ import { getAppointmentContactLinks, WeeklyAgenda } from "@/components/admin/Wee
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { API_UNAUTHORIZED_EVENT, apiFetch } from "@/lib/api";
 import { useRuntimeConfig } from "@/hooks/use-runtime-config";
-import { locationHeaders, setActiveLocationId, useActiveLocationId } from "@/lib/location-context";
+import { locationHeaders, setActiveLocationId, useActiveLocationId, getActiveLocationId } from "@/lib/location-context";
 import { moneyInputToCents } from "@/lib/money-input";
 import type { ShopLocation } from "@shared/locations";
 import {
@@ -1520,17 +1520,47 @@ export default function Admin() {
   const [editingRecurringOccurrence, setEditingRecurringOccurrence] = useState<RecurringExpenseOccurrence | null>(null);
   const businessDashboardRef = useRef<HTMLDivElement>(null);
   const [selectedAppointment, setSelectedAppointment] = useState<AdminAppointment | null>(null);
+  const [agendaWeekStart, setAgendaWeekStart] = useState(() => startOfWeek(startOfToday(), { weekStartsOn: 1 }));
+  const agendaStartDate = format(agendaWeekStart, "yyyy-MM-dd");
+  const agendaEndDate = format(addDays(agendaWeekStart, 6), "yyyy-MM-dd");
+  const todayDateKey = format(startOfToday(), "yyyy-MM-dd");
+  const todayIsInWeek = todayDateKey >= agendaStartDate && todayDateKey <= agendaEndDate;
+  const agendaActive = activeTab === "dashboard";
   const appointmentQueryDate = appointmentViewMode === "day" ? format(selectedDateFilter, 'yyyy-MM-dd') : undefined;
-  const { data: appointments, isLoading: isLoadingAppointments, refetch } = useAppointments({ 
-    enabled: user?.authorized === true,
+  const { data: appointments, isLoading: isLoadingAppointments } = useAppointments({
+    enabled: user?.authorized === true && activeTab === "appointments",
     date: appointmentQueryDate,
+    startDate: appointmentViewMode === "upcoming" ? todayDateKey : undefined,
     barberId: user?.role === "barber" ? (user.id ? String(user.id) : undefined) : (selectedBarberFilter === "all" ? undefined : selectedBarberFilter),
-    refetchInterval: 10000,
+    refetchInterval: 15000,
   });
   const { data: weeklyAppointments, isLoading: isLoadingWeeklyAppointments, refetch: refetchAgenda } = useAppointments({
-    enabled: user?.authorized === true,
+    enabled: user?.authorized === true && agendaActive,
     scope: user?.role === "barber" ? "team" : undefined,
-    refetchInterval: 10000,
+    startDate: agendaStartDate,
+    endDate: agendaEndDate,
+    refetchInterval: 15000,
+  });
+  const { data: todayAppointmentsOutsideWeek } = useAppointments({
+    enabled: user?.authorized === true && agendaActive && !todayIsInWeek,
+    scope: user?.role === "barber" ? "team" : undefined,
+    date: todayDateKey,
+    refetchInterval: 15000,
+  });
+  const selectedAppointmentInActiveList = selectedAppointment !== null && (
+    (agendaActive && weeklyAppointments?.some((appointment) => appointment.id === selectedAppointment.id))
+    || (activeTab === "appointments" && appointments?.some((appointment) => appointment.id === selectedAppointment.id))
+  );
+  const { data: selectedAppointmentData } = useAppointments({
+    enabled: user?.authorized === true && selectedAppointment !== null && !selectedAppointmentInActiveList,
+    scope: user?.role === "barber" ? "team" : undefined,
+    appointmentId: selectedAppointment?.id,
+    refetchInterval: selectedAppointment ? 15000 : false,
+  });
+  const { data: reassignmentAppointments } = useAppointments({
+    enabled: user?.authorized === true && (barberRemovalCandidate !== null || absenceConflict !== null),
+    scope: user?.role === "barber" ? "team" : undefined,
+    startDate: format(addDays(startOfToday(), -1), "yyyy-MM-dd"),
   });
   const {
     data: barbers,
@@ -1566,8 +1596,8 @@ export default function Admin() {
   });
   const { data: auditLogs, isLoading: isLoadingAuditLogs } = useQuery<AuditLogItem[]>({
     queryKey: ["/api/admin/audit-logs"],
-    enabled: user?.role === "admin" && !isLoadingAgenda,
-    refetchInterval: 15000,
+    enabled: user?.role === "admin" && agendaActive && !isLoadingAgenda,
+    refetchInterval: 60000,
   });
   const { data: multiLocationConfig } = useRuntimeConfig({ enabled: user?.authorized === true });
   const canPromoteAvailability = user?.authorized === true
@@ -1589,7 +1619,7 @@ export default function Admin() {
   const activeLocation = availableLocations.find((location) => location.id === activeLocationId)
     ?? availableLocations.find((location) => location.isDefault)
     ?? availableLocations[0];
-  const agendaBlocksQuery = useAgendaBlocks(activeLocation?.id, user?.authorized === true);
+  const agendaBlocksQuery = useAgendaBlocks(activeLocation?.id, user?.authorized === true && agendaActive);
   useEffect(() => {
     if (!multiLocationConfig?.enabled || !activeLocation) return;
     if (availableLocations.some((location) => location.id === activeLocationId)) return;
@@ -1609,7 +1639,7 @@ export default function Admin() {
   const { data: shopAvailabilityRows } = useShopAvailability({ includeSpecialHours: true });
   const { data: dashboardData, isLoading: isLoadingDashboard } = useQuery<DashboardData>({
     queryKey: ["/api/admin/dashboard", dashboardDays, dashboardBarberFilter, user?.role, user?.id, { locationId: activeLocationId }],
-    enabled: user?.authorized === true && user.role === "admin" && !isLoadingAgenda,
+    enabled: user?.authorized === true && user.role === "admin" && agendaActive && !isLoadingAgenda,
     queryFn: async () => {
       const params = new URLSearchParams({ days: dashboardDays });
       if (dashboardBarberFilter !== "all") {
@@ -1709,10 +1739,11 @@ export default function Admin() {
       return matchesBarber && matchesStatus;
     });
   }, [agendaAppointmentList, selectedAgendaStatusFilter, selectedBarberFilter]);
+  const appointmentsForToday = todayIsInWeek ? agendaAppointmentList : (todayAppointmentsOutsideWeek ?? []) as AdminAppointment[];
   const todaySummary = useMemo<TodaySummary>(() => {
     const now = new Date();
     const todayKey = format(startOfToday(), "yyyy-MM-dd");
-    const todayAppointments = Array.from(new Map(agendaAppointmentList.map(appointment => [appointment.id, appointment])).values()).filter((appointment) => {
+    const todayAppointments = Array.from(new Map(appointmentsForToday.map(appointment => [appointment.id, appointment])).values()).filter((appointment) => {
       const matchesDay = format(parseISO(appointment.startTime), "yyyy-MM-dd") === todayKey;
       const matchesBarber = selectedBarberFilter === "all" || String(appointment.barberId) === selectedBarberFilter;
       return matchesDay && matchesBarber && isOperationalAdminAppointment(appointment);
@@ -1736,12 +1767,12 @@ export default function Admin() {
         .reduce((total, appointment) => total + getAppointmentServicePriceCents(appointment, services), 0),
       nextAppointment,
     };
-  }, [agendaAppointmentList, selectedBarberFilter, services]);
+  }, [appointmentsForToday, selectedBarberFilter, services]);
   const selectedAppointmentDetails = useMemo(() => {
     if (!selectedAppointment) return null;
-    const candidates = [...agendaAppointmentList, ...appointmentList];
+    const candidates = [...(agendaActive ? agendaAppointmentList : []), ...(activeTab === "appointments" ? appointmentList : []), ...((selectedAppointmentData ?? []) as AdminAppointment[])];
     return candidates.find((appointment) => appointment.id === selectedAppointment.id) || selectedAppointment;
-  }, [agendaAppointmentList, appointmentList, selectedAppointment]);
+  }, [agendaActive, activeTab, agendaAppointmentList, appointmentList, selectedAppointmentData, selectedAppointment]);
   const updateStatus = useUpdateAppointmentStatus();
   const appointmentMutationRef = useRef<AppointmentMutationPendingAction | null>(null);
   const [pendingAppointmentAction, setPendingAppointmentAction] = useState<AppointmentMutationPendingAction | null>(null);
@@ -2502,6 +2533,7 @@ export default function Admin() {
     [
       ...agendaAppointmentList,
       ...appointmentList,
+      ...((reassignmentAppointments ?? []) as AdminAppointment[]),
       ...futureRemovalAppointments,
       ...(absenceConflict?.appointments ?? []),
     ].forEach((appointment) => {
@@ -2523,6 +2555,7 @@ export default function Admin() {
     barberId: number,
     proposedAssignments: Record<number, string> = barberReassignments,
   ) => {
+    if (!reassignmentAppointments) return false;
     const appointmentStart = parseISO(appointment.startTime);
     const startMinutes = timeToMinutes(format(appointmentStart, "HH:mm"));
     const durationMinutes = Math.max(15, appointment.durationMinutes || 30);
@@ -3308,7 +3341,6 @@ export default function Admin() {
         isRecurring: false,
       });
       await Promise.all([
-        refetch(),
         queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/appointments/public"] }),
       ]);
@@ -3363,6 +3395,19 @@ export default function Admin() {
     }
   };
 
+  const availableAdminTabs = [
+    "dashboard", "appointments", ...(canPromoteAvailability ? ["promote-availability"] : []),
+    ...(user?.role === "admin" ? ["barbers", "services", "extras", "settings", "blacklist",
+      ...(multiLocationConfig?.enabled || canManageSingleLocation ? ["locations"] : [])] : []),
+    "reports",
+  ];
+  const visibleAdminTab = availableAdminTabs.includes(activeTab) ? activeTab : "dashboard";
+  useEffect(() => {
+    if (user?.authorized && multiLocationConfig !== undefined && visibleAdminTab !== activeTab) {
+      setActiveTab(visibleAdminTab);
+    }
+  }, [activeTab, visibleAdminTab, user?.authorized, multiLocationConfig]);
+
   if (user === null) {
     return <div className="min-h-screen bg-background flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-primary" /></div>;
   }
@@ -3394,13 +3439,7 @@ export default function Admin() {
     );
   }
 
-  const availableAdminTabs = [
-    "dashboard", "appointments", ...(canPromoteAvailability ? ["promote-availability"] : []),
-    ...(user.role === "admin" ? ["barbers", "services", "extras", "settings", "blacklist",
-      ...(multiLocationConfig?.enabled || canManageSingleLocation ? ["locations"] : [])] : []),
-    "reports",
-  ];
-  const visibleAdminTab = availableAdminTabs.includes(activeTab) ? activeTab : "dashboard";
+
   const adminAreaLabels: Record<string, string> = {
     "promote-availability": "Divulgar vagas", barbers: "Equipa", services: "Serviços", extras: "Extras",
     settings: "Horário", locations: multiLocationConfig?.enabled ? "Localizações" : "Estabelecimento",
@@ -3794,7 +3833,6 @@ export default function Admin() {
           }}
           barbers={barbers}
           services={services}
-          appointments={[...agendaAppointmentList, ...appointmentList]}
           availabilityRows={(allAvailabilityRows as AvailabilityRow[] | undefined) ?? []}
           shopAvailabilityRows={(shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? []}
           bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
@@ -3971,9 +4009,22 @@ export default function Admin() {
             getBarberName={getBarberName}
             isLoadingAppointments={isLoadingWeeklyAppointments}
             onRefreshAppointments={() => { void refetchAgenda(); }}
-            onOpenAppointment={(id) => {
+            onOpenAppointment={async (id) => {
               const appointment = appointmentsById.get(id);
-              if (appointment && appointment.canManage !== false) setSelectedAppointment(appointment);
+              if (appointment) {
+                if (appointment.canManage !== false) setSelectedAppointment(appointment);
+                return;
+              }
+              try {
+                const response = await apiFetch("/api/appointments?appointmentId=" + id, { headers: locationHeaders(activeLocationId) });
+                if (!response.ok) throw new Error();
+                const [record] = await response.json() as AdminAppointment[];
+                if (getActiveLocationId() !== activeLocationId) return;
+                if (!record || record.id !== id || record.canManage === false) throw new Error();
+                setSelectedAppointment(record);
+              } catch {
+                toast({ title: "Não foi possível abrir a marcação.", variant: "destructive" });
+              }
             }}
           />
         )}
@@ -4058,6 +4109,10 @@ export default function Admin() {
               canManageTeam={true}
             />}
             <WeeklyAgenda
+              weekStartDate={agendaWeekStart}
+              onPreviousWeek={() => setAgendaWeekStart((week) => addDays(week, -7))}
+              onNextWeek={() => setAgendaWeekStart((week) => addDays(week, 7))}
+              onToday={() => setAgendaWeekStart(startOfWeek(startOfToday(), { weekStartsOn: 1 }))}
               calendarBlocks={agendaBlocksQuery.data ?? []}
               appointments={filteredAgendaAppointmentList}
               communicationAlertIds={communicationAlertIds}

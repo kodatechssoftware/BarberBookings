@@ -100,12 +100,13 @@ type AppointmentQueryParams = {
   scope?: "team" | "busy";
   locationId?: number;
   cacheVersion?: number;
+  appointmentId?: number;
 };
 
 const PUBLIC_APPOINTMENTS_PATH = "/api/appointments/public";
 
 function appendAppointmentQuery(path: string, params?: AppointmentQueryParams) {
-  if (!params?.barberId && !params?.date && !params?.startDate && !params?.endDate && !params?.scope) return path;
+  if (!params?.barberId && !params?.date && !params?.startDate && !params?.endDate && !params?.scope && !params?.appointmentId) return path;
 
   const queryParams = new URLSearchParams();
   if (params.barberId) queryParams.append("barberId", params.barberId);
@@ -113,15 +114,20 @@ function appendAppointmentQuery(path: string, params?: AppointmentQueryParams) {
   if (params.startDate) queryParams.append("startDate", params.startDate);
   if (params.endDate) queryParams.append("endDate", params.endDate);
   if (params.scope) queryParams.append("scope", params.scope);
+  if (params.appointmentId) queryParams.append("appointmentId", String(params.appointmentId));
   return `${path}?${queryParams.toString()}`;
 }
 
 export function useAppointments(params?: AppointmentQueryParams) {
-  const locationId = useActiveLocationId();
+  const activeLocationId = useActiveLocationId();
+  const locationId = params?.locationId ?? activeLocationId;
   return useQuery<AppointmentRecord[]>({
-    queryKey: [api.appointments.list.path, params, { locationId }],
+    queryKey: [api.appointments.list.path, { locationId, barberId: params?.barberId, date: params?.date, startDate: params?.startDate, endDate: params?.endDate, scope: params?.scope, cacheVersion: params?.cacheVersion, appointmentId: params?.appointmentId }],
     enabled: params?.enabled ?? true,
     refetchInterval: params?.refetchInterval,
+    refetchIntervalInBackground: false,
+    staleTime: 10_000,
+    refetchOnWindowFocus: true,
     queryFn: async ({ signal }) => {
       const url = appendAppointmentQuery(api.appointments.list.path, params);
       const res = await apiFetch(url, { headers: locationHeaders(locationId), signal });
@@ -145,6 +151,9 @@ export function usePublicAppointments(params?: AppointmentQueryParams) {
     }],
     enabled: params?.enabled ?? true,
     refetchInterval: params?.refetchInterval,
+    refetchIntervalInBackground: false,
+    staleTime: 30_000,
+    refetchOnWindowFocus: true,
     queryFn: async ({ signal }) => {
       const url = appendAppointmentQuery(PUBLIC_APPOINTMENTS_PATH, params);
       const res = await apiFetch(url, { headers: locationHeaders(locationId), signal });

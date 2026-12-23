@@ -1,9 +1,10 @@
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { format, parseISO } from "date-fns";
+import { addDays, format, parseISO } from "date-fns";
 import { pt } from "date-fns/locale";
 import { AlertTriangle, CheckCircle, ChevronDown, Pencil, Phone, User, XCircle } from "lucide-react";
 import {
+  useAppointments,
   type AppointmentExtraSnapshot,
   type AppointmentPaymentMethod,
   type AppointmentStatus,
@@ -126,7 +127,6 @@ function EditAppointmentDialog({
   appointment,
   barbers,
   services,
-  appointments,
   availabilityRows,
   shopAvailabilityRows,
   bookingSlotIntervalMinutes,
@@ -136,7 +136,6 @@ function EditAppointmentDialog({
   appointment: AdminAppointment;
   barbers?: Array<{ id: number; name: string; serviceIds?: number[] | null; isVisible?: boolean | null }>;
   services?: ServiceListItem[];
-  appointments?: AdminAppointment[];
   availabilityRows?: AvailabilityRow[];
   shopAvailabilityRows?: ShopAvailabilityRow[];
   bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
@@ -187,12 +186,22 @@ function EditAppointmentDialog({
   const selectedDuration = serviceId === "custom"
     ? Number.isInteger(parsedCustomDuration) && parsedCustomDuration > 0 ? parsedCustomDuration : 30
     : selectedService?.duration || appointment.durationMinutes || 30;
+  const editDate = parseISO(dateValue);
+  const hasEditDate = !Number.isNaN(editDate.getTime());
+  const { data: dayAppointments } = useAppointments({
+    enabled: open && hasEditDate,
+    locationId: appointment.locationId,
+    startDate: hasEditDate ? format(addDays(editDate, -1), "yyyy-MM-dd") : undefined,
+    endDate: hasEditDate ? format(addDays(editDate, 1), "yyyy-MM-dd") : undefined,
+    scope: "team",
+  });
   const requestedStartTime = useMemo(() => new Date(`${dateValue}T${timeValue}`), [dateValue, timeValue]);
   const availableBarbers = useMemo(() => {
     if (Number.isNaN(requestedStartTime.getTime())) return [];
 
     const requestedEndTime = new Date(requestedStartTime.getTime() + selectedDuration * 60000);
-    const appointmentList = appointments ?? [];
+    if (!dayAppointments) return [];
+    const appointmentList = dayAppointments;
 
     return activeBarbers.filter((barber) => {
       if (!canBarberPerformService(barber, selectedService?.id ?? null)) return false;
@@ -222,7 +231,7 @@ function EditAppointmentDialog({
     activeBarbers,
     allowOutsideHours,
     appointment.id,
-    appointments,
+    dayAppointments,
     availabilityRows,
     requestedStartTime,
     selectedDuration,
@@ -814,7 +823,6 @@ export function AppointmentDetailsDialog({
   onOpenChange,
   barbers,
   services,
-  appointments,
   availabilityRows,
   shopAvailabilityRows,
   bookingSlotIntervalMinutes,
@@ -835,7 +843,6 @@ export function AppointmentDetailsDialog({
   onOpenChange: (open: boolean) => void;
   barbers?: Array<{ id: number; name: string; serviceIds?: number[] | null; isVisible?: boolean | null }>;
   services?: ServiceListItem[];
-  appointments?: AdminAppointment[];
   availabilityRows?: AvailabilityRow[];
   shopAvailabilityRows?: ShopAvailabilityRow[];
   bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
@@ -1195,7 +1202,6 @@ export function AppointmentDetailsDialog({
                       appointment={appointment}
                       barbers={barbers}
                       services={services}
-                      appointments={appointments}
                       availabilityRows={availabilityRows}
                       shopAvailabilityRows={shopAvailabilityRows}
                       bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}

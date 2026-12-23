@@ -372,7 +372,7 @@ export function summarizeAppointmentCommunicationAlerts(
           ...communicationContact(appointment, event.id, kind, secret), email, ...(sms && { sms }), ...(whatsapp !== "failed" ? { whatsapp } : {}),
         }));
       return notifications.length ? [{
-        appointmentId: appointment.id, customerName: appointment.customerName,
+        appointmentId: appointment.id, barberId: appointment.barberId, customerName: appointment.customerName,
         startTime: appointment.startTime.toISOString(), notifications,
       }] : [];
     });

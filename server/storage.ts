@@ -74,7 +74,7 @@ import {
   updateExtraDefinitionSchema,
 } from "@shared/schema";
 import { eq, and, or, inArray, gte, gt, lt, lte, isNull, isNotNull, sql, desc, getTableColumns, type SQL } from "drizzle-orm";
-import { barberAvatarReference, INLINE_BARBER_AVATAR_PATTERN } from "./barber-avatars";
+import { barberAvatarReference, barberAvatarVersion, INLINE_BARBER_AVATAR_PATTERN } from "./barber-avatars";
 import { normalizeEmail } from "@shared/customer-validation";
 import { supportedPhonesMatch } from "@shared/phone-countries";
 import { getCalendarDateBounds } from "./calendar-timezone";
@@ -547,10 +547,25 @@ function getAppointmentUpdateChanges(
   };
 }
 
+const bookedAppointmentOccupancyColumns = {
+  id: appointments.id,
+  locationId: appointments.locationId,
+  barberId: appointments.barberId,
+  serviceId: appointments.serviceId,
+  startTime: appointments.startTime,
+  durationMinutes: appointments.durationMinutes,
+  serviceNameSnapshot: appointments.serviceNameSnapshot,
+  servicePriceCentsSnapshot: appointments.servicePriceCentsSnapshot,
+  status: appointments.status,
+};
+type BookedAppointmentOccupancy = Pick<Appointment, keyof typeof bookedAppointmentOccupancyColumns>;
+
 export interface IStorage {
   // Barbers
   getBarbers(options?: { avatarReferences?: boolean }): Promise<Barber[]>;
-  getBarber(id: number): Promise<Barber | undefined>;
+  getBarber(id: number, options?: { avatarReferences?: boolean }): Promise<Barber | undefined>;
+  getBarberAvatarMetadata(id: number): Promise<{ isVisible: boolean | null; version: string | null } | undefined>;
+  getBarberAvatarData(id: number, version: string): Promise<string | null | undefined>;
   getBarberByEmail(email: string): Promise<Barber | undefined>;
   createBarber(barber: CreateBarberRequest): Promise<Barber>;
   updateBarber(id: number, barber: Partial<CreateBarberRequest>): Promise<Barber | undefined>;
@@ -579,6 +594,8 @@ export interface IStorage {
 
   // Appointments
   getAppointments(barberId?: number, date?: string, locationId?: number): Promise<Appointment[]>;
+  getAppointmentsForContact(phone: string, email: string, barberId?: number, locationId?: number): Promise<Appointment[]>;
+  getBookedAppointmentOccupancy(barberId?: number, startDate?: string, endDate?: string): Promise<BookedAppointmentOccupancy[]>;
   getAppointmentsRange(barberId?: number, startDate?: string, endDate?: string, locationId?: number): Promise<Appointment[]>;
   getAppointment(id: number): Promise<Appointment | undefined>;
   getAppointmentByToken(token: string): Promise<Appointment | undefined>;
@@ -888,23 +905,40 @@ export class DatabaseStorage implements IStorage {
     }
   }
 
-  async getBarbers(options?: { avatarReferences?: boolean }): Promise<Barber[]> {
-    if (options?.avatarReferences) {
-      // Do not transfer the embedded images from PostgreSQL into the catalogue.
-      // md5 only versions the URL; the stored image is neither changed nor resized.
-      return db.select({
-        ...getTableColumns(barbers),
-        avatar: sql<string | null>`case when ${barbers.avatar} ~ ${INLINE_BARBER_AVATAR_PATTERN}
-          then '/api/barbers/' || ${barbers.id} || '/avatar?v=' || md5(${barbers.avatar})
-          else ${barbers.avatar} end`,
-      }).from(barbers).orderBy(barbers.id);
-    }
-    return await db.select().from(barbers).orderBy(barbers.id);
+  // Keep the legacy inline-photo contract by default. Metadata callers use references
+  // so large photo values never cross the database connection.
+  private barberReadColumns(avatarReferences?: boolean) {
+    const columns = getTableColumns(barbers);
+    if (!avatarReferences) return columns;
+    return {
+      ...columns,
+      avatar: sql<string | null>`case when ${barbers.avatar} ~ ${INLINE_BARBER_AVATAR_PATTERN}
+        then '/api/barbers/' || ${barbers.id} || '/avatar?v=' || md5(${barbers.avatar})
+        else ${barbers.avatar} end`,
+    };
   }
 
-  async getBarber(id: number): Promise<Barber | undefined> {
-    const [barber] = await db.select().from(barbers).where(eq(barbers.id, id));
+  async getBarbers(options?: { avatarReferences?: boolean }): Promise<Barber[]> {
+    return db.select(this.barberReadColumns(options?.avatarReferences)).from(barbers).orderBy(barbers.id);
+  }
+
+  async getBarber(id: number, options?: { avatarReferences?: boolean }): Promise<Barber | undefined> {
+    const [barber] = await db.select(this.barberReadColumns(options?.avatarReferences)).from(barbers).where(eq(barbers.id, id));
     return barber;
+  }
+
+  async getBarberAvatarMetadata(id: number) {
+    const [barber] = await db.select({
+      isVisible: barbers.isVisible,
+      version: sql<string | null>`case when ${barbers.avatar} ~ ${INLINE_BARBER_AVATAR_PATTERN} then md5(${barbers.avatar}) else null end`,
+    }).from(barbers).where(eq(barbers.id, id));
+    return barber;
+  }
+
+  async getBarberAvatarData(id: number, version: string) {
+    const [barber] = await db.select({ avatar: barbers.avatar }).from(barbers)
+      .where(and(eq(barbers.id, id), sql`md5(${barbers.avatar}) = ${version}`));
+    return barber?.avatar;
   }
 
   async getBarberByEmail(email: string): Promise<Barber | undefined> {
@@ -1196,6 +1230,31 @@ export class DatabaseStorage implements IStorage {
     }
 
     return await db.select().from(appointments).orderBy(appointments.startTime);
+  }
+
+  async getAppointmentsForContact(phone: string, email: string, barberId?: number, locationId?: number): Promise<Appointment[]> {
+    // Match a narrow set of candidates in PostgreSQL, including legacy local
+    // and international phone formats. The caller still applies the existing
+    // exact phone/name normalization and access checks.
+    const contacts: SQL[] = [];
+    if (phone) contacts.push(sql`right(regexp_replace(${appointments.customerPhone}, '[^0-9]', '', 'g'), 6) = right(${phone}, 6)`);
+    if (email) contacts.push(sql`lower(${appointments.customerEmail}) = ${email}`);
+    if (contacts.length === 0) return [];
+    const conditions: SQL[] = [or(...contacts)!];
+    if (barberId !== undefined) conditions.push(eq(appointments.barberId, barberId));
+    if (locationId !== undefined) conditions.push(eq(appointments.locationId, locationId));
+    return db.select().from(appointments).where(and(...conditions)).orderBy(appointments.startTime);
+  }
+
+  async getBookedAppointmentOccupancy(barberId?: number, startDate?: string, endDate?: string): Promise<BookedAppointmentOccupancy[]> {
+    const conditions: SQL[] = [eq(appointments.status, "booked")];
+    if (barberId !== undefined) conditions.push(eq(appointments.barberId, barberId));
+    if (startDate) conditions.push(gte(appointments.startTime, getShopDateBounds(startDate).start));
+    if (endDate) conditions.push(lt(appointments.startTime, getShopDateBounds(endDate).endExclusive));
+    // A professional's occupation can span multiple locations. Keep the
+    // existing global occupancy check, without transferring customer data.
+    return db.select(bookedAppointmentOccupancyColumns).from(appointments)
+      .where(and(...conditions)).orderBy(appointments.startTime);
   }
 
   async getAppointmentsRange(barberId?: number, startDate?: string, endDate?: string, locationId?: number): Promise<Appointment[]> {
@@ -2806,8 +2865,21 @@ export class MemoryStorage implements IStorage {
       : barber);
   }
 
-  async getBarber(id: number): Promise<Barber | undefined> {
-    return this.barbers.find((barber) => barber.id === id);
+  async getBarber(id: number, options?: { avatarReferences?: boolean }): Promise<Barber | undefined> {
+    const barber = this.barbers.find((candidate) => candidate.id === id);
+    return barber && options?.avatarReferences
+      ? { ...barber, avatar: barberAvatarReference(barber.id, barber.avatar) }
+      : barber;
+  }
+
+  async getBarberAvatarMetadata(id: number) {
+    const barber = await this.getBarber(id);
+    return barber ? { isVisible: barber.isVisible, version: barberAvatarVersion(barber.avatar) ?? null } : undefined;
+  }
+
+  async getBarberAvatarData(id: number, version: string) {
+    const barber = await this.getBarber(id);
+    return barber && barberAvatarVersion(barber.avatar) === version ? barber.avatar : undefined;
   }
 
   async getBarberByEmail(email: string): Promise<Barber | undefined> {
@@ -3121,6 +3193,28 @@ export class MemoryStorage implements IStorage {
         return appointmentDate >= bounds.start && appointmentDate < bounds.endExclusive;
       })
       .sort((a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
+  }
+
+  async getAppointmentsForContact(phone: string, email: string, barberId?: number, locationId?: number): Promise<Appointment[]> {
+    return (await this.getAppointments(barberId, undefined, locationId)).filter((appointment) =>
+      (phone && supportedPhonesMatch(appointment.customerPhone, phone))
+      || (email && appointment.customerEmail?.toLowerCase() === email));
+  }
+
+  async getBookedAppointmentOccupancy(barberId?: number, startDate?: string, endDate?: string): Promise<BookedAppointmentOccupancy[]> {
+    return (await this.getAppointmentsRange(barberId, startDate, endDate))
+      .filter((appointment) => appointment.status === "booked")
+      .map((appointment) => ({
+        id: appointment.id,
+        locationId: appointment.locationId,
+        barberId: appointment.barberId,
+        serviceId: appointment.serviceId,
+        startTime: appointment.startTime,
+        durationMinutes: appointment.durationMinutes,
+        serviceNameSnapshot: appointment.serviceNameSnapshot,
+        servicePriceCentsSnapshot: appointment.servicePriceCentsSnapshot,
+        status: appointment.status,
+      }));
   }
 
   async getAppointmentsRange(barberId?: number, startDate?: string, endDate?: string, locationId?: number): Promise<Appointment[]> {
