@@ -17,7 +17,7 @@ export function hasNoEligibleCommunicationChannel({
     && ["WHATSAPP_OPT_IN_MISSING", "INVALID_RECIPIENT", "WHATSAPP_DISABLED", "WHATSAPP_RECURRING_TEMPLATE_DISABLED"].includes(whatsappError ?? "")
     && emailStatus === "skipped" && ["EMAIL_MISSING", "EMAIL_INVALID"].includes(emailError ?? "")
     && (!smsStatus || (smsStatus === "skipped"
-      && ["PHONE_INELIGIBLE", "SMS_OPT_IN_MISSING", "SMS_OPT_IN_REVOKED", "EVENT_TYPE_DISABLED",
+      && ["PHONE_INELIGIBLE", "SMS_BOOKING_DECLINED", "SMS_OPT_IN_MISSING", "SMS_OPT_IN_REVOKED", "EVENT_TYPE_DISABLED",
         "SMS_SUBMISSIONS_PAUSED", "SMS_CONTENT_DOES_NOT_FIT"].includes(smsReason ?? "")));
 }
 
@@ -34,6 +34,7 @@ export function omissionText(channel: string, reason: string | null | undefined)
     if (reason === "EMAIL_DISABLED" || reason === "EMAIL_NOT_CONFIGURED") return "Email indisponível.";
   }
   if (channel === "sms") {
+    if (reason === "SMS_BOOKING_DECLINED") return "O cliente optou por não receber notificações WhatsApp/SMS nesta marcação.";
     if (reason === "SMS_OPT_IN_MISSING" || reason === "SMS_OPT_IN_REVOKED") return "Sem autorização SMS.";
     if (reason === "PHONE_INELIGIBLE") return "Telemóvel não elegível para SMS.";
     if (["APPOINTMENT_LIMIT", "CONTACT_LIMIT", "HOURLY_LIMIT", "DAILY_LIMIT", "MONTHLY_BUDGET_LIMIT"].includes(reason ?? "")) {

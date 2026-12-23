@@ -41,22 +41,23 @@ export async function notificationPreference(pool: Pool, appointment: Contact, p
     phoneEligible: Boolean(phone), emailEligible: emailSchema.safeParse(appointment.customerEmail?.trim()).success,
     whatsappOptIn: appointment.whatsappOptIn === true, smsOptIn: null, version: null,
   };
-  if (!phone) return result;
   const { rows:[relation] } = await pool.query<{ ready:boolean }>("SELECT to_regclass($1) IS NOT NULL AS ready", [table("appointment_sms_preference_audit")]);
   if (!relation.ready) return result;
   const { rows:[row] } = await pool.query<{
-    opted_in: boolean | null; updated_at: Date | null; booking_sms: boolean | null;
+    opted_in: boolean | null; updated_at: Date | null; booking_sms: boolean | null; silent_booking: boolean | null;
   }>(`
     SELECT p.opted_in,p.updated_at,
+      c.location_id=$1 AND c.selected_action='silent' AND c.contact_changed_at IS NULL AS silent_booking,
       CASE WHEN c.contact_changed_at IS NOT NULL OR c.location_id<>$1 THEN false ELSE c.sms_opt_in END AS booking_sms
     FROM (SELECT 1) anchor
     LEFT JOIN ${table("appointment_sms_preferences")} p ON p.location_id=$1 AND p.contact_key=$2
     LEFT JOIN ${table("appointment_channel_consents")} c ON c.appointment_id=$3
-  `, [appointment.locationId, policy ? smsContactKey(policy, phone) : null, appointment.id]);
+  `, [appointment.locationId, policy && phone ? smsContactKey(policy, phone) : null, appointment.id]);
   const preference = row.opted_in !== null && row.updated_at ? { opted_in: row.opted_in, updated_at: row.updated_at } : undefined;
   return { ...result, smsOptIn: preference?.opted_in ?? null,
+    silentBooking: row.silent_booking === true,
     bookingSmsOptIn: effectiveSmsConsent(row.booking_sms, preference?.opted_in),
-    version: policy ? versionFor(policy, appointment, phone, preference) : null };
+    version: policy && phone ? versionFor(policy, appointment, phone, preference) : null };
 }
 
 export async function changeNotificationPreference(

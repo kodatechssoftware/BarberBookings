@@ -15,6 +15,7 @@ export type NotificationPreference = {
   whatsappOptIn: boolean;
   smsOptIn: boolean | null;
   bookingSmsOptIn?: boolean | null;
+  silentBooking?: boolean;
   version: string | null;
 };
 

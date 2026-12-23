@@ -1,4 +1,5 @@
-import { BookingConsent } from "@/components/BookingConsent";
+import { BookingActions } from "@/components/BookingActions";
+import { channelChoice } from "@shared/booking-choice";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { normalizePublicBookingLocationSlug } from "@/lib/public-booking-link";
 import { BookingPolicies } from "@/components/BookingPolicies";
@@ -748,7 +749,7 @@ function LegacyBooking() {
   };
   const handleBack = () => setStep(prev => prev - 1);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (notify: boolean) => {
     if (!activeLocation || selectedBarberId === null || !selectedServiceId || !selectedDate || !selectedTime) {
       toast({
         title: copy.validation.incompleteSelectionTitle,
@@ -794,7 +795,7 @@ function LegacyBooking() {
         customerName,
         customerEmail: customerEmail || undefined,
         customerPhone: normalizedPhone,
-        whatsappOptIn, smsOptIn: whatsappOptIn,
+        ...channelChoice(notify),
       });
       saveLastBookingPreference({
         barberId: selectedBarberId,
@@ -803,6 +804,7 @@ function LegacyBooking() {
         customerEmail,
         customerPhone: normalizedPhone,
       });
+      setWhatsappOptIn(notify);
       setCreatedAppointment(result);
       setStep(5);
     } catch (error: any) {
@@ -1417,7 +1419,6 @@ function LegacyBooking() {
                       </p>
                     )}
                   </div>
-                  <BookingConsent checked={whatsappOptIn} onChange={setWhatsappOptIn} />
                   <BookingPolicies config={runtimeConfig} />
                 </div>
               </BookingStepContent>
@@ -1426,7 +1427,7 @@ function LegacyBooking() {
         </AnimatePresence>
 
         {/* Footer Actions */}
-        <div data-testid="booking-actions" className="fixed bottom-0 left-0 z-40 w-full border-t border-white/10 bg-card/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_30px_rgba(0,0,0,0.18)] backdrop-blur sm:px-6 md:static md:mt-8 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
+        <div data-testid="booking-actions" className={currentStepKey === "customer" ? "mt-5 pb-6" : "fixed bottom-0 left-0 z-40 w-full border-t border-white/10 bg-card/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_30px_rgba(0,0,0,0.18)] backdrop-blur sm:px-6 md:static md:mt-8 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none"}>
           <div className="mx-auto flex w-full max-w-5xl justify-end">
             {currentStepKey !== "customer" ? (
               <Button 
@@ -1442,14 +1443,9 @@ function LegacyBooking() {
                 {copy.navigation.next}
               </Button>
             ) : (
-              <Button 
-                variant="gold" 
-                onClick={handleSubmit}
-                disabled={createAppointment.isPending}
-                className="w-full disabled:opacity-40 sm:w-32"
-              >
-                {createAppointment.isPending ? copy.navigation.submitting : copy.navigation.confirm}
-              </Button>
+              <BookingActions mode="booking" sender={shopBranding.name} location={activeLocation?.name}
+                busy={createAppointment.isPending}
+                onChoose={handleSubmit} />
             )}
           </div>
         </div>

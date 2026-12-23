@@ -25,7 +25,9 @@ import { Link } from "wouter";
 import { Button } from "@/components/ui/button-custom";
 import { Calendar } from "@/components/ui/calendar";
 import { Card, CardContent } from "@/components/ui/card";
-import { BookingConsent } from "@/components/BookingConsent";
+import { useBusinessBranding } from "@/business/use-business-branding";
+import { BookingActions } from "@/components/BookingActions";
+import { channelChoice } from "@shared/booking-choice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -163,6 +165,7 @@ function PanelMessage({
 }
 
 export default function BeautyV2Booking({ features }: { features: BeautyV2PublicFeatures }) {
+  const shopBranding = useBusinessBranding();
   const { toast } = useToast();
   const preferredProfessionalId = useMemo(() => {
     const value = new URLSearchParams(window.location.search).get("barberId");
@@ -194,7 +197,6 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
   const [phoneCountry, setPhoneCountry] = useState<PhoneCountryCode>(DEFAULT_PHONE_COUNTRY.code);
-  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [contactValidation, setContactValidation] = useState(false);
   const contactErrors = {
     name: !name.trim() ? "Indique o seu nome." : "",
@@ -223,7 +225,6 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const [receiptSaveError, setReceiptSaveError] = useState("");
   const idempotencyKey = useRef(crypto.randomUUID());
   const { data: locations = [], isLoading: loadingLocations, isError: locationsError } = useLocations({ purpose: "booking" });
-  useEffect(() => setWhatsappOptIn(false), [locationId]);
   const activeLocation = locations.find((location) => location.id === locationId);
   const { data: locationFeatures } = useBeautyV2Features({ enabled: Boolean(activeLocation), locationId });
   const effectiveFeatures = locationFeatures ?? features;
@@ -327,7 +328,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
   const hasParallelStage = previewStages.some(([, segments]) => segments.length > 1);
   const canAddService = effectiveFeatures.multiServiceAppointments && selections.length < 12;
   const canChooseTime = selections.length > 0 && completeSelections.length === selections.length;
-  const showContactStep = Boolean(selectedStart || name || email || phone || whatsappOptIn || pendingRequest);
+  const showContactStep = Boolean(selectedStart || name || email || phone || pendingRequest);
   const selectedIds = new Set(selections.map((selection) => selection.serviceId));
   const isDateAllowed = (candidate: Date) => Boolean(bookingWindow
     && format(candidate, "yyyy-MM-dd") >= bookingWindow.today
@@ -355,7 +356,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     }
   }, [activeLocation, loadingServices, loadingBarbers, linkedServiceId, visibleServices, requestedLocationSlug]);
 
-  const submit = async () => {
+  const submit = async (notify: boolean) => {
     if (!pendingRequest) {
       setContactValidation(true);
       const firstInvalid = Object.entries(contactErrors).find(([,error]) => error);
@@ -376,7 +377,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
         customerName: name.trim(),
         customerEmail: email.trim() || null,
         customerPhone: toStoredPhone(phone, phoneCountry),
-        whatsappOptIn, smsOptIn: whatsappOptIn,
+        ...channelChoice(notify),
         idempotencyKey: idempotencyKey.current,
         executionMode: requestedExecutionMode,
         services: selectedFlexiblePlan ? selectedFlexiblePlan.segments.map(({serviceId,barberId})=>({serviceId,barberId})) : completeSelections,
@@ -764,29 +765,25 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           </div>
           <div className="space-y-2 md:col-span-2 lg:col-span-1">
             <Label htmlFor="request-phone" className="text-sm font-semibold text-foreground">{requestCopy.customer.phone} <span aria-hidden="true">*</span></Label>
-            <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setWhatsappOptIn(false); setPhone(value); setPhoneCountry(country); }} />
+            <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
             {contactValidation && contactErrors.phone && <p id="request-phone-error" role="alert" className="text-sm text-destructive">{contactErrors.phone}</p>}
           </div>
         </div>
-        <div className="mt-4"><BookingConsent checked={whatsappOptIn} onChange={setWhatsappOptIn} /></div>
         <div className="mt-4"><BookingPolicies config={runtimeConfig} request /></div>
       </section>
 
-      {showContactStep && <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:flex-row sm:items-center">
+      {showContactStep && <div className="flex flex-col items-stretch justify-between gap-3 rounded-2xl border border-primary/20 bg-primary/5 p-4">
         <div className="space-y-1">
           <p className="text-sm font-medium leading-relaxed text-foreground">{requestReviewText(selections.length)}</p>
           <p className="text-xs leading-relaxed text-muted-foreground">{requestCopy.approvalNotice}</p>
           {pendingRequest && <p role="status" className="text-sm font-medium text-foreground">O resultado do pedido anterior está por confirmar. Consulte primeiro esse pedido. Se continuar sem confirmação, contacte o estabelecimento.</p>}
         </div>
-        <Button
-          className="beauty-booking-submit h-11 w-full px-6 disabled:cursor-not-allowed disabled:border disabled:border-border disabled:bg-secondary disabled:text-foreground disabled:opacity-100 sm:w-auto"
-          disabled={submitting || (!selectedStart && !pendingRequest)}
-          onClick={submit}
-        >
-          {submitting
-            ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" />{requestCopy.submitting}</>
-            : <><Scissors className="mr-2 h-4 w-4" />{pendingRequest ? "Consultar pedido anterior" : requestCopy.submit}</>}
-        </Button>
+        {pendingRequest ? (
+          <Button type="button" disabled={submitting} onClick={() => void submit(false)}>
+            {submitting ? "A consultar…" : "Consultar pedido anterior"}
+          </Button>
+        ) : <BookingActions mode="request" sender={shopBranding.name} location={activeLocation?.name}
+          busy={submitting} disabled={!selectedStart} onChoose={submit} />}
       </div>}
     </main>
   </div>;

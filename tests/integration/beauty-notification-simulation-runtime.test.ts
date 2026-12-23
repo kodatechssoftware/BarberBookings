@@ -192,7 +192,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
       const customerName = "QA Simulation " + suffix;
       const input = {
         startTime: start.toISOString(), customerName, customerEmail: suffix === 6 || suffix === 8 ? undefined : "booking" + suffix + "@example.test",
-        customerPhone: "+44770090050" + (suffix === 8 ? 1 : suffix), whatsappOptIn: suffix !== 6 && suffix !== 7, smsOptIn: suffix !== 6 && suffix !== 7, idempotencyKey: randomUUID(),
+        customerPhone: "+44770090050" + (suffix === 8 ? 1 : suffix), whatsappOptIn: suffix !== 6 && suffix !== 7, smsOptIn: suffix !== 6 && suffix !== 7, notificationChoice: suffix === 6 || suffix === 7 ? "silent" : "notify", idempotencyKey: randomUUID(),
         executionMode: "sequential", services: [{ serviceId: 1, barberId: 1 }],
       };
       const creation = await request.post("/api/appointment-requests", { data: input });
@@ -265,6 +265,8 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     assert.equal(state.preference.whatsappOptIn, true);
     assert.equal(state.preference.smsOptIn, null);
     assert.equal(state.preference.bookingSmsOptIn, true);
+    assert.deepEqual((await db.query("SELECT source, selected_action, notice_version, actor_id IS NOT NULL AS identified FROM appointment_channel_consents WHERE appointment_id=$1", [a])).rows,
+      [{ source: "public_request", selected_action:"notify", notice_version:"actions_v2", identified:false }]);
     assert.ok(state.events.some(event => event.activity.some(step => step.status === "delivered")));
     assert.doesNotMatch(JSON.stringify(state), /contact_key|estimated_cost|monthly|budget|provider_message_id|wamid\./i);
     for (const method of ["GET","PUT"]) {
@@ -515,7 +517,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await dialog.getByText("Sem canal de comunicação disponível", { exact: true }).waitFor();
     await dialog.getByText("Assinalar como contactada", { exact: true }).waitFor();
     assert.equal(await dialog.getByTestId("appointment-open-sms").count(), 0);
-    await dialog.getByText("Sem autorização SMS.", {exact:true}).first().waitFor();
+    await dialog.getByText("O cliente optou por não receber notificações WhatsApp/SMS nesta marcação.", {exact:true}).first().waitFor();
     if (capture) for (const width of [390, 1366]) {
       await adminPage.setViewportSize({ width, height: 900 });
       await dialog.screenshot({ path: path.join(capture, `sem-canal-${width}.png`), animations: "disabled" });
@@ -528,7 +530,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     const onlyEmail = await book(7, restartedContext.request);
     const emailOnlyOutcome = await expectOutcome(onlyEmail,"skipped","skipped","sent");
     assert.equal(emailOnlyOutcome.started_at, null);
-    assert.equal(emailOnlyOutcome.reason, "SMS_OPT_IN_MISSING");
+    assert.equal(emailOnlyOutcome.reason, "SMS_BOOKING_DECLINED");
     const noEmail = await book(8, restartedContext.request);
     await expectOutcome(noEmail,"failed","delivered","not_needed");
     await stopChild(child);

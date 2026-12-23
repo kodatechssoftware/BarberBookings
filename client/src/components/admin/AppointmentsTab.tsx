@@ -43,7 +43,6 @@ export type AppointmentBlockData = {
   endDate: Date;
   isMultiDay: boolean;
   isManualBooking: boolean;
-  communicationOptIn?: boolean;
   allowOutsideHours: boolean;
   hasSpecialTerms: boolean;
   isAlreadyCompleted: boolean;

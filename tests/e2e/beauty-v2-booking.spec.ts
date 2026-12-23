@@ -331,10 +331,16 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await expect(schedule).not.toContainText("1h15");
     await page.getByLabel("Nome *").fill("Cliente QA");
     await page.getByLabel("Telemóvel *").fill("912345678");
-    const channels = page.getByRole("checkbox", { name: /Quero receber confirmações.*WhatsApp ou SMS/ });
-    await expect(channels).not.toBeChecked();
-    if (viewport.width > 1000) await channels.check();
-    await page.getByRole("button", { name: "Enviar pedido de marcação" }).click();
+    await expect(page.getByRole("checkbox", {name:/WhatsApp/})).toHaveCount(0);
+    const notify = page.getByRole("button", { name: "Enviar pedido e receber notificações" });
+    const silent = page.getByRole("button", { name: "Enviar pedido sem notificações WhatsApp/SMS" });
+    await expect(silent).toBeVisible();
+    await expect(notify).toBeVisible();
+    if (process.env.AUDIT_EVIDENCE_DIR) {
+      await silent.evaluate(el=>{el.scrollIntoView({block:"end",behavior:"instant"});window.scrollBy({top:24,behavior:"instant"});});
+      await page.screenshot({path:process.env.AUDIT_EVIDENCE_DIR+"/pedido-"+viewport.width+".png",animations:"disabled"});
+    }
+    await (viewport.width > 1000 ? notify : silent).click();
     await expect(page.getByRole("heading", { name: "Pedido enviado com sucesso!" })).toBeVisible();
     await expect(page.getByText(/só ficará confirmada depois de o pedido ser aprovado/i)).toBeVisible();
     await expect(page.getByText(/receberá uma atualização/i)).toHaveCount(0);
@@ -434,7 +440,7 @@ test("Beauty keeps staggered starts inside the parallel booking mode", async ({ 
     if (sameStart) await times.screenshot({ path: testInfo.outputPath(`beauty-partial-booking-${width}.png`) });
     await page.getByLabel("Nome *").fill("Cliente QA");
     await page.getByLabel("Telemóvel *").fill("912345678");
-    await page.getByRole("button", { name: "Enviar pedido de marcação" }).click();
+    await page.getByRole("button", { name: "Enviar pedido sem notificações WhatsApp/SMS" }).click();
     await expect(page.getByRole("heading", { name: "Pedido enviado com sucesso!" })).toBeVisible();
   }
   expect(submitted).toHaveLength(3);
@@ -573,7 +579,7 @@ test("Beauty v2 booking keeps Beauty contrast, hierarchy and selection states on
     await availableSlot.click();
     await expect(page.locator("label[for=request-name]")).toBeVisible();
     expect(await contrastRatio(page.locator("label[for=request-name]"))).toBeGreaterThanOrEqual(4.5);
-    expect(await contrastRatio(page.getByRole("button", { name: "Enviar pedido de marcação" }))).toBeGreaterThanOrEqual(4.5);
+    expect(await contrastRatio(page.getByRole("button", { name: "Enviar pedido sem notificações WhatsApp/SMS" }))).toBeGreaterThanOrEqual(4.5);
     const selectedSlot = page.locator(".booking-time-slot-selected");
     await expect(selectedSlot).toHaveAttribute("aria-pressed", "true");
     expect(await contrastRatio(selectedSlot)).toBeGreaterThanOrEqual(4.5);
@@ -786,7 +792,7 @@ test("invalid proposal links and submit failures use safe public copy", async ({
   await page.locator(".booking-time-slot-available").first().click();
   await page.getByLabel("Nome *").fill("Cliente QA");
   await page.getByLabel("Telemóvel *").fill("912345678");
-  await page.getByRole("button", { name: "Enviar pedido de marcação" }).click();
+  await page.getByRole("button", { name: "Enviar pedido sem notificações WhatsApp/SMS" }).click();
   await expect(page.getByText("Não foi possível enviar o pedido")).toBeVisible();
   await expect(page.getByText("Verifique os dados e tente novamente.")).toBeVisible();
   await expect(page.getByText(/database relation/i)).toHaveCount(0);
@@ -796,7 +802,7 @@ test("invalid proposal links and submit failures use safe public copy", async ({
     status: 409,
     json: { code: "MULTI_SERVICE_APPOINTMENT_CONFLICT", message: "internal provider wording" },
   }));
-  await page.getByRole("button", { name: "Enviar pedido de marcação" }).click();
+  await page.getByRole("button", { name: "Enviar pedido sem notificações WhatsApp/SMS" }).click();
   await expect(page.getByText("Um dos profissionais já tem uma marcação neste período. Escolha outro horário.", { exact: true })).toBeVisible();
   await expect(page.getByText(/internal provider wording/i)).toHaveCount(0);
 });
@@ -2615,7 +2621,7 @@ test("a lost Beauty request response is retried using the original payload despi
    await page.getByRole("button",{name:/10:00/}).click();
    await page.getByLabel("Nome *").fill("QA pedido original");
    await page.getByLabel("Telemóvel *").fill("912345678");
-   await page.getByRole("button",{name:"Enviar pedido de marcação"}).click();
+   await page.getByRole("button",{name: "Enviar pedido sem notificações WhatsApp/SMS"}).click();
    await expect(page.getByText(/O resultado do pedido anterior está por confirmar/)).toBeVisible();
    await page.getByLabel("Nome *").fill("QA edição posterior");
    await page.getByRole("button",{name:"Consultar pedido anterior"}).click();
@@ -2675,7 +2681,7 @@ test("mixed flexible choice presents assigned professionals and submits their ex
     await expect(schedule).toContainText("Beatriz");
     await page.getByLabel("Nome *").fill("QA Flexível");
     await page.getByLabel("Telemóvel *").fill("912345678");
-    await page.getByRole("button",{name:"Enviar pedido de marcação"}).click();
+    await page.getByRole("button",{name: "Enviar pedido sem notificações WhatsApp/SMS"}).click();
     await expect(page.getByRole("heading",{name:"Pedido enviado com sucesso!"})).toBeVisible();
     await expect(page.getByText(/Reserva temporária até/)).toBeVisible();
     expect(await page.evaluate(()=>document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width+1);

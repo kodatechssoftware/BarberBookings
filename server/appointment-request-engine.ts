@@ -1,3 +1,5 @@
+import { manualActor } from "./booking-consent";
+import { validBookingChoice } from "@shared/booking-choice";
 import { createHash, createHmac, randomUUID } from "node:crypto";
 import type { Pool, PoolClient } from "pg";
 import { beautyBusinessCopy } from "@shared/business/copy/beauty.pt";
@@ -577,7 +579,9 @@ export async function createManualSeparatedAppointmentWithPool(
   databasePool: Pool, locationId: number, input: ManualSeparatedAppointmentInput, actor: AppointmentRequestActor,
   options: AppointmentRequestEngineOptions = {},
 ) {
-  if (input.smsOptIn !== undefined && input.smsOptIn !== input.whatsappOptIn) {
+  const responsible = manualActor(actor);
+  if (!responsible) throw new AppointmentRequestError(403, "ACCESS_DENIED", "Sessão administrativa inválida.");
+  if (!validBookingChoice(input)) {
     throw new AppointmentRequestError(400, "INVALID_CONSENT", "Confirme a autorização de comunicações.");
   }
   const table = tableFactory();
@@ -614,10 +618,10 @@ export async function createManualSeparatedAppointmentWithPool(
     }, { ...options, requiredFeatures: ["multiServiceAppointments"], termsSnapshot: terms });
     await client.query(`
       INSERT INTO ${table("appointment_channel_consents")}
-        (location_id,appointment_id,source,notice_version,whatsapp_opt_in,sms_opt_in)
-      VALUES ($1,$2,'admin_manual',$3,$4,$5)
-    `, [locationId, appointment.id, input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1",
-      input.whatsappOptIn, input.smsOptIn === true]);
+        (location_id,appointment_id,source,notice_version,whatsapp_opt_in,sms_opt_in,actor_type,actor_id)
+      VALUES ($1,$2,'admin_manual',$3,$4,$5,$6,$7)
+    `, [locationId, appointment.id, input.notificationChoice ? "actions_v2" : input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1",
+      input.whatsappOptIn, input.smsOptIn === true, responsible.type, responsible.id]);
     await client.query(`
       INSERT INTO ${table("audit_logs")} (
         actor_type, actor_id, actor_name, actor_user_id, actor_professional_id,
@@ -738,7 +742,7 @@ export async function createAppointmentRequestWithPool(
   input: CreateAppointmentRequestInput,
   options: AppointmentRequestEngineOptions = {},
 ) {
-  if (input.smsOptIn !== undefined && input.smsOptIn !== input.whatsappOptIn) {
+  if (!validBookingChoice(input)) {
     throw new AppointmentRequestError(400, "INVALID_CONSENT", "Confirme a autorização de comunicações.");
   }
   const table = tableFactory();
@@ -898,7 +902,7 @@ export async function createAppointmentRequestWithPool(
       INSERT INTO ${table("appointment_channel_consents")}
         (location_id,request_id,source,notice_version,whatsapp_opt_in,sms_opt_in)
       VALUES ($1,$2,'public_request',$3,$4,$5)
-    `, [locationId, request.id, input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1",
+    `, [locationId, request.id, input.notificationChoice ? "actions_v2" : input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1",
       input.whatsappOptIn, input.smsOptIn === true]);
     if (partial) {
       await client.query(`UPDATE ${table("appointment_requests")} SET partial_overlap = true WHERE id = $1`, [request.id]);

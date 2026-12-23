@@ -1,3 +1,4 @@
+import { bookingChoice } from "./booking-choice";
 import { z } from "zod";
 import type { AppointmentServiceScheduleEntry } from "./appointment-service-schedule";
 import { normalizePhoneNumber, supportedPhoneValidationMessage } from "./phone-countries";
@@ -22,6 +23,7 @@ export const createAppointmentRequestSchema = z.object({
     .transform((value) => normalizePhoneNumber(value)),
   whatsappOptIn: z.boolean().optional().default(false),
   smsOptIn: z.boolean().optional(),
+  notificationChoice: bookingChoice.optional(),
   idempotencyKey: z.string().trim().min(8).max(100),
   executionMode: appointmentRequestExecutionModeSchema.optional().default("sequential"),
   segmentStarts: separatedServiceStartsSchema.optional(),
@@ -33,7 +35,7 @@ export const appointmentRequestRefusalSchema = z.object({
 });
 
 export const manualSeparatedAppointmentSchema = createAppointmentRequestSchema.pick({
-  customerName: true, customerEmail: true, services: true, whatsappOptIn: true, smsOptIn: true,
+  customerName: true, customerEmail: true, services: true, whatsappOptIn: true, smsOptIn: true, notificationChoice: true,
 }).extend({
   customerPhone: z.string().trim().max(32).default("")
     .refine((value) => !value || Boolean(normalizePhoneNumber(value)), supportedPhoneValidationMessage)
@@ -42,7 +44,7 @@ export const manualSeparatedAppointmentSchema = createAppointmentRequestSchema.p
   commandKey: z.string().uuid(),
   executionMode: z.enum(["separated", "partial"]).optional(),
 }).refine((input) => !input.whatsappOptIn || Boolean(input.customerPhone), {
-  path: ["customerPhone"], message: "Indique um telemóvel quando a cliente autorizar o WhatsApp.",
+  path: ["customerPhone"], message: "Indique um telemóvel para utilizar WhatsApp ou SMS.",
 });
 
 export const appointmentRequestProposalSchema = z.object({

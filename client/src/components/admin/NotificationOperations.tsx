@@ -54,7 +54,9 @@ export function NotificationOperations({ appointmentId, locationId, canEdit, his
         <p>SMS nesta marcação · {preferences.bookingSmsOptIn ?? preferences.smsOptIn ? "Autorizado" : "Sem autorização"}</p>
         <p>Preferência SMS do contacto · {preferences.smsOptIn === true ? "Autorizado" : preferences.smsOptIn === false ? "Recusado" : "Sem preferência registada"}</p>
         <p>Email · {preferences.emailEligible ? "Endereço válido" : "Sem endereço válido"}</p>
-        {preferences.bookingSmsOptIn === false && preferences.smsOptIn !== false && (
+        {preferences.silentBooking ? (
+          <p>O cliente optou por não receber notificações WhatsApp/SMS nesta marcação. A preferência geral não foi alterada.</p>
+        ) : preferences.bookingSmsOptIn === false && preferences.smsOptIn !== false && (
           <p>Esta marcação não autoriza SMS, mesmo que o contacto tenha uma preferência geral.</p>
         )}
         {canEdit && preferences.version && <div className="mt-2 flex flex-wrap items-end gap-2">

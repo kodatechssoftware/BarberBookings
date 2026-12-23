@@ -1,5 +1,6 @@
-import { BookingConsent } from "@/components/BookingConsent";
-import { useId, useState } from "react";
+import { BookingActions } from "@/components/BookingActions";
+import { channelChoice } from "@shared/booking-choice";
+import { useId, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button-custom";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -28,7 +29,8 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
   const [date, setDate] = useState("");
   const [selections, setSelections] = useState<ServiceSelection[]>([emptySelection, emptySelection]);
   const [starts, setStarts] = useState<string[]>([]);
-  const [contact, setContact] = useState({ customerName: "", customerPhone: "", customerEmail: "", whatsappOptIn: false });
+  const form = useRef<HTMLFormElement>(null);
+  const [contact, setContact] = useState({ customerName: "", customerPhone: "", customerEmail: "" });
   const [commandKey, setCommandKey] = useState("");
   const headers = locationHeaders(locationId);
   const executionMode = partial ? "partial" : "separated";
@@ -52,10 +54,10 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
   };
   const chosen = selectedSeparatedServiceStarts(preview, starts);
   const create = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (notify: boolean) => {
       if (!chosen) throw new Error("Escolha o horário de cada serviço.");
       return apiRequest("POST", "/api/admin/separated-appointments", {
-        ...contact, smsOptIn: contact.whatsappOptIn, customerEmail: contact.customerEmail.trim() || null,
+        ...contact, ...channelChoice(notify), customerEmail: contact.customerEmail.trim() || null,
         commandKey, segmentStarts: chosen, services: selections, ...(partial ? { executionMode } : {}),
       }, { headers });
     },
@@ -83,7 +85,7 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
       setDate(selectedDay >= today ? selectedDay : today);
       setSelections([emptySelection, emptySelection]);
       setStarts([]);
-      setContact({ customerName: "", customerPhone: "", customerEmail: "", whatsappOptIn: false });
+      setContact({ customerName: "", customerPhone: "", customerEmail: "" });
       setCommandKey(crypto.randomUUID());
       create.reset();
     }
@@ -97,7 +99,7 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
           ? "Escolha dois serviços autorizados e profissionais distintos, com inícios diferentes e tempo em comum."
           : "Crie uma marcação com vários serviços no mesmo dia. Os intervalos entre serviços ficam livres."}</DialogDescription>
       </DialogHeader>
-      <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); create.mutate(); }}>
+      <form ref={form} className="space-y-4" onSubmit={(event) => event.preventDefault()}>
         <fieldset className="min-w-0 space-y-3" disabled={create.isPending}>
           <label className="block space-y-1 text-sm font-medium">Data
             <Input required type="date" min={dateKeyInTimeZone(new Date(), timeZone)} value={date}
@@ -139,18 +141,22 @@ export function ManualSeparatedAppointmentDialog({ locationId, timeZone, day, se
                 onChange={(event) => setContact({ ...contact, customerName: event.target.value })} />
             </label>
             <label className="space-y-1 text-sm font-medium">Telemóvel
-              <Input type="tel" required={contact.whatsappOptIn} maxLength={32} value={contact.customerPhone}
-                onChange={(event) => setContact({ ...contact, whatsappOptIn: false, customerPhone: event.target.value })} />
+              <Input type="tel" maxLength={32} value={contact.customerPhone}
+                onChange={(event) => setContact({ ...contact, customerPhone: event.target.value })} />
             </label>
             <label className="space-y-1 text-sm font-medium">Email
               <Input type="email" maxLength={120} value={contact.customerEmail}
                 onChange={(event) => setContact({ ...contact, customerEmail: event.target.value })} />
             </label>
-            <BookingConsent manual checked={contact.whatsappOptIn} onChange={(whatsappOptIn) => setContact({ ...contact, whatsappOptIn })} />
           </div>
         </fieldset>
         {create.isError && <p role="alert" className="text-sm text-destructive">{create.error.message}</p>}
-        <Button type="submit" className="w-full" disabled={!chosen || availability.isFetching || create.isPending}>Criar marcação</Button>
+        <BookingActions mode="manual" hasPhone={Boolean(contact.customerPhone.trim())}
+          disabled={!chosen || availability.isFetching} busy={create.isPending}
+          onChoose={async notify => {
+            if (!form.current?.reportValidity()) return;
+            try { await create.mutateAsync(notify); } catch { /* The mutation error is shown in the form. */ }
+          }} />
       </form>
     </DialogContent>
   </Dialog>;
