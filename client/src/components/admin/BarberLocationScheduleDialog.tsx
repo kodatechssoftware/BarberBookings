@@ -1,5 +1,6 @@
 import { ScheduleField } from "@/components/ui/schedule-field";
-import { useRef, useState } from "react";
+import { confirmDiscard } from "@/hooks/use-discard-guard";
+import { useLayoutEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Clock, Loader2, Plus, Trash2 } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -18,6 +19,7 @@ type Props = {
   location: { id: number; name: string; timezone: string };
   readOnly?: boolean;
 };
+type FormGuard = { current: { dirty: boolean; saving: boolean } };
 type ScheduleRow = Omit<AvailabilityRow, "barberId">;
 const dayOrder = [1, 2, 3, 4, 5, 6, 0];
 const clockTime = (minutes: number) => `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
@@ -26,7 +28,11 @@ const clockTime = (minutes: number) => `${String(Math.floor(minutes / 60)).padSt
 export function BarberLocationScheduleDialog({ barber, location, readOnly = false }: Props) {
   const copy = useBusinessCopy().admin.schedules;
   const [open, setOpen] = useState(false);
-  return <Dialog open={open} onOpenChange={setOpen}>
+  const guard = useRef({ dirty: false, saving: false });
+  return <Dialog open={open} onOpenChange={(next) => {
+    if (!next && (guard.current.saving || !confirmDiscard(guard.current.dirty))) return;
+    setOpen(next);
+  }}>
     <DialogTrigger asChild>
       <Button variant="outline" size="sm" className="mb-3 w-full border-white/10" aria-label={formatBusinessCopy(copy.locationProfessionalAria, { name: barber.name })}>
         <Clock className="mr-2 h-4 w-4" /> {readOnly ? "Consultar horários" : copy.locationProfessionalTrigger}
@@ -42,12 +48,12 @@ export function BarberLocationScheduleDialog({ barber, location, readOnly = fals
           })}
         </DialogDescription>
       </DialogHeader>
-      {open && <LoadSchedule barber={barber} location={location} readOnly={readOnly} onSaved={() => setOpen(false)} />}
+      {open && <LoadSchedule guard={guard} barber={barber} location={location} readOnly={readOnly} onSaved={() => setOpen(false)} />}
     </DialogContent>
   </Dialog>;
 }
 
-function LoadSchedule({ barber, location, readOnly = false, onSaved }: Props & { onSaved: () => void }) {
+function LoadSchedule({ guard, barber, location, readOnly = false, onSaved }: Props & { guard: FormGuard; onSaved: () => void }) {
   const copy = useBusinessCopy().admin.schedules;
   const path = `/api/barbers/${barber.id}/availability`;
   const schedule = useQuery<ScheduleRow[]>({
@@ -66,14 +72,15 @@ function LoadSchedule({ barber, location, readOnly = false, onSaved }: Props & {
       return response.json();
     },
   });
-  if (schedule.isError || shop.isError) return <p role="alert">{copy.loadError}</p>;
+  const editing = guard.current.dirty || guard.current.saving;
+  if (!editing && (schedule.isError || shop.isError)) return <p role="alert">{copy.loadError}</p>;
   // Never initialise an editable form from stale cached rows during a location switch/reopen.
-  if (!schedule.data || !shop.data || schedule.isFetching || shop.isFetching) return <p role="status" className="flex gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{copy.loading}</p>;
-  return <ScheduleForm barber={barber} location={location} readOnly={readOnly} rows={schedule.data} shopRows={shop.data} onSaved={onSaved} />;
+  if (!schedule.data || !shop.data || (!editing && (schedule.isFetching || shop.isFetching))) return <p role="status" className="flex gap-2 text-sm"><Loader2 className="h-4 w-4 animate-spin" />{copy.loading}</p>;
+  return <ScheduleForm guard={guard} barber={barber} location={location} readOnly={readOnly} rows={schedule.data} shopRows={shop.data} onSaved={onSaved} />;
 }
 
-function ScheduleForm({ barber, location, readOnly = false, rows, shopRows, onSaved }: Props & {
-  rows: ScheduleRow[]; shopRows: ShopAvailabilityRow[]; onSaved: () => void;
+function ScheduleForm({ guard, barber, location, readOnly = false, rows, shopRows, onSaved }: Props & {
+  guard: FormGuard; rows: ScheduleRow[]; shopRows: ShopAvailabilityRow[]; onSaved: () => void;
 }) {
   const copy = useBusinessCopy().admin.schedules;
   const weekdays = copy.weekdays;
@@ -113,6 +120,13 @@ function ScheduleForm({ barber, location, readOnly = false, rows, shopRows, onSa
       });
     },
   });
+  const originalDays = useRef(days);
+  useLayoutEffect(() => {
+    const activePeriods = (day: typeof days[number]) => day.isWorking ? day.periods : [];
+    const dirty = JSON.stringify(days.map(activePeriods)) !== JSON.stringify(originalDays.current.map(activePeriods));
+    guard.current = { dirty, saving: save.isPending };
+    return () => { guard.current = { dirty: false, saving: false }; };
+  }, [days, save.isPending, guard]);
   const submitSchedule = (data: ScheduleRow[]) => {
     if (savingRef.current) return;
     savingRef.current = true;

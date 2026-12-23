@@ -1,3 +1,4 @@
+import { useDiscardGuard } from "@/hooks/use-discard-guard";
 import { ScheduleField } from "@/components/ui/schedule-field";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useEffect, useState } from "react";
@@ -84,6 +85,11 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
       reason: block.reason });
   }
 
+  const canDiscard = useDiscardGuard(form !== null, form);
+  function requestClose() {
+    if (!saving && canDiscard()) close();
+  }
+
   function close() {
     setForm(null);
     setError("");
@@ -127,6 +133,7 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
         return;
       }
       close();
+      setNotice(form.id ? "Bloqueio atualizado." : "Bloqueio guardado.");
       await refresh();
     } catch { setError("Não foi possível guardar o bloqueio. Verifique a ligação."); }
     finally { setSaving(false); }
@@ -175,7 +182,7 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
       ))}</ul>}
     {notice && <p role="status" className="mt-2 text-sm text-foreground">{notice}</p>}
     {!form && error && <p role="alert" className="mt-2 text-sm text-red-400">{error}</p>}
-    <Dialog open={form !== null} onOpenChange={(open) => { if (!open && !saving) close(); }}>
+    <Dialog open={form !== null} onOpenChange={(open) => { if (!open) requestClose(); }}>
       <DialogContent mobileViewportAware className="w-[calc(100%_-_1rem)] max-w-md bg-card text-foreground">
         {form && <>
           <DialogHeader>
@@ -203,7 +210,7 @@ export function AgendaBlocksManager({ locationId, timeZone, professionals, canCl
             <label className="block text-sm">Motivo<Input value={form.reason} maxLength={160} onChange={(event) => setForm({ ...form, reason: event.target.value })} /></label>
             {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
             <div className="flex flex-wrap justify-end gap-2" data-dialog-footer>
-              <Button type="button" variant="outline" disabled={saving} onClick={close}>Cancelar</Button>
+              <Button type="button" variant="outline" disabled={saving} onClick={requestClose}>Cancelar</Button>
               <Button type="button" variant="gold" disabled={saving} onClick={() => void save()}>{saving ? "A guardar…" : "Guardar bloqueio"}</Button>
             </div>
           </div>

@@ -84,6 +84,7 @@ type AppointmentsTabProps = {
   selectedStatusFilter: AppointmentStatusFilter;
   onSelectedStatusFilterChange: (status: AppointmentStatusFilter) => void;
   isLoadingAppointments: boolean;
+  appointmentsError?: boolean;
   dayAppointmentSummary: DayAppointmentSummary;
   canFilterProfessionals: boolean;
   canCreateManualAppointment: boolean;
@@ -131,6 +132,7 @@ export function AppointmentsTab({
   selectedStatusFilter,
   onSelectedStatusFilterChange,
   isLoadingAppointments,
+  appointmentsError,
   dayAppointmentSummary,
   canFilterProfessionals,
   canCreateManualAppointment,
@@ -145,6 +147,7 @@ export function AppointmentsTab({
   const agendaCopy = useBusinessCopy().agenda;
   const isBeauty = useBusinessConfig().vertical === "beauty";
 
+  const hasProfessionalFilter = canFilterProfessionals && selectedBarberFilter !== "all";
   return (
     <>
       <div className="grid gap-3 rounded-2xl border border-white/10 bg-card/80 p-3 shadow-lg shadow-black/10 backdrop-blur sm:flex sm:flex-wrap sm:items-center sm:rounded-xl">
@@ -246,15 +249,18 @@ export function AppointmentsTab({
         )}
       </div>
 
-      {appointmentViewMode === "day" && (
+      {appointmentViewMode === "day" && !isLoadingAppointments && !appointmentsError && (
         <AppointmentDaySummary summary={dayAppointmentSummary} />
       )}
 
       <div className="rounded-xl border border-white/10 bg-card p-3 sm:p-4 md:p-5">
         {isLoadingAppointments ? (
-          <div className="flex p-12 justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /></div>
+          <div role="status" className="flex p-12 justify-center"><Loader2 className="h-8 w-8 animate-spin text-primary" /><span className="sr-only">A carregar marcações…</span></div>
+        ) : appointmentsError && !appointmentList.length ? (
+          <p role="alert" className="p-5 text-center text-sm text-foreground">Não foi possível carregar as marcações. Verifique a ligação.</p>
         ) : (
           <div className="space-y-5">
+            {appointmentsError && <p role="alert" className="text-sm text-foreground">Não foi possível atualizar a lista. Os dados podem estar desatualizados.</p>}
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <div>
                 <h2 className="text-xl font-display font-bold text-white">Lista de marcações</h2>
@@ -273,10 +279,16 @@ export function AppointmentsTab({
             </div>
 
             {filteredAppointmentList.length === 0 ? (
-              <div className="rounded-2xl border border-dashed border-white/10 p-8 text-center text-sm text-gray-500">
-                {selectedStatusFilter === "all"
-                  ? appointmentViewMode === "day" ? "Sem marcações neste dia." : "Sem marcações futuras."
-                  : "Sem marcações para este estado."}
+              <div className="rounded-2xl border border-dashed border-border p-5 text-center text-sm text-muted-foreground">
+                {selectedStatusFilter !== "all" || hasProfessionalFilter ? (
+                  <>
+                    <p>Sem marcações para os filtros selecionados.</p>
+                    <Button type="button" className="mt-3 min-h-10" variant="outline" onClick={() => {
+                      if (selectedStatusFilter !== "all") onSelectedStatusFilterChange("all");
+                      if (hasProfessionalFilter) onSelectedBarberFilterChange("all");
+                    }}>Limpar filtros</Button>
+                  </>
+                ) : appointmentViewMode === "day" ? "Sem marcações neste dia." : "Sem marcações futuras."}
               </div>
             ) : (
               <div className="overflow-hidden rounded-2xl border border-white/10 md:bg-background/20">
@@ -334,7 +346,7 @@ export function AppointmentsTab({
                           <p className="text-xs text-gray-500">{format(start, "dd/MM/yyyy")} · {isBeauty ? formatAppointmentDuration(appointment.durationMinutes) : `${appointment.durationMinutes} min`}{separated && " de serviços"}</p>
                         </div>
                         <div className="min-w-0">
-                          <p className="truncate font-semibold text-white">{appointment.customerName}</p>
+                          <p className="line-clamp-2 [overflow-wrap:anywhere] font-semibold text-white">{appointment.customerName}</p>
                           {!consultationMode && (
                             <p className="truncate text-xs text-gray-400">{appointment.customerPhone ? getAppointmentContactLinks(appointment.customerPhone).displayPhone : "Sem telemóvel"}</p>
                           )}

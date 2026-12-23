@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CalendarDays, ChevronDown, ChevronLeft, ChevronRight, Loader2, Search } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
@@ -41,6 +41,7 @@ type ServiceConfigurationProps = {
   locationId: number;
   services: readonly ServiceOption[];
   configurationEnabled: boolean;
+  onDraftChange?: (draft: { dirty: boolean; saving: boolean }) => void;
   onOpenShopHours?: () => void;
   children: ReactNode;
 };
@@ -51,7 +52,7 @@ export function ParallelServiceCompatibilityManager({ configurationEnabled, ...p
 }
 
 function ServiceConfiguration({
-  locationId, services, onOpenShopHours, children,
+  locationId, services, onOpenShopHours, onDraftChange, children,
 }: Omit<ServiceConfigurationProps, "configurationEnabled">) {
   const { toast } = useToast();
   const [tab, setTab] = useState("catalogue");
@@ -98,6 +99,12 @@ function ServiceConfiguration({
   const partialEnabled = partialChange ?? (data?.partialOverlapEnabled === true);
   const inactivePairs = Array.from(savedPairs.values()).filter((pair) => !activeIds.has(pair.firstServiceId) || !activeIds.has(pair.secondServiceId));
   const dirty = changes.size > 0 || partialChange !== undefined;
+  useLayoutEffect(() => {
+    // While edits are pending, activating a tab on focus as well as on click would ask twice.
+    if (!dirty && !saving) return;
+    onDraftChange?.({ dirty, saving });
+    return () => onDraftChange?.({ dirty: false, saving: false });
+  }, [onDraftChange, dirty, saving]);
   const related = selected ? activeServices.filter((service) => service.id !== selected.id).map((service) => ({
     ...service, mode: pairMode(pairs.get(serviceCompatibilityKey(selected.id, service.id))),
   })) : [];
