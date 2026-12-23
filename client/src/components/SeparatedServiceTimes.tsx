@@ -51,11 +51,12 @@ export function selectedSeparatedServiceStarts(
   return hasGap ? values : null;
 }
 
-export function SeparatedServiceTimes({ availability, values, onChange, disabled }: {
+export function SeparatedServiceTimes({ availability, values, onChange, disabled, showPeriod }: {
   availability: SeparatedServiceAvailability;
   values: string[];
   onChange: (starts: string[]) => void;
   disabled?: boolean;
+  showPeriod?: boolean;
 }) {
   const key = useId();
   const selected = selectedSeparatedServiceStarts(availability, values);
@@ -80,7 +81,7 @@ export function SeparatedServiceTimes({ availability, values, onChange, disabled
         </select>
       </div>;
     })}
-    {selected ? <AppointmentServiceSchedule timeZone={availability.timeZone} services={availability.segments.map((service, index) => ({
+    {selected ? <AppointmentServiceSchedule showPeriod={showPeriod} timeZone={availability.timeZone} services={availability.segments.map((service, index) => ({
       ...service, name: service.serviceName, professionalName: service.barberName,
       executionStage: availability.partialOverlap ? 0 : index, startTime: selected[index],
     }))} /> : values.length === availability.segments.length && <p role="status" className="text-xs text-muted-foreground">

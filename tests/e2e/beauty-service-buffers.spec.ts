@@ -560,7 +560,7 @@ test.describe.serial("Beauty service-first and operational service buffers", () 
       expect(await dialog.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(
         Math.ceil(await dialog.evaluate((element) => element.clientWidth)) + 1,
       );
-      await dialog.getByRole("button", { name: "Close" }).click();
+      await dialog.getByRole("button", { name: "Fechar" }).click();
       await expect(dialog).not.toBeVisible();
     }
   });

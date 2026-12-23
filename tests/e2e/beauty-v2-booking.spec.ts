@@ -943,7 +943,7 @@ test("authorized Admin can review and approve a request from the location-scoped
   await expect.poll(() => requestBody.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
   await requestBody.evaluate((el) => { el.scrollTop = el.scrollHeight; });
   await expect(requestDialog.getByRole("heading", { name: "Pedido de marcação" })).toBeInViewport({ ratio: 1 });
-  await expect(requestDialog.getByRole("button", { name: "Close" })).toBeInViewport({ ratio: 1 });
+  await expect(requestDialog.getByRole("button", { name: "Fechar" })).toBeInViewport({ ratio: 1 });
   await expect(requestDialog.getByRole("group", { name: "Decisão do pedido" })).toBeInViewport({ ratio: 1 });
   await requestBody.evaluate((el) => { el.scrollTop = 0; });
   await page.screenshot({ path: testInfo.outputPath("pedido-detalhe-320x780.png"), animations: "disabled" });
@@ -1039,7 +1039,7 @@ test("authorized Admin can review and approve a request from the location-scoped
   await expect(page.getByRole("list", { name: "Histórico do pedido" })).toContainText("Marcação aprovada");
   await expect(page.getByRole("list", { name: "Histórico do pedido" })).toContainText("Aprovada por Admin QA");
   await expect(page.getByText("A marcação foi criada e a disponibilidade voltou a ser validada.", { exact: true })).toBeVisible();
-  await requestDialog.getByRole("button", { name: "Close" }).click();
+  await requestDialog.getByRole("button", { name: "Fechar" }).click();
   await expect(requestDialog).toBeHidden();
 
   await page.getByRole("button", { name: "Aprovado" }).click();
@@ -1121,7 +1121,7 @@ test("Admin notifications keep unread and pending counters separate and open a s
   const requestDialog = page.getByRole("dialog", { name: "Pedido de marcação" });
   await expect(requestDialog).toBeVisible();
   await expect(requestDialog).toContainText("Cliente Notificação");
-  await requestDialog.getByRole("button", { name: "Close" }).click();
+  await requestDialog.getByRole("button", { name: "Fechar" }).click();
   await expect(page.getByTestId("pending-request-count")).toHaveText("1");
   await page.getByTestId("admin-notification-bell").click();
   const notificationPanel = page.getByTestId("admin-notification-panel");
@@ -1132,7 +1132,7 @@ test("Admin notifications keep unread and pending counters separate and open a s
   await page.getByTestId("admin-notification-77").click();
   await expect(requestDialog).toBeVisible();
   await expect.poll(() => readCalls).toBe(1);
-  await requestDialog.getByRole("button", { name: "Close" }).click();
+  await requestDialog.getByRole("button", { name: "Fechar" }).click();
   await expect(page.getByTestId("admin-notification-bell")).toHaveAttribute("aria-label", "Notificações");
   await expect(page.getByTestId("pending-request-count")).toHaveText("1");
 
@@ -1247,7 +1247,7 @@ test("Admin presents proposed and refused requests with state-aware PT-PT histor
   await page.setViewportSize({ width: 1280, height: 720 });
   await expect(dialog).toContainText("Novo horário proposto");
   await expect(dialog).toContainText("Proposto por Admin QA");
-  await dialog.getByRole("button", { name: "Close" }).click();
+  await dialog.getByRole("button", { name: "Fechar" }).click();
 
   for (const [emailStatus, label] of [["retry", "Nova tentativa agendada"], ["disabled", "Email desativado"]] as const) {
     proposed.activeProposal.communication.emailStatus = emailStatus;
@@ -1259,7 +1259,7 @@ test("Admin presents proposed and refused requests with state-aware PT-PT histor
     await expect(dialog.getByTestId("proposal-email-status")).toContainText(label);
     await expect(dialog.getByRole("button", { name: "Reenviar email" })).toHaveCount(0);
     await expect(dialog.getByRole("button", { name: "Copiar ligação segura" })).toBeEnabled();
-    await dialog.getByRole("button", { name: "Close" }).click();
+    await dialog.getByRole("button", { name: "Fechar" }).click();
   }
   expect(resendRequests).toBe(1);
 
@@ -1573,7 +1573,7 @@ test("Admin appointment list keeps one row and filters multi-service appointment
     startTime: "2030-06-01T15:30:00.000Z",
     expectedRevision: 0,
   }]);
-  await details.getByRole("button", { name: "Close" }).click();
+  await details.getByRole("button", { name: "Fechar" }).click();
   await expect(page.getByTestId("appointment-103-whatsapp-failure")).toHaveCount(0);
 
   await professionalFilter.click();
@@ -1601,7 +1601,7 @@ test("Admin appointment list keeps one row and filters multi-service appointment
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await details.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await details.screenshot({ path: testInfo.outputPath("appointment-simultaneous-mobile.png") });
-  await details.getByRole("button", { name: "Close" }).click();
+  await details.getByRole("button", { name: "Fechar" }).click();
   await expect(page.getByTestId("appointments-list")).toBeVisible();
   expect(await page.getByTestId("appointments-list").evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   await page.getByTestId("appointments-list").screenshot({ path: testInfo.outputPath("appointments-multi-professional-mobile.png") });

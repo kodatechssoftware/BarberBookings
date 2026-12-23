@@ -585,28 +585,28 @@ function TodayOverviewPanel({
         </div>
       </CardHeader>
       <CardContent className={cn(
-        "grid gap-3",
-        compact && "grid-cols-2 gap-2 px-4 pb-3",
+        "grid min-w-0 grid-cols-2 gap-2 px-3 pb-3 md:gap-3 md:px-6 md:pb-6",
+        compact && "px-4 md:gap-2 md:px-4 md:pb-3",
         showFinancialSummary
-          ? "md:grid-cols-[1.4fr_repeat(4,minmax(0,1fr))]"
-          : "md:grid-cols-[1.4fr_repeat(3,minmax(0,1fr))]",
+          ? "md:grid-cols-[minmax(0,1.4fr)_repeat(4,minmax(0,1fr))]"
+          : "md:grid-cols-[minmax(0,1.4fr)_repeat(3,minmax(0,1fr))]",
       )}>
-        <div className={cn("rounded-xl border border-white/10 bg-background/60 p-3", compact && "col-span-2 p-2.5 md:col-span-1")}>
-          <p className="text-xs uppercase tracking-widest text-gray-500">{copy.nextAppointment}</p>
+        <div className={cn("col-span-2 min-w-0 rounded-xl border border-white/10 bg-background/60 p-3 md:col-span-1", compact && "p-2.5")}>
+          <p className="text-xs uppercase tracking-widest text-gray-400">{copy.nextAppointment}</p>
           {next && nextStart ? (
             <div className="mt-2 min-w-0">
-              <p className="truncate text-lg font-bold text-white">{next.customerName}</p>
-              <p className="mt-1 text-sm text-primary">{format(nextStart, "HH:mm")} · {getServiceName(next)}</p>
-              <p className="mt-1 truncate text-xs text-gray-400">{getBarberName(next.barberId)}</p>
+              <p className="[overflow-wrap:anywhere] text-lg font-bold text-white">{next.customerName}</p>
+              <p className="mt-1 [overflow-wrap:anywhere] text-sm text-primary">{format(nextStart, "HH:mm")} · {getServiceName(next)}</p>
+              <p className="mt-1 [overflow-wrap:anywhere] text-xs text-gray-400">{getBarberName(next.barberId)}</p>
             </div>
           ) : (
             <p className="mt-3 text-sm font-semibold text-gray-400">{copy.noUpcomingToday}</p>
           )}
         </div>
         {metrics.map((item) => (
-          <div key={item.label} className={cn("rounded-xl border border-white/10 bg-background/60 p-3", compact && "p-2.5")}>
-            <p className="text-xs uppercase tracking-widest text-gray-500">{item.label}</p>
-            <p className={cn("mt-2 text-xl font-bold", item.tone)}>{item.value}</p>
+          <div key={item.label} className="flex min-w-0 flex-col rounded-xl border border-white/10 bg-background/60 p-2.5 md:p-3">
+            <p className="min-h-8 text-[11px] uppercase leading-4 tracking-wide text-gray-400 md:text-xs md:tracking-widest [overflow-wrap:anywhere] lg:min-h-0">{item.label}</p>
+            <p className={cn("mt-1 text-lg font-bold tabular-nums [overflow-wrap:anywhere] md:mt-2 md:text-xl", item.tone)}>{item.value}</p>
           </div>
         ))}
       </CardContent>
@@ -4187,7 +4187,7 @@ export default function Admin() {
           }
         }}>
           <DialogTrigger asChild>
-            <Button variant="outline" size="sm" className={cn("h-8 text-xs", !organizeBeautyNavigation && "flex-1")}>{adminCopy.common.edit}</Button>
+            <Button variant="outline" size="sm" className={cn("min-h-10 text-sm md:min-h-8 md:text-xs", !organizeBeautyNavigation && "flex-1")}>{adminCopy.common.edit}</Button>
           </DialogTrigger>
           <DialogContent mobileViewportAware={organizeBeautyNavigation} className="bg-card border-white/10 text-white">
             <DialogHeader><DialogTitle>{adminCopy.services.edit}</DialogTitle></DialogHeader>
@@ -4252,7 +4252,7 @@ export default function Admin() {
                 <Input type="text" inputMode="decimal" defaultValue={(service.price / 100).toFixed(2).replace(".", ",")} id={`edit-service-price-${service.id}`} className="bg-background border-white/10" aria-invalid={editServicePriceError === service.id} aria-describedby={editServicePriceError === service.id ? `edit-service-price-error-${service.id}` : undefined} onChange={() => setEditServicePriceError(null)} />
                 {editServicePriceError === service.id && <p id={`edit-service-price-error-${service.id}`} role="alert" className="text-xs text-destructive">Indique um preço válido, igual ou superior a 0 €.</p>}
                 {multiLocationConfig?.enabled && <p className="mt-1 text-xs text-gray-500">{formatBusinessCopy(adminCopy.services.basePriceLabel, {
-                  price: ((service.basePrice ?? service.price) / 100).toFixed(2),
+                  price: ((service.basePrice ?? service.price) / 100).toFixed(2).replace(".", ","),
                 })}</p>}
               </div>}
               {canManageCatalogLocation && businessConfig.features.preparationBuffers && (
@@ -4354,14 +4354,14 @@ export default function Admin() {
             }
           }}
         >
-          <Button variant="ghost" size="sm" className="text-red-500 hover:text-red-400">
+          <Button variant="ghost" size="sm" className="min-h-10 text-red-400 hover:text-red-300 md:min-h-8">
             {multiLocationConfig?.enabled ? adminCopy.services.removeFromLocationShort : adminCopy.services.removeConfirm}
           </Button>
         </ConfirmAction>}
         {canManageCatalogLocation && <Button
           variant="outline"
           size="sm"
-          className="h-8 text-[10px] text-gray-400 border-white/5"
+          className="min-h-10 text-xs text-gray-400 border-white/5 md:min-h-8"
           onClick={async () => {
             try {
               await apiRequest("PATCH", `/api/services/${service.id}`, multiLocationConfig?.enabled
@@ -5423,7 +5423,7 @@ export default function Admin() {
                     <Button
                       variant={organizeBeautyNavigation ? "ghost" : "destructive"}
                       size={organizeBeautyNavigation ? "sm" : "icon"}
-                      className={organizeBeautyNavigation ? "h-8 text-destructive" : "absolute top-2 right-2 h-8 w-8"}
+                      className={organizeBeautyNavigation ? "min-h-10 text-red-400 md:min-h-8" : "absolute top-2 right-2 h-8 w-8"}
                       aria-label={formatBusinessCopy(adminCopy.team.removeAria, { name: barber.name })}
                     >
                       {organizeBeautyNavigation ? "Remover" : <XCircle className="w-4 h-4" />}
@@ -5454,7 +5454,7 @@ export default function Admin() {
                   {canManageProfessionalVisibility && <Button
                     variant="outline"
                     size="sm"
-                    className="h-8 text-[10px] text-gray-400 border-white/5"
+                    className="min-h-10 text-xs text-gray-400 border-white/5 md:min-h-8"
                     onClick={async () => {
                       try {
                         const response = await apiRequest("PATCH", `/api/barbers/${barber.id}`, { isVisible: !barber.isVisible });
@@ -5489,10 +5489,10 @@ export default function Admin() {
                     {!organizeBeautyNavigation && removeProfessionalAction}
                   </div>
                   <CardContent className="p-4">
-                    <div className={cn(organizeBeautyNavigation && "mb-3 min-h-14 pl-[4.25rem]")}>
+                    <div className={cn(organizeBeautyNavigation && "mb-3 min-h-14 pl-[4.25rem] [overflow-wrap:anywhere]")}>
                       <div className="mb-1 flex items-center gap-2">
                         <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: normalizeBarberColor(barber.color) }} />
-                        <h3 className="break-words font-bold text-lg">{barber.name}</h3>
+                        <h3 className="min-w-0 font-bold leading-tight md:text-lg">{barber.name}</h3>
                       </div>
                       <p className="text-sm text-primary mb-2">{barber.specialty}</p>
                     </div>
@@ -5540,7 +5540,7 @@ export default function Admin() {
                         setEditingBarberId(open ? barber.id : null);
                       }}>
                         <DialogTrigger asChild>
-                          <Button variant="outline" size="sm" className="flex-1 h-8 text-xs">{adminCopy.common.edit}</Button>
+                          <Button variant="outline" size="sm" className="flex-1 min-h-10 text-sm md:min-h-8 md:text-xs">{adminCopy.common.edit}</Button>
                         </DialogTrigger>
                         <DialogContent className="bg-card border-white/10 text-white w-[95vw] max-h-[90vh] overflow-y-auto">
                           <DialogHeader><DialogTitle>{adminCopy.team.edit}</DialogTitle></DialogHeader>
@@ -5696,7 +5696,7 @@ export default function Admin() {
                     </div>
                     {organizeBeautyNavigation && (canManageProfessionalVisibility || (!usesCanonicalAuth && canManageUsers)) && (
                       <details className="mt-2 border-t border-border pt-2">
-                        <summary className="cursor-pointer rounded py-1 text-xs font-medium text-muted-foreground">Mais ações</summary>
+                        <summary className="cursor-pointer rounded py-2.5 text-sm font-medium text-muted-foreground md:py-1 md:text-xs">Mais ações</summary>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
                           {secondaryProfessionalActions}
                           {removeProfessionalAction}
@@ -6084,7 +6084,7 @@ export default function Admin() {
                         </span>
                       )}
                     </div>
-                    <span className="shrink-0 text-primary font-bold">{(service.price / 100).toFixed(2)}€</span>
+                    <span className="shrink-0 text-primary font-bold">{formatCents(service.price)}</span>
                   </CardHeader>
                   <CardContent>
                     <div className="mb-4 space-y-1 text-sm text-gray-400">

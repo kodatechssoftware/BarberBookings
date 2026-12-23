@@ -698,7 +698,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                   <span className="font-semibold">{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.startTime))} · {formatServiceDuration(plan.durationMinutes)}</span>
                   {plan.segments.map((segment,index)=><span key={index} className="block text-xs text-muted-foreground">{segment.serviceName} · {visibleBarbers.find(person=>person.id===segment.barberId)?.name??"Profissional"} · {new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.segmentStarts[index]))}</span>)}
                 </button>)}
-              </div> : <PanelMessage icon={<Clock className="h-5 w-5"/>} title={requestCopy.schedule.emptyTitle} description={preview.searchLimited?"Não foi encontrado um plano neste conjunto de combinações. Experimente escolher uma profissional ou outra data.":requestCopy.schedule.emptyDescription}/>) : separatedPreview ? <SeparatedServiceTimes availability={separatedPreview} values={segmentStarts} onChange={setSegmentStarts} disabled={submitting} />
+              </div> : <PanelMessage icon={<Clock className="h-5 w-5"/>} title={requestCopy.schedule.emptyTitle} description={preview.searchLimited?"Não foi encontrado um plano neste conjunto de combinações. Experimente escolher uma profissional ou outra data.":requestCopy.schedule.emptyDescription}/>) : separatedPreview ? <SeparatedServiceTimes showPeriod availability={separatedPreview} values={segmentStarts} onChange={setSegmentStarts} disabled={submitting} />
                 : preview?.starts.length === 0 ? <PanelMessage
                 icon={<Clock className="h-5 w-5" />}
                 title={requestCopy.schedule.emptyTitle}
@@ -723,12 +723,12 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             {activeLocation && selectedStart && <div className="rounded-xl border border-border px-4 py-2 text-sm" aria-label="Estabelecimento selecionado"><p className="font-semibold break-words">{activeLocation.name}</p><p className="text-muted-foreground break-words">{activeLocation.address}</p></div>}
             {flexible&&individualStarts&&<p className="text-xs text-muted-foreground">Escolha um plano completo. Para definir individualmente as horas de cada serviço, selecione os profissionais.</p>}
             {flexible&&preview?.searchLimited&&<p role="status" className="text-xs text-muted-foreground">São apresentados os planos disponíveis encontrados. Pode selecionar uma profissional para procurar outras combinações.</p>}
-            {flexible&&selectedFlexiblePlan&&preview&&<AppointmentServiceSchedule formatDuration={formatServiceDuration} timeZone={preview.timeZone} services={selectedFlexiblePlan.segments.map((segment,index)=>({...segment,name:segment.serviceName,professionalName:visibleBarbers.find(person=>person.id===segment.barberId)?.name,startTime:selectedFlexiblePlan.segmentStarts[index]}))}/>}
+            {flexible&&selectedFlexiblePlan&&preview&&<AppointmentServiceSchedule showPeriod formatDuration={formatServiceDuration} timeZone={preview.timeZone} services={selectedFlexiblePlan.segments.map((segment,index)=>({...segment,name:segment.serviceName,professionalName:visibleBarbers.find(person=>person.id===segment.barberId)?.name,startTime:selectedFlexiblePlan.segmentStarts[index]}))}/>}
             {!flexible && preview && !individualStarts && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
               <span>{requestCopy.schedule.totalDuration}: <strong>{formatServiceDuration(preview.durationMinutes)}</strong></span>
               <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>
             </div>}
-            {!flexible && !individualStarts && preview && selectedStart && <AppointmentServiceSchedule formatDuration={formatServiceDuration} showTotal={false} showDuration={false}
+            {!flexible && !individualStarts && preview && selectedStart && <AppointmentServiceSchedule showPeriod formatDuration={formatServiceDuration} showTotal={false} showDuration={false}
               timeZone={preview.timeZone} services={preview.segments.map((segment) => ({
                 ...segment, name: segment.serviceName,
                 professionalName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,

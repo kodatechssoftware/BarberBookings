@@ -120,7 +120,7 @@ test("Barber Admin and Agenda preserve the existing copy", async ({ page }) => {
   const categoriesDialog = page.getByRole("dialog", { name: "Gerir categorias" });
   await expect(categoriesDialog.getByLabel("Nome da nova categoria")).toBeVisible();
   await expect(categoriesDialog.getByRole("button", { name: "Criar categoria" })).toBeVisible();
-  await categoriesDialog.getByRole("button", { name: "Close" }).click();
+  await categoriesDialog.getByRole("button", { name: "Fechar" }).click();
 
   await page.getByRole("tab", { name: "Horário", exact: true }).click();
   await expect(page.getByText("Horário base da barbearia", { exact: true })).toBeVisible();
@@ -190,14 +190,14 @@ test("Beauty Admin and Agenda use neutral copy on mobile", async ({ page }) => {
   await expect(professionalAssociationDialog).toBeVisible();
   await expect(professionalAssociationDialog).toContainText("O perfil, o acesso e as condições financeiras são comuns aos estabelecimentos.");
   await expect(professionalAssociationDialog.getByLabel("Profissional a associar")).toBeVisible();
-  await professionalAssociationDialog.getByRole("button", { name: "Close" }).click();
+  await professionalAssociationDialog.getByRole("button", { name: "Fechar" }).click();
 
   const locationScheduleButton = page.getByRole("button", { name: /Horário de .* neste estabelecimento/ }).first();
   await expect(locationScheduleButton).toBeVisible();
   await locationScheduleButton.click();
   const professionalScheduleDialog = page.getByRole("dialog", { name: /^Horário de / });
   await expect(professionalScheduleDialog).toContainText("Horário semanal fixo, apenas neste estabelecimento.");
-  await professionalScheduleDialog.getByRole("button", { name: "Close" }).click();
+  await professionalScheduleDialog.getByRole("button", { name: "Fechar" }).click();
 
   await openAdminArea(page, "Serviços");
   await expect(page.getByRole("heading", { name: "Catálogo de serviços" })).toBeVisible();
@@ -205,12 +205,12 @@ test("Beauty Admin and Agenda use neutral copy on mobile", async ({ page }) => {
   const serviceAssociationDialog = page.getByRole("dialog", { name: /^Associar serviço a / });
   await expect(serviceAssociationDialog).toContainText("Configure o preço e a duração aplicáveis apenas neste estabelecimento.");
   await expect(serviceAssociationDialog.getByLabel("Serviço a associar")).toBeVisible();
-  await serviceAssociationDialog.getByRole("button", { name: "Close" }).click();
+  await serviceAssociationDialog.getByRole("button", { name: "Fechar" }).click();
 
   await page.getByRole("button", { name: "Gerir categorias", exact: true }).click();
   const categoriesDialog = page.getByRole("dialog", { name: "Gerir categorias" });
   await expect(categoriesDialog.getByLabel("Nome da nova categoria")).toBeVisible();
-  await categoriesDialog.getByRole("button", { name: "Close" }).click();
+  await categoriesDialog.getByRole("button", { name: "Fechar" }).click();
 
   await openAdminArea(page, "Horário");
   await expect(page.getByText("Horário base do estabelecimento", { exact: true })).toBeVisible();

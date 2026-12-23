@@ -106,7 +106,7 @@ test("Admin time selector preserves an off-grid current time and offers only the
     await page.getByRole("button", { name: "Gerir categorias", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Gerir categorias" })).toBeVisible();
     await page.getByRole("dialog", { name: "Gerir categorias" })
-      .getByRole("button", { name: "Close" }).click();
+      .getByRole("button", { name: "Fechar" }).click();
 
     await page.getByRole("tab", { name: /Marca/ }).click();
     await page.getByRole("button", { name: /Pr.ximas/ }).click();
@@ -122,8 +122,8 @@ test("Admin time selector preserves an off-grid current time and offers only the
     await expect(page.getByRole("option", { name: "16:30", exact: true })).toHaveCount(0);
     await expect(page.getByRole("option", { name: "16:45", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await editDialog.getByRole("button", { name: "Close" }).click();
-    await detailsDialog.getByRole("button", { name: "Close" }).click();
+    await editDialog.getByRole("button", { name: "Fechar" }).click();
+    await detailsDialog.getByRole("button", { name: "Fechar" }).click();
 
     await page.setViewportSize({ width: 390, height: 844 });
     ({ detailsDialog, editDialog } = await openAppointmentEditor(page, historicalCustomer));
@@ -141,7 +141,7 @@ test("Admin time selector preserves an off-grid current time and offers only the
     await expect(page.getByRole("option", { name: "17:00", exact: true })).toBeVisible();
     await expect(page.getByRole("option", { name: "16:30", exact: true })).toHaveCount(0);
     await page.keyboard.press("Escape");
-    await editDialog.getByRole("button", { name: "Close" }).click();
+    await editDialog.getByRole("button", { name: "Fechar" }).click();
 
     let latestAppointments = await (await request.get("/api/appointments")).json();
     expect(latestAppointments.find((item: any) => item.id === historicalAppointment.id)?.startTime)
@@ -159,7 +159,7 @@ test("Admin time selector preserves an off-grid current time and offers only the
     expect(latestAppointments.find((item: any) => item.id === historicalAppointment.id)?.startTime)
       .toBe(historicalAppointment.startTime);
 
-    await detailsDialog.getByRole("button", { name: "Close" }).click();
+    await detailsDialog.getByRole("button", { name: "Fechar" }).click();
     ({ editDialog } = await openAppointmentEditor(page, historicalCustomer));
     await editDialog.getByRole("combobox", { name: "Hora" }).click();
     await page.getByRole("option", { name: "17:00", exact: true }).click();

@@ -1,3 +1,4 @@
+import { revealPublicFocus } from "@/lib/public-focus";
 import { ServiceDuration, formatServiceDuration } from "@/components/ServiceDuration";
 import { BookingActions } from "@/components/BookingActions";
 import { channelChoice } from "@shared/booking-choice";
@@ -285,7 +286,7 @@ const StepIndicator = ({
               className={cn(
                 "flex h-7 w-7 items-center justify-center rounded-full border-2 bg-background text-xs font-bold transition-colors duration-300 sm:h-8 sm:w-8 sm:text-sm",
                 currentStep > i + 1 ? "border-primary bg-primary text-background" : 
-                currentStep === i + 1 ? "border-primary text-primary" : "border-white/20 text-gray-500"
+                currentStep === i + 1 ? "border-primary text-primary" : "border-white/20 text-gray-400"
               )}
               aria-current={currentStep === i + 1 ? "step" : undefined}
             >
@@ -480,7 +481,7 @@ function LegacyBooking() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-2">
           <ServiceDuration minutes={service.duration} />
           <span className="ml-auto whitespace-nowrap font-display text-lg font-bold tabular-nums text-primary md:text-xl">
-            {(service.price / 100).toFixed(2)}€
+            {new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(service.price / 100)}
           </span>
         </div>
       </div>
@@ -550,6 +551,10 @@ function LegacyBooking() {
   const calendarStart = startOfWeek(monthStart, { weekStartsOn: 1 });
   const calendarEnd = endOfWeek(monthEnd, { weekStartsOn: 1 });
   const selectedService = availableServices.find((service) => service.id === selectedServiceId);
+  const expectedEnd = step === 4 && selectedDate && selectedTime && selectedService
+    ? new Intl.DateTimeFormat("pt-PT", { timeZone: locationTimeZone, hour: "2-digit", minute: "2-digit" })
+        .format(calendarTimeInTimeZone(selectedDate, selectedTime, locationTimeZone).getTime() + selectedService.duration * 60_000)
+    : null;
   const selectedBarberLabel = selectedBarberId === 0 ? copy.professional.noPreference : selectedBarber?.name;
   const selectedPhoneCountryData = getPhoneCountry(selectedPhoneCountry);
   const customerFieldErrors = useMemo(() => {
@@ -905,16 +910,16 @@ function LegacyBooking() {
           </p>
           {!whatsappOptIn ? (<p className="mb-8 text-sm text-muted-foreground">A marcação foi registada. {customerDetails.email.trim() ? "Pode receber informações por email." : "Se precisar de ajuda, contacte o estabelecimento."}</p>) : customerDetails.email.trim() ? (
             <>
-              <p className="mb-3 text-sm text-gray-500">
+              <p className="mb-3 text-sm text-gray-400">
                 {copy.confirmation.deliveryNotice}
               </p>
-              <p className="mb-8 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-xs leading-relaxed text-gray-500">
+              <p className="mb-8 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-xs leading-relaxed text-gray-400">
                 {copy.confirmation.deliveryFallbackWithEmail}
               </p>
             </>
           ) : (
             <>
-              <p className="mb-3 text-sm text-gray-500">
+              <p className="mb-3 text-sm text-gray-400">
                 {copy.confirmation.deliveryNotice}
               </p>
               <p className="mb-8 rounded-lg border border-white/10 bg-white/[0.03] px-4 py-3 text-sm leading-relaxed text-gray-400">
@@ -935,8 +940,8 @@ function LegacyBooking() {
 
 
   return (
-    <div className="booking-shell flex min-h-screen flex-col overflow-x-hidden bg-background font-body text-foreground">
-      <nav data-testid="public-booking-header" className="sticky top-0 z-50 border-b border-white/10 bg-background/95 py-3 backdrop-blur sm:py-4">
+    <div className="booking-shell flex min-h-screen flex-col overflow-x-hidden bg-background font-body text-foreground" onFocusCapture={revealPublicFocus} onBlurCapture={revealPublicFocus}>
+      <nav data-public-header data-testid="public-booking-header" className="sticky top-0 z-50 border-b border-white/10 bg-background/95 py-3 backdrop-blur sm:py-4">
         <div className="mx-auto flex w-full max-w-6xl items-center gap-2 px-4 sm:gap-3 sm:px-6 lg:px-8">
           <Button 
             variant="ghost" 
@@ -1032,14 +1037,14 @@ function LegacyBooking() {
                       )}>
                         <User className={cn(
                           "w-6 h-6 md:w-8 md:h-8 transition-colors duration-300",
-                          selectedBarberId === 0 ? "text-primary" : "text-gray-500 group-hover:text-primary"
+                          selectedBarberId === 0 ? "text-primary" : "text-gray-400 group-hover:text-primary"
                         )} />
                       </div>
                       <h3 className={cn(
                         "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
                         selectedBarberId === 0 ? "text-primary" : "text-white group-hover:text-primary"
                       )}>{copy.professional.noPreference}</h3>
-                      <p className="text-[10px] md:text-sm text-gray-500">{copy.professional.anyAvailable}</p>
+                      <p className="text-[10px] md:text-sm text-gray-400">{copy.professional.anyAvailable}</p>
                       {selectedBarberId === 0 && (
                         <motion.div 
                           initial={{ scale: 0, opacity: 0 }}
@@ -1217,7 +1222,7 @@ function LegacyBooking() {
                           : formatPublicBookingMonthOpeningNotice(bookingMonthOpeningNotice!)}
                       </p>
                     )}
-                    <div className="mt-2 flex items-center justify-center gap-2 text-[11px] text-gray-500">
+                    <div className="mt-2 flex items-center justify-center gap-2 text-xs text-gray-300">
                       <span className="h-1.5 w-1.5 rounded-full bg-primary shadow-[0_0_0.45rem_hsl(var(--primary)/0.45)]" />
                       <span>{copy.dateTime.availableDaysLegend}</span>
                     </div>
@@ -1245,25 +1250,25 @@ function LegacyBooking() {
                         {copy.dateTime.loadError}
                       </p>
                     ) : noAvailabilityInBookingWindow ? (
-                      <p className="text-gray-500 text-center mt-10">
+                      <p className="text-gray-400 text-center mt-10">
                         {copy.dateTime.noAvailabilityInWindow}
                       </p>
                     ) : !selectedDate ? (
-                      <p className="text-gray-500 text-center mt-10">{copy.dateTime.selectDateFirst}</p>
+                      <p className="text-gray-400 text-center mt-10">{copy.dateTime.selectDateFirst}</p>
                     ) : loadingAppointments ? (
                       <div className="flex justify-center mt-10">
                         <Loader2 className="w-6 h-6 animate-spin text-primary" />
                       </div>
                     ) : appointmentsError ? (
-                      <p className="text-gray-500 text-center mt-10">
+                      <p className="text-gray-400 text-center mt-10">
                         {copy.dateTime.dateLoadError}
                       </p>
                     ) : selectedDateIsShopClosed ? (
-                      <p className="text-gray-500 text-center mt-10">
+                      <p className="text-gray-400 text-center mt-10">
                         {copy.dateTime.establishmentClosed}
                       </p>
                     ) : timeSlots.length === 0 ? (
-                      <p className="text-gray-500 text-center mt-10">
+                      <p className="text-gray-400 text-center mt-10">
                         {copy.dateTime.noAvailabilityForDate}
                       </p>
                     ) : (
@@ -1283,7 +1288,7 @@ function LegacyBooking() {
                               className={cn(
                                 "booking-time-slot py-3 md:py-2 px-1 rounded-lg text-sm font-medium transition-all duration-200 border",
                                 !available 
-                                  ? "booking-time-slot-unavailable bg-white/5 text-gray-600 border-transparent cursor-not-allowed"
+                                  ? "booking-time-slot-unavailable bg-white/5 text-gray-400 line-through border-transparent cursor-not-allowed"
                                   : selectedTime === time 
                                     ? "booking-time-slot-selected bg-primary text-background border-primary shadow-lg scale-105"
                                     : "booking-time-slot-available bg-transparent text-gray-300 border-white/10 hover:border-primary/50 hover:bg-white/5"
@@ -1328,8 +1333,11 @@ function LegacyBooking() {
                   </div>
                   <div className="flex justify-between text-sm">
                     <span className="text-gray-400">{copy.details.dateTimeLabel}</span>
-                    <span className="font-medium">
-                      {selectedDate && format(selectedDate, "dd/MM/yyyy")} às {selectedTime}h
+                    <span className="min-w-0 text-right font-medium">
+                      {selectedDate && format(selectedDate, "dd/MM/yyyy")} ·{" "}
+                      <span className="whitespace-nowrap">
+                        {selectedTime?.replace(":", "h")}{expectedEnd && <>–{expectedEnd.replace(":", "h")}</>}
+                      </span>
                     </span>
                   </div>
                   <div className="flex justify-between text-sm"><span className="text-gray-400">Duração:</span><span className="font-medium">{selectedService && formatServiceDuration(selectedService.duration)}</span></div>
@@ -1343,7 +1351,7 @@ function LegacyBooking() {
                   <div className="space-y-2">
                     <Label htmlFor="name">{copy.details.nameLabel}</Label>
                     <div className="relative">
-                      <User className="absolute left-3 top-3 h-4 w-4 text-gray-500" />
+                      <User className="absolute left-3 top-3 h-4 w-4 text-gray-400" />
                       <Input 
                         id="name" 
                         placeholder={copy.details.namePlaceholder}
@@ -1434,7 +1442,7 @@ function LegacyBooking() {
               <Button 
                 variant="gold" 
                 onClick={handleNext}
-                className="w-full disabled:opacity-40 sm:w-auto sm:min-w-32"
+                className="booking-next w-full disabled:opacity-100 sm:w-auto sm:min-w-32"
                 disabled={
                   (currentStepKey === "professional" && selectedBarberId === null) ||
                   (currentStepKey === "service" && !selectedServiceId) ||

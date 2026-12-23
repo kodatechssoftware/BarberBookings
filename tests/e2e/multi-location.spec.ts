@@ -1039,7 +1039,7 @@ test("[multi-location] horário semanal por loja: UI, cache, público, manual e 
     const month = new Intl.DateTimeFormat("pt-PT", { month: "long" }).format(day);
     const targetMonth = page.getByRole("grid", { name: new RegExp(`${month}.*${day.getFullYear()}`) });
     for (let next = 0; next < 3 && !await targetMonth.count(); next++) {
-      await page.getByRole("button", { name: "Go to next month" }).click();
+      await page.getByRole("button", { name: "Mês seguinte" }).click();
     }
     await expect(targetMonth).toBeVisible();
     await targetMonth.locator("[role='gridcell']:not(.day-outside)")
@@ -1644,7 +1644,7 @@ test("[multi-location] pending loader uses the appointment location logo and upd
     ))).toBe(true);
     await expect(paymentDialog.locator('[data-payment-method="cash"]')).toBeEnabled();
     await paymentDialog.getByRole("button", { name: "Voltar" }).click();
-    await detailsDialog.getByRole("button", { name: "Close" }).click();
+    await detailsDialog.getByRole("button", { name: "Fechar" }).click();
     await page.unroute((url) => url.pathname === statusPath);
   };
 

@@ -139,7 +139,7 @@ export function AssociateServiceDialog({ locationName, onChanged }: Props) {
                 <Label htmlFor="associate-service-price">{copy.associatePriceLabel}</Label>
                 <Input id="associate-service-price" inputMode="decimal" value={price} onChange={(event) => setPrice(event.target.value)} />
                 <p className="text-xs text-gray-500">{formatBusinessCopy(copy.associateBasePrice, {
-                  price: ((selected.basePrice ?? selected.price) / 100).toFixed(2),
+                  price: ((selected.basePrice ?? selected.price) / 100).toFixed(2).replace(".", ","),
                 })}</p>
               </div>
               <div className="space-y-2">

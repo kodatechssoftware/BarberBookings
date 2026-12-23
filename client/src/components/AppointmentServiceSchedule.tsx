@@ -7,19 +7,27 @@ import {
   type AppointmentServiceScheduleEntry,
 } from "@shared/appointment-service-schedule";
 
-export function AppointmentServiceSchedule({ services, timeZone, formatDuration = formatAppointmentDuration, showTotal = true, showDuration = true, label = "Horários dos serviços" }: {
+export function AppointmentServiceSchedule({ services, timeZone, formatDuration = formatAppointmentDuration, showTotal = true, showDuration = true, showPeriod = false, label = "Horários dos serviços" }: {
   services: AppointmentServiceScheduleEntry<string | Date>[];
   timeZone?: string;
   formatDuration?: (minutes: number) => string;
   showTotal?: boolean;
   showDuration?: boolean;
+  showPeriod?: boolean;
   label?: string;
 }) {
   const summary = summarizeAppointmentServices(services);
   const separated = summary.gaps.length > 0;
+  const clock = (value: Date) => {
+    const text = formatServiceScheduleClock(value, timeZone);
+    return showPeriod ? text.replace(":", "h") : text;
+  };
   const formatRange = (start: Date, end: Date) =>
-    `${formatServiceScheduleClock(start, timeZone)}–${formatServiceScheduleClock(end, timeZone)}`;
+    `${clock(start)}–${clock(end)}`;
   return <div className="space-y-2 text-sm" data-testid="appointment-service-schedule">
+    {showPeriod && summary.period && !separated && (
+      <p className="font-medium text-foreground">Horário previsto: <span className="whitespace-nowrap">{formatRange(summary.period.start, summary.period.end)}</span></p>
+    )}
     {summary.modeLabel && <div className="space-y-1 text-xs text-muted-foreground">
       <p className="font-medium">{summary.modeLabel}</p>
       {showDuration && (separated ? <>
@@ -45,8 +53,8 @@ export function AppointmentServiceSchedule({ services, timeZone, formatDuration 
               {service.professionalName && <><span>{service.professionalName}</span> · </>}
               {inParallel && "em simultâneo · "}{formatDuration(service.durationMinutes)}
               {start && end && <> · <span className="whitespace-nowrap font-medium">
-                <time dateTime={start.toISOString()}>{formatServiceScheduleClock(start, timeZone)}</time>
-                {"–"}{formatServiceScheduleClock(end, timeZone)}
+                <time dateTime={start.toISOString()}>{clock(start)}</time>
+                {"–"}{clock(end)}
               </span></>}
             </p>
           </div>
