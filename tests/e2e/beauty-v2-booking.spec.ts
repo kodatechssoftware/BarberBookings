@@ -1015,7 +1015,7 @@ test("authorized Admin can review and approve a request from the location-scoped
   await proposalDialog.screenshot({ path: testInfo.outputPath("proposal-availability-mobile.png"), animations: "disabled" });
   await proposalDialog.getByRole("button", { name: "Registar proposta" }).click();
   await expect(page.getByText("Horário indisponível", { exact: true })).toBeVisible();
-  await expect(page.getByLabel("Notifications (F8)").getByText(
+  await expect(page.getByLabel("Notificações (F8)").getByText(
     "O horário proposto não está disponível para todos os profissionais. Escolha outro horário.",
   )).toBeVisible();
   expect(rejectedProposalCount).toBe(1);
@@ -2591,10 +2591,10 @@ test("Beauty keeps the Agenda operational and moves the business summary into sa
   await page.goto("/admin");
   await expect(page.getByTestId("weekly-agenda")).toBeVisible();
   expect(dashboardRequests).toBe(0);
-  await expect(page.getByRole("heading", { name: "Dashboard de negócio" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Resumo do negócio" })).toHaveCount(0);
 
   await page.getByRole("tab", { name: "Gestão do salão" }).click();
-  await expect(page.getByRole("heading", { name: "Dashboard de negócio" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Resumo do negócio" })).toBeVisible();
   await expect(page.getByTestId("dashboard-payment-breakdown")).toBeVisible();
   await expect(page.getByTestId("weekly-agenda")).not.toBeVisible();
   expect(dashboardRequests).toBeGreaterThan(0);
@@ -2604,7 +2604,7 @@ test("Beauty keeps the Agenda operational and moves the business summary into sa
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true);
   await page.getByRole("tab", { name: "Agenda", exact: true }).click();
   await expect(page.getByTestId("weekly-agenda").filter({ visible: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Dashboard de negócio" })).not.toBeVisible();
+  await expect(page.getByRole("heading", { name: "Resumo do negócio" })).not.toBeVisible();
 });
 
 test("a lost Beauty request response is retried using the original payload despite edited contact details", async ({page}) => {

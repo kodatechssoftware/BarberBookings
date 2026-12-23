@@ -150,7 +150,7 @@ test("Admin invite dialog follows Barber and Beauty copy while retaining profess
   await expect(barberDialog).toContainText("Este convite cria acesso de barbeiro, não acesso administrativo.");
   await barberDialog.getByRole("button", { name: "Criar convite", exact: true }).click();
   await expect(barberPage.getByText("Convite criado", { exact: true })).toBeVisible();
-  await expect(barberPage.getByLabel("Notifications (F8)").getByText(/Link copiado para enviar a/)).toBeVisible();
+  await expect(barberPage.getByLabel("Notificações (F8)").getByText(/Link copiado para enviar a/)).toBeVisible();
   await barberContext.close();
 
   const beautyContext = await browser.newContext({ baseURL });
@@ -169,7 +169,7 @@ test("Admin invite dialog follows Barber and Beauty copy while retaining profess
   expect(await beautyDialog.innerText()).not.toMatch(/barbeiro|barbearia/i);
   await beautyDialog.getByRole("button", { name: "Criar convite", exact: true }).click();
   await expect(beautyPage.getByText("Convite criado", { exact: true })).toBeVisible();
-  await expect(beautyPage.getByLabel("Notifications (F8)").getByText(/Link copiado para enviar a/)).toBeVisible();
+  await expect(beautyPage.getByLabel("Notificações (F8)").getByText(/Link copiado para enviar a/)).toBeVisible();
   await beautyContext.close();
 });
 

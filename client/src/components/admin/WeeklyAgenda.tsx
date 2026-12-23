@@ -150,6 +150,20 @@ function getDateKey(date: Date) {
   return format(date, "yyyy-MM-dd");
 }
 
+// One Tab stop per professional. Preserve the existing activation and drop handlers.
+function navigateAgendaTime(event: React.KeyboardEvent<HTMLButtonElement>) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  const { currentTarget: slot, key } = event;
+  if (!["ArrowUp", "ArrowDown", "Home", "End"].includes(key)) return;
+  const column = slot.parentElement;
+  if (!column) return;
+  const times = Array.from(column.querySelectorAll<HTMLButtonElement>(":scope > [data-agenda-time]"));
+  const index = times.indexOf(slot);
+  const target = key === "Home" ? 0 : key === "End" ? times.length - 1 : index + (key === "ArrowDown" ? 1 : -1);
+  event.preventDefault();
+  times[target]?.focus();
+}
+
 function formatAgendaMinutes(minutesFromDayStart: number) {
   const hours = Math.floor(minutesFromDayStart / 60);
   const minutes = minutesFromDayStart % 60;
@@ -1231,7 +1245,7 @@ export function WeeklyAgenda({
                                     style={{ top: getAgendaTopPx(hour * 60, selectedDayAgendaStartMinutes) }}
                                   />
                                 ))}
-                                {canCreateManualAppointment && selectedDayAgendaSlots.map((slotMinutes) => {
+                                {canCreateManualAppointment && selectedDayAgendaSlots.map((slotMinutes, index) => {
                                   const time = formatAgendaMinutes(slotMinutes);
                                   const top = getAgendaTopPx(slotMinutes, selectedDayAgendaStartMinutes);
                                   const height = getAgendaHeightPx(slotMinutes, slotMinutes + weeklyAgendaSlotMinutes);
@@ -1239,8 +1253,13 @@ export function WeeklyAgenda({
                                     <button
                                       key={`resource-slot-${barber.id}-${time}`}
                                       type="button"
+                                      data-agenda-time={time}
+                                      tabIndex={index === 0 ? 0 : -1}
+                                      onKeyDown={navigateAgendaTime}
+                                      aria-keyshortcuts="ArrowUp ArrowDown Home End"
+                                      aria-description="Use as setas para escolher a hora e Enter para criar a marcação."
                                       aria-label={`Criar marcação para ${barber.name} em ${format(selectedDay, "dd/MM/yyyy")} às ${time}`}
-                                      className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                                      className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:z-30 focus-visible:bg-card focus-visible:-outline-offset-2 focus-visible:after:pl-2 focus-visible:after:text-xs focus-visible:after:text-foreground focus-visible:after:content-[attr(data-agenda-time)]"
                                       style={{ top, height }}
                                       onClick={() => onCreateAtSlot(selectedDay, time, barber.id)}
                                       onDragOver={(event) => {

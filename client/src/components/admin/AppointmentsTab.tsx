@@ -213,23 +213,25 @@ export function AppointmentsTab({
             </PopoverContent>
           </Popover>
         ) : (
-          <Button variant="outline" className="pointer-events-none h-11 justify-start gap-2 border-white/10 text-white/80 sm:min-w-[172px]">
-            <CalendarIcon className="h-4 w-4" /> Hoje em diante
-          </Button>
+          <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+            <CalendarIcon className="h-4 w-4" /> A partir de agora
+          </span>
         )}
 
-        <Select value={selectedStatusFilter} onValueChange={(value) => onSelectedStatusFilterChange(value as AppointmentStatusFilter)}>
-          <SelectTrigger aria-label="Filtrar por estado" className="h-11 w-full border-white/10 bg-background/60 text-white sm:w-[210px]">
-            <SelectValue placeholder="Filtrar por estado" />
-          </SelectTrigger>
-          <SelectContent className="bg-card border-white/10 text-white">
-            {appointmentStatusFilterOptions.map((option) => (
-              <SelectItem key={option.value} value={option.value}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        {appointmentViewMode === "day" && (
+          <Select value={selectedStatusFilter} onValueChange={(value) => onSelectedStatusFilterChange(value as AppointmentStatusFilter)}>
+            <SelectTrigger aria-label="Filtrar por estado" className="h-11 w-full border-white/10 bg-background/60 text-white sm:w-[210px]">
+              <SelectValue placeholder="Filtrar por estado" />
+            </SelectTrigger>
+            <SelectContent className="bg-card border-white/10 text-white">
+              {appointmentStatusFilterOptions.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        )}
 
         {canCreateManualAppointment && (
           <div className="sm:ml-auto">
@@ -259,8 +261,8 @@ export function AppointmentsTab({
                 <p className="mt-1 flex items-center gap-2 text-xs text-gray-400">
                   <Bell className="h-3.5 w-3.5 text-primary" />
                   {appointmentViewMode === "day"
-                    ? "Marcações do dia selecionado, com filtros e ações no detalhe."
-                    : "Marcações futuras, com filtros e ações no detalhe."}
+                    ? "Marcações do dia selecionado. Consulte os bloqueios na Agenda."
+                    : "Marcações por iniciar. Consulte os bloqueios na Agenda."}
                 </p>
               </div>
               <span className="w-fit rounded-full border border-white/10 bg-white/5 px-3 py-1 text-xs text-gray-300">

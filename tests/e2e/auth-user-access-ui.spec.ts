@@ -391,7 +391,7 @@ test.describe("canonical User & Access Management UI", () => {
     await dialog.getByRole("button", { name: "Fechar" }).click();
 
     await page.getByTestId("managed-user-105").getByRole("button", { name: "Reativar" }).click();
-    await expect(page.getByLabel("Notifications (F8)")).toContainText("O utilizador não tem palavra-passe definida.");
+    await expect(page.getByLabel("Notificações (F8)")).toContainText("O utilizador não tem palavra-passe definida.");
   });
 
   test("Beauty v2 lets an Administrator grant only own finance to a Professional", async ({ page }) => {
