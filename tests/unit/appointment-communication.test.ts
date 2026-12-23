@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildManualWhatsAppDraft,
+  contactableNotifications,
+  summarizeAppointmentCommunicationAlerts,
   currentFailedWhatsApp,
   getAppointmentCommunicationDetails,
   summarizeAppointmentCommunication,
@@ -270,4 +272,32 @@ test("unconfirmed WhatsApp and email only require attention after ten minutes", 
     const [summary] = summarizeAppointmentCommunication(appointment, [event({ whatsappStatus: "failed", emailStatus: "unknown", emailAttemptedAt: new Date(now.getTime() - minutes * 60_000) })], now);
     assert.equal(summary.needsAttention, minutes === 10);
   }
+});
+
+test("contact omissions remain visible and contactable without incrementing genuine alerts", () => {
+  const subject = { ...appointment, customerPhone: "", customerEmail: null, customerName: "QA", locationId: 1, barberId: 1, serviceId: 1, whatsappOptIn: false };
+  const omitted = event({ whatsappStatus: "skipped", errorCode: "WHATSAPP_OPT_IN_MISSING", emailStatus: "skipped", emailErrorCode: "EMAIL_MISSING", processingCompletedAt: now });
+  const rows = (notification: Event, contacted = false) => [{ appointment: subject, notification, contacted }];
+  assert.equal(summarizeAppointmentCommunicationAlerts(rows(omitted), now, "qa").length, 0);
+  assert.equal(getAppointmentCommunicationDetails(subject, [omitted], now).current[0].channelsUnavailable, true);
+  assert.equal(contactableNotifications(subject, [omitted], now).length, 1);
+  assert.equal(contactableNotifications(subject, [omitted], start).length, 0);
+  for (const patch of [{ whatsappStatus: "failed", errorCode: "META_ERROR_131026" }, { smsStatus: "failed" }, { smsStatus: "unknown", smsOverdue: true }, { smsStatus: "skipped", smsReason: "MONTHLY_BUDGET_LIMIT" }] as const) {
+    const unresolved = { ...omitted, ...patch };
+    assert.equal(summarizeAppointmentCommunicationAlerts(rows(unresolved), now, "qa").length, 1);
+    assert.equal(summarizeAppointmentCommunicationAlerts(rows(unresolved, true), now, "qa").length, 0);
+    assert.equal(summarizeAppointmentCommunicationAlerts(rows({ ...unresolved, emailDeliveredAt: now }), now, "qa").length, 0);
+  }
+  assert.equal(summarizeAppointmentCommunicationAlerts(rows({ ...omitted, smsStatus: "delivered" }), now, "qa").length, 0);
+});
+
+test("59 future bookings with 56 recorded channel omissions count only three unresolved failures", () => {
+  const rows = Array.from({ length: 59 }, (_, i) => {
+    const subject = { ...appointment, id: i + 1, customerPhone: "", customerEmail: null, customerName: "QA", locationId: 1, barberId: 1, serviceId: 1, whatsappOptIn: false };
+    const notification = event({ id: i + 1, appointmentId: subject.id, whatsappStatus: i < 3 ? "failed" : "skipped", errorCode: i < 3 ? "META_ERROR_131026" : "WHATSAPP_OPT_IN_MISSING", emailStatus: "skipped", emailErrorCode: "EMAIL_MISSING", processingCompletedAt: now });
+    return { appointment: subject, notification, contacted: false };
+  });
+  const alerts = summarizeAppointmentCommunicationAlerts(rows, now, "qa");
+  assert.deepEqual(alerts.map(({ appointmentId }) => appointmentId), [1, 2, 3]);
+  assert.doesNotMatch(JSON.stringify(alerts), /smsReason|errorCode|estimatedCost|budget/i);
 });

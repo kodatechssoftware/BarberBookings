@@ -1,4 +1,5 @@
 import type { AppointmentSmsStatus } from "@shared/appointment-sms";
+import { hasNoEligibleCommunicationChannel } from "./communication-channel-availability";
 import { createHmac } from "node:crypto";
 import type { Appointment, AppointmentNotificationEvent, AuditLog } from "@shared/schema";
 import { isDigitsOnly, normalizePhoneNumber, normalizeSupportedPhone } from "@shared/phone-countries";
@@ -19,7 +20,7 @@ import type {
   AppointmentWhatsAppStatus,
 } from "@shared/appointment-communication";
 
-export type CommunicationNotification = { smsStatus?: AppointmentSmsStatus; smsOverdue?: boolean; resendDelivery?: ResendAppointmentDelivery } & Pick<AppointmentNotificationEvent,
+export type CommunicationNotification = { smsStatus?: AppointmentSmsStatus; smsOverdue?: boolean; smsReason?: string | null; resendDelivery?: ResendAppointmentDelivery } & Pick<AppointmentNotificationEvent,
   | "id" | "appointmentId" | "eventType" | "eventRevision" | "appointmentStartTime"
   | "whatsappStatus" | "errorCode" | "sentAt" | "deliveredAt" | "readAt" | "failedAt"
   | "whatsappAcceptedAt" | "emailStatus" | "emailErrorCode"
@@ -104,7 +105,7 @@ function currentCommunication(
   const start = new Date(appointment.startTime).getTime();
   const cancelled = appointment.status === "cancelled" || appointment.status === "late_cancelled";
   const actionable = start > now.getTime() && communicationAlertStatuses.some((status) => status === appointment.status);
-  const current = new Map<"change" | "reminder", { event: CommunicationNotification; summary: AppointmentCommunication }>();
+  const current = new Map<"change" | "reminder", { event: CommunicationNotification; summary: AppointmentCommunication; needsContact: boolean }>();
 
   for (const event of events) {
     const kind = kinds.get(event.eventType);
@@ -121,10 +122,18 @@ function currentCommunication(
     const group = kind === "reminder" ? "reminder" : "change";
     const previous = current.get(group);
     if (!previous || previous.event.id < event.id) {
+      const channelsUnavailable = !event.resendDelivery && !event.emailDeliveredAt && hasNoEligibleCommunicationChannel({
+        whatsappStatus: whatsapp, whatsappError: event.errorCode, emailStatus: event.emailStatus,
+        emailError: event.emailErrorCode, smsStatus: event.smsStatus, smsReason: event.smsReason,
+        completed: Boolean(event.processingCompletedAt),
+      });
+      const needsContact = actionable && requiresFollowUp(event, whatsapp, email, now);
       current.set(group, {
         event,
+        needsContact,
         summary: { kind, whatsapp, email, ...(event.smsStatus ? { sms: event.smsStatus } : {}),
-          needsAttention: actionable && requiresFollowUp(event, whatsapp, email, now) },
+          ...(channelsUnavailable && { channelsUnavailable: true }),
+          needsAttention: needsContact && !channelsUnavailable },
       });
     }
   }
@@ -141,7 +150,7 @@ export function currentFailedWhatsApp(appointment: CommunicationAppointment, eve
 }
 
 export function contactableNotifications(appointment: CommunicationAppointment, events: readonly CommunicationNotification[], now: Date) {
-  return currentCommunication(appointment, events, now).filter(({ summary }) => summary.needsAttention);
+  return currentCommunication(appointment, events, now).filter(({ needsContact }) => needsContact);
 }
 
 export function communicationContact(
@@ -244,6 +253,7 @@ export function summarizeAppointmentCommunication(
 
 const recordedOmissions = new Map<string, AppointmentCommunicationOmission>([
   ["EMAIL_MISSING", "no_email"],
+  ["EMAIL_INVALID", "invalid_email"],
   ["WHATSAPP_DISABLED", "disabled"],
   ["WHATSAPP_RECURRING_TEMPLATE_DISABLED", "disabled"],
   ["STALE_EVENT", "stale"],
@@ -265,6 +275,7 @@ function communicationDisplay(
   if (whatsapp === "skipped") {
     whatsappOmission = event.errorCode === "WHATSAPP_OPT_IN_MISSING"
       ? noPhoneForRevision ? "no_phone" : "no_consent"
+      : event.errorCode === "INVALID_RECIPIENT" ? noPhoneForRevision ? "no_phone" : "invalid_phone"
       : recordedOmissions.get(event.errorCode ?? "");
   } else if (whatsapp === "failed" && event.responseStatus === null && !event.failedAt) {
     if (event.errorCode === "INVALID_RECIPIENT") whatsappOmission = noPhoneForRevision ? "no_phone" : "invalid_phone";
@@ -367,7 +378,7 @@ export function summarizeAppointmentCommunicationAlerts(
     .sort((a, b) => a.appointment.startTime.getTime() - b.appointment.startTime.getTime() || a.appointment.id - b.appointment.id)
     .flatMap(({ appointment, events, contacted }) => {
       const notifications = contactableNotifications(appointment, events, now)
-        .filter(({ event }) => !contacted.has(event.id))
+        .filter(({ event, summary }) => summary.needsAttention && !contacted.has(event.id))
         .map(({ event, summary: { kind, email, whatsapp, sms } }) => ({
           ...communicationContact(appointment, event.id, kind, secret), email, ...(sms && { sms }), ...(whatsapp !== "failed" ? { whatsapp } : {}),
         }));
