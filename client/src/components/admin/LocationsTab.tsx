@@ -1,3 +1,4 @@
+import { useDiscardGuard } from "@/hooks/use-discard-guard";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, ExternalLink, MapPin, Pencil, Plus } from "lucide-react";
@@ -61,6 +62,7 @@ export function LocationsTab({ maxLocations, mode = "multiple" }: LocationsTabPr
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [form, setForm] = useState<LocationForm>(emptyForm);
+  const canDiscard = useDiscardGuard(open, form);
   const hasCustomMapLinks = Boolean(form.mapUrl.trim() || form.mapEmbedUrl.trim());
   const showCustomMapAddressWarning = Boolean(
     isSingleLocation
@@ -68,7 +70,7 @@ export function LocationsTab({ maxLocations, mode = "multiple" }: LocationsTabPr
       && form.address.trim() !== editing.address.trim()
       && hasCustomMapLinks,
   );
-  const { data: locations = [], isLoading } = useQuery<ShopLocation[]>({
+  const { data: locations = [], isLoading, isError } = useQuery<ShopLocation[]>({
     queryKey: ["/api/admin/locations"],
   });
 
@@ -170,8 +172,12 @@ export function LocationsTab({ maxLocations, mode = "multiple" }: LocationsTabPr
         {locations.length} de {maxLocations} localizações utilizadas neste plano.
       </div>}
 
-      {isLoading ? (
+      {isError && !locations.length ? (
+        <p role="alert" className="text-sm text-destructive">Não foi possível carregar os dados do estabelecimento.</p>
+      ) : isLoading ? (
         <div className="h-36 animate-pulse rounded-xl border border-white/10 bg-card" />
+      ) : !locations.length ? (
+        <p className="text-sm text-muted-foreground">Sem localizações registadas.</p>
       ) : (
         <div className="grid gap-4 lg:grid-cols-2">
           {locations.map((location) => (
@@ -210,7 +216,7 @@ export function LocationsTab({ maxLocations, mode = "multiple" }: LocationsTabPr
       )}
 
       <Dialog open={open} onOpenChange={(nextOpen) => {
-        if (!nextOpen && savingRef.current) return;
+        if (!nextOpen && (savingRef.current || !canDiscard())) return;
         if (!nextOpen) {
           setAdvancedOpen(false);
           setAutomaticMapConfirmationOpen(false);

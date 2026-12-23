@@ -1,3 +1,4 @@
+import { confirmDiscard, editedFieldsChanged, useDiscardGuard } from "@/hooks/use-discard-guard";
 import { schedulePopoverClass, ScheduleField } from "@/components/ui/schedule-field";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { AdminRuntimeStatus } from "@/components/admin/AdminRuntimeStatus";
@@ -1000,6 +1001,17 @@ const defaultBarberCompensationFormData: BarberCompensationFormData = {
   chairRentPeriod: "month",
 };
 
+const emptyBarberFormData = {
+  name: "",
+  specialty: "",
+  bio: "",
+  avatar: "",
+  email: "",
+  color: defaultBarberColor,
+  serviceIds: [] as number[],
+  ...defaultBarberCompensationFormData,
+};
+
 function normalizeBarberColor(color?: string | null) {
   return color && /^#[0-9a-fA-F]{6}$/.test(color) ? color.toUpperCase() : defaultBarberColor;
 }
@@ -1466,16 +1478,8 @@ export default function Admin() {
   const [isCreatingBarber, setIsCreatingBarber] = useState(false);
   const addServiceSubmissionRef = useRef(false);
   const [isCreatingService, setIsCreatingService] = useState(false);
-  const [barberFormData, setBarberFormData] = useState({
-    name: "",
-    specialty: "",
-    bio: "",
-    avatar: "",
-    email: "",
-    color: defaultBarberColor,
-    serviceIds: [] as number[],
-    ...defaultBarberCompensationFormData,
-  });
+  const [barberFormData, setBarberFormData] = useState(emptyBarberFormData);
+  const canDiscardNewBarber = useDiscardGuard(isAddingBarber, barberFormData);
   const [barberAvatarDrafts, setBarberAvatarDrafts] = useState<Record<number, string | null>>({});
   const [barberServiceDrafts, setBarberServiceDrafts] = useState<Record<number, number[]>>({});
   const [barberCompensationDrafts, setBarberCompensationDrafts] = useState<Record<number, BarberCompensationFormData>>({});
@@ -1490,6 +1494,7 @@ export default function Admin() {
   const [isReassigningBarber, setIsReassigningBarber] = useState(false);
   const [serviceFormData, setServiceFormData] = useState<ServiceFormData>(emptyServiceFormData);
   const [servicePriceInput, setServicePriceInput] = useState("0");
+  const canDiscardNewService = useDiscardGuard(isAddingService, [serviceFormData, servicePriceInput]);
   const [servicePriceError, setServicePriceError] = useState("");
   const [editServicePriceError, setEditServicePriceError] = useState<number | null>(null);
   const [editingServiceId, setEditingServiceId] = useState<number | null>(null);
@@ -1529,7 +1534,7 @@ export default function Admin() {
   const todayIsInWeek = todayDateKey >= agendaStartDate && todayDateKey <= agendaEndDate;
   const agendaActive = activeTab === "dashboard";
   const appointmentQueryDate = appointmentViewMode === "day" ? format(selectedDateFilter, 'yyyy-MM-dd') : undefined;
-  const { data: appointments, isLoading: isLoadingAppointments, dataUpdatedAt: appointmentsUpdatedAt } = useAppointments({
+  const { data: appointments, isLoading: isLoadingAppointments, isError: appointmentsError, dataUpdatedAt: appointmentsUpdatedAt } = useAppointments({
     enabled: user?.authorized === true && activeTab === "appointments",
     date: appointmentQueryDate,
     startDate: appointmentViewMode === "upcoming" ? todayDateKey : undefined,
@@ -1592,7 +1597,7 @@ export default function Admin() {
   // Only initial loads delay secondary panels. Background refreshes keep the
   // existing agenda and normal polling behaviour; errors also release the gate.
   const isLoadingAgenda = isLoadingWeeklyAppointments || isLoadingBarbers || isLoadingServices;
-  const { data: blacklistEntries } = useQuery<any[]>({ 
+  const { data: blacklistEntries, isLoading: loadingBlacklist, isError: blacklistError } = useQuery<any[]>({
     queryKey: ["/api/admin/blacklist"],
     enabled: user?.role === "admin"
   });
@@ -1638,7 +1643,7 @@ export default function Admin() {
     [communicationAlerts.data],
   );
   const { data: allAvailabilityRows } = useBarberAvailability({ enabled: user?.authorized === true, includeSpecialHours: true });
-  const { data: shopAvailabilityRows } = useShopAvailability({ includeSpecialHours: true });
+  const { data: shopAvailabilityRows, isError: isShopAvailabilityError } = useShopAvailability({ includeSpecialHours: true });
   const { data: dashboardData, isLoading: isLoadingDashboard } = useQuery<DashboardData>({
     queryKey: ["/api/admin/dashboard", dashboardDays, dashboardBarberFilter, user?.role, user?.id, { locationId: activeLocationId }],
     enabled: user?.authorized === true && user.role === "admin" && agendaActive && !isLoadingAgenda,
@@ -1875,6 +1880,13 @@ export default function Admin() {
     setEditingServiceId(null);
     setIsAddingBarber(false);
     setIsAddingService(false);
+    setBarberFormData(emptyBarberFormData);
+    setBarberAvatarDrafts({});
+    setBarberCompensationDrafts({});
+    setServiceFormData(emptyServiceFormData);
+    setServicePriceInput("0");
+    setServicePriceError("");
+    setEditServicePriceError(null);
     setIsBlocking(false);
     historyRequestIdRef.current += 1;
     setIsHistoryOpen(false);
@@ -1901,9 +1913,19 @@ export default function Admin() {
     }));
   }, [activeLocationId]);
 
+  function showRequiredField(id: string, message: string) {
+    const input = document.getElementById(id) as HTMLInputElement | null;
+    input?.focus();
+    input?.setCustomValidity(message);
+    input?.reportValidity();
+    input?.setCustomValidity("");
+  }
+
   const handleAddBarber = async (e: React.FormEvent) => {
     e.preventDefault();
     if (addBarberSubmissionRef.current) return;
+    if (!barberFormData.name.trim()) return showRequiredField("create-barber-name", "Indique o nome.");
+    if (!barberFormData.specialty.trim()) return showRequiredField("create-barber-specialty", "Indique a especialidade.");
     addBarberSubmissionRef.current = true;
     setIsCreatingBarber(true);
     try {
@@ -1918,16 +1940,7 @@ export default function Admin() {
       await refreshBarbersCache();
       queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
       setIsAddingBarber(false);
-      setBarberFormData({
-        name: "",
-        specialty: "",
-        bio: "",
-        avatar: "",
-        email: "",
-        color: defaultBarberColor,
-        serviceIds: [],
-        ...defaultBarberCompensationFormData,
-      });
+      setBarberFormData(emptyBarberFormData);
       toast({ title: "Sucesso", description: "Barbeiro adicionado com sucesso." });
     } catch (err: any) {
       toast({ title: "Erro", description: err.message || "Erro ao adicionar barbeiro.", variant: "destructive" });
@@ -1940,6 +1953,7 @@ export default function Admin() {
   const handleAddService = async (e: React.FormEvent) => {
     e.preventDefault();
     if (addServiceSubmissionRef.current) return;
+    if (!serviceFormData.name.trim()) return showRequiredField("create-service-name", "Indique o nome.");
     const price = parseServicePriceInput(servicePriceInput);
     if (price === null) {
       setServicePriceError("Indique um preço válido, igual ou superior a 0 €, com até duas casas decimais.");
@@ -2210,20 +2224,32 @@ export default function Admin() {
     return rows;
   };
 
-  useEffect(() => {
-    if (shopAvailabilityRows) {
-      const saved = availabilityRowsToForm(shopAvailabilityRows.filter((row: ShopAvailabilityRow) => !row.dateKey), "isOpen");
-      setSavedShopHours(saved);
-      setShopAvailabilityForm(saved);
-    }
-  }, [shopAvailabilityRows]);
-
   // Closed days do not submit their editable time ranges.
   const shopHoursChanged = !!savedShopHours && weekDays.some(({ id }) =>
     formatAvailabilitySummary(shopAvailabilityForm[id]) !== formatAvailabilitySummary(savedShopHours[id]),
   );
 
+  const hoursLocation = useRef(activeLocationId);
+  useEffect(() => {
+    const switched = hoursLocation.current !== activeLocationId;
+    hoursLocation.current = activeLocationId;
+    if (switched) {
+      setSavedShopHours(undefined);
+      setShopAvailabilityForm(createDefaultAvailabilityForm());
+    }
+    // A refresh (e.g. after editing a special day) must not replace a draft in this shop.
+    if (!shopAvailabilityRows || (!switched && shopHoursChanged)) return;
+    const saved = availabilityRowsToForm(shopAvailabilityRows.filter((row: ShopAvailabilityRow) => !row.dateKey), "isOpen");
+    setSavedShopHours(saved);
+    setShopAvailabilityForm(saved);
+  }, [shopAvailabilityRows, activeLocationId]);
+
+  const savingHours = useRef(false);
+  const canSwitchShop = () => !savingHours.current && confirmDiscard(shopHoursChanged);
+
   const handleSaveShopAvailability = async () => {
+    if (savingHours.current) return;
+    savingHours.current = true;
     setIsSavingShopAvailability(true);
     try {
       const issues = validateAvailabilityForm(shopAvailabilityForm);
@@ -2246,6 +2272,7 @@ export default function Admin() {
     } catch (err: any) {
       toast({ title: "Erro", description: err.message || "Não foi possível guardar o horário da barbearia.", variant: "destructive" });
     } finally {
+      savingHours.current = false;
       setIsSavingShopAvailability(false);
     }
   };
@@ -3107,6 +3134,7 @@ export default function Admin() {
     });
   }, [availableBlockTimesKey, blockData.barberId, hasLoadedBlockAppointments, selectedBlockTimesKey]);
 
+  const canDiscardBooking = useDiscardGuard(isBlocking, blockData);
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
 
   const findManualBookingBlacklistEntry = () => {
@@ -3491,6 +3519,7 @@ export default function Admin() {
               <Select
                 value={String(activeLocation?.id ?? "")}
                 onValueChange={(value) => {
+                  if (Number(value) !== activeLocationId && !canSwitchShop()) return;
                   setActiveLocationId(Number(value));
                   setSelectedBarberFilter("all");
                   setDashboardBarberFilter("all");
@@ -3982,6 +4011,7 @@ export default function Admin() {
           onOpenChange={(open) => {
             // Keep the draft available until the blacklist confirmation has finished.
             if (!open && (pendingManualBookingBlacklistWarning || isResolvingManualBookingBlacklistWarning || blockSubmissionRef.current)) return;
+            if (!open && !canDiscardBooking()) return;
             setIsBlocking(open);
             if (!open) {
               setBlockData((current) => ({
@@ -4230,6 +4260,7 @@ export default function Admin() {
               selectedStatusFilter={listStatus}
               onSelectedStatusFilterChange={setSelectedStatusFilter}
               isLoadingAppointments={isLoadingAppointments || isLoadingBarbers || isLoadingServices}
+              appointmentsError={appointmentsError || isBarbersError || isServicesError}
               dayAppointmentSummary={dayAppointmentSummary}
               onOpenManualBooking={() => openManualBookingDialog()}
               onSelectAppointment={(appointment) => setSelectedAppointment(appointment)}
@@ -4269,6 +4300,8 @@ export default function Admin() {
               {multiLocationConfig?.enabled && <AssociateBarberDialog key={activeLocationId} />}
               <Dialog open={isAddingBarber} onOpenChange={(open) => {
                 if (!open && addBarberSubmissionRef.current) return;
+                if (!open && !canDiscardNewBarber()) return;
+                if (!open) setBarberFormData(emptyBarberFormData);
                 if (open) {
                   setBarberFormData((current) => ({
                     ...current,
@@ -4288,8 +4321,8 @@ export default function Admin() {
                   </DialogHeader>
                   <div className="space-y-4 pt-4">
                     <div>
-                      <Label>Nome *</Label>
-                      <Input 
+                      <Label htmlFor="create-barber-name">Nome *</Label>
+                      <Input id="create-barber-name"
                         value={barberFormData.name} 
                         onChange={e => setBarberFormData({...barberFormData, name: e.target.value})} 
                         className="bg-background border-white/10 text-white" 
@@ -4297,8 +4330,8 @@ export default function Admin() {
                       />
                     </div>
                     <div>
-                      <Label>Especialidade *</Label>
-                      <Input 
+                      <Label htmlFor="create-barber-specialty">Especialidade *</Label>
+                      <Input id="create-barber-specialty"
                         value={barberFormData.specialty} 
                         onChange={e => setBarberFormData({...barberFormData, specialty: e.target.value})} 
                         className="bg-background border-white/10 text-white" 
@@ -4306,8 +4339,8 @@ export default function Admin() {
                       />
                     </div>
                     <div>
-                      <Label>Email de acesso</Label>
-                      <Input 
+                      <Label htmlFor="create-barber-email">Email de acesso</Label>
+                      <Input id="create-barber-email"
                         type="email"
                         value={barberFormData.email} 
                         onChange={e => setBarberFormData({...barberFormData, email: e.target.value})} 
@@ -4420,6 +4453,19 @@ export default function Admin() {
                     <div className="flex flex-wrap gap-2">
                       <Dialog open={editingBarberId === barber.id} onOpenChange={(open) => {
                         if (!open && savingBarberIdRef.current === barber.id) return;
+                        if (!open) {
+                          const serviceIds = (ids?: number[]) => getEffectiveServiceSelection(ids, services).slice().sort((a, b) => a - b);
+                          const changed = editedFieldsChanged("[data-edit-barber-form] [id^='edit-barber-']:is(input,textarea)")
+                            || getEditedBarberAvatar(barberAvatarDrafts, barber) !== (barber.avatar || "")
+                            || (barberServiceDrafts[barber.id] !== undefined
+                              && JSON.stringify(serviceIds(barberServiceDrafts[barber.id])) !== JSON.stringify(serviceIds(barber.serviceIds ?? undefined)))
+                            || (barberCompensationDrafts[barber.id] !== undefined
+                              && JSON.stringify(barberCompensationDrafts[barber.id]) !== JSON.stringify(getBarberCompensationFormData(barber)));
+                          if (!confirmDiscard(changed)) return;
+                          setBarberAvatarDrafts({});
+                          setBarberServiceDrafts({});
+                          setBarberCompensationDrafts({});
+                        }
                         setEditingBarberId(open ? barber.id : null);
                       }}>
                         <DialogTrigger asChild>
@@ -4755,7 +4801,11 @@ export default function Admin() {
                           </tr>
                         ))}
                         {(!blacklistEntries || blacklistEntries.length === 0) && (
-                          <tr><td colSpan={4} className="px-6 py-8 text-center text-gray-500 italic">Nenhum cliente bloqueado.</td></tr>
+                          <tr><td colSpan={4} className="px-4 py-8 text-center text-gray-300">
+                            {loadingBlacklist ? <span role="status">A carregar contactos…</span>
+                              : blacklistError ? <span role="alert">Não foi possível carregar os contactos bloqueados.</span>
+                              : "Nenhum cliente bloqueado."}
+                          </td></tr>
                         )}
                       </tbody>
                     </table>
@@ -4779,6 +4829,12 @@ export default function Admin() {
                 )}
                 <Dialog open={isAddingService} onOpenChange={(open) => {
                   if (!open && addServiceSubmissionRef.current) return;
+                  if (!open) {
+                    if (!canDiscardNewService()) return;
+                    setServiceFormData(emptyServiceFormData);
+                    setServicePriceInput("0");
+                    setServicePriceError("");
+                  }
                   setIsAddingService(open);
                 }}>
                 <DialogTrigger asChild>
@@ -4792,8 +4848,8 @@ export default function Admin() {
                   </DialogHeader>
                   <div className="space-y-4 pt-4">
                     <div>
-                      <Label>Nome *</Label>
-                      <Input 
+                      <Label htmlFor="create-service-name">Nome *</Label>
+                      <Input id="create-service-name"
                         value={serviceFormData.name} 
                         onChange={e => setServiceFormData({...serviceFormData, name: e.target.value})} 
                         className="bg-background border-white/10 text-white" 
@@ -4801,8 +4857,8 @@ export default function Admin() {
                       />
                     </div>
                     <div>
-                      <Label>Descrição</Label>
-                      <Input 
+                      <Label htmlFor="create-service-description">Descrição</Label>
+                      <Input id="create-service-description"
                         value={serviceFormData.description} 
                         onChange={e => setServiceFormData({...serviceFormData, description: e.target.value})} 
                         className="bg-background border-white/10 text-white" 
@@ -4818,7 +4874,7 @@ export default function Admin() {
                       />
                     </div>
                     <div>
-                      <Label>Preço (€) *</Label>
+                      <Label htmlFor="create-service-price">Preço (€) *</Label>
                       <Input 
                         id="create-service-price" type="text" inputMode="decimal"
                         value={servicePriceInput}
@@ -4915,6 +4971,12 @@ export default function Admin() {
                     <div className="flex flex-wrap gap-2">
                       <Dialog open={editingServiceId === service.id} onOpenChange={(open) => {
                         if (!open && savingServiceIdRef.current === service.id) return;
+                        if (!open) {
+                          const changed = serviceCategoryDrafts[service.id] !== (service.categoryId ?? null)
+                            || editedFieldsChanged("[data-edit-service-form] [id^='edit-service-']:is(input,textarea)");
+                          if (!confirmDiscard(changed)) return;
+                          setEditServicePriceError(null);
+                        }
                         setEditingServiceId(open ? service.id : null);
                         if (open) {
                           setServiceCategoryDrafts((current) => ({
@@ -5117,7 +5179,12 @@ export default function Admin() {
                   </div>
                 </div>
               </CardHeader>
-              <CardContent className="space-y-4 p-4 md:p-5">
+              {!savedShopHours ? (
+                <CardContent className="p-4 text-sm" role={isShopAvailabilityError ? "alert" : "status"}>
+                  {isShopAvailabilityError ? "Não foi possível carregar o horário da loja." : "A carregar o horário…"}
+                </CardContent>
+              ) : (
+                <CardContent className="space-y-4 p-4 md:p-5">
                 <div className="rounded-xl border border-white/10 bg-background/40 p-4">
                   <div className="mb-3 flex items-center gap-2">
                     <Clock className="h-4 w-4 text-primary" />
@@ -5256,7 +5323,8 @@ export default function Admin() {
                   {isSavingShopAvailability ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle className="h-4 w-4" />}
                   {isSavingShopAvailability ? "A guardar..." : "Guardar horário"}
                 </Button>
-              </CardContent>
+                </CardContent>
+              )}
             </Card>
           </TabsContent>
 
