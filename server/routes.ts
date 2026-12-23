@@ -3476,17 +3476,21 @@ export async function registerRoutes(
     const isAdmin = appSession.role === "admin" && Boolean(appSession.adminId);
     const isOwnBarber = appSession.role === "barber" && Number(appSession.barberId) === barberId;
     const locationId = Number(res.locals.locationId);
-    if (!barber || (!barber.isVisible && !isAdmin && !isOwnBarber)
-      || !await isBarberAssignedToLocation(barberId, locationId, isAdmin || isOwnBarber)) {
+    if (!barber) return res.status(404).end();
+    const publicVisibility = barber.isVisible === true
+      && await isBarberAssignedToLocation(barberId, locationId);
+    if (!publicVisibility
+      && (!(isAdmin || isOwnBarber)
+        || !await isBarberAssignedToLocation(barberId, locationId, true))) {
       return res.status(404).end();
     }
     const currentVersion = barber.version;
     if (!currentVersion) return res.status(404).end();
-    const image = await loadBarberAvatar(barberId, currentVersion, barber.isVisible === true,
+    const image = await loadBarberAvatar(barberId, currentVersion, publicVisibility,
       () => storage.getBarberAvatarData(barberId, currentVersion));
     if (!image) return res.status(404).end();
     const requestedVersion = typeof req.query.v === "string" ? req.query.v : undefined;
-    if (barber.isVisible !== false && requestedVersion && requestedVersion === currentVersion) {
+    if (publicVisibility && requestedVersion && requestedVersion === currentVersion) {
       // The URL is content-addressed. Keep it in this browser only: hidden
       // profiles and authenticated reads must never enter shared caches.
       res.setHeader("Cache-Control", "private, max-age=86400, immutable");
