@@ -327,7 +327,7 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       }), { ...policy, ...overrides }, () => now);
     }
     async function fixture(engine: ReturnType<typeof pilot>, locationId = site.id, whatsapp = "failed",
-      phone = "+447700900" + (200 + order)) {
+      phone = "+447700900" + (200 + order), seedPreference = true) {
       const start = new Date(now.getTime() + 86_400_000 * (2 + order++));
       const { rows: [appointment] } = await pool.query(`
         INSERT INTO appointments(location_id, barber_id, start_time, customer_name, customer_email, customer_phone,
@@ -339,7 +339,7 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
           appointment_start_time,available_at,created_at,whatsapp_status,email_status,error_code)
         VALUES($1,'appointment_confirmation',$2,1,$3,$4,$4,$5,'pending','META_ERROR_131026') RETURNING id
       `, [appointment.id, randomUUID(), start, now, whatsapp]);
-      await engine.setPreference(locationId, phone, true);
+      if (seedPreference) await engine.setPreference(locationId, phone, true);
       return { eventId: event.id, appointmentId: appointment.id, start };
     }
     await t.test("communication timeline includes the recurring confirmation and all scoped historical revisions", async () => {
@@ -1120,6 +1120,22 @@ test("SMS pause, budget and reconciliation on disposable PostgreSQL", { timeout:
       }
     });
 
+    await t.test("booking evidence is scoped, a refusal overrides contact opt-in and revocation wins at submission", async () => {
+      const initial = calls.length;
+      for (const suffix of [0,1,2,3]) {
+        const phone = "+44770090086" + suffix;
+        const businessKey = "qa-consent-" + suffix;
+        const control = pilot({ businessKey });
+        const engine = suffix === 3 ? pilot({ businessKey }, afterReservation(async () => {
+          await control.setPreference(site.id, phone, false);
+        })) : control;
+        const row = await fixture(engine, site.id, "failed", phone, suffix !== 0);
+        await pool.query("INSERT INTO appointment_channel_consents(location_id,appointment_id,source,notice_version,whatsapp_opt_in,sms_opt_in) VALUES($1,$2,'public_booking',$3,$4,$5)",
+          [site.id, row.appointmentId, suffix === 2 ? 'whatsapp_v1' : 'booking_v1', suffix !== 1, suffix === 0 || suffix === 3]);
+        await engine.canContinueToEmail(row.eventId);
+        assert.equal(calls.length, initial + 1, "only new consent without refusal may send SMS: " + suffix);
+      }
+    });
     if (process.env.SMS_TEST_PSQL_PATH) {
       const { stdout } = await promisify(execFile)(process.env.SMS_TEST_PSQL_PATH, [
         "-X", "-w", "-A", "-t", "-d", connectionString,

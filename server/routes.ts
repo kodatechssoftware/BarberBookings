@@ -5025,6 +5025,9 @@ export async function registerRoutes(
       }
       
       const input = api.appointments.create.input.parse(body);
+      if (input.smsOptIn !== undefined && input.smsOptIn !== input.whatsappOptIn) {
+        return res.status(400).json({ message: "Confirme a autorização de comunicações." });
+      }
       const normalizedCustomerEmail = normalizeEmail(input.customerEmail);
       const normalizedCustomerPhone = normalizeCustomerPhoneForStorage(input.customerPhone);
       if (protectedAttempt) {
@@ -5037,7 +5040,7 @@ export async function registerRoutes(
         const attempt = {
           key, locationId, requestHash: bookingRequestHash(token!, selection, {
             name: input.customerName, phone: normalizedCustomerPhone,
-            email: normalizedCustomerEmail || null, whatsappOptIn: input.whatsappOptIn,
+            email: normalizedCustomerEmail || null, whatsappOptIn: input.whatsappOptIn, smsOptIn: input.smsOptIn,
           }),
         };
         const existing = await bindBookingAttempt(attempt, selection);
@@ -5179,6 +5182,7 @@ export async function registerRoutes(
         customerPhone: normalizedCustomerPhone,
         customerEmail: normalizedCustomerEmail || null,
         whatsappOptIn: input.whatsappOptIn ?? false,
+        bookingConsent: { source: "public_booking", notice: input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1", sms: input.smsOptIn === true },
         cancelToken,
         durationMinutes: requestedDuration,
         serviceNameSnapshot: requestedServiceTerms.name,
@@ -5486,7 +5490,11 @@ export async function registerRoutes(
         ? normalizeSupportedPhone(phone)
         : normalizeCustomerPhoneForStorage(phone);
       const normalizedCustomerEmail = isManualBooking ? normalizeEmail(customerEmail) : "";
-      const manualWhatsappOptIn = Boolean(isManualBooking && normalizedCustomerPhone);
+      const choice = req.body.communicationOptIn;
+      if ((choice !== undefined && typeof choice !== "boolean") || (choice && (!isManualBooking || !normalizedCustomerPhone))) {
+        return res.status(400).json({ message: "Verifique o telemóvel e a autorização de comunicações." });
+      }
+      const manualWhatsappOptIn = choice === true;
       const manualWhatsappOptInAt = manualWhatsappOptIn ? new Date() : null;
       const appointments: Array<Parameters<typeof storage.createAppointment>[0]> = [];
       const conflicts = [];
@@ -5666,6 +5674,9 @@ export async function registerRoutes(
           customerName: isManualBooking ? normalizedName : (occurrences > 1 ? `RECORRENTE: ${normalizedName}` : (normalizedName || "BLOQUEIO MANUAL")),
           customerPhone: isManualBooking ? normalizedCustomerPhone : "",
           customerEmail: normalizedCustomerEmail || null,
+          bookingConsent: isManualBooking ? {
+            source: "admin_manual", notice: choice === undefined ? "whatsapp_v1" : "booking_v1", sms: choice === true,
+          } : undefined,
           whatsappOptIn: manualWhatsappOptIn,
           whatsappOptInAt: manualWhatsappOptInAt,
           durationMinutes: duration,

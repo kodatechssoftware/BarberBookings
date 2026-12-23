@@ -123,7 +123,7 @@ function CommunicationChannel({ label, status, tone, omission }: {
 }
 
 function CommunicationRow({
-  kind, whatsapp, email, sms, needsAttention, channelsUnavailable, whatsappOmission, emailOmission, activity, steps, manualContact, scheduledWhatsApp, startTime, revision, children,
+  kind, whatsapp, email, sms, needsAttention, channelsUnavailable, whatsappOmission, emailOmission, smsOmission, activity, steps, manualContact, scheduledWhatsApp, startTime, revision, children,
 }: CommunicationDisplay & { startTime?: string; children?: React.ReactNode }) {
   const whatsappUnsent = whatsappOmission !== undefined;
   const showAttention = needsAttention && !manualContact;
@@ -161,7 +161,7 @@ function CommunicationRow({
             <dd>{activity.kind === "whatsapp_failed" ? "Falha registada em" : activityLabels[activity.kind] + " ·"} <CommunicationTime at={activity.at} /></dd>
           </div>
         )}
-        {smsLabel && <CommunicationChannel label="SMS" status={smsLabel} />}
+        {smsLabel && <CommunicationChannel label="SMS" status={smsOmission ?? smsLabel} />}
         {waitingForSms ? <CommunicationChannel label="Email" status="A aguardar resultado do SMS" />
           : sms === "delivered" && (!email || email === "pending" || email === "not_sent")
           ? <CommunicationChannel label="Email" status="Não foi necessário enviar" />
@@ -174,7 +174,7 @@ function CommunicationRow({
       )}
         {Boolean(steps?.length) && <ul aria-label="Tentativas e recibos" className="mt-2 space-y-1 text-xs text-gray-300">
           {steps?.map((step) => <li key={JSON.stringify(step)} className="break-words">
-            <CommunicationTime at={step.at} /> · {stepChannels[step.channel]} · {stepLabels[step.status]}{step.actor && ` · ${step.actor}`}
+            <CommunicationTime at={step.at} /> · {stepChannels[step.channel]} · {step.omission ?? stepLabels[step.status]}{step.actor && ` · ${step.actor}`}
           </li>)}
         </ul>}
       </details>
@@ -372,7 +372,7 @@ function CommunicationHistory({ current, history, manualWhatsApp, seriesHistory 
           <p className="text-xs text-gray-300">Revisão {item.revision} · <CommunicationTime at={item.startAt} /></p>
           {item.activity.length === 0 && <p className="text-xs text-gray-300">Sem tentativas registadas.</p>}
           {item.activity.map(step => <p key={JSON.stringify(step)} className="break-words text-xs text-gray-300">
-            <CommunicationTime at={step.at} /> · {stepChannels[step.channel]} · {stepLabels[step.status]}{step.actor && ` · ${step.actor}`}
+            <CommunicationTime at={step.at} /> · {stepChannels[step.channel]} · {step.omission ?? stepLabels[step.status]}{step.actor && ` · ${step.actor}`}
           </p>)}
         </li>)}
         {entries.map((entry) => "event" in entry ? <CommunicationRow key={entry.key} {...entry.event} needsAttention={false} /> : (

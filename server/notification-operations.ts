@@ -1,3 +1,5 @@
+import { omissionText } from "./communication-channel-availability";
+import { effectiveSmsConsent } from "./booking-consent";
 import { createHmac } from "node:crypto";
 import type { Pool } from "pg";
 import { z } from "zod";
@@ -39,13 +41,22 @@ export async function notificationPreference(pool: Pool, appointment: Contact, p
     phoneEligible: Boolean(phone), emailEligible: emailSchema.safeParse(appointment.customerEmail?.trim()).success,
     whatsappOptIn: appointment.whatsappOptIn === true, smsOptIn: null, version: null,
   };
-  if (!phone || !policy) return result;
+  if (!phone) return result;
   const { rows:[relation] } = await pool.query<{ ready:boolean }>("SELECT to_regclass($1) IS NOT NULL AS ready", [table("appointment_sms_preference_audit")]);
   if (!relation.ready) return result;
-  const { rows:[preference] } = await pool.query<{ opted_in: boolean; updated_at: Date }>(`
-    SELECT opted_in, updated_at FROM ${table("appointment_sms_preferences")} WHERE location_id=$1 AND contact_key=$2
-  `, [appointment.locationId, smsContactKey(policy, phone)]);
-  return { ...result, smsOptIn: preference?.opted_in ?? null, version: versionFor(policy, appointment, phone, preference) };
+  const { rows:[row] } = await pool.query<{
+    opted_in: boolean | null; updated_at: Date | null; booking_sms: boolean | null;
+  }>(`
+    SELECT p.opted_in,p.updated_at,
+      CASE WHEN c.contact_changed_at IS NOT NULL OR c.location_id<>$1 THEN false ELSE c.sms_opt_in END AS booking_sms
+    FROM (SELECT 1) anchor
+    LEFT JOIN ${table("appointment_sms_preferences")} p ON p.location_id=$1 AND p.contact_key=$2
+    LEFT JOIN ${table("appointment_channel_consents")} c ON c.appointment_id=$3
+  `, [appointment.locationId, policy ? smsContactKey(policy, phone) : null, appointment.id]);
+  const preference = row.opted_in !== null && row.updated_at ? { opted_in: row.opted_in, updated_at: row.updated_at } : undefined;
+  return { ...result, smsOptIn: preference?.opted_in ?? null,
+    bookingSmsOptIn: effectiveSmsConsent(row.booking_sms, preference?.opted_in),
+    version: policy ? versionFor(policy, appointment, phone, preference) : null };
 }
 
 export async function changeNotificationPreference(
@@ -98,7 +109,7 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
       "SELECT to_regclass($1) IS NOT NULL AS sms,to_regclass($2) IS NOT NULL AS followups",
       [table("appointment_sms_receipts"), table("appointment_communication_followups")]);
     const { rows } = await client.query<{
-      id: number; event_type: string; event_revision: number; current: boolean; start_at: Date; reminder_at: Date | null;
+      reason: string | null; id: number; event_type: string; event_revision: number; current: boolean; start_at: Date; reminder_at: Date | null;
       channel: NotificationOperation["activity"][number]["channel"] | null; status: string | null; at: Date | null; actor: string | null;
     }>(`
       WITH events AS (
@@ -116,7 +127,12 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
         ORDER BY e.id DESC
       )
       SELECT event.id,event.event_type,event.event_revision,event.current,
-        event.appointment_start_time AT TIME ZONE 'UTC' AS start_at,event.reminder_at,activity.*
+        event.appointment_start_time AT TIME ZONE 'UTC' AS start_at,event.reminder_at,activity.*,
+        CASE WHEN activity.status='skipped' THEN CASE activity.channel
+          WHEN 'whatsapp' THEN event.error_code
+          WHEN 'email' THEN event.email_error_code
+          ${relations.sms ? `WHEN 'sms' THEN (SELECT reason FROM ${table("appointment_sms_attempts")} WHERE event_id=event.id)` : ""}
+        END END AS reason
       FROM events event
       LEFT JOIN LATERAL (
         SELECT 'whatsapp' AS channel,receipt.status,
@@ -178,7 +194,8 @@ export async function readNotificationTimeline(pool: Pool, appointment: Pick<App
       if (row.at && row.channel && row.status && (safeStates.has(row.status) || ["attempted", "contacted", "opened"].includes(row.status))) {
         const at = row.at.toISOString();
         if (!item.activity.some(step => step.channel === row.channel && step.status === row.status && step.at === at)) {
-          item.activity.push({ channel: row.channel, status: row.status, at, ...(row.actor ? { actor: row.actor } : {}) });
+          const omission = row.status === "skipped" ? omissionText(row.channel, row.reason) : undefined;
+          item.activity.push({ channel: row.channel, status: row.status, at, ...(omission && { omission }), ...(row.actor ? { actor: row.actor } : {}) });
         }
       }
     }

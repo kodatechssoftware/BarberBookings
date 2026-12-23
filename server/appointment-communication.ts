@@ -1,3 +1,4 @@
+import { omissionText } from "./communication-channel-availability";
 import type { AppointmentSmsStatus } from "@shared/appointment-sms";
 import { hasNoEligibleCommunicationChannel } from "./communication-channel-availability";
 import { createHmac } from "node:crypto";
@@ -308,6 +309,7 @@ function communicationDisplay(
     eventId: event.id,
     revision: event.eventRevision,
     ...(whatsappOmission && { whatsappOmission }),
+    ...(event.smsStatus === "skipped" && { smsOmission: omissionText("sms", event.smsReason) }),
     ...(emailOmission && { emailOmission }),
     ...(kind && at && { activity: { at: at.toISOString(), kind } }),
   };
