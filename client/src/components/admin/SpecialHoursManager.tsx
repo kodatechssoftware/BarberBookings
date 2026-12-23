@@ -82,10 +82,10 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
   }
 
   if (!canManageShop && !eligible.length) return null;
-  return <section className="rounded-xl border border-border bg-card p-3 sm:p-4" aria-label="Horários especiais">
+  return <section className={expanded ? "col-span-full rounded-xl border border-border bg-card p-3" : "rounded-xl border border-border bg-card px-3 py-1.5"} aria-label="Horários especiais">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h3 className="font-semibold">Horários especiais</h3>
-      <Button type="button" size="sm" variant="outline" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+      <h3 className="text-sm font-semibold">Horários especiais</h3>
+      <Button type="button" size="sm" variant="ghost" className="min-h-10 px-2" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
         {expanded ? "Fechar" : "Gerir horários"}
       </Button>
     </div>

@@ -221,7 +221,7 @@ export function AppointmentBlockDialog({
       >
         <DialogHeader className="border-b border-white/10 px-5 py-5 pr-12 sm:px-6">
           <DialogTitle className="text-xl font-display font-bold text-primary">
-            {blockData.isManualBooking ? "Marcação manual" : "Ausência na agenda"}
+            {blockData.isManualBooking ? "Nova marcação" : "Ausência na agenda"}
           </DialogTitle>
           <DialogDescription className="text-sm text-gray-400">
             {blockData.isManualBooking

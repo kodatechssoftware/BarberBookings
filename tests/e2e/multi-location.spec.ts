@@ -1278,8 +1278,8 @@ test("[multi-location] isolates the Extras catalogue and rejects cross-location 
   await page.reload();
   await expect(page.getByRole("tab", { name: "Agenda" })).toBeVisible();
   await page.getByRole("tab", { name: "Agenda" }).click();
-  await page.getByRole("button", { name: "Marcação manual" }).click();
-  const bookingDialog = page.getByRole("dialog", { name: "Marcação manual" });
+  await page.getByRole("button", { name: "Nova marcação" }).click();
+  const bookingDialog = page.getByRole("dialog", { name: "Nova marcação" });
   await bookingDialog.getByTestId("manual-booking-extras-trigger").click();
   await expect(bookingDialog.getByLabel(`Selecionar Extra ${extraB.name}`)).toBeVisible();
   await expect(bookingDialog.getByLabel(`Selecionar Extra ${extraA.name}`)).toHaveCount(0);
@@ -1303,8 +1303,8 @@ test("[multi-location] isolates the Extras catalogue and rejects cross-location 
     }));
   }, shopA.id);
   await expect(bookingDialog).toHaveCount(0);
-  await page.getByRole("button", { name: "Marcação manual" }).click();
-  const reopenedBookingDialog = page.getByRole("dialog", { name: "Marcação manual" });
+  await page.getByRole("button", { name: "Nova marcação" }).click();
+  const reopenedBookingDialog = page.getByRole("dialog", { name: "Nova marcação" });
   await reopenedBookingDialog.getByTestId("manual-booking-extras-trigger").click();
   await expect(reopenedBookingDialog.getByLabel(`Selecionar Extra ${extraA.name}`)).toBeVisible();
   await expect(reopenedBookingDialog.getByLabel(`Selecionar Extra ${extraA.name}`)).not.toBeChecked();

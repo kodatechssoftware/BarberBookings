@@ -2,7 +2,7 @@ import { isLegacyAgendaBlock, countOperationalAgendaAppointments as countAgendaA
 import { useEffect, useMemo, useState, type DragEvent } from "react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
-import { AlertTriangle, ChevronLeft, ChevronRight, Loader2, Plus, Scissors } from "lucide-react";
+import { Ban, ChevronLeft, ChevronRight, Loader2, Plus, Scissors } from "lucide-react";
 import { Button } from "@/components/ui/button-custom";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -824,14 +824,13 @@ export function WeeklyAgenda({
   return (
     <>
       <Card className="border-white/10 bg-card text-white" data-testid="weekly-agenda">
-        <CardHeader className="gap-4">
-          <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
+        <CardHeader className="gap-2 space-y-0 p-3 sm:p-4">
+          <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
             <div>
-              <p className="text-xs uppercase tracking-widest text-primary">Agenda principal</p>
-              <CardTitle className="mt-1 text-xl font-bold">Agenda semanal</CardTitle>
+              <CardTitle className="text-lg font-bold">Agenda semanal</CardTitle>
               <p className="mt-1 text-sm text-gray-400">{weekLabel}</p>
             </div>
-            <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
               <div className="grid grid-cols-[44px_1fr_44px] gap-2 sm:flex">
                 <Button type="button" variant="outline" size="icon" className="h-10 border-white/10" onClick={handlePreviousWeek} aria-label="Semana anterior">
                   <ChevronLeft className="h-4 w-4" />
@@ -846,13 +845,13 @@ export function WeeklyAgenda({
               {canManageSchedule && (
                 <div className="grid grid-cols-2 gap-2 sm:flex">
                   {canBlockTime && (
-                    <Button type="button" variant="outline" className="h-10 gap-2 border-white/10" onClick={() => onException(selectedDay)}>
-                      <AlertTriangle className="h-4 w-4" /> Ausência
+                    <Button type="button" variant="outline" className="min-h-11 h-auto gap-1 border-white/10 px-1 text-xs sm:gap-2 sm:px-3 sm:text-sm" onClick={() => onException(selectedDay)}>
+                      <Ban className="hidden h-4 w-4 min-[380px]:block" aria-hidden="true" /> Bloquear período
                     </Button>
                   )}
                   {canCreateManualAppointment && (
-                    <Button type="button" variant="gold" className="h-10 gap-2" onClick={() => onManualBooking(selectedDay)}>
-                      <Plus className="h-4 w-4" /> Marcação manual
+                    <Button type="button" variant="gold" className="min-h-11 h-auto gap-1 px-1 text-xs sm:gap-2 sm:px-3 sm:text-sm" onClick={() => onManualBooking(selectedDay)}>
+                      <Plus className="hidden h-4 w-4 min-[380px]:block" aria-hidden="true" /> Nova marcação
                     </Button>
                   )}
                 </div>
@@ -860,7 +859,7 @@ export function WeeklyAgenda({
             </div>
           </div>
 
-          <div className="grid gap-2 sm:grid-cols-2 lg:max-w-xl">
+          <div className="grid gap-2 min-[540px]:grid-cols-2 lg:max-w-xl">
             {canFilterBarbers ? (
               <Select value={selectedBarberFilter} onValueChange={onBarberFilterChange}>
                 <SelectTrigger className="h-10 border-white/10 bg-background/60 text-white">
@@ -901,7 +900,7 @@ export function WeeklyAgenda({
             </div>
           )}
         </CardHeader>
-        <CardContent>
+        <CardContent className="px-3 pb-3 sm:px-4 sm:pb-4">
           {isLoading ? (
             <div className="flex min-h-[360px] items-center justify-center">
               <Loader2 className="h-8 w-8 animate-spin text-primary" />
