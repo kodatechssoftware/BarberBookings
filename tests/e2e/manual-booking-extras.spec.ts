@@ -783,7 +783,7 @@ test.describe.serial("manual booking Extras", () => {
     await clickFirstEnabledManualTime(dialog);
     await extrasTrigger.click();
     await expect(extrasTrigger).toHaveAttribute("aria-expanded", "false");
-    await dialog.getByRole("button", { name: "Criar marcação" }).click();
+    await dialog.getByTestId("appointment-block-submit").click();
     await expect(extrasTrigger).toHaveAttribute("aria-expanded", "true");
     await expect(extrasSection.getByLabel(`Valor do Extra ${travelExtra.name}`)).toBeFocused();
     await page.getByText("Valor inválido", { exact: true }).waitFor({ state: "hidden", timeout: 10_000 });
@@ -881,7 +881,7 @@ test.describe.serial("manual booking Extras", () => {
     await expect(dialog.getByTestId("manual-booking-extras-trigger")).toContainText("Extras (2 selecionados)");
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
     await dialog.screenshot({ path: "test-results/manual-booking-extras-mobile.png" });
-    await dialog.getByRole("button", { name: "Criar marcação" }).click();
+    await dialog.getByTestId("appointment-block-submit").click();
     await expect(dialog).not.toBeVisible();
     expect(submittedPayload).toMatchObject({
       isManualBooking: true,
@@ -972,7 +972,7 @@ test.describe.serial("manual booking Extras", () => {
 
     await page.setViewportSize({ width: 390, height: 844 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
-    await dialog.getByRole("button", { name: "Criar marcação" }).click();
+    await dialog.getByTestId("appointment-block-submit").click();
     await expect.poll(() => submittedPayloads.length).toBe(1);
     expect(submittedPayloads[0]).toMatchObject({
       serviceId: service.id,
@@ -988,7 +988,7 @@ test.describe.serial("manual booking Extras", () => {
     await expect(dialog.locator("#manual-booking-custom-service")).toHaveValue("Produção custom draft QA");
     await expect(dialog.locator("#manual-booking-custom-duration")).toHaveValue("45");
     await expect(customPrice).toHaveValue("36,00");
-    await dialog.getByRole("button", { name: "Criar marcação" }).click();
+    await dialog.getByTestId("appointment-block-submit").click();
     await expect(dialog).not.toBeVisible();
     expect(submittedPayloads[1]).toMatchObject({
       serviceId: null,

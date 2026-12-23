@@ -1,3 +1,4 @@
+import { bookingChoice } from "./booking-choice";
 import { pgSchema, pgTable, text, serial, integer, boolean, timestamp, date, primaryKey, uniqueIndex, index, jsonb, check, foreignKey } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -1031,6 +1032,7 @@ export const insertAppointmentSchema = createInsertSchema(appointments).omit({
   customerPhone: bookingPhoneSchema,
   whatsappOptIn: z.boolean().optional().default(false),
   smsOptIn: z.boolean().optional(),
+  notificationChoice: bookingChoice.optional(),
 });
 export const insertAdminSchema = createInsertSchema(admins).omit({ id: true });
 export const insertUserSchema = createInsertSchema(users).omit({

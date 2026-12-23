@@ -174,6 +174,7 @@ type PendingBlacklistAction = {
   futureAppointments: FutureBlacklistAppointment[];
 };
 type PendingManualBookingBlacklistWarning = {
+  notify?: boolean;
   entryId: number;
   phone: string;
   email?: string | null;
@@ -2542,7 +2543,6 @@ export default function Admin() {
       times: initialTimes,
       name: "",
       phone: mode === "manual" ? "" : "900000000",
-      communicationOptIn: false,
       phoneCountryCode: "PT",
       email: "",
       date: date || current.date,
@@ -3400,7 +3400,7 @@ export default function Admin() {
     )) || null;
   };
 
-  const handleBlockTime = async (options?: { skipBlacklistCheck?: boolean }) => {
+  const handleBlockTime = async (options?: { skipBlacklistCheck?: boolean; notify?: boolean }) => {
     if (blockSubmissionRef.current) return;
 
     if (blockData.isManualBooking && (!blockLocationId || !blockLocation?.isActive)) {
@@ -3531,6 +3531,7 @@ export default function Admin() {
       const blacklistEntry = findManualBookingBlacklistEntry();
       if (blacklistEntry) {
         setPendingManualBookingBlacklistWarning({
+          notify: options?.notify,
           entryId: blacklistEntry.id,
           phone: blacklistEntry.phone,
           email: blacklistEntry.email,
@@ -3564,7 +3565,7 @@ export default function Admin() {
           phone: normalizeManualBookingPhoneForSubmit(blockData.phone, blockData.phoneCountryCode),
           customerEmail: normalizeEmail(blockData.email),
           isManualBooking: true,
-          communicationOptIn: Boolean(blockData.isManualBooking && blockData.communicationOptIn),
+          notificationChoice: options?.notify === undefined ? undefined : options.notify ? "notify" : "silent",
           isRecurring: true,
           recurringWeeks: Number(blockData.recurringWeeks),
           recurringMonths: Number(blockData.recurringMonths),
@@ -3616,7 +3617,7 @@ export default function Admin() {
             : (blockData.phone || "900000000"),
           customerEmail: blockData.isManualBooking ? normalizeEmail(blockData.email) : "",
           isManualBooking: blockData.isManualBooking,
-          communicationOptIn: Boolean(blockData.isManualBooking && blockData.communicationOptIn),
+          notificationChoice: options?.notify === undefined ? undefined : options.notify ? "notify" : "silent",
           allowOutsideHours: blockData.allowOutsideHours,
           ...(blockData.isManualBooking ? {
             isAlreadyCompleted: blockData.isAlreadyCompleted,
@@ -3698,7 +3699,7 @@ export default function Admin() {
       }
 
       setPendingManualBookingBlacklistWarning(null);
-      await handleBlockTime({ skipBlacklistCheck: true });
+      await handleBlockTime({ skipBlacklistCheck: true, notify: pendingWarning.notify });
     } catch (err: any) {
       toast({
         title: "Erro",
@@ -4322,7 +4323,7 @@ export default function Admin() {
           bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
           isCheckingAvailability={Boolean(blockData.barberId) && !hasLoadedBlockAppointments}
           canCreateAsCompleted={canCreateManualBookingAsCompleted}
-          onSubmit={handleBlockTime}
+          onSubmit={notify => handleBlockTime({ notify })}
           isSubmitting={isSubmittingBlock}
           locationLogoUrl={blockLocation?.logoUrl}
           locations={activeBookingLocations}

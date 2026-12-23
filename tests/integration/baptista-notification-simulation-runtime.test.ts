@@ -200,7 +200,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
       const response = await api.post("/api/appointments/block", { data: {
         startTime:start.toISOString(), name:customerName, customerEmail: suffix === 6 || suffix === 8 ? undefined : "booking"+suffix+"@example.test",
         phone:"+44770090050"+(suffix === 8 ? 1 : suffix), barberId:1, serviceId:1, serviceMode:"existing",
-        isManualBooking:true,communicationOptIn:suffix!==6 && suffix!==7,isRecurring:false,allowOutsideHours:false,
+        isManualBooking:true,notificationChoice:suffix===6 || suffix===7 ? "silent" : "notify",isRecurring:false,allowOutsideHours:false,
       }});
       assert.equal(response.status(),201,await response.text());
       const { rows:[linked] } = await db.query("SELECT id FROM appointments WHERE customer_name=$1",[customerName]);
@@ -268,6 +268,8 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     assert.equal(state.preference.whatsappOptIn, true);
     assert.equal(state.preference.smsOptIn, null);
     assert.equal(state.preference.bookingSmsOptIn, true);
+    assert.deepEqual((await db.query("SELECT source, selected_action, notice_version, actor_id IS NOT NULL AS identified FROM appointment_channel_consents WHERE appointment_id=$1", [a])).rows,
+      [{ source: "admin_manual", selected_action:"notify", notice_version:"actions_v2", identified:true }]);
     assert.ok(state.events.some(event => event.activity.some(step => step.status === "delivered")));
     assert.doesNotMatch(JSON.stringify(state), /contact_key|estimated_cost|monthly|budget|provider_message_id|wamid\./i);
     for (const method of ["GET","PUT"]) {
@@ -475,7 +477,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     const onlyEmail = await book(7, restartedContext.request);
     const emailOnlyOutcome = await expectOutcome(onlyEmail,"skipped","skipped","sent");
     assert.equal(emailOnlyOutcome.started_at, null);
-    assert.equal(emailOnlyOutcome.reason, "SMS_OPT_IN_MISSING");
+    assert.equal(emailOnlyOutcome.reason, "SMS_BOOKING_DECLINED");
     const noEmail = await book(8, restartedContext.request);
     await expectOutcome(noEmail,"failed","delivered","not_needed");
     await stopChild(child);

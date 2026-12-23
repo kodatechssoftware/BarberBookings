@@ -1,4 +1,5 @@
-import { BookingConsent } from "@/components/BookingConsent";
+import { BookingActions } from "@/components/BookingActions";
+import { channelChoice } from "@shared/booking-choice";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { BookingPolicies } from "@/components/BookingPolicies";
 import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
@@ -314,7 +315,6 @@ export default function Booking() {
   const [selectedPhoneCountry, setSelectedPhoneCountry] = useState<PhoneCountryCode>(initialPreference.phoneCountryCode);
   const [showTimeError, setShowTimeError] = useState(false);
   const [customerDetails, setCustomerDetails] = useState(initialPreference.customerDetails);
-  const [whatsappOptIn, setWhatsappOptIn] = useState(false);
   const [lostSlot, setLostSlot] = useState<string | null>(null);
   const [customerTouched, setCustomerTouched] = useState<Record<CustomerField, boolean>>({
     name: false,
@@ -330,7 +330,6 @@ export default function Booking() {
     [],
   );
   const hasAppliedRequestedLocation = useRef(false);
-  useEffect(() => setWhatsappOptIn(false), [selectedLocationId]);
   const activeLocation = locations.find((location) => location.id === selectedLocationId);
   const hasMultipleLocations = locations.length > 1;
 
@@ -755,7 +754,7 @@ export default function Booking() {
   };
   const handleBack = () => setStep(prev => prev - 1);
 
-  const handleSubmit = async () => {
+  const handleSubmit = async (notify: boolean) => {
     if (!activeLocation || selectedBarberId === null || !selectedServiceId || !selectedDate || !selectedTime) {
       toast({ title: "Erro", description: "Confirme barbeiro, serviço, data e hora.", variant: "destructive" });
       return;
@@ -802,7 +801,7 @@ export default function Booking() {
         customerName,
         customerEmail: customerEmail || undefined,
         customerPhone: normalizedPhone,
-        whatsappOptIn, smsOptIn: whatsappOptIn,
+        ...channelChoice(notify),
       };
       await recovery.submit(input, async () => {
         await createAppointment.mutateAsync(input);
@@ -1421,7 +1420,6 @@ export default function Booking() {
                       countryCode={selectedPhoneCountry}
                       onValueChange={(phone, countryCode) => {
                         setSelectedPhoneCountry(countryCode);
-                        setWhatsappOptIn(false);
                         setCustomerDetails((previous) => ({ ...previous, phone }));
                       }}
                       onBlur={() => markCustomerTouched("phone")}
@@ -1468,7 +1466,6 @@ export default function Booking() {
                       </p>
                     )}
                   </div>
-                  <BookingConsent checked={whatsappOptIn} onChange={setWhatsappOptIn} />
                   <BookingPolicies config={runtimeConfig} />
                 </div>
               </BookingStepContent>
@@ -1477,7 +1474,7 @@ export default function Booking() {
         </AnimatePresence>
 
         {/* Footer Actions */}
-        <div data-testid="booking-actions" className="fixed bottom-0 left-0 z-40 w-full border-t border-white/10 bg-card/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_30px_rgba(0,0,0,0.18)] backdrop-blur sm:px-6 md:static md:mt-8 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none">
+        <div data-testid="booking-actions" className={step === 4 ? "mt-5 pb-6" : "fixed bottom-0 left-0 z-40 w-full border-t border-white/10 bg-card/95 px-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3 shadow-[0_-12px_30px_rgba(0,0,0,0.18)] backdrop-blur sm:px-6 md:static md:mt-8 md:border-0 md:bg-transparent md:p-0 md:shadow-none md:backdrop-blur-none"}>
           <div className="mx-auto flex w-full max-w-5xl justify-end">
             {step < 4 ? (
               <Button 
@@ -1494,14 +1491,9 @@ export default function Booking() {
                 Seguinte
               </Button>
             ) : (
-              <Button 
-                variant="gold" 
-                onClick={handleSubmit}
-                disabled={createAppointment.isPending || recovery.busy || Boolean(recovery.outcome)}
-                className="w-full disabled:opacity-40 sm:w-32"
-              >
-                {createAppointment.isPending || recovery.busy ? "A marcar..." : "Confirmar"}
-              </Button>
+              <BookingActions mode="booking" sender={shopBranding.name} location={activeLocation?.name}
+                busy={createAppointment.isPending || recovery.busy} disabled={Boolean(recovery.outcome)}
+                onChoose={handleSubmit} />
             )}
           </div>
         </div>

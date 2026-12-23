@@ -1,3 +1,5 @@
+import { manualActor } from "./booking-consent";
+import { validBookingChoice } from "@shared/booking-choice";
 import { getAdminRuntimeStatus } from "./admin-runtime-status";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { withSmsStatuses } from "./notification-sms-status";
@@ -5025,7 +5027,7 @@ export async function registerRoutes(
       }
       
       const input = api.appointments.create.input.parse(body);
-      if (input.smsOptIn !== undefined && input.smsOptIn !== input.whatsappOptIn) {
+      if (!validBookingChoice(input)) {
         return res.status(400).json({ message: "Confirme a autorização de comunicações." });
       }
       const normalizedCustomerEmail = normalizeEmail(input.customerEmail);
@@ -5182,7 +5184,7 @@ export async function registerRoutes(
         customerPhone: normalizedCustomerPhone,
         customerEmail: normalizedCustomerEmail || null,
         whatsappOptIn: input.whatsappOptIn ?? false,
-        bookingConsent: { source: "public_booking", notice: input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1", sms: input.smsOptIn === true },
+        bookingConsent: { source: "public_booking", notice: input.notificationChoice ? "actions_v2" : input.smsOptIn === undefined ? "whatsapp_v1" : "booking_v1", sms: input.smsOptIn === true },
         cancelToken,
         durationMinutes: requestedDuration,
         serviceNameSnapshot: requestedServiceTerms.name,
@@ -5490,7 +5492,14 @@ export async function registerRoutes(
         ? normalizeSupportedPhone(phone)
         : normalizeCustomerPhoneForStorage(phone);
       const normalizedCustomerEmail = isManualBooking ? normalizeEmail(customerEmail) : "";
-      const choice = req.body.communicationOptIn;
+      const action = req.body.notificationChoice;
+      if (action !== undefined && (!isManualBooking || !["notify", "silent"].includes(action)
+        || ["communicationOptIn", "whatsappOptIn", "smsOptIn"].some(field => field in req.body))) {
+        return res.status(400).json({ message: "Escolha uma opção de comunicação válida." });
+      }
+      const actor = isManualBooking ? manualActor(await getAuditActor(req)) : undefined;
+      if (isManualBooking && !actor) return res.sendStatus(403);
+      const choice = action === undefined ? req.body.communicationOptIn : action === "notify";
       if ((choice !== undefined && typeof choice !== "boolean") || (choice && (!isManualBooking || !normalizedCustomerPhone))) {
         return res.status(400).json({ message: "Verifique o telemóvel e a autorização de comunicações." });
       }
@@ -5675,7 +5684,7 @@ export async function registerRoutes(
           customerPhone: isManualBooking ? normalizedCustomerPhone : "",
           customerEmail: normalizedCustomerEmail || null,
           bookingConsent: isManualBooking ? {
-            source: "admin_manual", notice: choice === undefined ? "whatsapp_v1" : "booking_v1", sms: choice === true,
+            source: "admin_manual", actor, notice: action ? "actions_v2" : choice === undefined ? "whatsapp_v1" : "booking_v1", sms: choice === true,
           } : undefined,
           whatsappOptIn: manualWhatsappOptIn,
           whatsappOptInAt: manualWhatsappOptInAt,

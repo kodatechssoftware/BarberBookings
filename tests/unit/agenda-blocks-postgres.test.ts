@@ -226,23 +226,24 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const bookingPage=await context.newPage();
         const slug=(await db.query("SELECT slug FROM locations WHERE id=$1",[main])).rows[0].slug;
         await bookingPage.goto("/booking?location="+slug+"&barberId="+professional+"&serviceId="+service+"&date="+day+"&time=11:00");
-        await bookingPage.getByRole("checkbox",{name:/Quero receber confirmações/}).waitFor();
-        assert.equal(await bookingPage.getByRole("checkbox",{name:/Quero receber confirmações/}).isChecked(),false);
-        const consent = bookingPage.getByRole("checkbox",{ name:/Quero receber confirmações.*WhatsApp ou SMS/ });
+        const notify = bookingPage.getByRole("button",{name:"Confirmar e receber notificações",exact:true});
+        const silent = bookingPage.getByRole("button",{name:"Confirmar sem notificações WhatsApp/SMS",exact:true});
+        await notify.waitFor();
+        assert.equal(await bookingPage.getByRole("checkbox",{name:/WhatsApp/}).count(),0);
         const policies = bookingPage.getByRole("region",{ name:"Condições da marcação" });
         await policies.waitFor();
         for (const width of [320,390,1366]) {
           await bookingPage.setViewportSize({ width, height: 900 });
-          await bookingPage.getByText(/^Recomendado para não esquecer/).click();
-          assert.equal(await consent.isChecked(),true);
-          await consent.press("Space");
-          assert.equal(await consent.isChecked(),false);
-          for (const item of [consent.locator(".."),policies]) {
+          await notify.focus();
+          await bookingPage.keyboard.press("Tab");
+          assert.ok(await silent.evaluate(el=>document.activeElement===el));
+          for (const item of [notify,silent,policies]) {
             assert.ok(await item.evaluate(el => el.getBoundingClientRect().left >= 0 &&
               el.getBoundingClientRect().right <= innerWidth + 1 && el.scrollWidth <= el.clientWidth + 1));
           }
           if (process.env.AUDIT_EVIDENCE_DIR) {
-            await consent.evaluate(el=>el.scrollIntoView({block:"start"}));
+            await silent.evaluate(el=>{el.scrollIntoView({block:"end",behavior:"instant"});window.scrollBy({top:24,behavior:"instant"});});
+            await bookingPage.waitForFunction(()=>window.scrollY+innerHeight>=document.documentElement.scrollHeight-200);
             await bookingPage.screenshot({path:path.join(process.env.AUDIT_EVIDENCE_DIR,"booking-"+width+".png")});
           }
         }
@@ -271,13 +272,13 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const submitChoice = (whatsappOptIn:boolean,smsOptIn:boolean, email:boolean) => fetch(base + "/api/appointments", { method:"POST",
           headers:{"Content-Type":"application/json","X-Location-Id":String(main),Origin:base},
           body:JSON.stringify({barberId:professional,serviceId:service,startTime:day+"T12:00:00Z",customerName:"QA Consent",
-            customerPhone:"+447700900845",customerEmail:email ? "qa@example.test" : undefined,whatsappOptIn,smsOptIn}) });
+            customerPhone:"+447700900845",customerEmail:email ? "qa@example.test" : undefined,whatsappOptIn,smsOptIn,notificationChoice:whatsappOptIn ? "notify" : "silent"}) });
         assert.equal((await submitChoice(false,true,true)).status,400);
         for (const selected of [false,true]) for (const email of [false,true]) {
           const response=await submitChoice(selected,selected,email);
           assert.equal(response.status,201,await response.clone().text());
           const created=await response.json();
-          assert.deepEqual(await evidence(created.id), [{source:"public_booking",notice_version:"booking_v1",whatsapp_opt_in:selected,sms_opt_in:selected,stamped:true}]);
+          assert.deepEqual(await evidence(created.id), [{source:"public_booking",notice_version:"actions_v2",whatsapp_opt_in:selected,sms_opt_in:selected,stamped:true}]);
           assert.equal(created.whatsappOptIn,selected);
           await db.query("UPDATE appointments SET status='cancelled' WHERE id=$1",[created.id]);
         }
@@ -313,15 +314,14 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         await recoveryPage.goto("/booking?location="+slug+"&barberId="+professional+"&serviceId="+service+"&date="+day+"&time=14:30");
         await recoveryPage.getByPlaceholder("O seu nome").fill("QA Recovery Details");
         await recoveryPage.getByPlaceholder("912 345 678").fill("912345678");
-        await recoveryPage.getByRole("checkbox",{name:/WhatsApp ou SMS/}).check();
-        await recoveryPage.getByRole("button",{name:"Confirmar",exact:true}).click();
+        await recoveryPage.getByRole("button",{name:"Confirmar e receber notificações",exact:true}).click();
         await recoveryPage.getByRole("heading",{name:"Marcação confirmada!",exact:true}).waitFor({timeout:30000});
         assert.ok(await recoveryPage.getByText("QA Serviço · 30 min",{exact:true}).isVisible());
         assert.ok(await recoveryPage.getByText("QA Professional",{exact:true}).isVisible());
         assert.ok(await recoveryPage.getByText("Loja A",{exact:true}).isVisible());
         assert.ok(await recoveryPage.getByText(/15,00\s*€/).isVisible());
         assert.ok(recoveredId);
-        assert.deepEqual(await evidence(recoveredId), [{source:"public_booking",notice_version:"booking_v1",whatsapp_opt_in:true,sms_opt_in:true,stamped:true}]);
+        assert.deepEqual(await evidence(recoveredId), [{source:"public_booking",notice_version:"actions_v2",whatsapp_opt_in:true,sms_opt_in:true,stamped:true}]);
         assert.equal(submissions,1);
         assert.equal((await db.query("SELECT count(*)::int n FROM appointments WHERE customer_name='QA Recovery Details' AND id=$1",[recoveredId])).rows[0].n,1);
         if(process.env.AUDIT_EVIDENCE_DIR) await recoveryPage.screenshot({path:path.join(process.env.AUDIT_EVIDENCE_DIR,"baptista-recovery-mobile.png"),fullPage:true});
