@@ -4,7 +4,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { notificationLabels, notificationOperationsRoute, type NotificationOperation, type NotificationPreference } from "@shared/notification-operations";
 
-type Props = { appointmentId: number; locationId?: number; canEdit: boolean; historyOnly?: boolean };
+type Props = { appointmentId: number; locationId?: number; canEdit: boolean; smsLink?: string; historyOnly?: boolean };
 type Data = { events: NotificationOperation[]; preference: NotificationPreference };
 type Source = "customer_in_person" | "customer_phone" | "customer_written";
 const statusLabels: Record<string, string> = {
@@ -15,8 +15,9 @@ const statusLabels: Record<string, string> = {
 };
 const channels = { whatsapp: "WhatsApp", sms: "SMS", email: "Email", manual: "Contacto manual" };
 
-export function NotificationOperations({ appointmentId, locationId, canEdit, historyOnly = false }: Props) {
-  const [open, setOpen] = useState(false);
+export function NotificationOperations({ appointmentId, locationId, canEdit, smsLink, historyOnly = false }: Props) {
+  const [openedAt, setOpenedAt] = useState<number | null>(null);
+  const open = openedAt !== null;
   const [source, setSource] = useState<Source | "">("");
   const queryClient = useQueryClient();
   const route = notificationOperationsRoute.replace(":id", String(appointmentId));
@@ -43,7 +44,7 @@ export function NotificationOperations({ appointmentId, locationId, canEdit, his
   const preferences = read.data?.preference;
 
   return <details onToggle={event => {
-    if (event.target === event.currentTarget) setOpen(event.currentTarget.open);
+    if (event.target === event.currentTarget) setOpenedAt(event.currentTarget.open ? Date.now() : null);
   }} className="min-w-0 rounded-xl border border-border p-3 text-sm text-foreground">
     <summary className="cursor-pointer font-semibold">{historyOnly ? "Ver comunicações da marcação" : "Histórico de comunicações e preferências"}</summary>
     {read.isLoading && open && <p className="mt-2">A carregar…</p>}
@@ -59,12 +60,20 @@ export function NotificationOperations({ appointmentId, locationId, canEdit, his
         ) : preferences.bookingSmsOptIn === false && preferences.smsOptIn !== false && (
           <p>Esta marcação não autoriza SMS, mesmo que o contacto tenha uma preferência geral.</p>
         )}
+        {/* Never offer the device shortcut from a previously cached permission. */}
+        {smsLink && openedAt !== null && read.dataUpdatedAt >= openedAt && !read.isFetching && !read.isError && !save.isPending && !save.isError
+          && preferences.phoneEligible && preferences.bookingSmsOptIn === true && preferences.smsOptIn !== false
+          && !preferences.silentBooking && (
+          <Button asChild size="sm" variant="outline">
+            <a href={smsLink} data-testid="appointment-open-sms">Abrir SMS no dispositivo</a>
+          </Button>
+        )}
         {canEdit && preferences.version && <div className="mt-2 flex flex-wrap items-end gap-2">
           <label className="grid gap-1">
-            Origem da indicação da pessoa
+            Como é que a cliente indicou a preferência de SMS?
             <select className="max-w-full rounded border border-border bg-background p-1" value={source}
               onChange={event => setSource(event.target.value as Source | "")}>
-              <option value="">Escolher origem</option>
+              <option value="">Selecione uma opção</option>
               <option value="customer_in_person">Presencial</option>
               <option value="customer_phone">Por telefone</option>
               <option value="customer_written">Por escrito</option>

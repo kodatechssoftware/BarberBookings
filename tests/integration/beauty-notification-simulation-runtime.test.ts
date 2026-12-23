@@ -342,6 +342,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await deliveredBooking.click();
     const deliveredDialog = adminPage.getByRole("dialog");
     await deliveredDialog.getByText("Entrega confirmada por WhatsApp", { exact: true }).waitFor();
+    await deliveredDialog.getByText("Ver canais e tentativas", { exact: true }).first().click();
     await deliveredDialog.getByText("Email alternativo dispensado", { exact: true }).waitFor();
     assert.equal(await deliveredDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
     assert.equal(await deliveredDialog.getByTestId("appointment-mark-contacted-phone").count(), 0);
@@ -355,7 +356,7 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await deliveredDialog.getByText(/WhatsApp · Entregue$/).waitFor();
     await confirmationHistory.click();
     assert.equal(preferenceReads, 1, "opening or closing an event does not reload the section");
-    await deliveredDialog.getByLabel("Origem da indicação da pessoa").selectOption("customer_phone");
+    await deliveredDialog.getByLabel("Como é que a cliente indicou a preferência de SMS?").selectOption("customer_phone");
     await deliveredDialog.getByRole("button", { name: "Registar recusa SMS" }).click();
     await deliveredDialog.getByRole("status").getByText("Preferência guardada.").waitFor();
     await deliveredDialog.getByText("Preferência SMS do contacto · Recusado", { exact: true }).waitFor();
@@ -489,11 +490,14 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await fallbackDialog.waitFor({ state: "hidden" });
     await adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 5,/ }).click();
     const dialog = adminPage.getByRole("dialog");
+    await dialog.getByText("Entrega por confirmar", { exact: true }).first().waitFor();
+    await dialog.getByText("Ver canais e tentativas", { exact: true }).first().click();
     await dialog.getByText("SMS a aguardar confirmação de entrega", { exact: true }).waitFor();
     await dialog.getByText("Email a aguardar resultado do SMS", { exact: true }).waitFor();
     assert.equal(await dialog.getByText("Email alternativo pendente", { exact: true }).count(), 0);
     await adminPage.keyboard.press("Escape");
     await adminPage.getByRole("button", { name: /Abrir detalhes.*QA Simulation 4,/ }).click();
+    await dialog.getByText("Ver canais e tentativas", { exact: true }).first().click();
     await dialog.getByText("SMS aceite pelo fornecedor", { exact: true }).waitFor();
     await dialog.getByText("Email a aguardar resultado do SMS", { exact: true }).waitFor();
 
@@ -517,6 +521,21 @@ test("the normal entrypoint isolates the Beauty simulator and exercises the book
     await dialog.getByText("Sem canal de comunicação disponível", { exact: true }).waitFor();
     await dialog.getByText("Assinalar como contactada", { exact: true }).waitFor();
     assert.equal(await dialog.getByTestId("appointment-open-sms").count(), 0);
+    // Dismissing the explicit confirmation must not record a contact or send a message.
+    let confirmedPrompt = false;
+    let contactWrites = 0;
+    adminPage.on("request", request => {
+      if (request.method() === "POST" && /manual-whatsapp|communication-failures/.test(request.url())) contactWrites++;
+    });
+    adminPage.once("dialog", async prompt => {
+      confirmedPrompt = prompt.type() === "confirm" && prompt.message().includes("não envia mensagens");
+      await prompt.dismiss();
+    });
+    await dialog.getByTestId("appointment-mark-contacted-phone").click();
+    assert.ok(confirmedPrompt);
+    assert.equal(contactWrites, 0);
+    assert.equal(await dialog.getByTestId("appointment-mark-contacted-sms").count(), 0);
+    await dialog.getByText("Ver canais e tentativas", { exact: true }).first().click();
     await dialog.getByText("O cliente optou por não receber notificações WhatsApp/SMS nesta marcação.", {exact:true}).first().waitFor();
     if (capture) for (const width of [390, 1366]) {
       await adminPage.setViewportSize({ width, height: 900 });
