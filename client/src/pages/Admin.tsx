@@ -2283,6 +2283,7 @@ export default function Admin() {
       times: initialTimes,
       name: "",
       phone: mode === "manual" ? "" : "900000000",
+      communicationOptIn: false,
       phoneCountryCode: "PT",
       email: "",
       date: date || current.date,
@@ -3256,6 +3257,7 @@ export default function Admin() {
           phone: normalizeManualBookingPhoneForSubmit(blockData.phone, blockData.phoneCountryCode),
           customerEmail: normalizeEmail(blockData.email),
           isManualBooking: true,
+          communicationOptIn: Boolean(blockData.isManualBooking && blockData.communicationOptIn),
           isRecurring: true,
           recurringWeeks: Number(blockData.recurringWeeks),
           recurringMonths: Number(blockData.recurringMonths),
@@ -3307,6 +3309,7 @@ export default function Admin() {
             : (blockData.phone || "900000000"),
           customerEmail: blockData.isManualBooking ? normalizeEmail(blockData.email) : "",
           isManualBooking: blockData.isManualBooking,
+          communicationOptIn: Boolean(blockData.isManualBooking && blockData.communicationOptIn),
           allowOutsideHours: blockData.allowOutsideHours,
           ...(blockData.isManualBooking ? {
             isAlreadyCompleted: blockData.isAlreadyCompleted,

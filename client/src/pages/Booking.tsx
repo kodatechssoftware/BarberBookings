@@ -1,3 +1,4 @@
+import { BookingConsent } from "@/components/BookingConsent";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { BookingPolicies } from "@/components/BookingPolicies";
 import { useEffect, useState, useMemo, useRef, type ReactNode } from "react";
@@ -329,6 +330,7 @@ export default function Booking() {
     [],
   );
   const hasAppliedRequestedLocation = useRef(false);
+  useEffect(() => setWhatsappOptIn(false), [selectedLocationId]);
   const activeLocation = locations.find((location) => location.id === selectedLocationId);
   const hasMultipleLocations = locations.length > 1;
 
@@ -800,7 +802,7 @@ export default function Booking() {
         customerName,
         customerEmail: customerEmail || undefined,
         customerPhone: normalizedPhone,
-        whatsappOptIn,
+        whatsappOptIn, smsOptIn: whatsappOptIn,
       };
       await recovery.submit(input, async () => {
         await createAppointment.mutateAsync(input);
@@ -1419,6 +1421,7 @@ export default function Booking() {
                       countryCode={selectedPhoneCountry}
                       onValueChange={(phone, countryCode) => {
                         setSelectedPhoneCountry(countryCode);
+                        setWhatsappOptIn(false);
                         setCustomerDetails((previous) => ({ ...previous, phone }));
                       }}
                       onBlur={() => markCustomerTouched("phone")}
@@ -1465,10 +1468,7 @@ export default function Booking() {
                       </p>
                     )}
                   </div>
-                  <label className="flex items-start gap-3 rounded-xl border border-border p-3 text-sm text-foreground">
-                    <input type="checkbox" className="mt-1 h-4 w-4 accent-primary" checked={whatsappOptIn} onChange={(event) => setWhatsappOptIn(event.target.checked)} />
-                    <span>Quero receber confirmações, lembretes e alterações da marcação por WhatsApp. <span className="block text-xs text-muted-foreground">Opcional. A marcação pode ser concluída sem esta autorização.</span></span>
-                  </label>
+                  <BookingConsent checked={whatsappOptIn} onChange={setWhatsappOptIn} />
                   <BookingPolicies config={runtimeConfig} />
                 </div>
               </BookingStepContent>

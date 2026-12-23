@@ -1,0 +1,29 @@
+# Autorizações operacionais de marcação
+
+## Texto booking_v1
+
+> Quero receber confirmações, lembretes e alterações da minha marcação por WhatsApp ou SMS.
+>
+> Recomendado para não esquecer a marcação. Sem custos adicionais e sem publicidade. A marcação pode ser concluída sem esta autorização.
+
+O cliente faz uma única escolha facultativa. No Admin, a equipa declara que o cliente autorizou as comunicações desta marcação ou desta série. A caixa começa vazia. A autorização não cobre publicidade. Novas versões do texto que alterem a finalidade ou o âmbito exigem uma nova referência de versão. Manter a redação anterior para auditoria.
+
+## Leitura e revogação
+
+- A tabela privada appointment_channel_consents guarda a decisão inicial na transação da marcação. O instante recorded_at, a origem e a versão identificam a declaração comum aos dois canais. Os valores whatsapp_opt_in e sms_opt_in são independentes. O registo não contém o telefone nem o texto de mensagens.
+- Uma submissão sem o novo campo SMS é tratada como whatsapp_v1. Só uma escolha explícita conjunta pode conceder SMS através do formulário. A ausência de registo anterior à migration preserva as preferências existentes. Não criar autorizações a partir do histórico.
+- O motor consulta a autorização WhatsApp atual e a revisão. Uma troca de número invalida a escolha no número anterior. Para SMS prevalece qualquer recusa do contacto na localização. O Admin mantém a preferência geral separada da decisão da marcação. Registar uma recusa SMS através da ação existente. A revogação WhatsApp deve refletir-se no estado atual da marcação pelo procedimento autorizado, preservando a auditoria. A caixa de outra marcação não é uma revogação global.
+- Mensagens já submetidas não podem ser retiradas por uma alteração posterior. Manter reconciliação, reservas e recibos. Ausências de consentimento e falta de contactos sem falhas efetivas não requerem intervenção. Os limites e diagnósticos financeiros continuam privados.
+- Manter as regras próprias da confirmação agregada de séries. Os lembretes individuais continuam sujeitos às verificações de cada marcação.
+
+## Publicação autorizada futuramente
+
+1. Confirmar o destino, o ledger, os checksums, o papel PostgreSQL da aplicação, as permissões e os controlos de suspensão. Usar a migration 0049 do próprio projeto. Esperado localmente 24 → 25. Não fazer backfill nem reabrir eventos.
+2. Aplicar a migration antes do código. Verificar RLS e acesso do papel legítimo. Evitar coexistência de workers antigos com novas marcações. Suspender temporariamente as novas submissões SMS até à saída da versão antiga e validar o fluxo antes de retomar. Preservar a reconciliação. Manter os canais reais desligados em DEV.
+3. Recuo de código com dados novos exige manter suspensas as submissões SMS. O código antigo desconhece a recusa na marcação e pode voltar a inferir autorização WhatsApp numa criação manual. Restringir esse percurso durante a recuperação e preferir uma correção compatível. Não remover a tabela nem apagar decisões. Confirmar a fila e os recibos antes de retomar.
+
+Referências de integração
+
+- https://business.whatsapp.com/policy
+- https://www.bulkgate.com/en/legal/terms-and-conditions/
+- https://www.bulkgate.com/en/docs/advanced-api/advanced-transactional/2.0/

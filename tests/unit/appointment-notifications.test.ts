@@ -168,7 +168,7 @@ test("administrative cancellation is atomic and repeated or concurrent requests 
   assert.equal(await storage.cancelAppointment(appointment.id, "booked", "cancelled"), undefined);
 });
 
-test("contact-only changes create no event, while a visible change uses post-update contacts", async () => {
+test("contact changes do not transfer WhatsApp consent, while a visible change uses the updated email", async () => {
   const onlyContact = await fixture(true, "old@example.com", false);
   const contactResult = await onlyContact.storage.updateAppointmentWithNotification(onlyContact.appointment.id, {
     customerName: "New name", customerEmail: "new@example.com", customerPhone: "+351920000000",
@@ -191,8 +191,8 @@ test("contact-only changes create no event, while a visible change uses post-upd
     return { sent: true, providerMessageId: "email.updated", errorCode: null };
   };
   assert.equal(await processAppointmentNotification(result.notificationEvent.id, dependencies), "email");
-  assert.equal(whatsappParams.recipient, "+351920000000");
-  assert.equal(whatsappParams.customerName, "New name");
+  assert.equal(whatsappParams, undefined, "a replacement phone has no WhatsApp consent");
+  assert.equal((await visible.storage.getAppointment(visible.appointment.id))?.whatsappOptIn, false);
   assert.equal(emailParams.customerEmail, "new@example.com");
   assert.equal(emailParams.customerName, "New name");
 });
@@ -604,6 +604,18 @@ test("Production policy sends email immediately when WhatsApp is disabled", asyn
   assert.deepEqual(counters, { wa: 0, email: 1 });
   const [event] = await storage.getAppointmentNotificationEvents(appointment.id);
   assert.equal(event.emailStatus, "sent");
+});
+
+test("a series snapshot cannot reinstate WhatsApp after withdrawal", async () => {
+  const { storage, notificationEvent, series } = await recurringFixture(true);
+  const [first] = await storage.getAppointmentSeriesAppointments(series.id);
+  await storage.updateAppointmentWithNotification(first.id, { whatsappOptIn: false, whatsappOptInAt: null }, false);
+  const counters = { wa: 0, email: 0 };
+  const dependencies = deps(storage, accepted("wamid.must-not-send"), counters);
+  dependencies.recurringWhatsappEnabled = true;
+  assert.equal(await processAppointmentNotification(notificationEvent.id, dependencies), "none");
+  assert.deepEqual(counters, { wa: 0, email: 0 });
+  assert.equal((await storage.getAppointmentNotificationEvent(notificationEvent.id))?.errorCode, "STALE_EVENT");
 });
 
 test("recurring WhatsApp remains separately gated and can use Meta only after explicit activation", async () => {

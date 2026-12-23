@@ -193,9 +193,9 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
       start.setUTCHours(11, 0, 0, 0);
       const customerName = "QA Simulation " + suffix;
       const response = await api.post("/api/appointments/block", { data: {
-        startTime:start.toISOString(), name:customerName, customerEmail:suffix === 6 ? undefined : "booking"+suffix+"@example.test",
-        phone:suffix === 6 ? undefined : "+44770090050"+suffix, barberId:1, serviceId:1, serviceMode:"existing",
-        isManualBooking:true,isRecurring:false,allowOutsideHours:false,
+        startTime:start.toISOString(), name:customerName, customerEmail: suffix === 6 || suffix === 8 ? undefined : "booking"+suffix+"@example.test",
+        phone:"+44770090050"+(suffix === 8 ? 1 : suffix), barberId:1, serviceId:1, serviceMode:"existing",
+        isManualBooking:true,communicationOptIn:suffix!==6 && suffix!==7,isRecurring:false,allowOutsideHours:false,
       }});
       assert.equal(response.status(),201,await response.text());
       const { rows:[linked] } = await db.query("SELECT id FROM appointments WHERE customer_name=$1",[customerName]);
@@ -262,6 +262,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     })));
     assert.equal(state.preference.whatsappOptIn, true);
     assert.equal(state.preference.smsOptIn, null);
+    assert.equal(state.preference.bookingSmsOptIn, true);
     assert.ok(state.events.some(event => event.activity.some(step => step.status === "delivered")));
     assert.doesNotMatch(JSON.stringify(state), /contact_key|estimated_cost|monthly|budget|provider_message_id|wamid\./i);
     for (const method of ["GET","PUT"]) {
@@ -329,7 +330,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
     assert.equal(await deliveredDialog.evaluate(dialog => dialog.scrollWidth <= dialog.clientWidth), true);
 
     await deliveredDialog.getByText("Preferências de comunicação", { exact: true }).click();
-    await deliveredDialog.getByText("SMS · Autorizado", { exact: true }).waitFor();
+    await deliveredDialog.getByText("Preferência SMS do contacto · Autorizado", { exact: true }).waitFor();
     const capture = process.env.NOTIFICATION_TEST_SCREENSHOTS;
     if (capture) for (const width of [320,390,1366]) {
       await adminPage.setViewportSize({ width, height: 900 });
@@ -463,6 +464,12 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
         path: path.join(capture, `historico-cliente-${width}.png`), animations: "disabled",
       });
     }
+    const onlyEmail = await book(7, restartedContext.request);
+    const emailOnlyOutcome = await expectOutcome(onlyEmail,"skipped","skipped","sent");
+    assert.equal(emailOnlyOutcome.started_at, null);
+    assert.equal(emailOnlyOutcome.reason, "SMS_OPT_IN_MISSING");
+    const noEmail = await book(8, restartedContext.request);
+    await expectOutcome(noEmail,"failed","delivered","not_needed");
     await stopChild(child);
     await db.query("UPDATE appointment_notification_events SET created_at='2000-01-01' WHERE id=$1", [delivered.event_id]);
     await expectBlocked(simulation, /pre-existing outbox/);
@@ -498,7 +505,7 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
       assert.equal((await restored.request.get("/booking")).status(), 200);
       assert.equal((await restored.request.post("/api/admin/login", { data: { username: "admin", password } })).status(), 200);
       assert.equal((await restored.request.get("/api/admin/appointment-communication/alerts")).status(), 200);
-      assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 24);
+      assert.equal((await normalDb.query("SELECT count(*)::int AS n FROM schema_migrations")).rows[0].n, 25);
       assert.deepEqual(await snapshot(), beforeRollback);
       await restored.close();
     }

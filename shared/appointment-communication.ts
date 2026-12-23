@@ -48,6 +48,7 @@ type AppointmentCommunicationDisplay = AppointmentCommunication & {
   revision?: number;
   whatsappOmission?: AppointmentCommunicationOmission;
   emailOmission?: AppointmentCommunicationOmission;
+  smsOmission?: string;
   activity?: AppointmentCommunicationActivity;
   steps?: NotificationOperation["activity"];
   scheduledWhatsApp?: { at: string; timeZone: string };

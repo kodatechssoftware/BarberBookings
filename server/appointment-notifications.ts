@@ -126,6 +126,7 @@ async function isCurrentRecurringEvent(
     const saved = snapshot.occurrences[index];
     return appointment.id === saved.appointmentId
       && appointment.seriesOccurrenceIndex === saved.occurrenceIndex
+      && (!snapshot.whatsappOptIn || (series.whatsappOptIn && appointment.whatsappOptIn && appointment.customerPhone === snapshot.customerPhone))
       && appointment.status === "booked"
       && new Date(appointment.startTime).getTime() === new Date(saved.startTime).getTime();
   });

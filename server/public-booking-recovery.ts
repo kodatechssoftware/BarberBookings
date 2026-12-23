@@ -128,11 +128,12 @@ export function bookingAttemptKey(header: string | undefined) {
 }
 
 export function bookingRequestHash(token: string, selection: BookingSelection, recipient: {
-  name: string; phone: string; email: string | null; whatsappOptIn: boolean;
+  name: string; phone: string; email: string | null; whatsappOptIn: boolean; smsOptIn?: boolean;
 }) {
   return createHmac("sha256", token).update(JSON.stringify([
     selection.serviceId, selection.barberId, new Date(selection.startTime).toISOString(),
     recipient.name, recipient.phone, recipient.email, recipient.whatsappOptIn,
+    ...(recipient.smsOptIn === undefined ? [] : [recipient.smsOptIn]),
   ])).digest("hex");
 }
 

@@ -1,3 +1,4 @@
+import { recordBookingConsent, type BookingConsent } from "./booking-consent";
 import { withSmsStatuses } from "./notification-sms-status";
 import { withAppointmentResendStatuses } from "./appointment-resend-status";
 import type { ResendAppointmentOutcome } from "@shared/appointment-resend-delivery";
@@ -162,6 +163,7 @@ function customerNoteIdentityWhere(identity: CustomerNoteIdentityInput) {
 
 export type CreateAppointmentStorageRequest = Omit<CreateAppointmentRequest, "whatsappOptIn"> & {
   whatsappOptIn?: boolean;
+  bookingConsent?: BookingConsent;
   locationId?: number;
   cancelToken: string;
   durationMinutes: number;
@@ -1353,7 +1355,7 @@ export class DatabaseStorage implements IStorage {
         appointment.extras ?? [],
       );
       await this.assertNoAppointmentConflict(tx, appointment);
-      const { notificationEventType, reminderAvailableAt, extras: _extras, ...appointmentValues } = appointment;
+      const { notificationEventType, reminderAvailableAt, extras: _extras, bookingConsent, ...appointmentValues } = appointment;
       const notificationRevision = notificationEventType || reminderAvailableAt ? 1 : 0;
       const [newAppointment] = await tx.insert(appointments).values({
         ...appointmentValues,
@@ -1362,6 +1364,7 @@ export class DatabaseStorage implements IStorage {
           ? appointment.whatsappOptInAt ?? new Date()
           : null,
       }).returning();
+      if (bookingConsent) await tx.execute(recordBookingConsent(newAppointment, bookingConsent));
       if (extraSnapshots.length > 0) {
         await tx.insert(appointmentExtras).values(extraSnapshots.map((snapshot) => ({
           ...snapshot,
@@ -1472,6 +1475,10 @@ export class DatabaseStorage implements IStorage {
         if (!current) return undefined;
 
         const { notificationRevision: _ignoredRevision, ...safePatch } = appointment;
+        if (safePatch.customerPhone !== undefined && safePatch.customerPhone !== current.customerPhone) {
+          safePatch.whatsappOptIn = false;
+          safePatch.whatsappOptInAt = null;
+        }
         const changes = getAppointmentUpdateChanges(current, safePatch);
         const currentExtras = extras === undefined
           ? []
@@ -1524,6 +1531,11 @@ export class DatabaseStorage implements IStorage {
           }).where(and(...appointmentConditions)).returning();
           if (!updatedAppointment) return undefined;
           updated = updatedAppointment;
+          if (updated.customerPhone !== current.customerPhone) {
+            await tx.execute(sql`UPDATE ${sql.raw(notificationTable("appointment_channel_consents"))}
+              SET contact_changed_at=clock_timestamp()
+              WHERE appointment_id=${id} AND location_id=${current.locationId} AND contact_changed_at IS NULL`);
+          }
         }
         if (extrasChanged) {
           await tx.delete(appointmentExtras).where(eq(appointmentExtras.appointmentId, id));
@@ -1767,7 +1779,7 @@ export class DatabaseStorage implements IStorage {
         for (let occurrenceIndex = 0; occurrenceIndex < request.appointments.length; occurrenceIndex += 1) {
           const appointment = request.appointments[occurrenceIndex];
           await this.assertNoAppointmentConflict(tx, appointment);
-          const { notificationEventType: _notificationEventType, reminderAvailableAt, ...values } = appointment;
+          const { notificationEventType: _notificationEventType, reminderAvailableAt, bookingConsent, ...values } = appointment;
           const [created] = await tx.insert(appointments).values({
             ...values,
             notificationRevision: reminderAvailableAt ? 1 : 0,
@@ -1775,6 +1787,7 @@ export class DatabaseStorage implements IStorage {
             seriesId: series.id,
             seriesOccurrenceIndex: occurrenceIndex,
           }).returning();
+          if (bookingConsent) await tx.execute(recordBookingConsent(created, bookingConsent));
           createdAppointments.push(created);
           if (reminderAvailableAt) {
             await tx.insert(appointmentNotificationEvents).values({
@@ -3483,6 +3496,10 @@ export class MemoryStorage implements IStorage {
     const current = this.appointments[index];
     if (expectedStatus && current.status !== expectedStatus) return undefined;
     const { notificationRevision: _ignoredRevision, ...safePatch } = appointment;
+    if (safePatch.customerPhone !== undefined && safePatch.customerPhone !== current.customerPhone) {
+      safePatch.whatsappOptIn = false;
+      safePatch.whatsappOptInAt = null;
+    }
     const changes = getAppointmentUpdateChanges(current, safePatch);
     const currentExtras = extras === undefined
       ? []

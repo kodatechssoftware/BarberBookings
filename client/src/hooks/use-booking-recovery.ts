@@ -20,6 +20,7 @@ type BookingInput = {
   customerPhone: string;
   customerEmail?: string;
   whatsappOptIn: boolean;
+  smsOptIn: boolean;
 };
 
 const storageKey = (locationId: number) => `booking-attempt-v1:${locationId}`;

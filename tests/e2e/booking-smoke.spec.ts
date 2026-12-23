@@ -4227,8 +4227,8 @@ test.describe("booking rules", () => {
 
       const dialog = page.getByRole("dialog", { name: "Marcação manual" });
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByText("Este email será utilizado como alternativa para receber confirmações e atualizações da marcação caso o envio por WhatsApp não seja possível.")).toBeVisible();
-      await expect(dialog.getByText("Com um número válido, a confirmação e as atualizações serão enviadas por WhatsApp.")).toBeVisible();
+      await expect(dialog.getByText("O email pode ser utilizado quando não for possível comunicar por WhatsApp ou SMS.")).toBeVisible();
+      await expect(dialog.getByText("Com um número válido, a confirmação e as atualizações serão enviadas por WhatsApp.")).toHaveCount(0);
       await expect(dialog.getByText("As marcações criadas manualmente são confirmadas por email. O WhatsApp só é utilizado quando existe consentimento do cliente.")).toHaveCount(0);
       await expect(dialog.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
       await expect(dialog.getByText("Telemóvel (opcional)")).toBeVisible();
@@ -4238,6 +4238,9 @@ test.describe("booking rules", () => {
       await selectDialogOption(page, dialog, 1, service.name);
       await dialog.getByPlaceholder("João").fill(customerName);
       await dialog.locator("#manual-booking-phone").fill("912695781");
+      const consent = dialog.getByRole("checkbox", { name: /WhatsApp ou SMS/ });
+      await expect(consent).not.toBeChecked();
+      await consent.check();
       await dialog.locator("#manual-booking-email").fill(`  ${customerEmail.toUpperCase()}  `);
       await clickFirstEnabledManualTime(dialog);
       await expectNoHorizontalOverflow(page);
@@ -4269,7 +4272,7 @@ test.describe("booking rules", () => {
     }
   });
 
-  test("automatically stores manual WhatsApp authorization and allows omitting email", async ({ request }) => {
+  test("stores explicit manual communication consent and allows omitting email", async ({ request }) => {
     await loginAdminRequest(request);
     const [barbersResponse, servicesResponse] = await Promise.all([
       request.get("/api/barbers"), request.get("/api/services"),
@@ -4283,7 +4286,7 @@ test.describe("booking rules", () => {
       const response = await request.post("/api/appointments/block", { data: {
         barberId: barber.id, serviceId: service.id, startTime: futureThursdayIso(41, 16, 30),
         name: customerName, phone: "+351912695788", customerEmail: "",
-        whatsappOptIn: false, isManualBooking: true,
+        communicationOptIn: true, isManualBooking: true,
       } });
       expect(response.status(), await response.text()).toBe(201);
 
@@ -4483,7 +4486,7 @@ test.describe("booking rules", () => {
     await expect(dialog).toBeVisible();
   });
 
-  test("automatically stores email and WhatsApp authorization across every recurring manual appointment", async ({ request }) => {
+  test("stores email and explicit communication consent across every recurring manual appointment", async ({ request }) => {
     await loginAdminRequest(request);
     const [barbersResponse, servicesResponse] = await Promise.all([
       request.get("/api/barbers"),
@@ -4506,7 +4509,7 @@ test.describe("booking rules", () => {
           name: customerName,
           phone: "+351912695787",
           customerEmail,
-          whatsappOptIn: false,
+          communicationOptIn: true,
           isManualBooking: true,
           isRecurring: true,
           recurringWeeks: 2,
