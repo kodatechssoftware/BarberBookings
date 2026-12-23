@@ -1,3 +1,4 @@
+import { ServiceDuration, formatServiceDuration } from "@/components/ServiceDuration";
 import { BookingActions } from "@/components/BookingActions";
 import { channelChoice } from "@shared/booking-choice";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
@@ -480,7 +481,7 @@ export default function Booking() {
         <div className="flex min-h-full min-w-0 flex-col justify-between">
           <h3 className="font-bold text-sm md:text-lg text-white leading-tight">{service.name}</h3>
           <p className="mt-1 text-xs md:text-sm text-gray-400 line-clamp-2">{service.description}</p>
-          <p className="mt-3 text-[10px] md:text-xs text-gray-500">{service.duration} min</p>
+          <ServiceDuration minutes={service.duration} className="mt-3" />
         </div>
       </div>
       <div className="self-center text-right pl-2">
@@ -899,7 +900,7 @@ export default function Booking() {
               <dl className="space-y-2 rounded-lg border border-border p-3 text-left text-sm">
                 <div><dt className="text-muted-foreground">Estabelecimento</dt><dd>{receiptDetails?.locationName ?? receiptLocation?.name ?? shopBranding.name}</dd>{(receiptDetails?.locationAddress ?? receiptLocation?.address) && <dd>{receiptDetails?.locationAddress ?? receiptLocation?.address}</dd>}</div>
                 {receiptDetails && <>
-                  <div><dt className="text-muted-foreground">Serviço</dt><dd>{receiptDetails.serviceName} · {receiptDetails.durationMinutes} min</dd></div>
+                  <div><dt className="text-muted-foreground">Serviço</dt><dd>{receiptDetails.serviceName} · {formatServiceDuration(receiptDetails.durationMinutes)}</dd></div>
                   {receiptDetails.professionalName && <div><dt className="text-muted-foreground">Barbeiro</dt><dd>{receiptDetails.professionalName}</dd></div>}
                   <div><dt className="text-muted-foreground">Preço</dt><dd>{bookingCurrency.format(receiptDetails.priceCents / 100)}</dd></div>
                 </>}
@@ -1377,7 +1378,7 @@ export default function Booking() {
                       {selectedDate && format(selectedDate, "dd/MM/yyyy")} às {selectedTime?.replace(":", "h")}
                     </span>
                   </div>
-                  <div className="flex justify-between text-sm"><span className="text-gray-400">Duração:</span><span className="font-medium">{selectedService?.duration} min</span></div>
+                  <div className="flex justify-between text-sm"><span className="text-gray-400">Duração:</span><span className="font-medium">{selectedService && formatServiceDuration(selectedService.duration)}</span></div>
                   <div className="flex justify-between text-lg font-bold text-primary pt-2 border-t border-white/10">
                     <span>Total:</span>
                     <span>{selectedService && bookingCurrency.format(selectedService.price / 100)}</span>
