@@ -91,7 +91,7 @@ test("Barber manages recurring series and scoped occurrence edits on mobile and 
 
   await page.getByRole("button", { name: "Editar ocorrência Renda da barbearia" }).click();
   const dialog = page.getByRole("dialog", { name: "Editar despesa recorrente" });
-  await dialog.getByLabel("Âmbito da alteração").click();
+  await dialog.getByLabel("Que despesas pretende alterar?").click();
   await expect(page.getByRole("option", { name: "Esta e as seguintes" })).toHaveAttribute("data-disabled");
   await page.keyboard.press("Escape");
   await dialog.getByLabel("Valor da ocorrência").fill("475,00");

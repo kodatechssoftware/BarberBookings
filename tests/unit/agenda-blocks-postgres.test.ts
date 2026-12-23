@@ -176,7 +176,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         assert.equal(await page.getByRole("button", { name: /^(Novo bloqueio|Ausência)$/ }).count(), 0);
         await createBlock.click();
         const dialog = page.getByRole("dialog");
-        await dialog.getByLabel("Âmbito").selectOption("shop");
+        await dialog.getByLabel("A quem se aplica o bloqueio?").selectOption("shop");
         const closureDate = new Date(Date.now() + 2 * 86_400_000).toISOString().slice(0, 10);
         const startDay = dialog.getByLabel("Data de início", { exact: true });
         const startHour = dialog.getByLabel("Hora de início", { exact: true });
