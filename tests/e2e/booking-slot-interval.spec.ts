@@ -118,8 +118,8 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   await page.getByRole("button").filter({ hasText: service.name }).first().click();
   await page.getByRole("button", { name: "Seguinte" }).click();
   await expect(page.getByRole("heading", { name: "Selecione a Data" })).toBeVisible();
-  await expect(page.getByRole("button", { name: /^\d{2}:(15|30|45)h$/ })).toHaveCount(0);
-  const firstHourlySlot = page.locator("button:not([disabled])").filter({ hasText: /^\d{2}:00h$/ }).first();
+  await expect(page.getByRole("button", { name: /^\d{2}h(15|30|45)$/ })).toHaveCount(0);
+  const firstHourlySlot = page.locator("button:not([disabled])").filter({ hasText: /^\d{2}h00$/ }).first();
   await expect(firstHourlySlot).toBeVisible();
   await firstHourlySlot.click();
   await page.getByRole("button", { name: "Seguinte" }).click();
@@ -130,7 +130,7 @@ test("60-minute runtime config governs public, Admin, reschedule and recurring t
   const categorizedBookingResponse = page.waitForResponse((response) =>
     response.url().endsWith("/api/appointments") && response.request().method() === "POST",
   );
-  await page.getByRole("button", { name: "Confirmar sem notificações WhatsApp/SMS" }).click();
+  await page.getByRole("button", { name: "Confirmar sem WhatsApp/SMS" }).click();
   const categorizedBooking = await categorizedBookingResponse;
   expect(categorizedBooking.status(), await categorizedBooking.text()).toBe(201);
   expect(await categorizedBooking.json()).toMatchObject({ serviceId: service.id, barberId: barber.id });

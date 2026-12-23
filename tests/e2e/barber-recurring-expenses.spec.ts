@@ -79,11 +79,12 @@ test("Barber manages recurring series and scoped occurrence edits on mobile and 
 
   await loginAdmin(page);
   await page.goto("/admin");
+  await page.getByRole("button", { name: "Menu", exact: true }).click();
   await page.getByRole("tab", { name: "Relatórios", exact: true }).click();
   await expect(page.getByTestId("recurring-expenses-manager")).toBeVisible();
   await page.getByRole("button", { name: "Pausar" }).click();
   const pauseDialog = page.getByRole("dialog", { name: "Pausar recorrência" });
-  await expect(pauseDialog.getByLabel("Data de início da pausa")).toHaveValue(minimumFutureEffectiveFrom);
+  await expect(pauseDialog.getByLabel("Data de início da pausa", { exact: true })).toHaveValue(minimumFutureEffectiveFrom.split("-").reverse().join("/"));
   await pauseDialog.getByRole("button", { name: "Confirmar pausa" }).click();
   await expect.poll(() => mutationBodies.some((entry) => entry.url.endsWith("/api/admin/expense-series/9/state")
     && entry.body.action === "pause" && entry.body.effectiveFrom === minimumFutureEffectiveFrom)).toBe(true);
@@ -100,7 +101,7 @@ test("Barber manages recurring series and scoped occurrence edits on mobile and 
 
   await page.getByTestId("recurring-expense-series-9").getByRole("button", { name: "Editar futuro" }).click();
   const futureDialog = page.getByRole("dialog", { name: "Alterar esta e as ocorrências seguintes" });
-  await futureDialog.getByLabel("Data de efeito da série").fill(futureEffectiveDate);
+  await futureDialog.getByLabel("Data de efeito da série", { exact: true }).fill(futureEffectiveDate);
   await futureDialog.getByLabel("Valor da série").fill("500,00");
   await futureDialog.getByRole("button", { name: "Guardar alteração futura" }).click();
   await expect.poll(() => mutationBodies.some((entry) => entry.url.endsWith("/api/admin/expense-series/9/versions")

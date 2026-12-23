@@ -1,3 +1,4 @@
+import { ScheduleField } from "@/components/ui/schedule-field";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addDays, format, parseISO } from "date-fns";
@@ -471,7 +472,7 @@ function EditAppointmentDialog({
           <div className="grid grid-cols-2 gap-4">
             <div className="space-y-2">
               <Label>Data</Label>
-              <Input type="date" value={dateValue} onChange={(event) => setDateValue(event.target.value)} className="bg-background border-white/10 text-white" />
+              <ScheduleField aria-label="Data" type="date" value={dateValue} onValueChange={(next) => setDateValue(next)} />
             </div>
             <div className="space-y-2">
               <Label>Hora</Label>

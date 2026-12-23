@@ -1,3 +1,4 @@
+import { ScheduleDateTime } from "@/components/ui/schedule-field";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { bookingRecoveryPaths, type BookingMaintenancePhase, type BookingMaintenanceSchedule } from "@shared/public-booking-recovery";
@@ -95,15 +96,15 @@ export function BookingMaintenanceSettings({ locationId, timeZone }: { locationI
         }}>
           <div className="space-y-1">
             <Label htmlFor="booking-warn-at">Mostrar aviso ({timeZone})</Label>
-            <Input required type="datetime-local" id="booking-warn-at" value={warnAt} onChange={(event) => setWarnAt(event.target.value)} />
+            <ScheduleDateTime id="booking-warn-at" label="Mostrar aviso" value={warnAt} onValueChange={setWarnAt} />
           </div>
           <div className="space-y-1">
             <Label htmlFor="booking-stop-at">Suspender novas tentativas</Label>
-            <Input required type="datetime-local" id="booking-stop-at" value={stopAdmissionAt} onChange={(event) => setStopAdmissionAt(event.target.value)} />
+            <ScheduleDateTime id="booking-stop-at" label="Suspender novas tentativas" value={stopAdmissionAt} onValueChange={setStopAdmissionAt} />
           </div>
           <div className="space-y-1">
             <Label htmlFor="booking-close-at">Fechar a marcação online</Label>
-            <Input required type="datetime-local" id="booking-close-at" value={closeAt} onChange={(event) => setCloseAt(event.target.value)} />
+            <ScheduleDateTime id="booking-close-at" label="Fechar a marcação online" value={closeAt} onValueChange={setCloseAt} />
           </div>
           <div className="space-y-1 md:col-span-3">
             <Label htmlFor="booking-maintenance-message">Mensagem para clientes</Label>
