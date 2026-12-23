@@ -240,7 +240,12 @@ async function navigateAgendaToWeek(page: Page, dayKey: string) {
   const directionButton = targetDate >= today ? "Semana seguinte" : "Semana anterior";
 
   for (let attempt = 0; attempt < 80; attempt += 1) {
+    // Wait for the loaded week, including the mobile layout which renders dates as text.
+    const firstDay = page.locator('button[data-testid^="weekly-agenda-day-"]:visible')
+      .or(page.getByTestId("day-agenda-mobile").getByText(/^\d{2}\/\d{2}\/\d{4}$/).filter({ visible:true })).first();
+    const previous = await firstDay.innerText();
     await page.getByRole("button", { name: directionButton }).click();
+    await expect.poll(async () => (await firstDay.innerText()) !== previous).toBe(true);
     if (await targetIsVisible()) {
       return;
     }
@@ -494,10 +499,9 @@ test.describe("public booking flow", () => {
       "Este número permite ao estabelecimento contactar consigo sobre a marcação.",
     )).toBeVisible();
     await expect(page.getByText(/O indicativo é adicionado automaticamente/)).toHaveCount(0);
-    await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).not.toBeChecked();
-    await page.getByRole("checkbox", { name: /WhatsApp/i }).check();
+    await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
     await expect(page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Confirmar" }).click();
+    await page.getByRole("button", { name: "Confirmar e receber notificações" }).click();
 
     const createResponse = await createResponsePromise;
     expect(createResponse.status(), await createResponse.text()).toBe(201);
@@ -538,7 +542,7 @@ test.describe("public booking flow", () => {
       "Este número permite ao estabelecimento contactar consigo sobre a marcação.",
     )).toBeVisible();
     await expect(page.getByText(/O indicativo é adicionado automaticamente/)).toHaveCount(0);
-    await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).not.toBeChecked();
+    await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
 
     let submittedBooking: Record<string, unknown> | undefined;
     await page.route("**/api/appointments", async (route) => {
@@ -554,10 +558,10 @@ test.describe("public booking flow", () => {
     await page.getByPlaceholder("O seu nome").fill("Cliente Sem Email");
     await page.getByPlaceholder("912 345 678").fill("912695761");
     await expect(page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
-    await page.getByRole("button", { name: "Confirmar" }).click();
+    await page.getByRole("button", { name: "Confirmar sem notificações WhatsApp/SMS" }).click();
 
     await expect(page.getByRole("heading", { name: "Marcação confirmada!", exact: true })).toBeVisible();
-    expect(submittedBooking).toMatchObject({ whatsappOptIn: false, customerPhone: "+351912695761" });
+    expect(submittedBooking).toMatchObject({ notificationChoice:"silent", smsOptIn:false, whatsappOptIn: false, customerPhone: "+351912695761" });
     expect(submittedBooking).not.toHaveProperty("customerEmail");
     await expect(page.getByText("A marcação foi registada. Se indicou um canal de comunicação, poderá receber a confirmação por esse canal.")).toBeVisible();
     await expect(page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toBeVisible();
@@ -650,7 +654,7 @@ test.describe("public booking flow", () => {
     const rejectedResponsePromise = page.waitForResponse((response) =>
       response.url().endsWith("/api/appointments") && response.request().method() === "POST",
     );
-    await page.getByRole("button", { name: "Confirmar" }).click();
+    await page.getByRole("button", { name: "Confirmar sem notificações WhatsApp/SMS" }).click();
     const rejectedResponse = await rejectedResponsePromise;
     expect(rejectedResponse.status()).toBe(403);
     await expect(page.getByText("Erro na marcação", { exact: true })).toBeVisible();
@@ -802,7 +806,7 @@ test.describe("public booking flow", () => {
       await page.getByPlaceholder("O seu nome").fill("QA Date selection");
       await page.getByPlaceholder("912 345 678").fill("912345678");
       const commit = page.waitForResponse(response => response.url().endsWith("/api/appointments") && response.request().method()==="POST");
-      await page.getByRole("button", {name:"Confirmar",exact:true}).click();
+      await page.getByRole("button", {name: "Confirmar sem notificações WhatsApp/SMS",exact:true}).click();
       const response = await commit;
       expect(response.status(), await response.text()).toBe(201);
       const appointment = await response.json();
@@ -972,7 +976,7 @@ test.describe("public booking flow", () => {
     await selectPhoneCountry(page, countrySelect, "Espanha", "+34");
     expect((await phoneInput.inputValue()).replace(/\D/g, "")).toBe("912345678");
     await expect(page.getByPlaceholder("612 34 56 78")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Confirmar" })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Confirmar sem notificações WhatsApp/SMS" })).toHaveCount(1);
     await expectNoHorizontalOverflow(page);
   });
 
@@ -1020,7 +1024,7 @@ test.describe("public booking flow", () => {
     const bookingDate = dateKeyFromIso(futureThursdayIso(9, 15, 30));
     await page.goto(`/book?barberId=1&serviceId=1&date=${bookingDate}&time=15:30`);
 
-    await page.getByRole("button", { name: "Confirmar" }).click();
+    await page.getByRole("button", { name: "Confirmar sem notificações WhatsApp/SMS" }).click();
     await expect(page.getByText("Indique o nome para a marcação.")).toBeVisible();
     await expect(page.getByText("Indique o telemóvel para confirmarmos a marcação.")).toBeVisible();
 
@@ -4215,8 +4219,8 @@ test.describe("booking rules", () => {
       await barbersResponse.json(),
       await servicesResponse.json(),
     );
-    const customerName = `Manual Email QA ${Date.now()}`;
-    const customerEmail = `manual-email-${Date.now()}@example.com`;
+    const customerName = `QA Agenda ${Date.now() % 10000}`;
+    const customerEmail = `qa${Date.now() % 10000}@example.test`;
     let appointmentId: number | undefined;
 
     try {
@@ -4227,7 +4231,7 @@ test.describe("booking rules", () => {
 
       const dialog = page.getByRole("dialog", { name: "Marcação manual" });
       await expect(dialog).toBeVisible();
-      await expect(dialog.getByText("O email pode ser utilizado quando não for possível comunicar por WhatsApp ou SMS.")).toBeVisible();
+      await expect(dialog.getByText("O cliente pode receber emails sobre a marcação em qualquer das opções.")).toBeVisible();
       await expect(dialog.getByText("Com um número válido, a confirmação e as atualizações serão enviadas por WhatsApp.")).toHaveCount(0);
       await expect(dialog.getByText("As marcações criadas manualmente são confirmadas por email. O WhatsApp só é utilizado quando existe consentimento do cliente.")).toHaveCount(0);
       await expect(dialog.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
@@ -4238,13 +4242,30 @@ test.describe("booking rules", () => {
       await selectDialogOption(page, dialog, 1, service.name);
       await dialog.getByPlaceholder("João").fill(customerName);
       await dialog.locator("#manual-booking-phone").fill("912695781");
-      const consent = dialog.getByRole("checkbox", { name: /WhatsApp ou SMS/ });
-      await expect(consent).not.toBeChecked();
-      await consent.check();
+      const notify = dialog.getByRole("button", { name: "Criar marcação e enviar notificações" });
+      const silent = dialog.getByRole("button", { name: "Criar marcação sem notificações WhatsApp/SMS" });
+      await expect(silent).toBeVisible();
       await dialog.locator("#manual-booking-email").fill(`  ${customerEmail.toUpperCase()}  `);
       await clickFirstEnabledManualTime(dialog);
       await expectNoHorizontalOverflow(page);
-      await dialog.getByRole("button", { name: "Criar marcação" }).click();
+      for (const width of [320,390,1366]) {
+        await page.setViewportSize({width,height:900});
+        await expect(notify).toBeEnabled();
+        for (const button of [notify,silent]) {
+          await expect.poll(() => button.evaluate(el => {
+            const rect=el.getBoundingClientRect();
+            return rect.left >= 0 && rect.right <= innerWidth+1 && rect.top >= 0 && rect.bottom <= innerHeight+1
+              && el.scrollWidth <= el.clientWidth+1 && el.scrollHeight <= el.clientHeight+1
+              ? "visible" : [innerWidth,rect.toJSON(),el.clientWidth,el.clientHeight,el.scrollWidth,el.scrollHeight];
+          })).toEqual("visible");
+        }
+        if (process.env.AUDIT_EVIDENCE_DIR) {
+          await expect(page.getByText("Login efetuado com sucesso", {exact:true})).toHaveCount(0, {timeout:10000});
+          await dialog.locator("#manual-booking-email").evaluate(el=>el.scrollIntoView({block:"center"}));
+          await dialog.screenshot({path:process.env.AUDIT_EVIDENCE_DIR + "/manual-" + width + ".png",animations:"disabled"});
+        }
+      }
+      await notify.click();
       await expect(dialog).not.toBeVisible();
 
       const appointmentsResponse = await request.get("/api/appointments");
@@ -4286,7 +4307,7 @@ test.describe("booking rules", () => {
       const response = await request.post("/api/appointments/block", { data: {
         barberId: barber.id, serviceId: service.id, startTime: futureThursdayIso(41, 16, 30),
         name: customerName, phone: "+351912695788", customerEmail: "",
-        communicationOptIn: true, isManualBooking: true,
+        notificationChoice: "notify", isManualBooking: true,
       } });
       expect(response.status(), await response.text()).toBe(201);
 
@@ -4478,7 +4499,7 @@ test.describe("booking rules", () => {
     await dialog.locator("#manual-booking-phone").fill("912695783");
     await dialog.locator("#manual-booking-email").fill("email-invalido");
     await clickFirstEnabledManualTime(dialog);
-    await dialog.getByRole("button", { name: "Criar marcação" }).click();
+    await dialog.getByTestId("appointment-block-submit").click();
     await expect(dialog.locator("#manual-booking-email")).toHaveAttribute("aria-invalid", "true");
     await expect(dialog.locator("#manual-booking-email-error")).toHaveText(
       "Introduza um email válido, por exemplo cliente@email.com.",
@@ -4509,7 +4530,7 @@ test.describe("booking rules", () => {
           name: customerName,
           phone: "+351912695787",
           customerEmail,
-          communicationOptIn: true,
+          notificationChoice: "notify",
           isManualBooking: true,
           isRecurring: true,
           recurringWeeks: 2,
@@ -4612,7 +4633,7 @@ test.describe("booking rules", () => {
       await dialog.locator("#manual-booking-phone").fill("912695786");
       await dialog.locator("#manual-booking-email").fill(email.toUpperCase());
       await clickFirstEnabledManualTime(dialog);
-      await dialog.getByRole("button", { name: "Criar marcação" }).click();
+      await dialog.getByTestId("appointment-block-submit").click();
 
       const warning = page.getByRole("alertdialog", { name: "Cliente na blacklist" });
       await expect(warning).toBeVisible();
@@ -7858,6 +7879,7 @@ test.describe("admin mutation pending states", () => {
     const createButton = manualDialog.getByTestId("appointment-block-submit");
     await createButton.evaluate((button) => {
       (button as HTMLButtonElement).click();
+      button.closest('[role="group"]')?.querySelector("button")?.click();
       (button as HTMLButtonElement).click();
     });
     await expect(createButton).toBeDisabled();

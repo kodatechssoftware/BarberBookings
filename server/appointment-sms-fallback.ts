@@ -60,6 +60,7 @@ type LockedEvent = {
   event_type: AppointmentCommunicationEventType;
   event_revision: number;
   booking_sms: boolean | null;
+  silent_booking: boolean;
   event_created: Date;
   start_time: Date;
   available_at: Date;
@@ -145,6 +146,8 @@ async function lockEvent(client: PoolClient, id: number) {
 async function readEvent(client: PoolClient, id: number) {
   const result = await client.query<LockedEvent>(`
     SELECT e.id, e.appointment_id, a.location_id, e.event_type, e.event_revision,
+      consent.location_id=a.location_id AND consent.selected_action='silent'
+        AND consent.contact_changed_at IS NULL AS silent_booking,
       CASE WHEN consent.contact_changed_at IS NOT NULL OR consent.location_id <> a.location_id
         THEN false ELSE consent.sms_opt_in END AS booking_sms,
       e.created_at AT TIME ZONE 'UTC' AS event_created, e.available_at AT TIME ZONE 'UTC' AS available_at,
@@ -385,7 +388,7 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
       const key = recipient && provider.supportsRecipient?.(recipient) !== false ? smsContactKey(policy, recipient) : null;
       const body = eligibleType ? message(event) : undefined;
       const segments = body ? measureSmsSegments(body).segments : 0;
-      let reason = !eligibleType ? "EVENT_TYPE_DISABLED" : segments !== 1 ? "SMS_CONTENT_DOES_NOT_FIT" : !key ? "PHONE_INELIGIBLE" :
+      let reason = event.silent_booking ? "SMS_BOOKING_DECLINED" : !eligibleType ? "EVENT_TYPE_DISABLED" : segments !== 1 ? "SMS_CONTENT_DOES_NOT_FIT" : !key ? "PHONE_INELIGIBLE" :
         !await hasPreference(client, event, key) ? "SMS_OPT_IN_MISSING" : null;
       const { rows: [{ month }] } = await client.query<{ month: string }>(
         `SELECT to_char(timezone($1, $2::timestamptz), 'YYYY-MM-01') AS month`, [policy.businessTimeZone ?? "Europe/Lisbon", at],

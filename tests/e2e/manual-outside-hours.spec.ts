@@ -830,7 +830,7 @@ test.describe.serial("manual outside-hours appointment terms", () => {
     });
     await dialog.getByLabel("Nome do cliente", { exact: true }).fill(`Normal mobile ${Date.now()}`);
     await clickFirstEnabledManualTime(dialog);
-    await dialog.getByRole("button", { name: "Criar marcação" }).click();
+    await dialog.getByTestId("appointment-block-submit").click();
     await expect(dialog).not.toBeVisible();
     expect(submittedPayload).toMatchObject({
       serviceId: service.id,

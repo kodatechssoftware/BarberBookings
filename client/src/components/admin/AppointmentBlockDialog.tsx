@@ -1,4 +1,4 @@
-import { BookingConsent } from "@/components/BookingConsent";
+import { BookingActions } from "@/components/BookingActions";
 import { useEffect, useState, type Dispatch, type SetStateAction } from "react";
 import { format, startOfToday } from "date-fns";
 import { pt } from "date-fns/locale";
@@ -58,7 +58,7 @@ type AppointmentBlockDialogProps = {
   bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
   isCheckingAvailability?: boolean;
   canCreateAsCompleted: boolean;
-  onSubmit: () => void;
+  onSubmit: (notify?: boolean) => Promise<void>;
   isSubmitting?: boolean;
 };
 
@@ -188,6 +188,27 @@ export function AppointmentBlockDialog({
         ? blockData.times.filter((selectedTime) => selectedTime !== time)
         : [...blockData.times, time],
     });
+  };
+
+  const unavailable =
+    isSubmitting ||
+    isCheckingAvailability ||
+    !blockData.barberId ||
+    blockData.times.length === 0 ||
+    (blockData.isManualBooking && blockData.times.length !== 1) ||
+    (blockData.isAlreadyCompleted && blockData.paymentMethod === "pending") ||
+    (blockData.isManualBooking && (!blockData.hasSpecialTerms || blockData.serviceMode === "existing") && !blockData.serviceId) ||
+    (blockData.isManualBooking && blockData.hasSpecialTerms && blockData.serviceMode === "custom" && !blockData.customServiceName.trim());
+
+  const submit = async (notify?: boolean) => {
+    if (blockData.isManualBooking) setIsEmailTouched(true);
+    if (incompleteVariableExtra) {
+      setIsExtrasOpen(true);
+      window.setTimeout(() => {
+        document.getElementById(`manual-booking-extra-amount-${incompleteVariableExtra.id}`)?.focus();
+      }, 0);
+    }
+    await onSubmit(notify);
   };
 
   return (
@@ -853,7 +874,7 @@ export function AppointmentBlockDialog({
                     value={blockData.phone}
                     countryCode={blockData.phoneCountryCode}
                     onValueChange={(phone, countryCode) => {
-                      onBlockDataChange({ ...blockData, communicationOptIn: false, phone, phoneCountryCode: countryCode });
+                      onBlockDataChange({ ...blockData, phone, phoneCountryCode: countryCode });
                     }}
                     countryAriaLabel="País do telemóvel da marcação manual"
                     autoComplete="tel"
@@ -861,9 +882,6 @@ export function AppointmentBlockDialog({
                     countryButtonClassName="text-primary"
                     inputClassName="text-white"
                   />
-                  {blockData.phone.trim() && <BookingConsent manual series={blockData.isRecurring}
-                    checked={Boolean(blockData.communicationOptIn)}
-                    onChange={(communicationOptIn) => onBlockDataChange({ ...blockData, communicationOptIn })} />}
                 </div>
               )}
             </div>
@@ -888,52 +906,29 @@ export function AppointmentBlockDialog({
                   )}
                   placeholder="exemplo@email.com"
                   aria-invalid={showEmailError}
-                  aria-describedby={showEmailError ? "manual-booking-email-error" : "manual-booking-email-help"}
+                  aria-describedby={showEmailError ? "manual-booking-email-error" : undefined}
                 />
-                {showEmailError ? (
+                {showEmailError && (
                   <p id="manual-booking-email-error" className="text-xs font-medium text-red-400">
                     {emailValidationMessage}
-                  </p>
-                ) : (
-                  <p id="manual-booking-email-help" className="text-xs leading-relaxed text-gray-400">
-                    O email pode ser utilizado quando não for possível comunicar por WhatsApp ou SMS.
                   </p>
                 )}
               </div>
             )}
           </div>
         </div>
-        <div className="border-t border-white/10 bg-card/95 px-5 py-4 sm:px-6">
-          <Button
-            data-testid="appointment-block-submit"
-            type="button"
-            variant="gold"
-            className="h-12 w-full rounded-xl text-base font-bold"
-            disabled={
-              isSubmitting ||
-              isCheckingAvailability ||
-              !blockData.barberId ||
-              blockData.times.length === 0 ||
-              (blockData.isManualBooking && blockData.times.length !== 1) ||
-              (blockData.isAlreadyCompleted && blockData.paymentMethod === "pending") ||
-              (blockData.isManualBooking && (!blockData.hasSpecialTerms || blockData.serviceMode === "existing") && !blockData.serviceId) ||
-              (blockData.isManualBooking && blockData.hasSpecialTerms && blockData.serviceMode === "custom" && !blockData.customServiceName.trim())
-            }
-            onClick={() => {
-              if (blockData.isManualBooking) setIsEmailTouched(true);
-              if (incompleteVariableExtra) {
-                setIsExtrasOpen(true);
-                window.setTimeout(() => {
-                  document.getElementById(`manual-booking-extra-amount-${incompleteVariableExtra.id}`)?.focus();
-                }, 0);
-              }
-              onSubmit();
-            }}
-          >
-            {isSubmitting
-              ? blockData.isManualBooking ? "A criar marcação..." : "A guardar ausência..."
-              : blockData.isManualBooking ? "Criar marcação" : "Guardar ausência"}
-          </Button>
+        <div className="max-h-[48dvh] overflow-y-auto border-t border-border bg-card px-4 py-3 sm:px-6">
+          {blockData.isManualBooking && !blockData.isAlreadyCompleted ? (
+            <BookingActions mode={blockData.isRecurring ? "series" : "manual"}
+              busy={isSubmitting} disabled={unavailable} hasPhone={Boolean(blockData.phone.trim())}
+              onChoose={submit} />
+          ) : (
+            <Button data-testid="appointment-block-submit" type="button" variant="gold"
+              className="h-12 w-full rounded-xl font-bold" disabled={unavailable}
+              onClick={() => void submit()}>
+              {blockData.isManualBooking ? "Criar marcação" : "Guardar ausência"}
+            </Button>
+          )}
         </div>
         <MutationPendingOverlay
           active={isSubmitting}
