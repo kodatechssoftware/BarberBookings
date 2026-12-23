@@ -7,9 +7,10 @@ import {
   type AppointmentServiceScheduleEntry,
 } from "@shared/appointment-service-schedule";
 
-export function AppointmentServiceSchedule({ services, timeZone, showTotal = true, showDuration = true, label = "Horários dos serviços" }: {
+export function AppointmentServiceSchedule({ services, timeZone, formatDuration = formatAppointmentDuration, showTotal = true, showDuration = true, label = "Horários dos serviços" }: {
   services: AppointmentServiceScheduleEntry<string | Date>[];
   timeZone?: string;
+  formatDuration?: (minutes: number) => string;
   showTotal?: boolean;
   showDuration?: boolean;
   label?: string;
@@ -22,9 +23,9 @@ export function AppointmentServiceSchedule({ services, timeZone, showTotal = tru
     {summary.modeLabel && <div className="space-y-1 text-xs text-muted-foreground">
       <p className="font-medium">{summary.modeLabel}</p>
       {showDuration && (separated ? <>
-        <p>Tempo de atendimento: <strong>{formatAppointmentDuration(summary.totalServiceMinutes)}</strong></p>
-        {summary.period && <p>Do primeiro ao último serviço: <strong>{formatRange(summary.period.start, summary.period.end)} ({formatAppointmentDuration(summary.period.durationMinutes)})</strong></p>}
-      </> : <p>Duração da marcação: <strong>{formatAppointmentDuration(summary.appointmentDurationMinutes)}</strong></p>)}
+        <p>Tempo de atendimento: <strong>{formatDuration(summary.totalServiceMinutes)}</strong></p>
+        {summary.period && <p>Do primeiro ao último serviço: <strong>{formatRange(summary.period.start, summary.period.end)} ({formatDuration(summary.period.durationMinutes)})</strong></p>}
+      </> : <p>Duração da marcação: <strong>{formatDuration(summary.appointmentDurationMinutes)}</strong></p>)}
     </div>}
     <ul className="divide-y divide-border rounded-lg border border-border bg-background/50" aria-label={label}>
       {services.map((service, index) => {
@@ -35,14 +36,14 @@ export function AppointmentServiceSchedule({ services, timeZone, showTotal = tru
         const gap = start && summary.gaps.find((interval) => +interval.end === +start);
         return <Fragment key={index}>
           {gap && <li className="bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground">
-            <strong>Intervalo livre:</strong> {formatRange(gap.start, gap.end)} ({formatAppointmentDuration((+gap.end - +gap.start) / 60_000)})
+            <strong>Intervalo livre:</strong> {formatRange(gap.start, gap.end)} ({formatDuration((+gap.end - +gap.start) / 60_000)})
           </li>}
           <li className="flex items-start justify-between gap-2 px-3 py-2">
           <div className="min-w-0">
             <p className="break-words font-semibold">{service.name}</p>
             <p className="mt-0.5 break-words text-xs text-muted-foreground">
               {service.professionalName && <><span>{service.professionalName}</span> · </>}
-              {inParallel && "em simultâneo · "}{formatAppointmentDuration(service.durationMinutes)}
+              {inParallel && "em simultâneo · "}{formatDuration(service.durationMinutes)}
               {start && end && <> · <span className="whitespace-nowrap font-medium">
                 <time dateTime={start.toISOString()}>{formatServiceScheduleClock(start, timeZone)}</time>
                 {"–"}{formatServiceScheduleClock(end, timeZone)}

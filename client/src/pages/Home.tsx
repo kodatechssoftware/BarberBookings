@@ -1,3 +1,4 @@
+import { ServiceDuration } from "@/components/ServiceDuration";
 import { professionalBookingHref, serviceBookingHref } from "@/lib/public-booking-link";
 import { normalizeSupportedPhone } from "@shared/phone-countries";
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -422,8 +423,8 @@ export default function Home() {
                             {new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(service.price / 100)}
                           </p>
                         </div>
-                                                <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
-                          <p className="text-xs font-medium text-muted-foreground">{service.duration < 60 ? `${service.duration} min` : `${Math.floor(service.duration / 60)}h${service.duration % 60 ? String(service.duration % 60).padStart(2, "0") : ""}`}</p>
+                        <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
+                          <ServiceDuration minutes={service.duration} />
                           <Link href={serviceBookingHref(service.id, selectedLocation.slug)} aria-label={`Marcar ${service.name}`} className="inline-flex min-h-10 items-center text-sm font-semibold text-primary hover:underline">Marcar</Link>
                         </div>
                       </article>

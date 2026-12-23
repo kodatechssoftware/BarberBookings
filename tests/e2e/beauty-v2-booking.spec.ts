@@ -316,7 +316,7 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await page.getByRole("option", { name: "Beatriz" }).click();
     await expect(page.getByRole("radio", { name: /Consecutivos/ })).toBeChecked();
     await expect(page.getByRole("radio", { name: /Em horários separados/ })).toHaveCount(0);
-    await expect(page.getByText("Duração prevista: 1h15")).toBeVisible();
+    await expect(page.getByText("Duração prevista: 1 h 15 min")).toBeVisible();
     await page.getByRole("button", { name: /10:00/ }).click();
     const schedule = page.getByTestId("appointment-service-schedule");
     await expect(schedule).toContainText("Serviços consecutivos");
@@ -328,7 +328,7 @@ test("Beauty v2 public flow submits a multi-service request without claiming con
     await expect(page.getByTestId("parallel-service-plan").getByText("Ao mesmo tempo", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: /10:00/ }).click();
     await expect(schedule).toContainText("Em simultâneo");
-    await expect(schedule).not.toContainText("1h15");
+    await expect(schedule).not.toContainText("1 h 15 min");
     await page.getByLabel("Nome *").fill("Cliente QA");
     await page.getByLabel("Telemóvel *").fill("912345678");
     await expect(page.getByRole("checkbox", {name:/WhatsApp/})).toHaveCount(0);

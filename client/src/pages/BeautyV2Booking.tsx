@@ -43,7 +43,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { getActiveLocationId, locationHeaders, setActiveLocationId } from "@/lib/location-context";
 import { canBarberPerformService } from "@/lib/availability";
 import { cn } from "@/lib/utils";
-import { formatAppointmentDuration } from "@/lib/appointment-duration";
+import { ServiceDuration, formatServiceDuration } from "@/components/ServiceDuration";
 import { DEFAULT_PHONE_COUNTRY, isValidPhoneForCountry, toStoredPhone, type PhoneCountryCode } from "@shared/phone-countries";
 import { useBeautyV2Features, type BeautyV2PublicFeatures } from "@/hooks/use-beauty-v2";
 import {
@@ -436,7 +436,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           {submitted.location && <div><p className="font-semibold">{submitted.location.name}</p><p className="text-sm text-muted-foreground">{submitted.location.address}</p></div>}
           {submitted.status !== "pending" && <p className="text-sm font-medium">Horário originalmente pedido. Consulte o comprovativo para o horário definitivo.</p>}
           {submitted.services[0]?.startTime && <p className="text-sm font-semibold">{new Intl.DateTimeFormat("pt-PT", { dateStyle: "long", timeZone: submitted.location?.timezone ?? "Europe/Lisbon" }).format(new Date(submitted.services[0].startTime))}</p>}
-          <AppointmentServiceSchedule services={submitted.services} timeZone={submitted.location?.timezone ?? "Europe/Lisbon"} />
+          <AppointmentServiceSchedule formatDuration={formatServiceDuration} services={submitted.services} timeZone={submitted.location?.timezone ?? "Europe/Lisbon"} />
         </section>
         {submitted.receipt && <div className="space-y-2 print:hidden">
           <Button asChild><a href={appointmentReceiptHref(submitted.receipt.token)}>Consultar pedido</a></Button>
@@ -511,8 +511,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-primary text-sm font-bold text-primary-foreground">{index + 1}</span>
                 <div className="min-w-0 flex-1">
                   <strong className="block text-base leading-tight text-foreground">{service?.name}</strong>
-                  <div className="mt-2 flex flex-wrap gap-2 text-xs font-medium text-muted-foreground">
-                    {service && <span className="rounded-full border border-border bg-card px-2.5 py-1">{formatAppointmentDuration(service.duration)}</span>}
+                  <div className="mt-2 flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
+                    {service && <ServiceDuration minutes={service.duration} className="rounded-full border border-border bg-card px-2.5 py-1" />}
                     <span className="rounded-full border border-border bg-card px-2.5 py-1">{service ? money(service.price) : ""}</span>
                   </div>
                 </div>
@@ -565,8 +565,8 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             <span className="min-w-0">
               <strong className="block text-base leading-tight text-foreground">{service.name}</strong>
               {service.description && <small className="mt-1 line-clamp-2 block text-sm leading-snug text-muted-foreground">{service.description}</small>}
-              <span className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs font-semibold text-foreground">
-                <span>{formatAppointmentDuration(service.duration)}</span><span>{money(service.price)}</span>
+              <span className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm font-semibold text-foreground">
+                <ServiceDuration minutes={service.duration} /><span>{money(service.price)}</span>
               </span>
             </span>
             <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full border border-primary/35 bg-primary/10 text-primary transition group-hover:bg-primary group-hover:text-primary-foreground" aria-hidden="true">
@@ -661,7 +661,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                       <span className="min-w-0 flex-1 text-sm">
                         <span className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
                           <strong className="text-foreground">{option.label}</strong>
-                          {option.duration != null && <span className="text-xs font-bold text-muted-foreground">{formatAppointmentDuration(option.duration)}</span>}
+                          {option.duration != null && <span className="text-xs font-bold text-muted-foreground">{formatServiceDuration(option.duration)}</span>}
                         </span>
                         <span className="block text-xs text-muted-foreground">{option.description}</span>
                       </span>
@@ -692,7 +692,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                 tone="error"
               /> : flexible && preview?.flexiblePlans ? (preview.flexiblePlans.length ? <div className="grid gap-2" role="region" aria-label="Horários com profissionais atribuídos">
                 {preview.flexiblePlans.map(plan=><button type="button" key={flexiblePlanKey(plan)} aria-pressed={flexibleKey===flexiblePlanKey(plan)} className={cn("rounded-xl border p-3 text-left",flexibleKey===flexiblePlanKey(plan)?"border-primary bg-primary/10":"border-border bg-card")} onClick={()=>{setFlexibleKey(flexiblePlanKey(plan));setStartTime(plan.startTime);setSegmentStarts(plan.segmentStarts);setLostSlot(null);}}>
-                  <span className="font-semibold">{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.startTime))} · {formatAppointmentDuration(plan.durationMinutes)}</span>
+                  <span className="font-semibold">{new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.startTime))} · {formatServiceDuration(plan.durationMinutes)}</span>
                   {plan.segments.map((segment,index)=><span key={index} className="block text-xs text-muted-foreground">{segment.serviceName} · {visibleBarbers.find(person=>person.id===segment.barberId)?.name??"Profissional"} · {new Intl.DateTimeFormat("pt-PT",{timeZone:preview.timeZone,hour:"2-digit",minute:"2-digit"}).format(new Date(plan.segmentStarts[index]))}</span>)}
                 </button>)}
               </div> : <PanelMessage icon={<Clock className="h-5 w-5"/>} title={requestCopy.schedule.emptyTitle} description={preview.searchLimited?"Não foi encontrado um plano neste conjunto de combinações. Experimente escolher uma profissional ou outra data.":requestCopy.schedule.emptyDescription}/>) : separatedPreview ? <SeparatedServiceTimes availability={separatedPreview} values={segmentStarts} onChange={setSegmentStarts} disabled={submitting} />
@@ -720,12 +720,12 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             {activeLocation && selectedStart && <div className="rounded-xl border border-border px-4 py-2 text-sm" aria-label="Estabelecimento selecionado"><p className="font-semibold break-words">{activeLocation.name}</p><p className="text-muted-foreground break-words">{activeLocation.address}</p></div>}
             {flexible&&individualStarts&&<p className="text-xs text-muted-foreground">Escolha um plano completo. Para definir individualmente as horas de cada serviço, selecione os profissionais.</p>}
             {flexible&&preview?.searchLimited&&<p role="status" className="text-xs text-muted-foreground">São apresentados os planos disponíveis encontrados. Pode selecionar uma profissional para procurar outras combinações.</p>}
-            {flexible&&selectedFlexiblePlan&&preview&&<AppointmentServiceSchedule timeZone={preview.timeZone} services={selectedFlexiblePlan.segments.map((segment,index)=>({...segment,name:segment.serviceName,professionalName:visibleBarbers.find(person=>person.id===segment.barberId)?.name,startTime:selectedFlexiblePlan.segmentStarts[index]}))}/>}
+            {flexible&&selectedFlexiblePlan&&preview&&<AppointmentServiceSchedule formatDuration={formatServiceDuration} timeZone={preview.timeZone} services={selectedFlexiblePlan.segments.map((segment,index)=>({...segment,name:segment.serviceName,professionalName:visibleBarbers.find(person=>person.id===segment.barberId)?.name,startTime:selectedFlexiblePlan.segmentStarts[index]}))}/>}
             {!flexible && preview && !individualStarts && <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-secondary/55 px-4 py-3 text-sm text-secondary-foreground">
-              <span>{requestCopy.schedule.totalDuration}: <strong>{formatAppointmentDuration(preview.durationMinutes)}</strong></span>
+              <span>{requestCopy.schedule.totalDuration}: <strong>{formatServiceDuration(preview.durationMinutes)}</strong></span>
               <span>{requestCopy.schedule.totalPrice}: <strong className="text-primary">{money(preview.totalPriceCents)}</strong></span>
             </div>}
-            {!flexible && !individualStarts && preview && selectedStart && <AppointmentServiceSchedule showTotal={false} showDuration={false}
+            {!flexible && !individualStarts && preview && selectedStart && <AppointmentServiceSchedule formatDuration={formatServiceDuration} showTotal={false} showDuration={false}
               timeZone={preview.timeZone} services={preview.segments.map((segment) => ({
                 ...segment, name: segment.serviceName,
                 professionalName: visibleBarbers.find(({ id }) => id === segment.barberId)?.name,

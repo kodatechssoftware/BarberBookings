@@ -1,3 +1,4 @@
+import { formatServiceDuration } from "@/components/ServiceDuration";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { professionalBookingHref } from "@/lib/public-booking-link";
 import { useEffect } from "react";
@@ -126,7 +127,7 @@ export default function TeamProfile({ slug, legacyIdentifier = false }: { slug: 
                 <div className="mt-3 flex flex-wrap gap-2 sm:mt-4">
                   {profile.services.map((service) => (
                     <span key={service.id} className="rounded-full border border-primary/30 bg-primary/10 px-3 py-2 text-sm font-medium text-foreground">
-                      {service.name} · {service.duration} min
+                      {service.name} · {formatServiceDuration(service.duration)}
                     </span>
                   ))}
                 </div>

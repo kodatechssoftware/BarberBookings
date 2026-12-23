@@ -1,3 +1,4 @@
+import { ServiceDuration, formatServiceDuration } from "@/components/ServiceDuration";
 import { BookingActions } from "@/components/BookingActions";
 import { channelChoice } from "@shared/booking-choice";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
@@ -473,7 +474,7 @@ function LegacyBooking() {
         <div className="flex min-h-full min-w-0 flex-col justify-between">
           <h3 className="font-bold text-sm md:text-lg text-white leading-tight">{service.name}</h3>
           <p className="mt-1 text-xs md:text-sm text-gray-400 line-clamp-2">{service.description}</p>
-          <p className="mt-3 text-[10px] md:text-xs text-gray-500">{service.duration} min</p>
+          <ServiceDuration minutes={service.duration} className="mt-3" />
         </div>
       </div>
       <div className="self-center text-right pl-2">
@@ -1329,7 +1330,7 @@ function LegacyBooking() {
                       {selectedDate && format(selectedDate, "dd/MM/yyyy")} às {selectedTime}h
                     </span>
                   </div>
-                  <div className="flex justify-between text-sm"><span className="text-gray-400">Duração:</span><span className="font-medium">{selectedService?.duration} min</span></div>
+                  <div className="flex justify-between text-sm"><span className="text-gray-400">Duração:</span><span className="font-medium">{selectedService && formatServiceDuration(selectedService.duration)}</span></div>
                   <div className="flex justify-between text-lg font-bold text-primary pt-2 border-t border-white/10">
                     <span>{copy.details.totalLabel}</span>
                     <span>{selectedService && new Intl.NumberFormat("pt-PT", { style: "currency", currency: "EUR" }).format(selectedService.price / 100)}</span>
