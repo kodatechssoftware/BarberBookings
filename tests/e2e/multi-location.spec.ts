@@ -1435,8 +1435,8 @@ test("[multi-location] isolates the Extras catalogue and rejects cross-location 
   await page.reload();
   await expect(page.getByRole("tab", { name: "Agenda" })).toBeVisible();
   await page.getByRole("tab", { name: "Agenda" }).click();
-  await page.getByRole("button", { name: "Marcação manual" }).click();
-  const bookingDialog = page.getByRole("dialog", { name: "Marcação manual" });
+  await page.getByRole("button", { name: "Nova marcação" }).click();
+  const bookingDialog = page.getByRole("dialog", { name: "Nova marcação" });
   await expect(bookingDialog.getByTestId("manual-booking-location")).toContainText(shopB.name);
   for (const viewport of [
     { width: 390, height: 844 },

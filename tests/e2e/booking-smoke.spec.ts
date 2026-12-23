@@ -428,7 +428,7 @@ async function openManualBookingFromAgendaSlot(page: Page, isoDate: string, time
   await expect(slotButton).toBeVisible();
   await slotButton.click();
 
-  const dialog = page.getByRole("dialog", { name: "Marcação manual" });
+  const dialog = page.getByRole("dialog", { name: "Nova marcação" });
   await expect(dialog).toBeVisible();
   return dialog;
 }
@@ -1215,8 +1215,8 @@ test.describe("admin navigation", () => {
     await expect(page.getByText("Agenda semanal")).toBeVisible();
     await expect(page.getByText("Agenda do dia")).not.toBeVisible();
     await expect(page.getByText("Lista de marcações")).not.toBeVisible();
-    await page.getByRole("button", { name: "Marcação manual" }).click();
-    const manualDialog = page.getByRole("dialog", { name: "Marcação manual" });
+    await page.getByRole("button", { name: "Nova marcação" }).click();
+    const manualDialog = page.getByRole("dialog", { name: "Nova marcação" });
     await expect(manualDialog).toBeVisible();
     await expect(manualDialog.getByTestId("manual-booking-location")).toHaveCount(0);
     const todayParts = lisbonDateTimeParts(new Date().toISOString());
@@ -1231,7 +1231,7 @@ test.describe("admin navigation", () => {
     await expect(manualDialog.getByRole("button", { name: "Dia inteiro" })).toHaveCount(0);
     await page.keyboard.press("Escape");
     await expect(manualDialog).not.toBeVisible();
-    await page.getByRole("button", { name: "Ausência" }).click();
+    await page.getByRole("button", { name: "Bloquear período" }).click();
     const absenceDialog = page.getByRole("dialog", { name: "Bloquear período" });
     await expect(absenceDialog).toBeVisible();
     await expect(absenceDialog.getByLabel("Motivo", { exact: true })).toBeVisible();
@@ -1264,7 +1264,7 @@ test.describe("admin navigation", () => {
     await expect(page.getByText("Lista de marcações")).toBeVisible();
     await expect(page.getByText("Agenda semanal")).not.toBeVisible();
     await expect(page.getByText("Agenda do dia")).not.toBeVisible();
-    await expect(page.getByRole("button", { name: "Ausência" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Bloquear período" })).toHaveCount(0);
     await expectNoHorizontalOverflow(page);
 
     const adminTabs = [
@@ -1578,7 +1578,7 @@ test.describe("admin navigation", () => {
     await expect(slot).toBeVisible();
     await slot.click();
 
-    const dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    const dialog = page.getByRole("dialog", { name: "Nova marcação" });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole("combobox").first()).toContainText(barber.name);
   });
@@ -2124,9 +2124,9 @@ test.describe("admin navigation", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await loginAdmin(page);
     await advanceAgendaToNextOpenDay(page);
-    await page.getByRole("button", { name: "Marcação manual" }).click();
+    await page.getByRole("button", { name: "Nova marcação" }).click();
 
-    const dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    const dialog = page.getByRole("dialog", { name: "Nova marcação" });
     await expect(dialog).toBeVisible();
     const manualCountrySelect = dialog.getByLabel("País do telemóvel da marcação manual");
     await expect(manualCountrySelect).toContainText("+351");
@@ -2190,7 +2190,7 @@ test.describe("admin navigation", () => {
       await selectAgendaDay(page, pastThursday.toISOString());
 
       await page.getByRole("button", { name: new RegExp(`Criar marcação para ${barber.name}.*18:30`, "i") }).click();
-      const dialog = page.getByRole("dialog", { name: /Marcação manual/i });
+      const dialog = page.getByRole("dialog", { name: "Nova marcação" });
       await expect(dialog).toBeVisible();
 
       await selectDialogOption(page, dialog, 0, barber.name);
@@ -2283,7 +2283,7 @@ test.describe("admin navigation", () => {
     await loginAdmin(page);
     await page.getByRole("tab", { name: "Agenda" }).click();
     await advanceAgendaToNextOpenDay(page, 7);
-    await page.getByRole("button", { name: "Marcação manual", exact: true }).click();
+    await page.getByRole("button", { name: "Nova marcação", exact: true }).click();
 
     const dialog = page.getByRole("dialog", { name: /manual/i });
     await expect(dialog).toBeVisible();
@@ -4291,9 +4291,9 @@ test.describe("booking rules", () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await loginAdmin(page);
       await advanceAgendaToNextOpenDay(page, 15);
-      await page.getByRole("button", { name: "Marcação manual" }).click();
+      await page.getByRole("button", { name: "Nova marcação" }).click();
 
-      const dialog = page.getByRole("dialog", { name: "Marcação manual" });
+      const dialog = page.getByRole("dialog", { name: "Nova marcação" });
       await expect(dialog).toBeVisible();
       await expect(dialog.getByText("O email mantém-se disponível em ambas as opções.")).toBeVisible();
       await expect(dialog.getByText("Com um número válido, a confirmação e as atualizações serão enviadas por WhatsApp.")).toHaveCount(0);
@@ -4347,7 +4347,7 @@ test.describe("booking rules", () => {
       const cancellationResponse = await request.post(`/api/appointments/cancel/${appointment.cancelToken}`);
       expect(cancellationResponse.ok(), await cancellationResponse.text()).toBe(true);
 
-      await page.getByRole("button", { name: "Marcação manual" }).click();
+      await page.getByRole("button", { name: "Nova marcação" }).click();
       await expect(page.locator("#manual-booking-email")).toHaveValue("");
       await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
     } finally {
@@ -4555,8 +4555,8 @@ test.describe("booking rules", () => {
 
     await loginAdmin(page);
     await advanceAgendaToNextOpenDay(page, 22);
-    await page.getByRole("button", { name: "Marcação manual" }).click();
-    const dialog = page.getByRole("dialog", { name: "Marcação manual" });
+    await page.getByRole("button", { name: "Nova marcação" }).click();
+    const dialog = page.getByRole("dialog", { name: "Nova marcação" });
     await selectDialogOption(page, dialog, 0, barber.name);
     await selectDialogOption(page, dialog, 1, service.name);
     await dialog.getByPlaceholder("João").fill("Email inválido UI");
@@ -4689,8 +4689,8 @@ test.describe("booking rules", () => {
 
       await loginAdmin(page);
       await advanceAgendaToNextOpenDay(page, 29);
-      await page.getByRole("button", { name: "Marcação manual" }).click();
-      const dialog = page.getByRole("dialog", { name: "Marcação manual" });
+      await page.getByRole("button", { name: "Nova marcação" }).click();
+      const dialog = page.getByRole("dialog", { name: "Nova marcação" });
       await selectDialogOption(page, dialog, 0, barber.name);
       await selectDialogOption(page, dialog, 1, service.name);
       await dialog.getByPlaceholder("João").fill("Cliente Email Blacklist");
@@ -7600,8 +7600,8 @@ test.describe("booking rules", () => {
       await expect(colleagueDialog.getByRole("button", { name: /Histórico/ })).toHaveCount(0);
       await expect(colleagueDialog.getByRole("button", { name: /Ligar/ })).toHaveCount(0);
       await page.keyboard.press("Escape");
-      await expect(page.getByRole("button", { name: "Ausência" })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: "Marcação manual" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Bloquear período" })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Nova marcação" })).toHaveCount(0);
       await expect(page.getByRole("button", { name: /^Criar marcação para/ })).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Criar" })).toHaveCount(0);
       await expect(page.getByRole("tab", { name: "Equipa" })).toHaveCount(0);
@@ -7635,7 +7635,7 @@ test.describe("booking rules", () => {
       await expectNoHorizontalOverflow(page);
 
       await page.getByRole("tab", { name: "Marcações" }).click();
-      await expect(page.getByRole("button", { name: "Manual", exact: true })).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Nova marcação", exact: true })).toHaveCount(0);
       await page.getByRole("button", { name: "Próximas" }).click();
       await page.getByRole("button", { name: new RegExp(`Abrir detalhes da marcação de ${customerName}`) }).click();
       const detailsDialog = page.getByRole("dialog");
@@ -7936,8 +7936,8 @@ test.describe("admin mutation pending states", () => {
 
     await loginAdmin(page);
     await selectAgendaDay(page, futureStart);
-    await page.getByRole("button", { name: "Marcação manual" }).click();
-    const manualDialog = page.getByRole("dialog", { name: "Marcação manual" });
+    await page.getByRole("button", { name: "Nova marcação" }).click();
+    const manualDialog = page.getByRole("dialog", { name: "Nova marcação" });
     await selectDialogOption(page, manualDialog, 0, barber.name);
     await selectDialogOption(page, manualDialog, 1, service.name);
     await manualDialog.getByPlaceholder("João").fill(manualCustomerName);

@@ -45,8 +45,8 @@ test("canonical Professional UI exposes operational access without administrator
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto("/admin");
   await expect(page.getByRole("tab", { name: "Agenda", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Marcação manual" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Ausência" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Nova marcação" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bloquear período" })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Relatórios", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Equipa", exact: true })).toHaveCount(0);
   await expect(page.getByRole("tab", { name: "Serviços", exact: true })).toHaveCount(0);
@@ -59,8 +59,8 @@ test("canonical Professional UI exposes operational access without administrator
   expect(hasBodyOverflow).toBe(false);
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await expect(page.getByRole("button", { name: "Marcação manual" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Ausência" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Nova marcação" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Bloquear período" })).toHaveCount(0);
   expect(await page.evaluate(() =>
     document.documentElement.scrollWidth > window.innerWidth + 1,
   )).toBe(false);

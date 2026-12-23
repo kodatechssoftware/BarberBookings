@@ -222,7 +222,7 @@ export function AppointmentsTab({
               className="h-11 min-w-0 gap-2 whitespace-normal px-3"
               onClick={onOpenManualBooking}
             >
-              <Plus className="h-4 w-4" /> Manual
+              <Plus className="h-4 w-4" /> Nova marcação
             </Button>
           </div>
         )}

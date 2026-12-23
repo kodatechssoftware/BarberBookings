@@ -459,7 +459,7 @@ function EditAppointmentDialog({
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogTrigger asChild>
-        <Button data-testid="appointment-action-edit" disabled={disabled} size="sm" variant="ghost" className="h-8 text-xs text-primary hover:text-primary/80">
+        <Button data-testid="appointment-action-edit" disabled={disabled} size="sm" variant="gold" className="h-11 text-sm">
           <Pencil className="mr-1 h-3.5 w-3.5" /> Editar
         </Button>
       </DialogTrigger>
@@ -1072,9 +1072,6 @@ export function AppointmentDetailsDialog({
               <div className="rounded-xl border border-white/10 bg-card px-3 py-2">
                 <p className="text-xs uppercase tracking-widest text-gray-500">Serviço</p>
                 <p className="mt-1 font-semibold text-white">{serviceName}</p>
-                <p className="mt-1 text-xs text-gray-400">
-                  {appointmentExtras.length > 0 ? "Preço do serviço" : "Preço final"}: {formatAppointmentPrice(finalPrice)}
-                </p>
                 {appointment.manualOutsideHours && (
                   <span className="mt-2 inline-flex rounded-full border border-amber-400/30 bg-amber-400/10 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-amber-200">
                     Marcação fora do horário
@@ -1089,12 +1086,12 @@ export function AppointmentDetailsDialog({
               )}
             </div>
             <div className="mt-3 space-y-2 rounded-xl border border-white/10 bg-card px-3 py-3 text-sm" data-testid="appointment-price-breakdown">
-              <div className="flex items-start justify-between gap-4">
-                <span className="min-w-0 break-words text-gray-300">Serviço</span>
-                <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(finalPrice)}</span>
-              </div>
               {appointmentExtras.length > 0 && (
                 <>
+                  <div className="flex items-start justify-between gap-4">
+                    <span className="min-w-0 break-words text-gray-300">Serviço</span>
+                    <span className="shrink-0 font-medium text-white">{formatAppointmentPrice(finalPrice)}</span>
+                  </div>
                   <p className="pt-1 text-xs uppercase tracking-widest text-gray-500">Extras</p>
                   {appointmentExtras.map((extra) => (
                     <div key={`${extra.extraDefinitionId}-${extra.position}`} className="flex items-start justify-between gap-4">
@@ -1104,11 +1101,87 @@ export function AppointmentDetailsDialog({
                   ))}
                 </>
               )}
-              <div className="flex items-center justify-between gap-4 border-t border-white/10 pt-2 font-bold">
+              <div className={cn("flex items-center justify-between gap-4 font-bold", appointmentExtras.length > 0 && "border-t border-white/10 pt-2")}>
                 <span className="text-white">Total</span>
                 <span className="shrink-0 text-primary">{formatAppointmentPrice(appointmentTotal)}</span>
               </div>
             </div>
+          </div>
+
+          <div role="group" aria-label="Ações da marcação" className="grid grid-cols-2 gap-2 empty:hidden sm:flex sm:flex-wrap">
+            {canEditAppointment && appointment.status === "booked" && (
+              <EditAppointmentDialog
+                appointment={appointment}
+                barbers={barbers}
+                services={services}
+                availabilityRows={availabilityRows}
+                shopAvailabilityRows={shopAvailabilityRows}
+                bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
+                toast={toast}
+                disabled={isAppointmentMutationPending}
+                locationLogoUrl={locationLogoUrl}
+              />
+            )}
+            {canChangeStatus && appointment.status === "booked" && (
+              <Button
+                data-testid="appointment-action-complete"
+                size="sm"
+                variant="outline"
+                onClick={() => setIsPaymentDialogOpen(true)}
+                disabled={Boolean(completeDisabledMessage) || isAppointmentMutationPending}
+                title={completeDisabledMessage || "Marcar como feita"}
+                className="h-11 border-green-500/30 bg-green-500/10 text-sm text-green-300 hover:text-green-200 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                <CheckCircle className="mr-1 h-3.5 w-3.5" /> Feita
+              </Button>
+            )}
+            {canViewCustomer && contactLinks.tel && (
+              <Button asChild size="sm" variant="outline" className="h-11 border-white/10 text-sm">
+                <a href={contactLinks.tel}>
+                  <Phone className="mr-1 h-3.5 w-3.5" /> Ligar
+                </a>
+              </Button>
+            )}
+            {canViewCustomer && <Button size="sm" variant="outline" onClick={handleOpenHistory} className="h-11 border-white/10 text-sm">
+              <User className="mr-1 h-3.5 w-3.5" /> Histórico
+            </Button>}
+            {appointment.status === "booked" && (canChangeStatus || canCancelAppointment || canBlockCustomer) && (
+              <div role="group" aria-label="Alterações de estado e bloqueio" className="col-span-full flex basis-full flex-wrap gap-1 border-t border-white/10 pt-2 [&_button]:grow sm:[&_button]:grow-0">
+                {canChangeStatus && (
+                  <Button
+                    data-testid="appointment-action-no-show"
+                    size="sm"
+                    variant="ghost"
+                    onClick={() => handleStatusChange("no_show")}
+                    disabled={Boolean(noShowDisabledMessage) || isAppointmentMutationPending}
+                    title={noShowDisabledMessage || "Marcar falta"}
+                    className="h-11 text-sm text-rose-300 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    Falta
+                  </Button>
+                )}
+                {canCancelAppointment && (
+                  <ConfirmAction title="Cancelar marcação?" description={`${appointment.customerName}: a marcação será cancelada e o horário ficará disponível, se elegível.`} confirmLabel="Cancelar marcação" confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90" onConfirm={async () => handleStatusChange("cancelled")}>
+                    <Button data-testid="appointment-action-cancel" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-11 text-sm text-red-300 hover:text-red-200">
+                      <XCircle className="mr-1 h-3.5 w-3.5" /> Cancelar
+                    </Button>
+                  </ConfirmAction>
+                )}
+                {canBlockCustomer && (
+                  <ConfirmAction
+                    title="Bloquear cliente?"
+                    description={`${appointment.customerName} (${contactLinks.displayPhone || appointment.customerPhone}) deixa de conseguir fazer marcações online.`}
+                    confirmLabel="Bloquear"
+                    confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+                    onConfirm={handleBlockCustomer}
+                  >
+                    <Button data-testid="appointment-action-block-customer" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-11 text-sm text-red-300 hover:text-red-200">
+                      Bloquear
+                    </Button>
+                  </ConfirmAction>
+                )}
+              </div>
+            )}
           </div>
 
           {open && canViewCustomer && <>
@@ -1170,83 +1243,6 @@ export function AppointmentDetailsDialog({
               Esta marcação pertence a outro barbeiro. Pode consultar o horário, o cliente e o serviço para coordenar a agenda, mas apenas o barbeiro responsável ou um administrador pode gerir os detalhes.
             </div>
           )}
-
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-            {canViewCustomer && contactLinks.tel && (
-              <Button asChild size="sm" variant="outline" className="h-9 border-white/10 text-xs">
-                <a href={contactLinks.tel}>
-                  <Phone className="mr-1 h-3.5 w-3.5" /> Ligar
-                </a>
-              </Button>
-            )}
-            {canViewCustomer && <Button size="sm" variant="outline" onClick={handleOpenHistory} className="h-9 border-white/10 text-xs">
-              <User className="mr-1 h-3.5 w-3.5" /> Histórico
-            </Button>}
-
-            {appointment.status === "booked" && (
-              <>
-                {canChangeStatus && (
-                  <>
-                    <Button
-                      data-testid="appointment-action-complete"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setIsPaymentDialogOpen(true)}
-                      disabled={Boolean(completeDisabledMessage) || isAppointmentMutationPending}
-                      title={completeDisabledMessage || "Marcar como feita"}
-                      className="h-9 text-xs text-green-300 hover:text-green-200 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      <CheckCircle className="mr-1 h-3.5 w-3.5" /> Feita
-                    </Button>
-                    <Button
-                      data-testid="appointment-action-no-show"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => handleStatusChange("no_show")}
-                      disabled={Boolean(noShowDisabledMessage) || isAppointmentMutationPending}
-                      title={noShowDisabledMessage || "Marcar falta"}
-                      className="h-9 text-xs text-rose-300 hover:text-rose-200 disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Falta
-                    </Button>
-                  </>
-                )}
-                {canCancelAppointment && (
-                  <ConfirmAction title="Cancelar marcação?" description={`${appointment.customerName}: a marcação será cancelada e o horário ficará disponível, se elegível.`} confirmLabel="Cancelar marcação" confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90" onConfirm={async () => handleStatusChange("cancelled")}>
-      <Button data-testid="appointment-action-cancel" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-9 text-xs text-red-300 hover:text-red-200">
-        <XCircle className="mr-1 h-3.5 w-3.5" /> Cancelar
-      </Button>
-    </ConfirmAction>
-                )}
-                {canBlockCustomer && (
-                    <ConfirmAction
-                      title="Bloquear cliente?"
-                      description={`${appointment.customerName} (${contactLinks.displayPhone || appointment.customerPhone}) deixa de conseguir fazer marcações online.`}
-                      confirmLabel="Bloquear"
-                      confirmClassName="bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                      onConfirm={handleBlockCustomer}
-                    >
-                      <Button data-testid="appointment-action-block-customer" disabled={isAppointmentMutationPending} size="sm" variant="ghost" className="h-9 text-xs text-destructive hover:text-red-300">
-                        Bloquear
-                      </Button>
-                    </ConfirmAction>
-                )}
-                {canEditAppointment && (
-                    <EditAppointmentDialog
-                      appointment={appointment}
-                      barbers={barbers}
-                      services={services}
-                      availabilityRows={availabilityRows}
-                      shopAvailabilityRows={shopAvailabilityRows}
-                      bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
-                      toast={toast}
-                      disabled={isAppointmentMutationPending}
-                      locationLogoUrl={locationLogoUrl}
-                    />
-                )}
-              </>
-            )}
-          </div>
         </div>
         <MutationPendingOverlay
           active={isAppointmentMutationPending && !isPaymentDialogOpen}
