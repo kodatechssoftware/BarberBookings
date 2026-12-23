@@ -1,3 +1,4 @@
+import { useDiscardGuard } from "@/hooks/use-discard-guard";
 import { ScheduleField } from "@/components/ui/schedule-field";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useState } from "react";
@@ -45,6 +46,13 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
       queryClient.invalidateQueries({ queryKey: ["/api/shop/availability"] }),
       queryClient.invalidateQueries({ queryKey: ["/api/appointment-requests/availability"] }),
     ]);
+  }
+
+  const canDiscard = useDiscardGuard(draft !== null, draft);
+  function requestClose() {
+    if (saving || !canDiscard()) return;
+    setDraft(null);
+    setError("");
   }
 
   async function save(restore?: SpecialHours) {
@@ -101,7 +109,7 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
       {notice && <p role="status" className="text-sm text-foreground">{notice}</p>}
       {!draft && error && <p role="alert" className="text-sm text-red-400">{error}</p>}
     </div>}
-    <Dialog open={draft !== null} onOpenChange={(open) => { if (!open && !saving) { setDraft(null); setError(""); } }}>
+    <Dialog open={draft !== null} onOpenChange={(open) => { if (!open) requestClose(); }}>
       <DialogContent mobileViewportAware className="w-[calc(100%_-_1rem)] max-w-md grid-cols-[minmax(0,1fr)] overflow-y-auto bg-card text-foreground">
         {draft && <>
           <DialogHeader><DialogTitle>Horário especial</DialogTitle><DialogDescription>Substitui o horário semanal apenas nesta data.</DialogDescription></DialogHeader>
@@ -121,8 +129,8 @@ export function SpecialHoursManager({ locationId, timeZone, professionals, canMa
             {draft.periods.length < 8 && <Button type="button" size="sm" variant="outline" onClick={() => setDraft({ ...draft, periods: [...draft.periods, { startTime: "18:00", endTime: "20:00" }] })}>Adicionar período</Button>}
             {error && <p role="alert" className="text-sm text-red-400">{error}</p>}
             <div className="flex flex-wrap justify-end gap-2" data-dialog-footer>
-              <Button type="button" variant="outline" disabled={saving} onClick={() => { setDraft(null); setError(""); }}>Cancelar</Button>
-              <Button type="button" variant="gold" disabled={saving} onClick={() => void save()}>Guardar horário</Button>
+              <Button type="button" variant="outline" disabled={saving} onClick={requestClose}>Cancelar</Button>
+              <Button type="button" variant="gold" disabled={saving} onClick={() => void save()}>{saving ? "A guardar…" : "Guardar horário"}</Button>
             </div>
           </div>
         </>}

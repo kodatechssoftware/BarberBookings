@@ -1,3 +1,4 @@
+import { confirmDiscard } from "@/hooks/use-discard-guard";
 import { ScheduleField } from "@/components/ui/schedule-field";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
@@ -880,6 +881,8 @@ export function AppointmentDetailsDialog({
 }) {
   const [customerNotes, setCustomerNotes] = useState("");
   const [customerNotesUpdatedAt, setCustomerNotesUpdatedAt] = useState<string | null>(null);
+  const [savedNotes, setSavedNotes] = useState("");
+  const [notesLoadFailed, setNotesLoadFailed] = useState(false);
   const [isLoadingCustomerNotes, setIsLoadingCustomerNotes] = useState(false);
   const [isSavingCustomerNotes, setIsSavingCustomerNotes] = useState(false);
   const [isPaymentDialogOpen, setIsPaymentDialogOpen] = useState(false);
@@ -890,12 +893,14 @@ export function AppointmentDetailsDialog({
   useEffect(() => {
     if (!open || !canViewCustomer || (!appointment?.customerPhone && !appointment?.customerEmail)) {
       setCustomerNotes("");
+      setSavedNotes("");
       setCustomerNotesUpdatedAt(null);
       return;
     }
 
     let isMounted = true;
     const loadCustomerNotes = async () => {
+      setNotesLoadFailed(false);
       setIsLoadingCustomerNotes(true);
       try {
         const res = await apiFetch(
@@ -906,9 +911,12 @@ export function AppointmentDetailsDialog({
         const data = await res.json();
         if (!isMounted) return;
         setCustomerNotes(data.notes?.notes || "");
+        setSavedNotes(data.notes?.notes || "");
         setCustomerNotesUpdatedAt(data.notes?.updatedAt || null);
       } catch {
         if (!isMounted) return;
+        setNotesLoadFailed(true);
+        setSavedNotes("");
         setCustomerNotes("");
         setCustomerNotesUpdatedAt(null);
       } finally {
@@ -924,6 +932,7 @@ export function AppointmentDetailsDialog({
 
   const handleSaveCustomerNotes = async () => {
     if (!appointment || (!appointment.customerPhone && !appointment.customerEmail)) return;
+    if (notesLoadFailed || isLoadingCustomerNotes || isSavingCustomerNotes) return;
     setIsSavingCustomerNotes(true);
     try {
       const res = await apiRequest("PATCH", "/api/admin/customers/notes", {
@@ -932,6 +941,7 @@ export function AppointmentDetailsDialog({
       }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
       const savedNote = await res.json();
       setCustomerNotes(savedNote.notes || "");
+      setSavedNotes(savedNote.notes || "");
       setCustomerNotesUpdatedAt(savedNote.updatedAt || null);
       queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
       toast({ title: "Notas guardadas", description: "As notas internas do cliente foram atualizadas." });
@@ -1023,6 +1033,7 @@ export function AppointmentDetailsDialog({
       onOpenChange={(nextOpen) => {
         // The confirmation owns dismissal while its parent form is underneath it.
         if (!nextOpen && (isPaymentDialogOpen || isAppointmentMutationPending)) return;
+        if (!nextOpen && (isSavingCustomerNotes || !confirmDiscard(customerNotes !== savedNotes))) return;
         onOpenChange(nextOpen);
       }}
     >
@@ -1039,21 +1050,19 @@ export function AppointmentDetailsDialog({
         </DialogHeader>
 
         <div className="min-w-0 space-y-4 pt-2">
-          <div className="rounded-2xl border border-white/10 bg-background/60 p-4">
+          <div className="rounded-2xl border border-white/10 bg-background/60 p-4 [overflow-wrap:anywhere]">
             <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-2xl font-display font-bold text-primary">{format(start, "HH:mm")}</p>
-                <h3 className="mt-1 truncate text-lg font-bold text-white">{appointment.customerName}</h3>
-                {canViewCustomer && (
-                  <p className="text-sm text-gray-400">
-                    {contactLinks.displayPhone || appointment.customerPhone || appointment.customerEmail}
-                  </p>
-                )}
-              </div>
+              <p className="text-2xl font-display font-bold text-primary">{format(start, "HH:mm")}</p>
               <span className={cn("shrink-0 rounded-full border px-2.5 py-1 text-[10px] font-bold uppercase tracking-wide", getStatusClass(appointment.status))}>
                 {getStatusLabel(appointment.status)}
               </span>
             </div>
+            <h3 className="mt-1 text-lg font-bold text-white">{appointment.customerName}</h3>
+            {canViewCustomer && (
+              <p className="text-sm text-gray-400">
+                {contactLinks.displayPhone || appointment.customerPhone || appointment.customerEmail}
+              </p>
+            )}
 
             <div className="mt-4 grid gap-3 text-sm sm:grid-cols-2">
               <div className="rounded-xl border border-white/10 bg-card px-3 py-2">
@@ -1128,13 +1137,13 @@ export function AppointmentDetailsDialog({
                   value={customerNotes}
                   onChange={(event) => setCustomerNotes(event.target.value)}
                   maxLength={1200}
-                  disabled={!canManageCustomerNotes || isLoadingCustomerNotes || isAppointmentMutationPending}
+                  disabled={!canManageCustomerNotes || notesLoadFailed || isLoadingCustomerNotes || isSavingCustomerNotes || isAppointmentMutationPending}
                   placeholder="Ex.: prefere máquina 0.5, costuma atrasar 10 min, quer sempre barba curta."
                   className="mt-3 min-h-[96px] scroll-mb-24 resize-y border-white/10 bg-card text-white placeholder:text-gray-600"
                 />
                 <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <span className="text-xs text-gray-500">
-                    {isLoadingCustomerNotes ? "A carregar notas..." : `${customerNotes.length}/1200`}
+                    {notesLoadFailed ? <span role="alert">Não foi possível carregar as notas. Reabra a marcação.</span> : isLoadingCustomerNotes ? "A carregar notas..." : `${customerNotes.length}/1200`}
                   </span>
                   {canManageCustomerNotes && (
                     <Button
@@ -1142,7 +1151,7 @@ export function AppointmentDetailsDialog({
                       variant="gold"
                       size="sm"
                       onClick={handleSaveCustomerNotes}
-                      disabled={isLoadingCustomerNotes || isSavingCustomerNotes || isAppointmentMutationPending}
+                      disabled={notesLoadFailed || isLoadingCustomerNotes || isSavingCustomerNotes || isAppointmentMutationPending}
                       className="w-full sm:w-auto"
                     >
                       {isSavingCustomerNotes ? "A guardar..." : "Guardar notas"}
