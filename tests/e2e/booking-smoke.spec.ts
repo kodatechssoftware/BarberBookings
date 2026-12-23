@@ -1305,7 +1305,7 @@ test.describe("admin navigation", () => {
     let contacted = false;
     let resolvedSecond = false;
     const serializeAlert = (appointment: typeof first, notifications: object[]) => ({
-      appointmentId: appointment.id, customerName: appointment.customerName, startTime: appointment.startTime, notifications,
+      appointmentId: appointment.id, barberId: appointment.barberId, customerName: appointment.customerName, startTime: appointment.startTime, notifications,
     });
     const scriptErrors: string[] = [];
     page.on("pageerror", (error) => scriptErrors.push(error.message));
@@ -1408,7 +1408,21 @@ test.describe("admin navigation", () => {
     await expect(confirmationDialog).toBeHidden();
     await expect(alerts.getByText("1 marcação precisa de atenção")).toBeVisible();
     expect(resolvedSecond).toBe(true);
+    // Browsing another week must leave the actionable alert accessible by id.
+    const weekResponse = page.waitForResponse(response => {
+      const url = new URL(response.url());
+      return url.pathname === "/api/appointments" && url.searchParams.has("startDate")
+        && url.searchParams.has("endDate") && response.ok();
+    });
+    await page.getByTestId("weekly-agenda").getByRole("button", { name: "Semana anterior" }).click();
+    await weekResponse;
+    await expect(alerts.getByText("Barbeiro de teste", { exact: false })).toBeVisible();
+    const targetedAppointment = page.waitForRequest(request => {
+      const url = new URL(request.url());
+      return url.pathname === "/api/appointments" && url.searchParams.get("appointmentId") === String(first.id);
+    });
     await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
+    await targetedAppointment;
     const modal = page.getByRole("dialog", { name: "Detalhes da marcação" });
     const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
     await expect(communication.getByRole("heading", { name: "Confirmação da marcação", exact: true })).toBeVisible();
@@ -1492,6 +1506,7 @@ test.describe("admin navigation", () => {
     await page.getByRole("tab", { name: "Marcações", exact: true }).click();
     await page.getByRole("button", { name: "Próximas", exact: true }).click();
     await expect(page.getByRole("button", { name: /Abrir detalhes da marcação de Comunicação QA.*Falha de comunicação/ })).toBeVisible();
+    await page.getByRole("button", { name: "Menu", exact: true }).click();
     await page.getByRole("tab", { name: "Divulgar vagas" }).click();
     await expect(page.getByRole("tabpanel", { name: "Divulgar vagas" })).toBeVisible();
     await expect(alerts).toHaveCount(0);

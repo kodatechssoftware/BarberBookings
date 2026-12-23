@@ -73,7 +73,7 @@ export function CommunicationAlerts({
   alerts: AppointmentCommunicationAlert[];
   locationId: number | null;
   timeZone: string;
-  canRecordContact: (appointmentId: number) => boolean;
+  canRecordContact: (appointmentId: number, barberId?: number) => boolean;
   appointments: ReadonlyMap<number, AlertAppointment>;
   getBarberName: (id: number) => string;
   onOpenAppointment: (id: number) => void;
@@ -128,15 +128,16 @@ export function CommunicationAlerts({
         {expanded && (
           <div className="mt-3 space-y-3">
             <ul className="divide-y divide-white/10">
-              {alerts.slice((visiblePage - 1) * pageSize, visiblePage * pageSize).map(({ appointmentId, customerName, startTime, notifications }) => {
+              {alerts.slice((visiblePage - 1) * pageSize, visiblePage * pageSize).map(({ appointmentId, barberId, customerName, startTime, notifications }) => {
                 const appointment = appointments.get(appointmentId);
-                const canOpen = appointment && appointment.canManage !== false;
+                const canOpen = appointment?.canManage !== false;
+                const professionalId = appointment?.barberId ?? barberId;
                 return (
                   <li key={appointmentId} className="flex min-w-0 flex-col gap-2 py-3 sm:flex-row sm:items-center sm:justify-between">
                     <div className="min-w-0 break-words">
                       <p className="text-sm font-medium text-white">{customerName}</p>
                       <p className="text-xs text-gray-300">
-                        {appointmentTime(startTime)}{canOpen && <> · {getBarberName(appointment.barberId)}</>}
+                        {appointmentTime(startTime)}{professionalId !== undefined && canOpen && <> · {getBarberName(professionalId)}</>}
                       </p>
                       {notifications.map((contact) => {
                         const { kind, email, sms, whatsapp = "failed" } = contact;
@@ -149,7 +150,7 @@ export function CommunicationAlerts({
                             {waitingForSms ? "Resultado do SMS ainda desconhecido." : fallbackLabels[email ?? "not_sent"]}
                             {" Verifique se o cliente foi informado."}
                           </p>
-                          {canRecordContact(appointmentId) && (
+                          {canRecordContact(appointmentId, professionalId) && (
                             <Button type="button" size="sm" variant="outline" onClick={(event) => {
                               contactTrigger.current = event.currentTarget;
                               mutation.reset();
@@ -165,7 +166,7 @@ export function CommunicationAlerts({
                     </div>
                     {canOpen ? (
                       <Button type="button" size="sm" variant="outline" className="self-start sm:self-center" onClick={() => onOpenAppointment(appointmentId)}>
-                        Abrir detalhes<span className="sr-only"> de {appointment.customerName}</span>
+                        Abrir detalhes<span className="sr-only"> de {customerName}</span>
                       </Button>
                     ) : (
                       <Button type="button" size="sm" variant="outline" className="self-start sm:self-center" disabled={isLoadingAppointments} onClick={onRefreshAppointments}>

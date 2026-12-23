@@ -36,7 +36,7 @@ export function useAgendaBlocks(locationId: number | undefined, enabled: boolean
       if (!response.ok) throw new Error("Não foi possível carregar os bloqueios.");
       return response.json();
     },
-    refetchInterval: 15000,
+    refetchInterval: 30000,
   });
 }
 

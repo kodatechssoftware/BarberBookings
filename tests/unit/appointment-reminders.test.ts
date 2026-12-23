@@ -34,9 +34,9 @@ const failed: MetaTemplateDeliveryResult = {
   provider: "meta",
   templateName: "appointment_reminder_day_before",
   providerMessageId: null,
-  providerStatus: "META_ERROR_131000",
+  providerStatus: "META_ERROR_131026",
   responseStatus: 400,
-  errorCode: "META_ERROR_131000",
+  errorCode: "META_ERROR_131026",
 };
 
 async function fixture(startTime: Date, createdAt: Date, optIn = true) {
@@ -240,6 +240,17 @@ test("eligible Meta failure uses one reminder email fallback", async () => {
   assert.deepEqual(counters, { whatsapp: 1, email: 1 });
 });
 
+test("ambiguous Meta reminder outcome never triggers an email fallback", async () => {
+  const reminder = await fixture(new Date("2030-06-04T09:00:00.000Z"), new Date("2030-06-01T09:00:00.000Z"));
+  assert.ok(reminder.event && reminder.reminderAvailableAt);
+  const counters = { whatsapp: 0, email: 0 };
+  const deps = dependencies(reminder.storage, () => reminder.reminderAvailableAt!, {
+    ...failed, providerStatus: "META_ERROR_131000", errorCode: "META_ERROR_131000",
+  }, counters);
+  assert.equal(await processAppointmentNotification(reminder.event.id, deps), "none");
+  assert.deepEqual(counters, { whatsapp: 1, email: 0 });
+});
+
 test("late Meta failure claims one reminder email while the delivery window is valid", async () => {
   const reminder = await fixture(
     new Date("2030-06-04T09:00:00.000Z"),
@@ -251,6 +262,8 @@ test("late Meta failure claims one reminder email while the delivery window is v
   assert.equal(await processAppointmentNotification(reminder.event.id, deps), "whatsapp");
   await reminder.storage.updateAppointmentNotificationEvent(reminder.event.id, {
     whatsappStatus: "failed",
+    providerStatus: "META_ERROR_131026",
+    errorCode: "META_ERROR_131026",
     failedAt: reminder.reminderAvailableAt,
   });
   const results = await Promise.all([

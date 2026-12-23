@@ -93,6 +93,7 @@ export type AppointmentCommunicationContact = {
 
 export type AppointmentCommunicationAlert = {
   appointmentId: number;
+  barberId?: number;
   customerName: string;
   startTime: string;
   notifications: Array<AppointmentCommunicationContact & Pick<AppointmentCommunication, "email" | "sms"> & { whatsapp?: AppointmentWhatsAppStatus }>;

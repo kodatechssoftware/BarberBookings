@@ -415,7 +415,7 @@ export async function processMetaLateFailureEmailFallback(
     const appointment = claimed.appointmentId === null ? undefined : await deps.storage.getAppointment(claimed.appointmentId);
     if (type && appointment) {
       const [barber, service, location] = await Promise.all([
-        deps.storage.getBarber(appointment.barberId),
+        deps.storage.getBarber(appointment.barberId, { avatarReferences: true }),
         appointment.serviceId ? deps.storage.getService(appointment.serviceId) : Promise.resolve(undefined),
         deps.getLocation(appointment.locationId, true),
       ]);
@@ -468,7 +468,7 @@ async function processClaimedCore(
     return "none";
   }
   const [barber, service, location] = await Promise.all([
-    deps.storage.getBarber(appointment!.barberId),
+    deps.storage.getBarber(appointment!.barberId, { avatarReferences: true }),
     appointment!.serviceId ? deps.storage.getService(appointment!.serviceId) : Promise.resolve(undefined),
     deps.getLocation(appointment!.locationId, true),
   ]);
