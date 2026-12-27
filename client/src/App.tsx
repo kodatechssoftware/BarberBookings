@@ -1,3 +1,4 @@
+import { useLocations } from "@/hooks/use-locations";
 import { lazy, Suspense, useEffect, useLayoutEffect } from "react";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { Redirect, Switch, Route } from "wouter";
@@ -32,6 +33,8 @@ function PageLoader() {
 }
 
 function BookingRoute() {
+  // Start the existing location query in parallel with the route chunk.
+  useLocations({ purpose: "booking" });
   // Start at the top even when the previous page was scrolled to a service card.
   useLayoutEffect(() => {
     window.scrollTo({ top: 0, left: 0, behavior: "instant" });

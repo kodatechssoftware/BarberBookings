@@ -3,14 +3,14 @@ import { api } from "@/lib/client-api-contract";
 import type { CreateServiceRequest } from "@shared/routes";
 import { apiFetch } from "@/lib/api";
 import { getLocationScope, locationHeaders, useActiveLocationId } from "@/lib/location-context";
-import { takeHomeDataPreload } from "@/lib/home-data-preload";
+import { publicCatalogueKey, takeHomeDataPreload } from "@/lib/home-data-preload";
 
 export function useServices(options?: { enabled?: boolean; includeHidden?: boolean; locationId?: number }) {
   const activeLocationId = useActiveLocationId();
   const scope = getLocationScope();
   const locationId = options?.locationId ?? activeLocationId;
   return useQuery({
-    queryKey: [api.services.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope }],
+    queryKey: publicCatalogueKey(useQueryClient(), api.services.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope }),
     enabled: options?.enabled ?? true,
     queryFn: async () => {
       const preloaded = scope === "public" && !options?.includeHidden

@@ -1,5 +1,5 @@
 import { isLegacyAgendaBlock, countOperationalAgendaAppointments as countAgendaAppointments } from "@shared/legacy-agenda-block";
-import { useEffect, useMemo, useState, type DragEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
 import { Ban, ChevronLeft, ChevronRight, Loader2, Plus, Scissors } from "lucide-react";
@@ -627,7 +627,12 @@ export function WeeklyAgenda({
     }
     setInternalWeekStartDate((current) => addDays(current, 7));
   };
+  const pastDays = useRef<HTMLDetailsElement>(null);
+  const todayCard = useRef<HTMLDivElement>(null);
+  const [returningToday, setReturningToday] = useState(false);
   const handleToday = () => {
+    if (pastDays.current) pastDays.current.open = false;
+    setReturningToday(true);
     if (onToday) {
       onToday();
       setSelectedDayKey(getDateKey(new Date()));
@@ -641,6 +646,16 @@ export function WeeklyAgenda({
     () => Array.from({ length: 7 }, (_, index) => addDays(visibleWeekStartDate, index)),
     [visibleWeekStartDate],
   );
+  const todayKey = getDateKey(new Date());
+  const todayIndex = calendarDays.findIndex(day => getDateKey(day) === todayKey);
+  useEffect(() => {
+    if (!returningToday || isLoading || todayIndex < 0) return;
+    if (todayCard.current?.getClientRects().length) {
+      todayCard.current.scrollIntoView({ block: "start", behavior: "instant" });
+    }
+    setReturningToday(false);
+  }, [returningToday, isLoading, todayIndex]);
+
   useEffect(() => {
     const weekContainsSelectedDay = calendarDays.some((day) => getDateKey(day) === selectedDayKey);
     if (!weekContainsSelectedDay) {
@@ -821,6 +836,87 @@ export function WeeklyAgenda({
     );
   };
 
+  const renderMobileDay = (day: Date) => {
+    const key = getDateKey(day);
+    const dayAppointments = appointmentsByDay.get(key) || [];
+    const slotGroups = groupAppointmentsByStart(dayAppointments);
+
+    return (
+      <div
+        key={key}
+        ref={key === todayKey ? todayCard : undefined}
+        aria-current={key === todayKey ? "date" : undefined}
+        className={cn("scroll-mt-24 rounded-xl border p-3", key === todayKey
+          ? "border-primary bg-primary/10" : "border-white/10 bg-background/60")}
+        data-testid="day-agenda-mobile-barber"
+      >
+        <div className="mb-3 flex items-center justify-between gap-3">
+          <div>
+            <p className={cn("font-bold text-white", key === todayKey && "text-primary")}>
+              {key === todayKey ? "Hoje" : format(day, "EEEE", { locale: pt })}
+            </p>
+            <p className="text-xs text-gray-400">
+              {key === todayKey && <span className="block">{format(day, "EEEE", { locale: pt })}</span>}
+              {format(day, "dd/MM/yyyy")}
+            </p>
+            <HolidayLabel date={day} />
+            <BlockDayLabel blocks={calendarBlocks} date={day} />
+          </div>
+          <div className="flex items-center gap-2">
+            {canCreateManualAppointment && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1 border-white/10 px-2 text-xs"
+                onClick={() => onCreateAtSlot(day, "09:00")}
+              >
+                <Plus className="h-3.5 w-3.5" /> Criar
+              </Button>
+            )}
+            <span className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-200">
+              {getDailyAppointmentLabel(countAgendaAppointments(dayAppointments), dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0)}
+            </span>
+          </div>
+        </div>
+        {slotGroups.length > 0 ? (
+          <div className="space-y-2">
+            {slotGroups.map((group) => (
+              <div key={group.slotKey} className="rounded-lg border border-white/10 bg-white/[0.02] p-2">
+                {group.appointments.length > 1 && (
+                  <div className="mb-2 flex items-center justify-between gap-2 px-1">
+                    <p className="text-xs font-bold text-white">
+                      {group.slotKey} · {formatAgendaGroupCount(group.appointments)}
+                    </p>
+                    <div className="flex -space-x-1">
+                      {group.appointments.slice(0, 4).map((appointment) => {
+                        const barber = barbersById.get(appointment.barberId);
+                        return (
+                          <span
+                            key={appointment.id}
+                            className="h-3 w-3 rounded-full border border-background"
+                            style={{ backgroundColor: normalizeBarberColor(barber?.color) }}
+                          />
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+                <div className="space-y-2">
+                  {group.appointments.map((appointment) => renderMobileAppointmentRow(appointment))}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-sm text-gray-400">
+            Sem marcações neste dia.
+          </p>
+        )}
+      </div>
+    );
+  };
+
   return (
     <>
       <Card className="border-white/10 bg-card text-white" data-testid="weekly-agenda">
@@ -862,7 +958,7 @@ export function WeeklyAgenda({
           <div className="grid gap-2 min-[540px]:grid-cols-2 lg:max-w-xl">
             {canFilterBarbers ? (
               <Select value={selectedBarberFilter} onValueChange={onBarberFilterChange}>
-                <SelectTrigger className="h-10 border-white/10 bg-background/60 text-white">
+                <SelectTrigger aria-label="Filtrar por profissional" className="h-11 min-w-0 [&>span]:truncate sm:h-10 border-white/10 bg-background/60 text-white">
                   <SelectValue placeholder="Filtrar barbeiro" />
                 </SelectTrigger>
                 <SelectContent className="border-white/10 bg-card text-white">
@@ -878,7 +974,7 @@ export function WeeklyAgenda({
               </div>
             )}
             <Select value={selectedStatusFilter} onValueChange={(value) => onStatusFilterChange(value as AppointmentStatusFilter)}>
-              <SelectTrigger className="h-10 border-white/10 bg-background/60 text-white">
+              <SelectTrigger aria-label="Filtrar por estado" className="h-11 min-w-0 sm:h-10 border-white/10 bg-background/60 text-white">
                 <SelectValue placeholder="Filtrar estado" />
               </SelectTrigger>
               <SelectContent className="border-white/10 bg-card text-white">
@@ -908,74 +1004,15 @@ export function WeeklyAgenda({
           ) : (
             <>
               <div className="grid gap-3 lg:hidden" data-testid="day-agenda-mobile">
-                {calendarDays.map((day) => {
-                  const key = getDateKey(day);
-                  const dayAppointments = appointmentsByDay.get(key) || [];
-                  const slotGroups = groupAppointmentsByStart(dayAppointments);
-
-                  return (
-                    <div key={key} className="rounded-xl border border-white/10 bg-background/60 p-3" data-testid="day-agenda-mobile-barber">
-                      <div className="mb-3 flex items-center justify-between gap-3">
-                        <div>
-                          <p className="font-bold text-white">{format(day, "EEEE", { locale: pt })}</p>
-                          <p className="text-xs text-gray-400">{format(day, "dd/MM/yyyy")}</p>
-                          <HolidayLabel date={day} />
-                          <BlockDayLabel blocks={calendarBlocks} date={day} />
-                        </div>
-                        <div className="flex items-center gap-2">
-                          {canCreateManualAppointment && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              className="h-8 gap-1 border-white/10 px-2 text-xs"
-                              onClick={() => onCreateAtSlot(day, "09:00")}
-                            >
-                              <Plus className="h-3.5 w-3.5" /> Criar
-                            </Button>
-                          )}
-                          <span className="rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wide text-gray-200">
-                            {getDailyAppointmentLabel(countAgendaAppointments(dayAppointments), dayAppointments.some(isLegacyAgendaBlock) || blocksOnDay(calendarBlocks,day).length > 0)}
-                          </span>
-                        </div>
-                      </div>
-                      {slotGroups.length > 0 ? (
-                        <div className="space-y-2">
-                          {slotGroups.map((group) => (
-                            <div key={group.slotKey} className="rounded-lg border border-white/10 bg-white/[0.02] p-2">
-                              {group.appointments.length > 1 && (
-                                <div className="mb-2 flex items-center justify-between gap-2 px-1">
-                                  <p className="text-xs font-bold text-white">
-                                    {group.slotKey} · {formatAgendaGroupCount(group.appointments)}
-                                  </p>
-                                  <div className="flex -space-x-1">
-                                    {group.appointments.slice(0, 4).map((appointment) => {
-                                      const barber = barbersById.get(appointment.barberId);
-                                      return (
-                                        <span
-                                          key={appointment.id}
-                                          className="h-3 w-3 rounded-full border border-background"
-                                          style={{ backgroundColor: normalizeBarberColor(barber?.color) }}
-                                        />
-                                      );
-                                    })}
-                                  </div>
-                                </div>
-                              )}
-                              <div className="space-y-2">
-                                {group.appointments.map((appointment) => renderMobileAppointmentRow(appointment))}
-                              </div>
-                            </div>
-                          ))}
-                        </div>
-                      ) : (
-                        <p className="rounded-lg border border-dashed border-white/10 px-3 py-4 text-center text-sm text-gray-400">
-                          Sem marcações neste dia.
-                        </p>
-                      )}
-                    </div>
-                  );
-                })}
+                {todayIndex > 0 && (
+                  <details key={todayKey} ref={pastDays} className="rounded-xl border border-white/15">
+                    <summary className="cursor-pointer px-3 py-3 text-sm font-medium">
+                      Dias anteriores desta semana ({todayIndex})
+                    </summary>
+                    <div className="grid gap-3 p-2 pt-0">{calendarDays.slice(0, todayIndex).map(renderMobileDay)}</div>
+                  </details>
+                )}
+                {calendarDays.slice(Math.max(0, todayIndex)).map(renderMobileDay)}
               </div>
 
               <div className="hidden space-y-4 lg:block">

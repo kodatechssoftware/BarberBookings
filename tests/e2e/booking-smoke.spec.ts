@@ -800,7 +800,7 @@ test.describe("public booking flow", () => {
       await expect(serviceCard).toHaveCSS("outline-style", "solid");
       await page.keyboard.press("Enter");
       await expect(serviceCard).toHaveAttribute("aria-pressed", "true");
-      await page.getByRole("button", { name: "Seguinte" }).click();
+      await page.getByRole("button", { name: "Seguinte", exact: true }).click();
       await expect.poll(() => started).toBe(true);
       const target = new Date(targetDate + "T12:00:00");
       const initialMonth = new Date();
@@ -821,8 +821,8 @@ test.describe("public booking flow", () => {
       await expect(selected).toHaveText(String(target.getDate()));
       const selectedClock = (await available.innerText()).replace("h", ":");
       await available.click();
-      await page.getByRole("button", {name:"Seguinte"}).click();
-      await expect(page.getByText(targetDate.split("-").reverse().join("/") + " às " + selectedClock.replace(":", "h"), {exact:false})).toBeVisible();
+      await page.getByRole("button", { name: "Seguinte", exact: true }).click();
+      await expect(page.getByText(targetDate.split("-").reverse().join("/") + " ·", { exact: false })).toContainText(selectedClock.replace(":", "h"));
       await page.getByPlaceholder("O seu nome").fill("QA Date selection");
       await page.getByPlaceholder("912 345 678").fill("912345678");
       const commit = page.waitForResponse(response => response.url().endsWith("/api/appointments") && response.request().method()==="POST");
@@ -906,9 +906,9 @@ test.describe("public booking flow", () => {
     const alternative=page.locator("button[aria-pressed=false]").filter({hasText:/min.*€/}).first();
     await expect(alternative).toBeVisible();
     await alternative.click();
-    await page.getByRole("button",{name:"Seguinte"}).click();
+    await page.getByRole("button",{ name: "Seguinte", exact: true }).click();
     await expect(page.locator("button[aria-selected=true]")).toHaveText(date);
-    await expect(page.getByRole("button",{name:"Seguinte"})).toBeDisabled();
+    await expect(page.getByRole("button",{ name: "Seguinte", exact: true })).toBeDisabled();
   });
 
   test("discards an obsolete range request after rapidly changing the barber", async ({ page }) => {
@@ -977,6 +977,19 @@ test.describe("public booking flow", () => {
     await expect(selectedDay).toHaveCount(1);
     await expect(selectedDay).toHaveClass(/booking-day-available/);
     await expect(page.getByRole("button", { name: /^\d{2}h\d{2}$/ }).first()).toBeVisible();
+  });
+
+  test("summary uses the stepper and preserves details on a return to the calendar", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const date = dateKeyFromIso(futureThursdayIso(8, 15, 30));
+    await page.goto(`/book?barberId=1&serviceId=1&date=${date}&time=15:30`);
+    await page.getByPlaceholder("O seu nome").fill("Cliente QA");
+    await expect(page.getByTestId("booking-stepper").locator("button:enabled")).toHaveCount(3);
+    await expect(page.getByRole("button", { name: /^Alterar (profissional|serviço|data)/i })).toHaveCount(0);
+    await page.getByRole("button", { name: "Voltar ao passo Data e hora" }).click();
+    await page.getByRole("button", { name: "Seguinte", exact: true }).click();
+    await expect(page.getByPlaceholder("O seu nome")).toHaveValue("Cliente QA");
+    await expectNoHorizontalOverflow(page);
   });
 
   test("keeps the details step usable on mobile", async ({ page }) => {
@@ -3369,6 +3382,27 @@ test.describe("admin navigation", () => {
 });
 
 test.describe("agenda interaction", () => {
+  test("mobile agenda starts at today and retains earlier days of the same week", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.setFixedTime(new Date("2026-12-23T12:00:00Z"));
+    await loginAdmin(page);
+    const agenda = page.getByTestId("weekly-agenda");
+    const days = agenda.getByTestId("day-agenda-mobile-barber").filter({ visible: true });
+    const earlier = agenda.getByText(/Dias anteriores desta semana/);
+    await expect(days).toHaveCount(5);
+    await expect(days.first()).toHaveAttribute("aria-current", "date");
+    await earlier.click();
+    await expect(days).toHaveCount(7);
+    await expect(days.first()).toContainText("21/12/2026");
+    await agenda.getByRole("button", { name: "Semana anterior" }).click();
+    await expect(days.first()).toContainText("14/12/2026");
+    await expect(days).toHaveCount(7);
+    await agenda.getByRole("button", { name: "Hoje", exact: true }).click();
+    await expect(days.first()).toContainText("23/12/2026");
+    await expect(days.first()).toBeInViewport();
+    await expect(days).toHaveCount(5);
+  });
+
   test("filters every agenda status explicitly and keeps daily counts aligned on desktop and mobile", async ({ page, request }) => {
     await loginAdminRequest(request);
     const [barbersResponse, servicesResponse] = await Promise.all([
