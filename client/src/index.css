@@ -259,3 +259,16 @@ button.booking-next:disabled {
   color: hsl(var(--foreground) / 0.85);
   box-shadow: none;
 }
+
+/* Cover the browser autofill tint without replacing focus rings or disabling native autofill. */
+@media not all and (forced-colors: active) {
+  .booking-contact-fields input:is(:-webkit-autofill, :autofill) {
+    -webkit-text-fill-color: hsl(var(--foreground));
+    caret-color: hsl(var(--foreground));
+    box-shadow:
+      var(--tw-ring-offset-shadow, 0 0 transparent),
+      var(--tw-ring-shadow, 0 0 transparent),
+      var(--tw-shadow, 0 0 transparent),
+      inset 0 0 0 100px hsl(var(--background));
+  }
+}
