@@ -66,7 +66,7 @@ test("the preload preserves the selected location on every location-sensitive re
   await page.route("**/api/services", fulfill([service]));
   await page.route("**/api/barbers?avatarMode=reference", fulfill([barber]));
   await page.route("**/api/shop/availability?includeSpecialHours=true", fulfill(hours));
-  await page.route("**/api/locations", (route) => route.fulfill({ json: [{
+  await page.route("**/api/locations?purpose=booking", (route) => route.fulfill({ json: [{
     id: 7,
     name: "Location QA",
     slug: "location-qa",
