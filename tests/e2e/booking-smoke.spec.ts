@@ -238,7 +238,7 @@ async function selectAgendaDay(page: Page, isoDate = futureThursdayIso(1)) {
 
 async function navigateAgendaToWeek(page: Page, dayKey: string) {
   const visibleDayButton = () => page.getByTestId(`weekly-agenda-day-${dayKey}`).filter({ visible: true });
-  const visibleDayLabel = () => page.getByText(dateLabelFromDateKey(dayKey), { exact: true }).filter({ visible: true });
+  const visibleDayLabel = () => page.getByTestId("day-agenda-mobile").getByText(dateLabelFromDateKey(dayKey)).filter({ visible: true });
   const targetIsVisible = async () => (await visibleDayButton().count()) > 0 || (await visibleDayLabel().count()) > 0;
 
   if (await targetIsVisible()) {
@@ -258,7 +258,7 @@ async function navigateAgendaToWeek(page: Page, dayKey: string) {
   for (let attempt = 0; attempt < 80; attempt += 1) {
     // Wait for the loaded week, including the mobile layout which renders dates as text.
     const firstDay = page.locator('button[data-testid^="weekly-agenda-day-"]:visible')
-      .or(page.getByTestId("day-agenda-mobile").getByText(/^\d{2}\/\d{2}\/\d{4}$/).filter({ visible:true })).first();
+      .or(page.getByTestId("day-agenda-mobile").getByText(/\d{2}\/\d{2}\/\d{4}$/).filter({ visible:true })).first();
     const previous = await firstDay.innerText();
     await page.getByRole("button", { name: directionButton }).click();
     await expect.poll(async () => (await firstDay.innerText()) !== previous).toBe(true);
@@ -2258,6 +2258,7 @@ test.describe("admin navigation", () => {
     await expect(mobileDialog.getByText("Adicione um telemóvel ou email à marcação para utilizar notas internas.")).toHaveCount(0);
     const mobileNotes = mobileDialog.locator("textarea").last();
     await expect(mobileNotes).toBeEnabled();
+    await expect(mobileDialog.getByText(/Não registe informação sensível ou dados de saúde/)).toBeVisible();
     const noteText = "Cliente identificado apenas por email.";
     await mobileNotes.fill(noteText);
     const notesRequestPromise = page.waitForRequest((request) =>

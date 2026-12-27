@@ -117,8 +117,8 @@ export const beautyBusinessCopy = {
     noProfessionalsAtLocation: "Esta localização não tem profissionais ativos disponíveis.",
     outsideHoursCreateHelp: "Ative apenas quando precisar de registar uma marcação num horário em que o profissional normalmente não trabalha.",
     outsideHoursEditHelp: "Ative apenas quando precisar de mover esta marcação para um horário em que o profissional normalmente não trabalha.",
-    historyNotesHelp: "Preferências de serviço, hábitos de visita, profissional preferido ou cuidados a lembrar.",
-    historyNotesPlaceholder: "Ex.: preferências de atendimento, frequência habitual ou cuidados a lembrar.",
+    historyNotesHelp: "Preferências de serviço, hábitos de visita ou profissional preferido. Não registe informação sensível ou dados de saúde.",
+    historyNotesPlaceholder: "Ex.: preferências de atendimento, frequência habitual ou profissional preferido.",
     appointmentNotesPlaceholder: "Ex.: pedido específico, observação relevante ou cuidado a confirmar.",
     backend: {
       invalidProfessional: "Profissional inválido.",
