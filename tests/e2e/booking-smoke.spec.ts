@@ -491,11 +491,24 @@ test.describe("public booking flow", () => {
     await page.getByPlaceholder("912 345 678").fill("912695760");
     await page.getByPlaceholder("exemplo@email.com").fill("fluxo-ui@example.com");
     await expect(page.getByText(
-      /Receba confirmações, lembretes e alterações da sua marcação.*sem publicidade/,
+      "Pretende receber confirmações e lembretes por WhatsApp ou SMS?",
     )).toBeVisible();
     await expect(page.getByText(/O indicativo é adicionado automaticamente/)).toHaveCount(0);
     await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
     await expect(page.getByText("A sua marcação está garantida. Se precisar de ajuda, contacte a barbearia.", { exact: true })).toHaveCount(0);
+    const policies = page.getByRole("region", { name: "Condições da marcação" });
+    const details = page.locator(".booking-channel-actions details");
+    for (const section of [policies.locator("details"), details]) {
+      await expect(section).toHaveJSProperty("open", false);
+      await section.locator("summary").press("Enter");
+      await expect(section).toHaveJSProperty("open", true);
+    }
+    await expect(details).toContainText("alterações à marcação");
+    await expect(details.locator("strong")).toBeVisible();
+    await expect(policies.getByText(/dados de contacto/)).toBeVisible();
+    await details.locator("summary").press("Space");
+    await expect(details).toHaveJSProperty("open", false);
+    await expect(page.getByPlaceholder("O seu nome")).toHaveValue("Fluxo UI QA");
     await page.getByRole("button", { name: "Confirmar e receber notificações" }).click();
 
     const createResponse = await createResponsePromise;
@@ -532,10 +545,10 @@ test.describe("public booking flow", () => {
     await page.goto(`/book?barberId=1&serviceId=1&date=${bookingDate}&time=15:30`);
 
     await expect(page.getByText(
-      "As notificações por WhatsApp/SMS são opcionais. Se indicar email, poderá receber informações da marcação por esse canal.",
+      "Notificações opcionais e sem publicidade. Se indicar email, poderá também receber informações por esse canal.",
     )).toBeVisible();
     await expect(page.getByText(
-      /Receba confirmações, lembretes e alterações da sua marcação.*sem publicidade/,
+      "Pretende receber confirmações e lembretes por WhatsApp ou SMS?",
     )).toBeVisible();
     await expect(page.getByText(/O indicativo é adicionado automaticamente/)).toHaveCount(0);
     await expect(page.getByRole("checkbox", { name: /WhatsApp/i })).toHaveCount(0);
