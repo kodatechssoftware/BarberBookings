@@ -3,7 +3,7 @@ import { revealPublicFocus } from "@/lib/public-focus";
 import { ServiceDuration } from "@/components/ServiceDuration";
 import { professionalBookingHref, serviceBookingHref } from "@/lib/public-booking-link";
 import { normalizeSupportedPhone } from "@shared/phone-countries";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { ChevronRight, Clock, ExternalLink, MapPin } from "lucide-react";
 import { Link } from "wouter";
@@ -31,6 +31,30 @@ const adminUrl = import.meta.env.VITE_ADMIN_URL || "/admin";
 const shouldPreloadAdminPage = !/^https?:\/\//i.test(adminUrl);
 const GoogleReviewsSection = lazy(() => import("@/components/public/GoogleReviewsSection")
   .then((module) => ({ default: module.GoogleReviewsSection })));
+
+// Warm only the JavaScript on booking intent. Never fetch availability here.
+function warmBookingFlow() {
+  const connection = (navigator as Navigator & {
+    connection?: { saveData?: boolean; effectiveType?: string };
+  }).connection;
+  if (document.readyState !== "complete" || document.hidden || connection?.saveData ||
+      ["slow-2g", "2g", "3g"].includes(connection?.effectiveType ?? "")) return;
+  void preloadBookingPage().catch(() => { /* Navigation can retry a failed preload. */ });
+}
+
+function warmWhenIdle() {
+  if (typeof window.requestIdleCallback === "function") {
+    window.requestIdleCallback(warmBookingFlow);
+  } else {
+    warmBookingFlow();
+  }
+}
+
+const bookingIntent = {
+  onFocus: warmWhenIdle,
+  onMouseEnter: warmWhenIdle,
+  onTouchStart: warmBookingFlow,
+};
 
 const navItems = [
   { id: "services", label: "Serviços" },
@@ -226,9 +250,6 @@ export default function Home() {
   const showOpeningSkeleton = shopHours === undefined && (isLoadingShopHours || isFetchingShopHours);
   const showOpeningFallback = shopHours === undefined && isShopHoursError;
   const openingStatus = getTodayOpeningStatus(shopHours, selectedLocation.timezone, homeCopy);
-  const warmBookingFlow = useCallback(() => {
-    void preloadBookingPage();
-  }, []);
 
   useEffect(() => {
     const handleScroll = () => {
@@ -245,21 +266,6 @@ export default function Home() {
     handleScroll();
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
-
-  useEffect(() => {
-    const win = window as Window & {
-      requestIdleCallback?: (callback: () => void, options?: { timeout: number }) => number;
-      cancelIdleCallback?: (handle: number) => void;
-    };
-
-    if (win.requestIdleCallback) {
-      const idleHandle = win.requestIdleCallback(warmBookingFlow, { timeout: 2000 });
-      return () => win.cancelIdleCallback?.(idleHandle);
-    }
-
-    const timeout = window.setTimeout(warmBookingFlow, 1200);
-    return () => window.clearTimeout(timeout);
-  }, [warmBookingFlow]);
 
   return (
     <div className="home-shell flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground font-body" onFocusCapture={revealPublicFocus} onBlurCapture={revealPublicFocus}>
@@ -328,9 +334,7 @@ export default function Home() {
                 variant="gold"
                 size="lg"
                 className="home-primary-cta h-12 w-full px-8 text-base sm:w-auto"
-                onFocus={warmBookingFlow}
-                onMouseEnter={warmBookingFlow}
-                onTouchStart={warmBookingFlow}
+                {...bookingIntent}
               >
                 <Link href="/book">{primaryBookingAction}</Link>
               </Button>
@@ -434,7 +438,7 @@ export default function Home() {
                         </div>
                         <div className="mt-auto flex flex-wrap items-center justify-between gap-2 pt-4">
                           <ServiceDuration minutes={service.duration} />
-                          <Link href={serviceBookingHref(service.id, selectedLocation.slug)} aria-label={`Marcar ${service.name}`} className="inline-flex min-h-10 items-center text-sm font-semibold text-primary hover:underline">Marcar</Link>
+                          <Link {...bookingIntent} href={serviceBookingHref(service.id, selectedLocation.slug)} aria-label={`Marcar ${service.name}`} className="inline-flex min-h-10 items-center text-sm font-semibold text-primary hover:underline">Marcar</Link>
                         </div>
                       </article>
                     ))}
@@ -493,7 +497,7 @@ export default function Home() {
                           <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-primary">{barber.specialty}</p>
                           {barber.bio && <p className="mt-2 line-clamp-3 text-sm sm:mt-4 leading-relaxed text-gray-400">{barber.bio}</p>}
                           {profile?.services.length ? <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-gray-500">{profile.services.map((service) => service.name).join(" · ")}</p> : null}
-                          {!profile && <Link href={professionalBookingHref(barber.id, selectedLocation.slug)} className="relative z-10 mt-3 inline-flex min-h-10 items-center text-sm font-semibold text-primary underline-offset-4 hover:underline">Marcar com {barber.name.split(" ")[0]}</Link>}
+                          {!profile && <Link {...bookingIntent} href={professionalBookingHref(barber.id, selectedLocation.slug)} className="relative z-10 mt-3 inline-flex min-h-10 items-center text-sm font-semibold text-primary underline-offset-4 hover:underline">Marcar com {barber.name.split(" ")[0]}</Link>}
                         </div>
                       </div>
                     </div>

@@ -1,3 +1,8 @@
+let loadedBookingPage: typeof import("@/pages/Booking").default | undefined;
+export function getLoadedBookingPage() {
+  return loadedBookingPage;
+}
+
 let bookingPagePromise: ReturnType<typeof importBookingPage> | undefined;
 let adminPagePromise: ReturnType<typeof importAdminPage> | undefined;
 let cancellationPagePromise: ReturnType<typeof importCancellationPage> | undefined;
@@ -20,7 +25,13 @@ function importReschedulePage() {
 }
 
 export function preloadBookingPage() {
-  bookingPagePromise ??= importBookingPage();
+  bookingPagePromise ??= importBookingPage().then(page => {
+    loadedBookingPage = page.default;
+    return page;
+  }).catch(error => {
+    bookingPagePromise = undefined;
+    throw error;
+  });
   return bookingPagePromise;
 }
 

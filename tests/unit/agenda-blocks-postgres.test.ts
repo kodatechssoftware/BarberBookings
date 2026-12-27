@@ -350,7 +350,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         await page.getByRole("tab",{name:"Divulgar vagas"}).click();
         try { await page.getByRole("button",{name:"Escolher data"}).click({timeout:12_000}); } catch(error) { throw new Error(JSON.stringify({errors:browserErrors,body:(await page.locator("body").innerText()).slice(0,3500),server:output.slice(-1200)}),{cause:error}); }
         const calendar=page.locator(".rdp").last();
-        if (new Date(day+"T12:00:00Z").getUTCMonth()!==new Date().getUTCMonth()) await calendar.getByRole("button",{name:/next month/i}).click();
+        if (new Date(day+"T12:00:00Z").getUTCMonth()!==new Date().getUTCMonth()) await calendar.getByRole("button",{name:"Mês seguinte"}).click();
         await calendar.locator('button[role="gridcell"]:not(.day-outside):not([disabled])').filter({hasText:new RegExp("^"+Number(day.slice(-2))+"$")}).click();
         const slots=page.getByLabel("Vagas disponíveis").getByRole("checkbox");
         await slots.first().waitFor();
@@ -387,7 +387,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
           await publicPage.getByRole("combobox",{name:/Profissional para QA Serviço/}).click();
           await publicPage.getByRole("option",{name:"Sem preferência",exact:true}).click();
           const publicCalendar=publicPage.locator(".rdp").first();
-          if(new Date(day+"T12:00:00Z").getUTCMonth()!==new Date().getUTCMonth())await publicCalendar.getByRole("button",{name:/next month/i}).click();
+          if(new Date(day+"T12:00:00Z").getUTCMonth()!==new Date().getUTCMonth())await publicCalendar.getByRole("button",{name:"Mês seguinte"}).click();
           await publicCalendar.locator('button[role="gridcell"]:not(.day-outside):not([disabled])').filter({hasText:new RegExp("^"+Number(day.slice(-2))+"$")}).click();
           const plans=publicPage.getByRole("region",{name:"Horários com profissionais atribuídos"});
           await plans.getByRole("button").first().click();
@@ -409,7 +409,12 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
           assert.equal((await db.query("SELECT count(*)::int n FROM appointment_occupancy_periods WHERE request_id=$1",[created.request.id])).rows[0].n,1);
           await page.getByRole("tab",{name:"Agenda",exact:true}).click();
           await page.reload();
-          await page.getByTestId(`weekly-agenda-day-${day}`).click();
+          // The next Sunday may fall outside the week displayed on reopening the Agenda.
+          const nextWeek = page.getByRole("button", { name: "Semana seguinte" });
+          await nextWeek.waitFor();
+          const targetDay = page.getByTestId(`weekly-agenda-day-${day}`).filter({visible:true}).first();
+          if (!await targetDay.isVisible()) await nextWeek.click();
+          await targetDay.click();
           const pendingBand=page.getByTestId("agenda-pending-request-band").filter({visible:true}).first();
           await pendingBand.waitFor({timeout:15000});
           assert.match(await pendingBand.innerText(),/\d{2}:\d{2}–\d{2}:\d{2}/);
