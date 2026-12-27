@@ -16,12 +16,11 @@ import { ChevronLeft, Check, Calendar as CalendarIcon, Clock, User, Loader2, Map
 import { motion, AnimatePresence } from "framer-motion";
 import { eachDayOfInterval, endOfMonth, endOfWeek, format, parseISO, startOfMonth, startOfToday, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
-import { Calendar } from "@/components/ui/calendar";
+import { Calendar, InternationalPhoneInput } from "@/components/BookingFields";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { InternationalPhoneInput } from "@/components/InternationalPhoneInput";
 import { calendarTimeInTimeZone, type AvailabilityRow, type ShopAvailabilityRow, canBarberPerformService, findFirstAvailableDate, getAvailableTimeSlots, periodsForShop } from "@/lib/availability";
 import { getProfessionalAvatar } from "@/lib/professional-presentation";
 import {

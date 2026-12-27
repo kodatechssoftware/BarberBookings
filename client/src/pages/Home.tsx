@@ -32,7 +32,7 @@ const shouldPreloadAdminPage = !/^https?:\/\//i.test(adminUrl);
 const GoogleReviewsSection = lazy(() => import("@/components/public/GoogleReviewsSection")
   .then((module) => ({ default: module.GoogleReviewsSection })));
 
-// Warm only the JavaScript on booking intent. Never fetch availability here.
+// Warm only the entry code. Booking queries start on navigation.
 function warmBookingFlow() {
   const connection = (navigator as Navigator & {
     connection?: { saveData?: boolean; effectiveType?: string };
@@ -48,6 +48,28 @@ function warmWhenIdle() {
   } else {
     warmBookingFlow();
   }
+}
+
+function scheduleBookingPreload() {
+  let cancel: (() => void) | undefined;
+  function schedule() {
+    // Safari may not expose connection quality. Skip background work after a slow document response.
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (navigation && navigation.responseStart - navigation.requestStart > 800) return;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(warmBookingFlow);
+      cancel = () => window.cancelIdleCallback(id);
+    } else {
+      const id = window.requestAnimationFrame(warmBookingFlow);
+      cancel = () => window.cancelAnimationFrame(id);
+    }
+  }
+  if (document.readyState === "complete") schedule();
+  else window.addEventListener("load", schedule, { once: true });
+  return () => {
+    window.removeEventListener("load", schedule);
+    cancel?.();
+  };
 }
 
 const bookingIntent = {
@@ -124,6 +146,7 @@ function getTodayOpeningStatus(
 }
 
 export default function Home() {
+  useEffect(scheduleBookingPreload, []);
   const businessConfig = useBusinessConfig();
   const shopBranding = useBusinessBranding();
   const ServiceIcon = useBusinessServiceIcon();

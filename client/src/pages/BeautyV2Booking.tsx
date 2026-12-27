@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { Link } from "wouter";
 import { Button } from "@/components/ui/button-custom";
-import { Calendar } from "@/components/ui/calendar";
+import { Calendar, InternationalPhoneInput } from "@/components/BookingFields";
 import { Card, CardContent } from "@/components/ui/card";
 import { useBusinessBranding } from "@/business/use-business-branding";
 import { BookingActions } from "@/components/BookingActions";
@@ -32,7 +32,6 @@ import { channelChoice } from "@shared/booking-choice";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { InternationalPhoneInput } from "@/components/InternationalPhoneInput";
 import { useLocations } from "@/hooks/use-locations";
 import { useServices } from "@/hooks/use-services";
 import { useBarbers } from "@/hooks/use-barbers";
@@ -772,7 +771,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             </div>
             <div className="space-y-2 md:col-span-2 lg:col-span-1">
               <Label htmlFor="request-phone" className="text-sm font-semibold text-foreground">{requestCopy.customer.phone} <span aria-hidden="true">*</span></Label>
-              <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />
+              {showContactStep && <InternationalPhoneInput id="request-phone" aria-invalid={contactValidation && Boolean(contactErrors.phone)} aria-describedby={contactValidation && contactErrors.phone ? "request-phone-error" : undefined} value={phone} countryCode={phoneCountry} onValueChange={(value, country) => { setPhone(value); setPhoneCountry(country); }} />}
               {contactValidation && contactErrors.phone && <p id="request-phone-error" role="alert" className="text-sm text-destructive">{contactErrors.phone}</p>}
             </div>
             <div className="space-y-1 rounded-xl bg-primary/5 px-3 py-2">
