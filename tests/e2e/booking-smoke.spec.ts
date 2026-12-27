@@ -1447,11 +1447,11 @@ test.describe("admin navigation", () => {
     const communication = modal.getByRole("region", { name: "Comunicação com o cliente" });
     await expect(communication.getByRole("heading", { name: "Confirmação da marcação", exact: true })).toBeVisible();
     await expect(modal.getByText("Marcada", { exact: true })).toBeVisible();
-    await expect(communication.getByText("Sem entrega confirmada", { exact: true })).toBeVisible();
+    await expect(communication.getByTestId("communication-outcome").filter({ hasText: /^Não entregue$/ })).toBeVisible();
     const current = communication.getByRole("list", { name: "Comunicação atual" });
     for (const summary of await current.getByText("Ver canais e tentativas").all()) await summary.click();
     await expect(communication.getByText("Sem email associado à marcação.", { exact: true })).toBeVisible();
-    await expect(current.getByText("Lido", { exact: true })).toBeVisible();
+    await expect(current.getByTestId("communication-outcome").filter({ hasText: /^Lido$/ })).toBeVisible();
     await communication.getByText("Preparar contacto manual").click();
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 900 });
@@ -1489,9 +1489,11 @@ test.describe("admin navigation", () => {
       await alerts.getByRole("button", { name: "Abrir detalhes de Comunicação QA" }).click();
       await communication.getByText("Preparar contacto manual").click();
     }
-    await expect(current.getByRole("paragraph").filter({ hasText: "Agendado para" })).toContainText("18/06/2031 às 10h00");
-    await expect(communication.getByText("Sem entrega confirmada", { exact: true })).toBeVisible();
+    await expect(current.getByText("Agendado", {exact:true})).toBeVisible();
+    await expect(current.getByText("18/06/2031 às 10h00", {exact:true})).toHaveCount(1);
+    await expect(communication.getByTestId("communication-outcome").filter({ hasText: /^Não entregue$/ })).toBeVisible();
     await expect(current.getByText("Contacto manual registado", { exact: true })).toHaveCount(0);
+    page.once("dialog", dialog => dialog.accept());
     await communication.getByRole("button", { name: "Marcar como contactado" }).click();
     await expect(current.getByText("Contacto manual registado", { exact: true })).toBeVisible();
     expect(manualActions).toEqual(["copy", "open", "open", "contacted"]);
@@ -1513,14 +1515,13 @@ test.describe("admin navigation", () => {
     for (const kind of ["Reagendamento", "Lembrete", "Atualização", "Cancelamento"]) {
       await expect(history.getByRole("heading", { name: kind + " da marcação", exact: true })).toBeVisible();
     }
-    await expect(communication.getByText("Aceite pelo fornecedor · entrega por confirmar", { exact: true })).toBeVisible();
+    await expect(history.getByText("Aceite para envio", { exact: true })).toHaveCount(2);
     expect(await communication.evaluate((element) => element.scrollWidth - element.clientWidth)).toBeLessThanOrEqual(1);
     await communication.screenshot({ path: testInfo.outputPath("detalhes-comunicacao-320.png"), animations: "disabled" });
     const confirmedRow = current.getByRole("listitem").filter({ has: page.getByRole("heading", { name: "Confirmação da marcação", exact: true }) });
-    await confirmedRow.getByText("Ver canais e tentativas").click();
     detailDelivery = true;
     await page.clock.fastForward(31_000);
-    await expect(confirmedRow.getByText("Entregue", { exact: true })).toBeVisible();
+    await expect(confirmedRow.getByTestId("communication-outcome").filter({ hasText: /^Entregue$/ })).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(modal).not.toBeVisible();
     await page.getByRole("tab", { name: "Marcações", exact: true }).click();

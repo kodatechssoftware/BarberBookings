@@ -28,7 +28,7 @@ export function BookingActions({ mode, sender, location, busy, disabled, hasPhon
     }
   }
 
-  const business = sender?.trim() || location?.trim();
+  const business = location?.trim() || sender?.trim();
   const description = useId();
   const size = "h-auto min-h-11 w-full min-w-0 whitespace-normal break-words px-2.5 py-2 text-center text-sm font-semibold leading-5";
   return (
