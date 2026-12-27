@@ -3,14 +3,14 @@ import { api, buildUrl } from "@/lib/client-api-contract";
 import type { CreateBarberRequest } from "@shared/routes";
 import { apiFetch, toApiUrl } from "@/lib/api";
 import { getLocationScope, locationHeaders, useActiveLocationId } from "@/lib/location-context";
-import { takeHomeDataPreload } from "@/lib/home-data-preload";
+import { publicCatalogueKey, takeHomeDataPreload } from "@/lib/home-data-preload";
 
 export function useBarbers(options?: { enabled?: boolean; includeHidden?: boolean; locationId?: number }) {
   const activeLocationId = useActiveLocationId();
   const scope = getLocationScope();
   const locationId = options?.locationId ?? activeLocationId;
   return useQuery({
-    queryKey: [api.barbers.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope }],
+    queryKey: publicCatalogueKey(useQueryClient(), api.barbers.list.path, { includeHidden: options?.includeHidden ?? false, locationId, scope }),
     enabled: options?.enabled ?? true,
     queryFn: async () => {
       const preloaded = scope === "public" && !options?.includeHidden
@@ -78,7 +78,7 @@ export function useShopAvailability(options?: { locationId?: number | null; enab
   // Explicit null selects the default location, even when another location is stored.
   const locationId = options?.locationId === null ? null : (options?.locationId ?? activeLocationId);
   return useQuery({
-    queryKey: ["/api/shop/availability", { locationId, scope, includeSpecialHours: Boolean(options?.includeSpecialHours) }],
+    queryKey: publicCatalogueKey(useQueryClient(), "/api/shop/availability", { locationId, scope, includeSpecialHours: Boolean(options?.includeSpecialHours) }),
     enabled: options?.enabled ?? true,
     refetchInterval: options?.refetchInterval,
     queryFn: async () => {

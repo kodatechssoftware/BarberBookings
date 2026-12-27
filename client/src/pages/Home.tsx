@@ -266,23 +266,24 @@ export default function Home() {
   return (
     <div className="flex min-h-screen flex-col overflow-x-hidden bg-background text-foreground font-body" onFocusCapture={revealPublicFocus} onBlurCapture={revealPublicFocus}>
       <nav data-public-header className="fixed top-0 z-50 w-full border-b border-white/5 bg-background/85 backdrop-blur-xl">
-        <div className="container mx-auto flex min-w-0 items-center justify-between px-4 py-3 md:px-6 md:py-4">
-          <a href="#top" className="flex items-center gap-3">
+        <div className="container mx-auto flex min-w-0 items-center justify-between px-4 py-2 md:px-6 md:py-4">
+          <a href="#top" className="flex shrink-0 items-center gap-3">
             <img
               src={shopBranding.logoUrl}
+              fetchPriority="high"
               alt={shopBranding.name}
               className="h-10 w-10 rounded-full border border-primary/20 object-contain md:h-12 md:w-12"
             />
-            <span className="hidden font-display text-lg font-bold text-white sm:inline">{shopBranding.shortName}</span>
+            <span className="hidden font-display text-lg font-bold text-white md:inline">{shopBranding.shortName}</span>
           </a>
 
-          <div className="hidden gap-7 text-xs font-semibold uppercase tracking-widest md:flex">
+          <div className="flex gap-3 text-xs font-semibold tracking-wide md:gap-7 md:uppercase md:tracking-widest">
             {navItems.map((item) => (
               <a
                 key={item.id}
                 href={`#${item.id}`}
                 className={cn(
-                  "transition-colors",
+                  "inline-flex min-h-11 items-center transition-colors",
                   activeSection === item.id ? "text-primary" : "text-gray-400 hover:text-primary",
                 )}
               >
@@ -297,6 +298,8 @@ export default function Home() {
         <div className="absolute inset-0">
           <img
             src="https://images.unsplash.com/photo-1585747860715-2ba37e788b70?q=80&w=2074&auto=format&fit=crop"
+            srcSet="https://images.unsplash.com/photo-1585747860715-2ba37e788b70?q=80&w=960&auto=format&fit=crop 960w, https://images.unsplash.com/photo-1585747860715-2ba37e788b70?q=80&w=2074&auto=format&fit=crop 2074w"
+            sizes="100vw"
             alt="Interior de barbearia"
             loading="eager"
             className="h-full w-full object-cover"
@@ -462,19 +465,22 @@ export default function Home() {
                   whileHover={{ y: -4 }}
                   className="flex h-full overflow-hidden rounded-lg border border-white/10 bg-card"
                 >
-                  <div className="grid flex-1 grid-cols-[112px_1fr] gap-0 sm:grid-cols-[160px_1fr]">
+                  <div className="grid flex-1 grid-cols-[38%_minmax(0,1fr)] gap-0 sm:grid-cols-[160px_1fr]">
                     <img
                       src={getBarberAvatar(barber)}
                       alt={barber.name}
                       loading="lazy"
                       decoding="async"
-                      className="h-full min-h-44 w-full bg-background object-cover object-top"
+                      className={cn(
+                        "h-full min-h-32 w-full bg-background sm:min-h-44",
+                        getBarberAvatar(barber) === shopBranding.logoUrl ? "object-contain p-2" : "object-cover object-top",
+                      )}
                     />
-                    <div className="flex min-w-0 flex-col justify-center p-4 sm:p-5">
+                    <div className="flex min-w-0 flex-col justify-center p-3 sm:p-5">
                       <div className="min-w-0">
-                        <h3 className="[overflow-wrap:anywhere] text-2xl font-bold text-white">{barber.name}</h3>
+                        <h3 className="[overflow-wrap:anywhere] text-lg leading-tight sm:text-2xl font-bold text-white">{barber.name}</h3>
                         <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-primary">{barber.specialty}</p>
-                        {barber.bio && <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-gray-400">{barber.bio}</p>}
+                        {barber.bio && <p className="mt-2 line-clamp-3 text-sm sm:mt-4 leading-relaxed text-gray-400">{barber.bio}</p>}
                         <Link href={professionalBookingHref(barber.id, selectedLocation.slug)} className="mt-3 inline-flex min-h-10 items-center text-sm font-semibold text-primary underline-offset-4 hover:underline">Marcar com {barber.name.split(" ")[0]}</Link>
                       </div>
                     </div>

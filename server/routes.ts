@@ -155,6 +155,7 @@ import {
   assignBarberToLocation,
   assignServiceToLocation,
   createLocation,
+  listBookableLocations,
   getBarberIdsForLocation,
   getBarberLocationSummaries,
   getDefaultLocation,
@@ -1790,12 +1791,13 @@ export async function registerRoutes(
   });
 
   app.get("/api/locations", async (req, res) => {
-    const locations = await listLocations(false);
+    const forBooking = req.query.purpose === "booking";
+    const locations = forBooking && !useMemoryStorage ? await listBookableLocations() : await listLocations(false);
     const visibleLocations = MULTI_LOCATION_CONFIG.enabled
       ? locations
       : locations.filter((location) => location.isDefault);
 
-    if (req.query.purpose !== "booking") {
+    if (!forBooking || !useMemoryStorage) {
       return res.json(visibleLocations);
     }
 

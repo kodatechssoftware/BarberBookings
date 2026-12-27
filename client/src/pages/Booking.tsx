@@ -217,8 +217,8 @@ function getBarberAvatarFallback(barber: { name: string }) {
 }
 
 const BarberCardSkeleton = () => (
-  <div className="overflow-hidden rounded-xl border border-white/5 bg-card">
-    <div className="aspect-[4/3] sm:aspect-[4/5] lg:aspect-[4/3] animate-pulse bg-white/5" />
+  <div className="grid grid-cols-[32%_minmax(0,1fr)] overflow-hidden rounded-xl border border-white/5 bg-card sm:block">
+    <div className="min-h-24 sm:min-h-0 sm:aspect-[4/5] lg:aspect-[4/3] animate-pulse bg-white/5" />
     <div className="space-y-3 p-4">
       <div className="h-4 w-2/3 animate-pulse rounded bg-white/10" />
       <div className="h-3 w-1/2 animate-pulse rounded bg-white/5" />
@@ -266,10 +266,10 @@ const BookingEmptyState = ({ children, tone = "neutral" }: { children: ReactNode
 );
 
 // Step components
-const StepIndicator = ({ currentStep }: { currentStep: number }) => {
+const StepIndicator = ({ currentStep, onBack }: { currentStep: number; onBack?: (step: number) => void }) => {
   const steps = ["Barbeiro", "Serviço", "Data e hora", "Detalhes"];
   return (
-    <div data-testid="booking-stepper" className="mx-auto mb-7 w-full max-w-3xl py-3 sm:mb-9 sm:py-4">
+    <div data-testid="booking-stepper" className="mx-auto mb-4 w-full max-w-3xl py-1 sm:mb-9 sm:py-4">
       <div className="relative z-10 flex items-start justify-between">
         <div className="absolute left-[12.5%] right-[12.5%] top-3.5 -z-10 h-0.5 overflow-hidden bg-white/10 sm:top-4">
           <div
@@ -278,24 +278,31 @@ const StepIndicator = ({ currentStep }: { currentStep: number }) => {
           />
         </div>
         {steps.map((step, i) => (
-          <div key={step} className="flex w-1/4 min-w-0 flex-col items-center gap-1.5 sm:gap-2">
-            <div 
+          <button
+            key={step}
+            type="button"
+            disabled={!onBack || i + 1 >= currentStep}
+            aria-label={i + 1 < currentStep ? `Voltar ao passo ${step}` : step}
+            aria-current={currentStep === i + 1 ? "step" : undefined}
+            onClick={() => onBack?.(i + 1)}
+            className="flex w-1/4 min-w-0 flex-col items-center gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-primary enabled:hover:underline sm:gap-2"
+          >
+            <span
               className={cn(
                 "flex h-7 w-7 items-center justify-center rounded-full border-2 bg-background text-xs font-bold transition-colors duration-300 sm:h-8 sm:w-8 sm:text-sm",
                 currentStep > i + 1 ? "border-primary bg-primary text-background" : 
                 currentStep === i + 1 ? "border-primary text-primary" : "border-white/20 text-gray-400"
               )}
-              aria-current={currentStep === i + 1 ? "step" : undefined}
             >
               {currentStep > i + 1 ? <Check className="h-3 w-3 sm:h-4 sm:w-4" /> : i + 1}
-            </div>
+            </span>
             <span className={cn(
               "px-0.5 text-center text-[11px] font-semibold leading-tight transition-colors duration-300 min-[360px]:text-xs sm:px-1 sm:text-sm",
               currentStep >= i + 1 ? "text-white" : "text-gray-400"
             )}>
               {step}
             </span>
-          </div>
+          </button>
         ))}
       </div>
     </div>
@@ -760,23 +767,13 @@ export default function Booking() {
     setStep(prev => prev + 1);
     window.scrollTo(0, 0);
   };
-  const handleBack = () => setStep(prev => prev - 1);
-  const renderEditSelection = (target: 1 | 2 | 3, label: string) => {
-    if (recovery.busy || recovery.outcome || recovery.unresolved || draining || createAppointment.isPending) return null;
-    return (
-      <button
-        type="button"
-        className="block min-h-8 text-xs font-medium text-primary underline underline-offset-4"
-        aria-label={`Alterar ${label}`}
-        onClick={() => {
-          setStep(target);
-          window.scrollTo(0, 0);
-        }}
-      >
-        Alterar
-      </button>
-    );
+  const canGoBack = !createAppointment.isPending && !recovery.busy && !recovery.outcome && !recovery.unresolved && !draining;
+  const goBackTo = (target: number) => {
+    if (!canGoBack || target < 1 || target >= step) return;
+    setStep(target);
+    window.scrollTo({ top: 0, behavior: "instant" });
   };
+  const handleBack = () => goBackTo(step - 1);
 
   const handleSubmit = async (notify: boolean) => {
     if (!activeLocation || selectedBarberId === null || !selectedServiceId || !selectedDate || !selectedTime) {
@@ -876,7 +873,7 @@ export default function Booking() {
             <div
               data-testid="booking-location-grid"
               className={cn(
-                "mx-auto grid w-full grid-cols-1 gap-4 sm:grid-cols-2 sm:gap-5",
+                "mx-auto grid w-full grid-cols-1 gap-3 sm:grid-cols-2 sm:gap-5",
                 locations.length === 2 && "max-w-3xl",
                 locations.length === 3 && "max-w-5xl lg:grid-cols-3",
                 locations.length >= 4 && "max-w-6xl lg:grid-cols-4",
@@ -1013,8 +1010,9 @@ export default function Booking() {
             size="icon" 
             className="shrink-0 hover:bg-white/10"
             aria-label={step > 1 ? "Voltar ao passo anterior" : "Voltar ao início"}
+            disabled={step > 1 && !canGoBack}
             onClick={() => {
-              if (step > 1) setStep(prev => prev - 1);
+              if (step > 1) handleBack();
               else navigate("/");
             }}
           >
@@ -1050,7 +1048,7 @@ export default function Booking() {
       </nav>
 
       <main data-testid="booking-flow" className={cn("mx-auto w-full max-w-6xl flex-1 px-4 pt-5 sm:px-6 sm:pt-7 md:pb-8 lg:px-8", step === 4 ? "pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "pb-28")}>
-        <StepIndicator currentStep={step} />
+        <StepIndicator currentStep={step} onBack={canGoBack ? goBackTo : undefined} />
 
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
@@ -1093,14 +1091,14 @@ export default function Booking() {
                         setSelectedBarberId(0);
                       }}
                       className={cn(
-                        "min-h-44 min-w-0 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary flex flex-col justify-center items-center text-center p-4 md:min-h-0 md:p-6",
+                        "min-h-20 sm:min-h-44 min-w-0 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary flex flex-col justify-center items-center text-center p-2 sm:p-4 md:min-h-0 md:p-6",
                         selectedBarberId === 0 
                           ? "brand-selection-glow border-primary bg-primary/5"
                           : "border-white/5 hover:border-primary/50"
                       )}
                     >
                       <div className={cn(
-                        "w-12 h-12 md:w-16 md:h-16 rounded-full bg-white/5 flex items-center justify-center mb-2 md:mb-3 transition-all duration-300 group-hover:bg-primary/10",
+                        "w-8 h-8 sm:w-12 sm:h-12 md:w-16 md:h-16 rounded-full bg-white/5 flex items-center justify-center mb-1 md:mb-3 transition-all duration-300 group-hover:bg-primary/10",
                         selectedBarberId === 0 && "bg-primary/20 text-primary"
                       )}>
                         <User className={cn(
@@ -1123,7 +1121,7 @@ export default function Booking() {
                         </motion.div>
                       )}
                     </motion.button>
-                    {visibleBarbers.map((barber) => {
+                    {visibleBarbers.map((barber, index) => {
                       const avatarSrc = getBarberAvatar(
                         barber,
                         shopBranding.logoUrl,
@@ -1139,24 +1137,28 @@ export default function Booking() {
                             setSelectedBarberId(barber.id);
                           }}
                           className={cn(
-                            "text-left min-w-0 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
+                            "grid grid-cols-[32%_minmax(0,1fr)] items-stretch sm:block text-left min-w-0 cursor-pointer group relative overflow-hidden rounded-xl bg-card border transition-all duration-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
                             selectedBarberId === barber.id 
                               ? "brand-selection-glow border-primary"
                               : "border-white/5 hover:border-primary/50"
                           )}
                         >
-                          <div className="aspect-[4/3] sm:aspect-[4/5] lg:aspect-[4/3] bg-muted relative overflow-hidden">
+                          <div className="min-h-24 sm:min-h-0 sm:aspect-[4/5] lg:aspect-[4/3] bg-muted relative overflow-hidden">
                              <img 
                                src={avatarSrc}
+                               loading={index < 2 ? "eager" : "lazy"}
+                               decoding="async"
                                alt={barber.name} 
                                className={cn(
-                                 "w-full h-full object-cover transition-all duration-700 ease-in-out",
+                                 "absolute inset-0 w-full h-full transition-all duration-700 ease-in-out",
+                                 avatarSrc === shopBranding.logoUrl ? "object-contain p-2" : "object-cover object-[50%_25%] sm:object-center",
                                  selectedBarberId === barber.id ? "scale-110 grayscale-0" : "grayscale group-hover:grayscale-0 group-hover:scale-105"
                                )}
                                onError={(e) => {
                                  const target = e.target as HTMLImageElement;
                                  if (target.dataset.fallbackApplied !== "true") {
                                    target.dataset.fallbackApplied = "true";
+                                   if (fallbackAvatarSrc === shopBranding.logoUrl) target.style.objectFit = "contain";
                                    target.src = fallbackAvatarSrc;
                                  }
                                }}
@@ -1175,7 +1177,7 @@ export default function Booking() {
                              </motion.div>
                            )}
                         </div>
-                        <div className="p-3 md:p-4 relative bg-card [overflow-wrap:anywhere]">
+                        <div className="flex flex-col justify-center p-3 md:p-4 relative bg-card [overflow-wrap:anywhere]">
                           <h3 className={cn(
                             "font-bold text-sm md:text-lg transition-colors duration-300 leading-tight",
                             selectedBarberId === barber.id ? "text-primary" : "text-white group-hover:text-primary"
@@ -1392,22 +1394,22 @@ export default function Booking() {
             {/* STEP 4: CUSTOMER DETAILS */}
             {step === 4 && (
               <BookingStepContent className="space-y-4 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-start lg:gap-6 lg:space-y-0">
-                <div className="bg-card border border-white/10 rounded-xl p-4 sm:p-5 space-y-2 sm:space-y-3">
-                  <h3 className="font-bold text-lg mb-2 border-b border-white/10 pb-2">Resumo da Marcação</h3>
+                <div className="bg-card border border-white/10 rounded-xl p-3 sm:p-5 space-y-1.5 sm:space-y-3">
+                  <h3 className="font-bold text-base sm:text-lg border-b border-white/10 pb-2">Resumo da marcação</h3>
                   {activeLocation && <div className="min-w-0 rounded-lg bg-background/50 px-3 py-2 text-sm">
                     <p className="font-medium break-words">{activeLocation.name}</p>
                     <p className="text-xs text-gray-400 break-words">{activeLocation.address}</p>
                   </div>}
                   <div className="flex justify-between gap-3 text-sm">
-                    <div className="shrink-0 text-gray-400">Profissional:{renderEditSelection(1, "profissional")}</div>
+                    <div className="shrink-0 text-gray-400">Profissional:</div>
                     <span className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">{selectedBarberLabel}</span>
                   </div>
                   <div className="flex justify-between gap-3 text-sm">
-                    <div className="shrink-0 text-gray-400">Serviço:{renderEditSelection(2, "serviço")}</div>
+                    <div className="shrink-0 text-gray-400">Serviço:</div>
                     <span className="min-w-0 text-right font-medium [overflow-wrap:anywhere]">{selectedService?.name}</span>
                   </div>
                   <div className="flex justify-between gap-3 text-sm">
-                    <div className="shrink-0 text-gray-400">Data e hora:{renderEditSelection(3, "data e hora")}</div>
+                    <div className="shrink-0 text-gray-400">Data e hora:</div>
                     <span className="min-w-0 text-right font-medium">
                       {selectedDate && format(selectedDate, "dd/MM/yyyy")} ·{" "}
                       <span className="whitespace-nowrap">

@@ -65,6 +65,27 @@ const memoryBarberLocations = new Map<number, Set<number>>();
 const memoryInactiveBarberLocations = new Map<number, Set<number>>();
 const memoryServiceLocations = new Map<number, Set<number>>();
 
+// Same rules as barberCanPerformService: no assignments means all services.
+// A single snapshot avoids fetching full profiles, photos and price lists for this check.
+export async function listBookableLocations() {
+  const schema = quoteIdentifier(schemaName);
+  const result = await pool.query(`
+    SELECT l.* FROM ${locationsTable} l
+    WHERE l.is_active AND EXISTS (
+      SELECT 1 FROM ${barberLocationsTable} bl
+      JOIN ${schema}.barbers b ON b.id = bl.barber_id AND b.is_visible
+      JOIN ${serviceLocationsTable} sl ON sl.location_id = bl.location_id AND sl.is_active
+      JOIN ${schema}.services s ON s.id = sl.service_id AND s.is_visible
+      WHERE bl.location_id = l.id AND bl.is_active AND (
+        NOT EXISTS (SELECT 1 FROM ${schema}.barber_services a WHERE a.barber_id = b.id)
+        OR EXISTS (SELECT 1 FROM ${schema}.barber_services a WHERE a.barber_id = b.id AND a.service_id = s.id)
+      )
+    )
+    ORDER BY l.is_default DESC, l.sort_order, l.id
+  `);
+  return result.rows.map(mapLocation);
+}
+
 export async function listLocations(includeInactive = false) {
   if (useMemoryStorage) {
     return memoryLocations

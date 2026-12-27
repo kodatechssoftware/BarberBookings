@@ -170,6 +170,28 @@ test("the normal entrypoint isolates the Baptista simulator and exercises the bo
 
     await start(simulation, true);
     assert.equal((await fetch(baseURL + "/api/webhooks/whatsapp/meta", { method: "POST" })).status, 404);
+    // The booking list is stricter than the public directory in this edition.
+    const bookableIds = async () => {
+      const response = await fetch(baseURL + "/api/locations?purpose=booking");
+      assert.equal(response.status, 200);
+      return (await response.json()).map((location: { id: number }) => location.id);
+    };
+    assert.deepEqual(await bookableIds(), [1]);
+    for (const [table, column] of [["barbers", "is_visible"], ["services", "is_visible"],
+      ["service_locations", "is_active"], ["barber_locations", "is_active"]]) {
+      await db.query(`UPDATE ${table} SET ${column} = false`);
+      assert.deepEqual(await bookableIds(), []);
+      await db.query(`UPDATE ${table} SET ${column} = true`);
+    }
+    await db.query("DELETE FROM barber_services WHERE barber_id=1 AND service_id=1");
+    assert.deepEqual(await bookableIds(), [1]);
+    await db.query("INSERT INTO services(name,description,price,duration) VALUES('Outro','QA',1000,30)");
+    await db.query("INSERT INTO barber_services(barber_id,service_id) VALUES(1,2)");
+    assert.deepEqual(await bookableIds(), []);
+    await db.query("UPDATE barber_services SET service_id=1 WHERE barber_id=1");
+    await db.query("DELETE FROM services WHERE id=2");
+    assert.deepEqual(await bookableIds(), [1]);
+
     browser = await chromium.launch({ headless: true, args: [
       "--disable-background-networking", "--disable-quic", "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
     ] });
