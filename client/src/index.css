@@ -1007,6 +1007,12 @@
   min-height: 13rem;
 }
 
+@media (max-width: 639px) {
+  :root[data-brand-theme="beauty-clean"] .home-professional-card {
+    min-height: 8rem;
+  }
+}
+
 :root[data-brand-theme="beauty-clean"] .home-professional-card:hover,
 :root[data-brand-theme="beauty-clean"] .home-service-card:hover {
   border-color: hsl(42 43% 67% / 0.68);

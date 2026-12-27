@@ -266,13 +266,15 @@ const BookingEmptyState = ({ children, tone = "neutral" }: { children: ReactNode
 // Step components
 const StepIndicator = ({
   currentStep,
+  onBack,
   steps,
 }: {
   currentStep: number;
+  onBack?: (step: number) => void;
   steps: readonly [string, string, string, string];
 }) => {
   return (
-    <div data-testid="booking-stepper" className="mx-auto mb-7 w-full max-w-3xl py-3 sm:mb-9 sm:py-4">
+    <div data-testid="booking-stepper" className="mx-auto mb-4 w-full max-w-3xl py-1 sm:mb-9 sm:py-4">
       <div className="relative z-10 flex items-start justify-between">
         <div className="absolute left-[12.5%] right-[12.5%] top-3.5 -z-10 h-0.5 overflow-hidden bg-white/10 sm:top-4">
           <div
@@ -281,24 +283,31 @@ const StepIndicator = ({
           />
         </div>
         {steps.map((step, i) => (
-          <div key={step} className="flex w-1/4 min-w-0 flex-col items-center gap-1.5 sm:gap-2">
-            <div 
+          <button
+            key={step}
+            type="button"
+            disabled={!onBack || i + 1 >= currentStep}
+            aria-label={i + 1 < currentStep ? `Voltar ao passo ${step}` : step}
+            aria-current={currentStep === i + 1 ? "step" : undefined}
+            onClick={() => onBack?.(i + 1)}
+            className="flex w-1/4 min-w-0 flex-col items-center gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-primary enabled:hover:underline sm:gap-2"
+          >
+            <span
               className={cn(
                 "flex h-7 w-7 items-center justify-center rounded-full border-2 bg-background text-xs font-bold transition-colors duration-300 sm:h-8 sm:w-8 sm:text-sm",
                 currentStep > i + 1 ? "border-primary bg-primary text-background" : 
                 currentStep === i + 1 ? "border-primary text-primary" : "border-white/20 text-gray-400"
               )}
-              aria-current={currentStep === i + 1 ? "step" : undefined}
             >
               {currentStep > i + 1 ? <Check className="h-3 w-3 sm:h-4 sm:w-4" /> : i + 1}
-            </div>
+            </span>
             <span className={cn(
               "px-0.5 text-center text-[11px] font-semibold leading-tight transition-colors duration-300 min-[360px]:text-xs sm:px-1 sm:text-sm",
               currentStep >= i + 1 ? "text-white" : "text-gray-400"
             )}>
               {step}
             </span>
-          </div>
+          </button>
         ))}
       </div>
     </div>
@@ -755,7 +764,13 @@ function LegacyBooking() {
     setStep(prev => prev + 1);
     window.scrollTo(0, 0);
   };
-  const handleBack = () => setStep(prev => prev - 1);
+  const canGoBack = !createAppointment.isPending;
+  const goBackTo = (target: number) => {
+    if (!canGoBack || target < 1 || target >= step) return;
+    setStep(target);
+    window.scrollTo({ top: 0, behavior: "instant" });
+  };
+  const handleBack = () => goBackTo(step - 1);
 
   const handleSubmit = async (notify: boolean) => {
     if (!activeLocation || selectedBarberId === null || !selectedServiceId || !selectedDate || !selectedTime) {
@@ -949,8 +964,9 @@ function LegacyBooking() {
             size="icon" 
             className="shrink-0 hover:bg-white/10"
             aria-label={step > 1 ? copy.navigation.backPreviousAria : copy.navigation.backHome}
+            disabled={step > 1 && !canGoBack}
             onClick={() => {
-              if (step > 1) setStep(prev => prev - 1);
+              if (step > 1) handleBack();
               else navigate("/");
             }}
           >
@@ -986,7 +1002,7 @@ function LegacyBooking() {
       </nav>
 
       <main data-testid="booking-flow" className={cn("mx-auto w-full max-w-6xl flex-1 px-4 pt-5 sm:px-6 sm:pt-7 md:pb-8 lg:px-8", currentStepKey === "customer" ? "pb-[max(0.75rem,env(safe-area-inset-bottom))]" : "pb-28")}>
-        <StepIndicator currentStep={step} steps={copy.steps} />
+        <StepIndicator currentStep={step} onBack={canGoBack ? goBackTo : undefined} steps={copy.steps} />
 
         <AnimatePresence mode="wait" initial={false}>
           <motion.div
@@ -1318,7 +1334,7 @@ function LegacyBooking() {
             {currentStepKey === "customer" && (
               <BookingStepContent className="space-y-4 lg:grid lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:items-start lg:gap-6 lg:space-y-0">
                 <div className="bg-card border border-white/10 rounded-xl p-4 sm:p-5 space-y-3">
-                  <h3 className="font-bold text-lg mb-4 border-b border-white/10 pb-2">{copy.details.summaryTitle}</h3>
+                  <h3 className="font-bold text-base sm:text-lg border-b border-white/10 pb-2">{copy.details.summaryTitle}</h3>
                   {activeLocation && <div className="min-w-0 rounded-lg bg-background/50 px-3 py-2 text-sm">
                     <p className="font-medium break-words">{activeLocation.name}</p>
                     <p className="text-xs text-gray-400 break-words">{activeLocation.address}</p>

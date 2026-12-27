@@ -114,7 +114,7 @@ export default function Home() {
     isError: isServicesError,
   } = useServices();
   const { data: barbers, isLoading: isLoadingBarbers } = useBarbers();
-  const { data: locations } = useLocations();
+  const { data: locations } = useLocations({ purpose: "booking" });
   const activeLocationId = useActiveLocationId();
   const publicLocations = useMemo(() => {
     const available = locations?.filter((location) => location.isActive) ?? [];
@@ -267,6 +267,7 @@ export default function Home() {
           <a href="#top" className="home-brand flex items-center gap-3" aria-label={`${shopBranding.name} — início`}>
             <img
               src={shopBranding.horizontalLogoUrl}
+              fetchPriority="high"
               alt={shopBranding.name}
               className="home-brand-logo h-10 w-10 rounded-full border border-primary/20 object-contain md:h-12 md:w-12"
             />
@@ -472,23 +473,23 @@ export default function Home() {
                     className={cn("home-professional-card relative flex h-full overflow-hidden rounded-lg border border-white/10 bg-card",
                       profile && "group transition-colors hover:border-primary/60 focus-within:ring-2 focus-within:ring-primary focus-within:ring-offset-2 focus-within:ring-offset-background")}
                   >
-                    <div className="grid flex-1 grid-cols-[112px_1fr] gap-0 sm:grid-cols-[160px_1fr]">
+                    <div className="grid flex-1 grid-cols-[38%_minmax(0,1fr)] gap-0 sm:grid-cols-[160px_1fr]">
                       <img
                         src={getProfessionalAvatar(barber, shopBranding)}
                         alt={businessConfig.vertical === "beauty" && !barber.avatar ? `Identidade visual de ${shopBranding.shortName}` : barber.name}
                         loading="lazy"
                         decoding="async"
-                        className={`h-full min-h-44 w-full bg-background ${businessConfig.vertical === "beauty" && !barber.avatar ? "object-contain p-3 sm:p-4" : "object-cover object-top"}`}
+                        className={`h-full min-h-32 w-full bg-background sm:min-h-44 ${businessConfig.vertical === "beauty" && !barber.avatar ? "object-contain p-3 sm:p-4" : "object-cover object-top"}`}
                       />
-                      <div className="flex min-w-0 flex-col justify-center p-4 sm:p-5">
+                      <div className="flex min-w-0 flex-col justify-center p-3 sm:p-5">
                         <div className="min-w-0">
-                          <h3 className="text-2xl font-bold text-white [overflow-wrap:anywhere]">
+                          <h3 className="text-lg font-bold leading-tight text-white [overflow-wrap:anywhere] sm:text-2xl">
                             {profile ? <Link href={`/equipa/${profile.slug}`} className="flex items-start justify-between gap-2 outline-none before:absolute before:inset-0 group-hover:text-primary group-focus-within:text-primary">
                               <span className="min-w-0 break-words">{barber.name}</span><ChevronRight aria-hidden="true" className="mt-1 h-5 w-5 shrink-0 text-primary" />
                             </Link> : barber.name}
                           </h3>
                           <p className="mt-1 text-xs font-semibold uppercase tracking-widest text-primary">{barber.specialty}</p>
-                          {barber.bio && <p className="mt-4 line-clamp-3 text-sm leading-relaxed text-gray-400">{barber.bio}</p>}
+                          {barber.bio && <p className="mt-2 line-clamp-3 text-sm sm:mt-4 leading-relaxed text-gray-400">{barber.bio}</p>}
                           {profile?.services.length ? <p className="mt-3 line-clamp-2 text-xs leading-relaxed text-gray-500">{profile.services.map((service) => service.name).join(" · ")}</p> : null}
                           {!profile && <Link href={professionalBookingHref(barber.id, selectedLocation.slug)} className="relative z-10 mt-3 inline-flex min-h-10 items-center text-sm font-semibold text-primary underline-offset-4 hover:underline">Marcar com {barber.name.split(" ")[0]}</Link>}
                         </div>

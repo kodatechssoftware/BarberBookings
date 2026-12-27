@@ -3054,6 +3054,27 @@ test.describe("admin navigation", () => {
 });
 
 test.describe("agenda interaction", () => {
+  test("mobile agenda starts at today and retains earlier days of the same week", async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.clock.setFixedTime(new Date("2026-12-23T12:00:00Z"));
+    await loginAdmin(page);
+    const agenda = page.getByTestId("weekly-agenda");
+    const days = agenda.getByTestId("day-agenda-mobile-barber").filter({ visible: true });
+    const earlier = agenda.getByText(/Dias anteriores desta semana/);
+    await expect(days).toHaveCount(5);
+    await expect(days.first()).toHaveAttribute("aria-current", "date");
+    await earlier.click();
+    await expect(days).toHaveCount(7);
+    await expect(days.first()).toContainText("21/12/2026");
+    await agenda.getByRole("button", { name: "Semana anterior" }).click();
+    await expect(days.first()).toContainText("14/12/2026");
+    await expect(days).toHaveCount(7);
+    await agenda.getByRole("button", { name: "Hoje", exact: true }).click();
+    await expect(days.first()).toContainText("23/12/2026");
+    await expect(days.first()).toBeInViewport();
+    await expect(days).toHaveCount(5);
+  });
+
   test("filters every agenda status explicitly and keeps daily counts aligned on desktop and mobile", async ({ page, request }) => {
     await loginAdminRequest(request);
     const [barbersResponse, servicesResponse] = await Promise.all([
