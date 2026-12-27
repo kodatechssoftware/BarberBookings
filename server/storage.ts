@@ -571,6 +571,12 @@ const bookedAppointmentOccupancyColumns = {
 };
 type BookedAppointmentOccupancy = Pick<Appointment, keyof typeof bookedAppointmentOccupancyColumns>;
 
+export type AppointmentWriteGuard = {
+  revision: number;
+  validate?: (tx: Pick<typeof db, "select" | "execute">, target: Appointment) => Promise<void>;
+  audit?: CreateAuditLogRequest;
+};
+
 export interface IStorage {
   // Barbers
   getBarbers(options?: { avatarReferences?: boolean }): Promise<Barber[]>;
@@ -621,6 +627,7 @@ export interface IStorage {
     appointment: Partial<Omit<Appointment, "id">>,
     expectedStatus?: AppointmentStatus,
     source?: BookingWriteContext,
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined>;
   updateAppointmentWithNotification(
     id: number,
@@ -629,28 +636,33 @@ export interface IStorage {
     expectedStatus?: AppointmentStatus,
     extras?: AppointmentExtraInput[],
     reminderAvailableAt?: Date | null,
+    guard?: AppointmentWriteGuard,
   ): Promise<UpdateAppointmentWithNotificationResult | undefined>;
   rescheduleAppointment(
     id: number,
     expectedRevision: number,
     startTime: Date,
     reminderAvailableAt?: Date | null,
+    guard?: AppointmentWriteGuard,
   ): Promise<RescheduleAppointmentResult | undefined>;
   cancelAppointment(
     id: number,
     expectedStatus: "booked",
     status: "cancelled" | "late_cancelled",
+    guard?: AppointmentWriteGuard,
   ): Promise<CancelAppointmentResult | undefined>;
   updateAppointmentStatus(
     id: number,
     status: AppointmentStatus,
     paymentMethod?: AppointmentPaymentMethod,
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined>;
   updateAppointmentStatusIfCurrent(
     id: number,
     currentStatus: AppointmentStatus,
     status: AppointmentStatus,
     paymentMethod?: AppointmentPaymentMethod,
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined>;
   
   // Admins
@@ -1446,11 +1458,13 @@ export class DatabaseStorage implements IStorage {
     appointment: Partial<Omit<Appointment, "id">>,
     expectedStatus?: AppointmentStatus,
     source: BookingWriteContext = "admin",
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined> {
     try {
       return await db.transaction(async (tx) => {
         await setBookingWriteContext(tx, source);
         const appointmentConditions = [eq(appointments.id, id)];
+        if (guard) appointmentConditions.push(eq(appointments.editRevision, guard.revision));
         if (expectedStatus) {
           appointmentConditions.push(eq(appointments.status, expectedStatus));
         }
@@ -1458,7 +1472,7 @@ export class DatabaseStorage implements IStorage {
           .select()
           .from(appointments)
           .where(and(...appointmentConditions))
-          .limit(1);
+          .limit(1).for("update");
 
         if (!current) return undefined;
         if (source === "public-reschedule") await lockBookingAdmission(tx, current.locationId);
@@ -1479,6 +1493,7 @@ export class DatabaseStorage implements IStorage {
             await this.lockAndValidateAppointmentScopes(tx, [candidate]);
           }
           await this.lockAppointmentDay(tx, candidate.barberId, candidate.startTime);
+          await guard?.validate?.(tx, candidate);
           await this.assertNoAppointmentConflict(tx, candidate, id);
         }
 
@@ -1510,15 +1525,17 @@ export class DatabaseStorage implements IStorage {
     expectedStatus?: AppointmentStatus,
     extras?: AppointmentExtraInput[],
     reminderAvailableAt?: Date | null,
+    guard?: AppointmentWriteGuard,
   ): Promise<UpdateAppointmentWithNotificationResult | undefined> {
     try {
       return await db.transaction(async (tx) => {
         await setBookingWriteContext(tx, "admin");
         await tx.execute(sql`SELECT pg_advisory_xact_lock(-2, ${id})`);
         const appointmentConditions = [eq(appointments.id, id)];
+        if (guard) appointmentConditions.push(eq(appointments.editRevision, guard.revision));
         if (expectedStatus) appointmentConditions.push(eq(appointments.status, expectedStatus));
         const [current] = await tx.select().from(appointments)
-          .where(and(...appointmentConditions)).limit(1);
+          .where(and(...appointmentConditions)).limit(1).for("update");
         if (!current) return undefined;
 
         const { notificationRevision: _ignoredRevision, ...safePatch } = appointment;
@@ -1563,6 +1580,7 @@ export class DatabaseStorage implements IStorage {
             await this.lockAndValidateAppointmentScopes(tx, [changes.candidate]);
           }
           await this.lockAppointmentDay(tx, changes.candidate.barberId, changes.candidate.startTime);
+          await guard?.validate?.(tx, changes.candidate);
           await this.assertNoAppointmentConflict(tx, changes.candidate, id);
         }
 
@@ -1574,7 +1592,7 @@ export class DatabaseStorage implements IStorage {
           ? current.notificationRevision + 1
           : current.notificationRevision;
         let updated = current;
-        if (changes.changedFields.length > 0) {
+        if (changes.changedFields.length > 0 || extrasChanged) {
           const [updatedAppointment] = await tx.update(appointments).set({
             ...safePatch,
             ...compensationSnapshot,
@@ -1619,6 +1637,7 @@ export class DatabaseStorage implements IStorage {
             eventRevision: nextRevision,
             eventKey: `appointment:${id}:${eventLabel}:${nextRevision}`,
             appointmentStartTime: eventStartTime,
+            payloadSnapshot: changes.barberChanged ? { barberChanged: true } : null,
             previousStartTime: changes.notificationEventType === "appointment_rescheduled"
               || changes.notificationEventType === "appointment_cancelled"
               ? toAppointmentDate(current.startTime)
@@ -1638,6 +1657,7 @@ export class DatabaseStorage implements IStorage {
             appointmentStartTime: eventStartTime,
           });
         }
+        if (guard?.audit) await tx.insert(auditLogs).values(guard.audit);
         return { appointment: updated, notificationEvent };
       });
     } catch (error) {
@@ -1650,6 +1670,7 @@ export class DatabaseStorage implements IStorage {
     id: number,
     status: AppointmentStatus,
     paymentMethod?: AppointmentPaymentMethod,
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined> {
     const updateData: {
       status: AppointmentStatus;
@@ -1666,7 +1687,7 @@ export class DatabaseStorage implements IStorage {
 
     const current = await this.getAppointment(id);
     if (!current) return undefined;
-    return this.updateAppointment(id, { ...updateData, notificationRevision: current.notificationRevision + 1 });
+    return this.updateAppointment(id, { ...updateData, notificationRevision: current.notificationRevision + 1 }, undefined, "admin", guard);
   }
 
   async updateAppointmentStatusIfCurrent(
@@ -1674,6 +1695,7 @@ export class DatabaseStorage implements IStorage {
     currentStatus: AppointmentStatus,
     status: AppointmentStatus,
     paymentMethod?: AppointmentPaymentMethod,
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined> {
     const updateData: {
       status: AppointmentStatus;
@@ -1691,7 +1713,8 @@ export class DatabaseStorage implements IStorage {
     return db.transaction(async (tx) => {
       await setBookingWriteContext(tx, "admin");
       const [current] = await tx.select().from(appointments)
-        .where(and(eq(appointments.id, id), eq(appointments.status, currentStatus))).limit(1);
+        .where(and(eq(appointments.id, id), eq(appointments.status, currentStatus))).limit(1).for("update");
+      if (guard && current?.editRevision !== guard.revision) return undefined;
       if (!current) return undefined;
       const compensationSnapshot = status === "completed" && !current.compensationModelSnapshot
         ? await this.resolveAppointmentCompensationSnapshot(tx, current)
@@ -1731,6 +1754,7 @@ export class DatabaseStorage implements IStorage {
     expectedRevision: number,
     startTime: Date,
     reminderAvailableAt?: Date | null,
+    guard?: AppointmentWriteGuard,
   ): Promise<RescheduleAppointmentResult | undefined> {
     try {
       return await db.transaction(async (tx) => {
@@ -1745,13 +1769,14 @@ export class DatabaseStorage implements IStorage {
             eq(appointments.status, "booked"),
             eq(appointments.rescheduleRevision, expectedRevision),
           ))
-          .limit(1);
-        if (!current) return undefined;
+          .limit(1).for("update");
+        if (!current || (guard && current.editRevision !== guard.revision)) return undefined;
 
         await lockBookingAdmission(tx, current.locationId);
         const candidate = { ...current, startTime };
         await this.lockAndValidateAppointmentScopes(tx, [candidate]);
         await this.lockAppointmentDay(tx, candidate.barberId, candidate.startTime);
+        await guard?.validate?.(tx, candidate);
         await this.assertNoAppointmentConflict(tx, candidate, id);
 
         const nextRescheduleRevision = current.rescheduleRevision + 1;
@@ -1885,13 +1910,15 @@ export class DatabaseStorage implements IStorage {
     id: number,
     expectedStatus: "booked",
     status: "cancelled" | "late_cancelled",
+    guard?: AppointmentWriteGuard,
   ): Promise<CancelAppointmentResult | undefined> {
     return db.transaction(async (tx) => {
       await tx.execute(sql`SELECT pg_advisory_xact_lock(-2, ${id})`);
       const [current] = await tx.select().from(appointments).where(and(
         eq(appointments.id, id),
         eq(appointments.status, expectedStatus),
-      )).limit(1);
+      )).limit(1).for("update");
+      if (guard && current?.editRevision !== guard.revision) return undefined;
       if (!current) return undefined;
 
       const nextRevision = current.notificationRevision + 1;
@@ -1970,6 +1997,7 @@ export class DatabaseStorage implements IStorage {
 
   async replaceShopAvailability(rows: CreateShopAvailabilityRequest[], locationId = 1): Promise<ShopAvailability[]> {
     return await db.transaction(async (tx) => {
+      await tx.select({ id: locations.id }).from(locations).where(eq(locations.id, locationId)).for("update");
       await tx.delete(shopAvailability).where(eq(shopAvailability.locationId, locationId));
 
       if (rows.length === 0) {
@@ -2005,6 +2033,7 @@ export class DatabaseStorage implements IStorage {
     locationId = 1,
   ): Promise<BarberAvailability[]> {
     return await db.transaction(async (tx) => {
+      await tx.select({ id: locations.id }).from(locations).where(eq(locations.id, locationId)).for("update");
       await tx.delete(barberAvailability).where(and(
         eq(barberAvailability.barberId, barberId),
         eq(barberAvailability.locationId, locationId),
@@ -3443,7 +3472,7 @@ export class MemoryStorage implements IStorage {
           cancelledAt: null,
           depositRequired: appointment.depositRequired ?? false,
           depositReason: appointment.depositReason ?? null,
-          rescheduleRevision: 0,
+          editRevision: 0, rescheduleRevision: 0,
           notificationRevision,
           whatsappOptIn: appointment.whatsappOptIn ?? false,
           whatsappOptInAt: appointment.whatsappOptIn
@@ -3547,7 +3576,7 @@ export class MemoryStorage implements IStorage {
           manualOutsideHours: appointment.manualOutsideHours ?? false,
           paymentMethod: appointment.paymentMethod ?? "pending", cancelToken: appointment.cancelToken,
           cancelledAt: null, depositRequired: appointment.depositRequired ?? false,
-          depositReason: appointment.depositReason ?? null, rescheduleRevision: 0,
+          depositReason: appointment.depositReason ?? null, editRevision: 0, rescheduleRevision: 0,
           notificationRevision: appointment.reminderAvailableAt ? 1 : 0,
           whatsappOptIn: appointment.whatsappOptIn ?? false,
           whatsappOptInAt: appointment.whatsappOptIn ? appointment.whatsappOptInAt ?? now : null,
@@ -3611,7 +3640,10 @@ export class MemoryStorage implements IStorage {
     id: number,
     appointment: Partial<Omit<Appointment, "id">>,
     expectedStatus?: AppointmentStatus,
+    _source?: BookingWriteContext,
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined> {
+    if (guard && this.appointments.find(row => row.id === id)?.editRevision !== guard.revision) return undefined;
     const index = this.appointments.findIndex((item) => item.id === id);
     if (index === -1) return undefined;
     if (expectedStatus && this.appointments[index].status !== expectedStatus) return undefined;
@@ -3620,7 +3652,7 @@ export class MemoryStorage implements IStorage {
     const compensationSnapshot = candidate.status === "completed" && !current.compensationModelSnapshot
       ? this.resolveAppointmentCompensationSnapshot(candidate)
       : {};
-    const updatedAppointment = { ...candidate, ...compensationSnapshot };
+    const updatedAppointment = { ...candidate, ...compensationSnapshot, editRevision: current.editRevision + 1 };
     this.assertNoAppointmentConflict(updatedAppointment, id);
     this.appointments[index] = updatedAppointment;
     if (current.seriesId) {
@@ -3637,7 +3669,9 @@ export class MemoryStorage implements IStorage {
     expectedStatus?: AppointmentStatus,
     extras?: AppointmentExtraInput[],
     reminderAvailableAt?: Date | null,
+    guard?: AppointmentWriteGuard,
   ): Promise<UpdateAppointmentWithNotificationResult | undefined> {
+    if (guard && this.appointments.find(row => row.id === id)?.editRevision !== guard.revision) return undefined;
     const index = this.appointments.findIndex((item) => item.id === id);
     if (index === -1) return undefined;
     const current = this.appointments[index];
@@ -3680,16 +3714,17 @@ export class MemoryStorage implements IStorage {
       || changes.serviceChanged || changes.serviceNameChanged || changes.durationChanged
       || changes.contactChanged || changes.deliveryPreferenceChanged
       || changes.statusChanged;
-    const updated: Appointment = changes.changedFields.length > 0
+    const updated: Appointment = changes.changedFields.length > 0 || extrasChanged
       ? {
           ...changes.candidate,
           ...compensationSnapshot,
+          editRevision: current.editRevision + 1,
           notificationRevision: notificationContextChanged
             ? current.notificationRevision + 1
             : current.notificationRevision,
         }
       : current;
-    if (changes.changedFields.length > 0) this.appointments[index] = updated;
+    if (changes.changedFields.length > 0 || extrasChanged) this.appointments[index] = updated;
     if (extrasChanged) {
       this.appointmentExtras = this.appointmentExtras.filter((extra) => extra.appointmentId !== id);
       this.appointmentExtras.push(...replacementExtras.map((snapshot) => ({
@@ -3721,7 +3756,8 @@ export class MemoryStorage implements IStorage {
         providerStatus: null, responseStatus: null, errorCode: null, processingStartedAt: null,
         processingCompletedAt: null, whatsappAttemptedAt: null, whatsappAcceptedAt: null,
         sentAt: null, deliveredAt: null, readAt: null, failedAt: null, lastProviderTimestamp: null,
-        webhookFallbackClaimedAt: null, payloadSnapshot: null, emailStatus: "not_needed",
+        webhookFallbackClaimedAt: null, payloadSnapshot: changes.barberChanged ? { barberChanged: true } : null,
+        emailStatus: "not_needed",
         emailProviderMessageId: null, emailErrorCode: null, emailAttemptedAt: null,
         emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
       };
@@ -3742,6 +3778,7 @@ export class MemoryStorage implements IStorage {
         emailErrorCode: null, emailAttemptedAt: null, emailSentAt: null, emailDeliveredAt: null, createdAt: now, updatedAt: now,
       });
     }
+    if (guard?.audit) await this.createAuditLog(guard.audit);
     return { appointment: updated, notificationEvent };
   }
 
@@ -3750,7 +3787,9 @@ export class MemoryStorage implements IStorage {
     expectedRevision: number,
     startTime: Date,
     reminderAvailableAt?: Date | null,
+    guard?: AppointmentWriteGuard,
   ): Promise<RescheduleAppointmentResult | undefined> {
+    if (guard && this.appointments.find(row => row.id === id)?.editRevision !== guard.revision) return undefined;
     const index = this.appointments.findIndex((appointment) => appointment.id === id);
     if (index === -1) return undefined;
     const current = this.appointments[index];
@@ -3758,6 +3797,7 @@ export class MemoryStorage implements IStorage {
 
     const updated: Appointment = {
       ...current,
+      editRevision: current.editRevision + 1,
       startTime,
       rescheduleRevision: current.rescheduleRevision + 1,
       notificationRevision: current.notificationRevision + 1,
@@ -3826,14 +3866,16 @@ export class MemoryStorage implements IStorage {
     id: number,
     expectedStatus: "booked",
     status: "cancelled" | "late_cancelled",
+    guard?: AppointmentWriteGuard,
   ): Promise<CancelAppointmentResult | undefined> {
+    if (guard && this.appointments.find(row => row.id === id)?.editRevision !== guard.revision) return undefined;
     const index = this.appointments.findIndex((appointment) => appointment.id === id);
     if (index === -1 || this.appointments[index].status !== expectedStatus) return undefined;
     const current = this.appointments[index];
     const now = new Date();
     const revision = current.notificationRevision + 1;
     const updated: Appointment = {
-      ...current, status, cancelledAt: now, paymentMethod: "pending", notificationRevision: revision,
+      ...current, editRevision: current.editRevision + 1, status, cancelledAt: now, paymentMethod: "pending", notificationRevision: revision,
     };
     this.appointments[index] = updated;
     if (current.seriesId) {
@@ -3864,7 +3906,9 @@ export class MemoryStorage implements IStorage {
     id: number,
     status: AppointmentStatus,
     paymentMethod?: AppointmentPaymentMethod,
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined> {
+    if (guard && this.appointments.find(row => row.id === id)?.editRevision !== guard.revision) return undefined;
     const patch: Partial<Omit<Appointment, "id">> = {
       status,
       paymentMethod: status === "completed" ? (paymentMethod || "pending") : "pending",
@@ -3884,7 +3928,9 @@ export class MemoryStorage implements IStorage {
     currentStatus: AppointmentStatus,
     status: AppointmentStatus,
     paymentMethod?: AppointmentPaymentMethod,
+    guard?: AppointmentWriteGuard,
   ): Promise<Appointment | undefined> {
+    if (guard && this.appointments.find(row => row.id === id)?.editRevision !== guard.revision) return undefined;
     const current = this.appointments.find((appointment) => appointment.id === id);
     if (!current || current.status !== currentStatus) return undefined;
     return this.updateAppointmentStatus(id, status, paymentMethod);

@@ -104,7 +104,7 @@ function isCurrentEvent(appointment: Appointment | undefined, event: Appointment
 
 function recurringSnapshot(event: AppointmentNotificationEvent): RecurringNotificationSnapshot | null {
   const snapshot = event.payloadSnapshot;
-  if (!snapshot || snapshot.schemaVersion !== 1 || snapshot.seriesId !== event.seriesId
+  if (!snapshot || !("schemaVersion" in snapshot) || snapshot.schemaVersion !== 1 || snapshot.seriesId !== event.seriesId
     || !Array.isArray(snapshot.occurrences) || snapshot.occurrences.length < 2) return null;
   return snapshot;
 }
@@ -225,6 +225,7 @@ async function emailFallback(
     idempotencyKey: resendReceiptToken ? "appointment-email:" + resendReceiptToken : `${event.eventKey}:email`,
     ...(resendReceiptToken && { resendReceiptToken }),
   };
+  const barberChanged = !!event.payloadSnapshot && "barberChanged" in event.payloadSnapshot && event.payloadSnapshot.barberChanged;
   const submit = async (): Promise<EmailDeliveryResult> => {
     try {
       if (event.eventType === "appointment_confirmation") {
@@ -232,10 +233,10 @@ async function emailFallback(
           durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress,
           depositRequired: appointment.depositRequired, depositReason: appointment.depositReason });
       } else if (event.eventType === "appointment_rescheduled") {
-        return await deps.sendRescheduleEmail({ ...common, cancelToken: appointment.cancelToken,
+        return await deps.sendRescheduleEmail({ ...common, barberChanged, cancelToken: appointment.cancelToken,
           durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress });
       } else if (event.eventType === "appointment_updated") {
-        return await deps.sendUpdatedEmail({ ...common, cancelToken: appointment.cancelToken,
+        return await deps.sendUpdatedEmail({ ...common, barberChanged, cancelToken: appointment.cancelToken,
           durationMinutes: appointment.durationMinutes, locationAddress: details.locationAddress });
       } else if (event.eventType === "appointment_reminder_day_before") {
         return await deps.sendReminderEmail({ ...common, cancelToken: appointment.cancelToken,

@@ -67,6 +67,7 @@ type LockedEvent = {
   timezone: string;
   location_name: string;
   service_name: string | null;
+  new_barber: string | null;
   customer_phone: string | null;
   whatsapp_status: string;
   provider_status: string | null;
@@ -153,6 +154,7 @@ async function readEvent(client: PoolClient, id: number) {
       e.created_at AT TIME ZONE 'UTC' AS event_created, e.available_at AT TIME ZONE 'UTC' AS available_at,
       a.start_time AT TIME ZONE 'UTC' AS start_time, a.customer_phone,
       l.timezone, l.name AS location_name,
+      CASE WHEN e.payload_snapshot->>'barberChanged' = 'true' THEN coalesce(b.name, '') END AS new_barber,
       coalesce(nullif(a.service_name_snapshot, ''), service.name) AS service_name, e.whatsapp_status, e.provider_status, e.error_code,
       e.email_status, e.email_attempted_at,
       (e.event_revision = a.notification_revision AND e.appointment_start_time = a.start_time
@@ -167,6 +169,7 @@ async function readEvent(client: PoolClient, id: number) {
     JOIN ${table("appointments")} a ON a.id = e.appointment_id
     LEFT JOIN ${table("appointment_channel_consents")} consent ON consent.appointment_id = a.id
     JOIN ${table("locations")} l ON l.id = a.location_id
+    LEFT JOIN ${table("barbers")} b ON b.id = a.barber_id
     LEFT JOIN ${table("services")} service ON service.id = a.service_id
     WHERE e.id = $1
   `, [id]);
@@ -203,7 +206,7 @@ export type AppointmentSmsFallback = ReturnType<typeof createAppointmentSmsFallb
 export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, policy: SmsPilotPolicy, now = () => new Date()) {
   function message(event: LockedEvent) {
     return formatAppointmentSms(
-      event.location_name, event.event_type, event.start_time, event.timezone, event.service_name, provider.verifiedSenderId,
+      event.location_name, event.event_type, event.start_time, event.timezone, event.service_name, provider.verifiedSenderId, event.new_barber,
     );
   }
 
@@ -497,6 +500,34 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
     enabled: policy.enabled === true,
     isEnabledFor(locationId: number, createdAt: Date) {
       return policy.enabled === true && policy.locationIds.includes(locationId) && createdAt >= policy.eligibleFrom;
+    },
+    // Read-only estimate for the confirmation dialog. Submission always repeats
+    // consent, operational and budget checks under the normal transactional locks.
+    async canNotifyMove(id: number, locationId: number, start: Date, type: "appointment_rescheduled" | "appointment_updated", newBarberId?: number) {
+      if (!policy.enabled || !policy.locationIds.includes(locationId) || now() < policy.eligibleFrom ||
+        !(policy.eventTypes ?? appointmentCommunicationEventTypes).includes(type)) return false;
+      const { rows: [row] } = await pool.query<{
+        phone: string; name: string; timezone: string; service: string | null; new_barber: string | null; consent: boolean | null;
+      }>(`SELECT a.customer_phone phone, l.name, l.timezone, coalesce(nullif(a.service_name_snapshot,''),s.name) service,
+        CASE WHEN $5::integer IS NOT NULL THEN coalesce(b.name, '') END AS new_barber,
+        CASE WHEN c.contact_changed_at IS NOT NULL OR c.location_id<>a.location_id OR c.selected_action='silent'
+          THEN false ELSE c.sms_opt_in END AS consent
+        FROM ${table("appointments")} a JOIN ${table("locations")} l ON l.id=a.location_id
+        LEFT JOIN ${table("services")} s ON s.id=a.service_id
+        LEFT JOIN ${table("barber_locations")} bl ON bl.barber_id=$5 AND bl.location_id=a.location_id AND bl.is_active
+        LEFT JOIN ${table("barbers")} b ON b.id=bl.barber_id
+        LEFT JOIN ${table("appointment_channel_consents")} c ON c.appointment_id=a.id
+        WHERE a.id=$1 AND a.location_id=$2 AND EXISTS (
+          SELECT 1 FROM ${table("appointment_sms_submission_control")}
+          WHERE business_key=$3 AND provider=$4 AND NOT paused)`, [id, locationId, policy.businessKey, providerKey, newBarberId ?? null]);
+      const recipient = row && normalizePhoneNumber(row.phone);
+      if (!recipient || provider.supportsRecipient?.(recipient) === false) return false;
+      const text = formatAppointmentSms(row.name, type, start, row.timezone, row.service, provider.verifiedSenderId, row.new_barber);
+      if (!text || measureSmsSegments(text).segments !== 1) return false;
+      const { rows: [preference] } = await pool.query<{ opted_in: boolean }>(
+        `SELECT opted_in FROM ${table("appointment_sms_preferences")} WHERE location_id=$1 AND contact_key=$2`,
+        [locationId, smsContactKey(policy, recipient)]);
+      return effectiveSmsConsent(row.consent, preference?.opted_in) === true;
     },
     setPreference,
     recordReceipt,

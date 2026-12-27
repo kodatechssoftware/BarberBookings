@@ -75,7 +75,7 @@ export default function Reschedule() {
       setVisibleCalendarMonth(initialDate);
       setSelectedTime(null);
     }
-  }, [appointment?.startTime, publicBookingWindow]);
+  }, [appointment?.startTime, appointment?.editRevision, publicBookingWindow]);
 
   useEffect(() => {
     if (appointment?.status === "booked") {
@@ -123,7 +123,8 @@ export default function Reschedule() {
     const startTime = calendarTimeInTimeZone(selectedDate, selectedTime, appointment?.locationTimeZone || "Europe/Lisbon");
 
     try {
-      await rescheduleAppointment.mutateAsync({ token, startTime });
+      if (!appointment) return;
+      await rescheduleAppointment.mutateAsync({ token, startTime, expectedEditRevision: appointment.editRevision });
       setRescheduledStart(startTime);
       setSuccess(true);
     } catch (error: any) {

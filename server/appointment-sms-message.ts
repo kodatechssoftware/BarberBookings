@@ -35,7 +35,7 @@ function clock(value: Date, timeZone: string) {
 
 export function formatAppointmentSms(
   establishment: string, type: AppointmentCommunicationEventType, start: Date, timeZone: string,
-  service?: string | null, verifiedSenderId?: string,
+  service?: string | null, verifiedSenderId?: string, newBarber?: string | null,
 ) {
   const name = smsField(establishment);
   if (!name) return undefined;
@@ -55,6 +55,25 @@ export function formatAppointmentSms(
     ? minimumLayouts(name, compactTitle, serviceName + "\n" + compactDetails)
     : [];
   const senderIdentifiesEstablishment = name === "Baptista Barber Shop" && verifiedSenderId === "Baptista";
+  if (newBarber != null && (rescheduled || type === "appointment_updated")) {
+    // Never truncate a name. Keep the change and appointment time explicit even without it.
+    const barber = smsField(newBarber);
+    const change = "Novo barbeiro: " + barber;
+    const when = rescheduled ? "Reserva reagendada" : "Reserva atualizada";
+    const fallback = rescheduled ? "Reserva reagendada. O barbeiro mudou." : "O barbeiro da sua reserva mudou.";
+    const layouts = (shop: string) => barber ? [
+      [shop, title, change, serviceName, dateAndTime].filter(Boolean).join("\n\n"),
+      [shop, when, change, dateAndTime].filter(Boolean).join("\n\n"),
+      [shop, rescheduled ? "Reagendada" : "", change, dateAndTime].filter(Boolean).join("\n\n"),
+      [shop, rescheduled ? "Reagendada" : "", change, dateAndTime].filter(Boolean).join("\n"),
+    ] : [];
+    return [
+      ...layouts(name),
+      ...(senderIdentifiesEstablishment ? layouts("") : []),
+      ...minimumLayouts(name, fallback, dateAndTime),
+      ...(senderIdentifiesEstablishment ? [fallback + "\n\n" + dateAndTime] : []),
+    ].find(body => measureSmsSegments(body).segments === 1);
+  }
   const senderLayouts = senderIdentifiesEstablishment && serviceName
     ? [
       [title, serviceName, dateAndTime].join("\n\n"),

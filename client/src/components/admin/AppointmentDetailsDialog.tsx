@@ -63,6 +63,7 @@ import {
 import { getAppointmentCompletionTimingError } from "@shared/appointment-completion";
 
 type AdminAppointment = {
+  editRevision: number;
   id: number;
   locationId?: number;
   notificationRevision?: number;
@@ -332,7 +333,9 @@ function EditAppointmentDialog({
     }
   }, [availableBarbers, barberId, canUseNoService, compatibleServices, open, serviceId]);
 
+  const editRevision = useRef(appointment.editRevision);
   const resetForm = () => {
+    editRevision.current = appointment.editRevision;
     setDateValue(format(parseISO(appointment.startTime), "yyyy-MM-dd"));
     setTimeValue(format(parseISO(appointment.startTime), "HH:mm"));
     setBarberId(String(appointment.barberId));
@@ -423,6 +426,7 @@ function EditAppointmentDialog({
     setIsSaving(true);
     try {
       await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
+        expectedEditRevision: editRevision.current,
         startTime: newStartTime,
         barberId: parsedBarberId,
         serviceId: parsedServiceId,
@@ -835,6 +839,7 @@ export function AppointmentDetailsDialog({
   getStatusLabel,
   getStatusClass,
   onOpenHistory,
+  onMove,
   onStatusChange,
   onBlockCustomer,
   canManageSchedule,
@@ -862,6 +867,7 @@ export function AppointmentDetailsDialog({
   getStatusLabel: (status: string) => string;
   getStatusClass: (status: string) => string;
   onOpenHistory: (appointment: AdminAppointment) => void;
+  onMove: (appointment: AdminAppointment) => void;
   onStatusChange: (
     appointmentId: number,
     status: AppointmentStatus,
@@ -1134,6 +1140,10 @@ export function AppointmentDetailsDialog({
               >
                 <CheckCircle className="mr-1 h-3.5 w-3.5" /> Feita
               </Button>
+            )}
+            {canEditAppointment && appointment.status === "booked" && (
+              <Button type="button" className="h-11" disabled={isAppointmentMutationPending}
+                onClick={() => onMove(appointment)}>Mover marcação</Button>
             )}
             {canViewCustomer && contactLinks.tel && (
               <Button asChild size="sm" variant="outline" className="h-11 border-white/10 text-sm">

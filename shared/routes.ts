@@ -194,6 +194,7 @@ export const api = {
       path: "/api/appointments/:id/status",
       input: z.object({
         status: z.enum(appointmentStatuses),
+        expectedEditRevision: z.number().int().nonnegative(),
         expectedStatus: z.enum(appointmentStatuses).optional(),
         paymentMethod: z.enum(appointmentPaymentMethods).optional(),
       }),
@@ -205,6 +206,7 @@ export const api = {
     cancel: {
       method: "POST" as const,
       path: "/api/appointments/cancel/:token",
+      input: z.object({ expectedEditRevision: z.number().int().nonnegative() }),
       responses: {
         200: z.object({ message: z.string() }),
         404: errorSchemas.notFound,

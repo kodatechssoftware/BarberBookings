@@ -81,9 +81,9 @@ export default function Cancellation() {
   const isUnavailable = appointment && appointment.status !== "booked" && !isCancelled;
 
   const handleCancel = async () => {
-    if (!token) return;
+    if (!token || !appointment) return;
     try {
-      const result = await cancelAppointment.mutateAsync(token);
+      const result = await cancelAppointment.mutateAsync({ token, expectedEditRevision: appointment.editRevision });
       setCancelMessage(result.message || "Marcação cancelada com sucesso.");
       setSuccess(true);
     } catch {

@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import bcrypt from "bcryptjs";
+import { exerciseAgendaMoves } from "../helpers/agenda-moves";
 import { chromium } from "playwright";
 import EmbeddedPostgres from "embedded-postgres";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
@@ -53,6 +54,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
     await pool.query("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role");
     await pool.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role");
     await prepareDevMigrationFixture(pool);
+    await pool.query("ALTER TABLE appointments DROP COLUMN edit_revision");
     await runSchemaMigrations(pool, { environment, schemaName: "public" });
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name LIKE '%agenda_blocks.sql'")).rows[0].n, 1);
     assert.equal((await pool.query("SELECT has_table_privilege('anon','public.agenda_blocks','SELECT') AS exposed")).rows[0].exposed, false);
@@ -169,6 +171,14 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const page = await context.newPage();
         const auth = await page.request.post("/api/admin/login", { data: { username: "qa-agenda", password } });
         assert.ok(auth.ok(), await auth.text());
+        if (process.env.RUN_MOVE_TEST === "true") {
+          await exerciseAgendaMoves({ page, db, main, other, professional, service, base, password }).catch(async error => {
+            console.log(error.message.slice(0,600),error.stack?.slice(-380));
+            if(process.env.MOVE_EVIDENCE) await page.screenshot({path:path.join(process.env.MOVE_EVIDENCE,"debug.png"),timeout:3000}).catch(()=>{});
+            throw error;
+          });
+          return;
+        }
         await page.goto("/admin");
         const createBlock = page.getByRole("button", { name: "Bloquear período", exact: true });
         await createBlock.waitFor({ state: "visible" });
@@ -244,9 +254,9 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const eventsBefore=(await db.query("SELECT count(*)::int n FROM appointment_notification_events")).rows[0].n;
         const legacyBusy=await page.request.get("/api/appointments/public?date="+day,{headers:{"X-Location-Id":String(main)}});
         assert.ok((await legacyBusy.json()).some((row:{id:number})=>row.id===legacy));
-        const invalidLegacy=await page.request.patch("/api/appointments/"+legacy+"/status",{headers:{"X-Location-Id":String(main)},data:{status:"no_show",expectedStatus:"booked"}});
+        const invalidLegacy=await page.request.patch("/api/appointments/"+legacy+"/status",{headers:{"X-Location-Id":String(main)},data:{status:"no_show",expectedStatus:"booked",expectedEditRevision:0}});
         assert.equal(invalidLegacy.status(),400);
-        const removeLegacy=await page.request.patch("/api/appointments/"+legacy+"/status",{headers:{"X-Location-Id":String(main)},data:{status:"cancelled",expectedStatus:"booked"}});
+        const removeLegacy=await page.request.patch("/api/appointments/"+legacy+"/status",{headers:{"X-Location-Id":String(main)},data:{status:"cancelled",expectedStatus:"booked",expectedEditRevision:0}});
         assert.equal(removeLegacy.status(),200,await removeLegacy.text());
         assert.equal((await db.query("SELECT count(*)::int n FROM appointment_notification_events")).rows[0].n,eventsBefore);
         assert.equal((await db.query("SELECT status FROM appointments WHERE id=$1",[legacy])).rows[0].status,"cancelled");

@@ -46,6 +46,7 @@ interface SendCancellationParams {
 }
 
 interface SendRescheduleParams {
+  barberChanged?: boolean;
   customerName: string;
   customerEmail: string;
   barberName: string;
@@ -368,6 +369,7 @@ export async function sendBookingRescheduled({
   customerName,
   customerEmail,
   barberName,
+  barberChanged = false,
   serviceName,
   startTime,
   cancelToken,
@@ -399,9 +401,9 @@ export async function sendBookingRescheduled({
         <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
           <h2 style="color: #d4af37; text-align: center; margin-top: 0;">${escapeHtml(locationName)}</h2>
           <p>Olá <strong>${escapeHtml(customerName)}</strong>,</p>
-          <p>A sua marcação foi reagendada com sucesso.</p>
+          <p>${barberChanged ? "A sua marcação foi reagendada e o barbeiro mudou." : "A sua marcação foi reagendada com sucesso."}</p>
           <div style="background-color: #f9f9f9; padding: 16px; border-radius: 10px; margin: 20px 0;">
-            <p style="margin: 6px 0;"><strong>Barbeiro:</strong> ${escapeHtml(barberName)}</p>
+            <p style="margin: 6px 0;"><strong>${barberChanged ? "Novo barbeiro" : "Barbeiro"}:</strong> ${escapeHtml(barberName)}</p>
             <p style="margin: 6px 0;"><strong>Serviço:</strong> ${escapeHtml(serviceName)}</p>
             <p style="margin: 6px 0;"><strong>Nova data:</strong> ${escapeHtml(dateStr)}</p>
             <p style="margin: 6px 0;"><strong>Nova hora:</strong> ${escapeHtml(timeStr)}</p>
@@ -433,6 +435,7 @@ export async function sendBookingRescheduled({
 export function buildBookingUpdatedEmail({
   customerName,
   barberName,
+  barberChanged = false,
   serviceName,
   startTime,
   cancelToken,
@@ -452,10 +455,10 @@ export function buildBookingUpdatedEmail({
       <div style="font-family: Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 14px; color: #111;">
         <h2 style="color: #d4af37; text-align: center; margin-top: 0;">${escapeHtml(locationName)}</h2>
         <p>Olá <strong>${escapeHtml(customerName)}</strong>,</p>
-        <p>A sua marcação foi atualizada.</p>
+        <p>${barberChanged ? "O barbeiro da sua marcação mudou." : "A sua marcação foi atualizada."}</p>
         <div style="background-color: #f9f9f9; padding: 16px; border-radius: 10px; margin: 20px 0;">
           <p style="margin: 6px 0;"><strong>Serviço:</strong> ${escapeHtml(serviceName)}</p>
-          <p style="margin: 6px 0;"><strong>Barbeiro:</strong> ${escapeHtml(barberName)}</p>
+          <p style="margin: 6px 0;"><strong>${barberChanged ? "Novo barbeiro" : "Barbeiro"}:</strong> ${escapeHtml(barberName)}</p>
           <p style="margin: 6px 0;"><strong>Data:</strong> ${escapeHtml(dateStr)}</p>
           <p style="margin: 6px 0;"><strong>Hora:</strong> ${escapeHtml(timeStr)}</p>
           <p style="margin: 6px 0;"><strong>Localização:</strong> ${escapeHtml(locationName)}</p>

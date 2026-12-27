@@ -16,6 +16,7 @@ export type AppointmentExtraSnapshot = {
 };
 
 export type AppointmentRecord = {
+  editRevision: number;
   id: number;
   locationId: number;
   barberId: number;
@@ -59,6 +60,7 @@ export type PublicAppointment = {
 };
 
 export type AppointmentByToken = {
+  editRevision: number;
   id: number;
   locationId: number;
   locationName: string;
@@ -201,11 +203,13 @@ export function useUpdateAppointmentStatus() {
     mutationFn: async ({
       id,
       status,
+      expectedEditRevision,
       expectedStatus,
       paymentMethod,
     }: {
       id: number;
       status: AppointmentStatus;
+      expectedEditRevision: number;
       expectedStatus?: AppointmentStatus;
       paymentMethod?: AppointmentPaymentMethod;
     }) => {
@@ -213,7 +217,7 @@ export function useUpdateAppointmentStatus() {
       const res = await apiFetch(url, {
         method: api.appointments.updateStatus.method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, expectedStatus, paymentMethod }),
+        body: JSON.stringify({ status, expectedStatus, expectedEditRevision, paymentMethod }),
       });
       if (!res.ok) {
         const error = await res.json().catch(() => null);
@@ -255,11 +259,11 @@ export function useAppointmentByToken(token?: string) {
 export function useRescheduleAppointment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async ({ token, startTime }: { token: string; startTime: Date }) => {
+    mutationFn: async ({ token, startTime, expectedEditRevision }: { token: string; startTime: Date; expectedEditRevision: number }) => {
       const res = await apiFetch(`/api/appointments/reschedule/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ startTime }),
+        body: JSON.stringify({ startTime, expectedEditRevision }),
       });
       if (!res.ok) {
         const err = await res.json();
@@ -277,9 +281,9 @@ export function useRescheduleAppointment() {
 export function useCancelAppointment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (token: string) => {
+    mutationFn: async ({ token, expectedEditRevision }: { token: string; expectedEditRevision: number }) => {
       const url = `/api/appointments/cancel/${token}`;
-      const res = await apiFetch(url, { method: "POST" });
+      const res = await apiFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedEditRevision }) });
       if (!res.ok) {
         const err = await res.json();
         throw new Error(err.message || "Falha ao cancelar marcação");

@@ -181,6 +181,7 @@ test("contact changes do not transfer WhatsApp consent, while a visible change u
   assert.equal(await processAppointmentNotification(result.notificationEvent.id, dependencies), "email");
   assert.equal(whatsappParams, undefined, "a replacement phone has no WhatsApp consent");
   assert.equal((await visible.storage.getAppointment(visible.appointment.id))?.whatsappOptIn, false);
+  assert.equal(emailParams.barberChanged,true);
   assert.equal(emailParams.customerEmail, "new@example.com");
   assert.equal(emailParams.customerName, "New name");
 });
@@ -1412,5 +1413,67 @@ test("configuration incidents hold the consolidated SMS chain but retain the leg
       assert.equal(await processMetaLateFailureEmailFallback(event.id, dependencies), "none");
       assert.equal(counters.email, 0);
     }
+  }
+});
+test("move commits one notification with final data, retires old reminder and rejects retries", async () => {
+  for (const combined of [false, true]) {
+    const { storage, appointment } = await fixture(true, "qa@example.test", false);
+    await storage.createBarber({ name: "Miguel", specialty: "Cuts", isVisible: true });
+    const first = await storage.updateAppointmentWithNotification(appointment.id, {
+      startTime: starts[1],
+    }, true, "booked", undefined, new Date(+starts[1]-86400000), { revision: 0 });
+    assert.ok(first);
+    const startTime = combined ? starts[2] : starts[1];
+    const change = () => storage.updateAppointmentWithNotification(appointment.id,
+      { barberId: 2, startTime }, true, "booked", undefined, new Date(+startTime-86400000),
+      { revision: first.appointment.editRevision });
+    const second = await change();
+    assert.ok(second?.notificationEvent);
+    assert.equal(await change(), undefined);
+    const all = await storage.getAppointmentNotificationEvents(appointment.id);
+    const current = all.filter(event => event.eventRevision === second.appointment.notificationRevision);
+    assert.equal(current.length, 2);
+    assert.equal(current.filter(event=>event.eventType==="appointment_reminder_day_before").length, 1);
+    const old = all.find(event=>event.eventType==="appointment_reminder_day_before" &&
+      event.eventRevision === first.appointment.notificationRevision)!;
+    const counters = { wa: 0, email: 0 };
+    const dependencies = deps(storage, accepted("wamid.simulation"), counters);
+    dependencies.remindersEnabled = true;
+    dependencies.now = () => new Date(old.availableAt);
+    dependencies.sendWhatsApp = async params => {
+      counters.wa++;
+      assert.equal(params.managementToken,appointment.cancelToken);
+      assert.equal(params.barberName,"Miguel");
+      assert.equal(params.eventType, combined ? "appointment_rescheduled" : "appointment_updated");
+      assert.equal(+params.startTime,+startTime);
+      return accepted("wamid.simulation");
+    };
+    await processAppointmentNotification(old.id, dependencies);
+    assert.equal((await storage.getAppointmentNotificationEvent(old.id))?.errorCode,"STALE_EVENT");
+    await Promise.all([0,1].map(() => processAppointmentNotification(second.notificationEvent!.id,dependencies)));
+    assert.deepEqual(counters,{ wa: 1, email: 0 });
+    assert.equal((await storage.getAppointmentNotificationEvent(second.notificationEvent.id))?.whatsappStatus, "accepted");
+  }
+});
+
+test("email fallback after a move identifies a new barber only when changed", async () => {
+  for (const changeBarber of [false, true]) {
+    const {storage,appointment} = await fixture(false,"qa@example.test",false);
+    await storage.createBarber({ name:"Miguel", specialty:"Cuts", isVisible:true });
+    const moved = await storage.updateAppointmentWithNotification(appointment.id, {
+      startTime:starts[1], barberId:changeBarber ? 2 : 1,
+    }, true);
+    assert.ok(moved?.notificationEvent);
+    const dependencies = deps(storage, failed);
+    let sends = 0;
+    dependencies.sendRescheduleEmail = async params => {
+      sends++;
+      assert.equal(params.barberChanged,changeBarber);
+      assert.equal(params.cancelToken,appointment.cancelToken);
+      assert.equal(+params.startTime,+starts[1]);
+      return {sent:true,providerMessageId:"fake",errorCode:null};
+    };
+    assert.equal(await processAppointmentNotification(moved.notificationEvent.id,dependencies),"email");
+    assert.equal(sends,1);
   }
 });

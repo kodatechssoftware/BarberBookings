@@ -1,3 +1,4 @@
+import { MoveAppointmentDialog, type MoveDraft } from "@/components/admin/MoveAppointmentDialog";
 import { confirmDiscard, editedFieldsChanged, useDiscardGuard } from "@/hooks/use-discard-guard";
 import { schedulePopoverClass, ScheduleField } from "@/components/ui/schedule-field";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -129,6 +130,7 @@ type AdminUser = {
   email?: string;
 };
 type AdminAppointment = {
+  editRevision: number;
   id: number;
   locationId?: number;
   barberId: number;
@@ -159,6 +161,7 @@ function normalizeManualBookingPhoneForSubmit(phone: string, countryCode: PhoneC
 }
 
 type FutureBlacklistAppointment = {
+  editRevision: number;
   id: number;
   barberId: number;
   barberName: string;
@@ -2651,37 +2654,15 @@ export default function Admin() {
     }));
   };
 
-  const handleMoveAppointment = async (appointmentId: number, date: Date, time: string, barberId?: number) => {
-    if (!isClockTimeAligned(time, bookingSlotIntervalMinutes)) {
-      toast({
-        title: "Hora não permitida",
-        description: bookingSlotIntervalMinutes === 60
-          ? "Escolha uma hora certa para mover a marcação."
-          : `Escolha uma hora alinhada em intervalos de ${bookingSlotIntervalMinutes} minutos.`,
-        variant: "destructive",
-      });
-      return;
-    }
-    const [hours, minutes] = time.split(":").map(Number);
-    const startTime = new Date(date);
-    startTime.setHours(hours, minutes, 0, 0);
-
-    try {
-      await apiRequest("PATCH", `/api/appointments/${appointmentId}`, {
-        startTime,
-        ...(barberId ? { barberId } : {}),
-      });
-      queryClient.invalidateQueries({ queryKey: ["/api/appointments"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/appointments/public"] });
-      queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
-      toast({ title: "Marcação movida", description: `Nova hora: ${format(startTime, "dd/MM HH:mm")}.` });
-    } catch (err: any) {
-      toast({
-        title: "Não foi possível mover",
-        description: err.message || "Verifique se o horário está livre.",
-        variant: "destructive",
-      });
-    }
+  const [move, setMove] = useState<MoveDraft | null>(null);
+  useEffect(() => { setMove(null); }, [activeLocationId]);
+  const handleMoveAppointment = (appointment: AdminAppointment, date?: Date, time?: string, barberId?: number) => {
+    if (!canMoveAppointments || appointment.canManage === false || appointment.status !== "booked"
+      || (!canManageTeamAppointments && (appointment.barberId !== operationalProfessionalId ||
+        (barberId != null && barberId !== appointment.barberId)))) return;
+    if (appointment.locationId && activeLocationId && appointment.locationId !== activeLocationId) return;
+    setSelectedAppointment(null);
+    setMove({ appointment, date, time, barberId: barberId ?? appointment.barberId });
   };
 
   const handleCreateBarberInvite = async (barber: any) => {
@@ -2965,7 +2946,7 @@ export default function Admin() {
     try {
       for (const appointment of futureRemovalAppointments) {
         const newBarberId = Number(barberReassignments[appointment.id]);
-        await apiRequest("PATCH", `/api/appointments/${appointment.id}`, { barberId: newBarberId });
+        await apiRequest("PATCH", `/api/appointments/${appointment.id}`, { barberId: newBarberId, expectedEditRevision: appointment.editRevision });
       }
 
       await removeBarber(barberRemovalCandidate);
@@ -3001,7 +2982,7 @@ export default function Admin() {
     try {
       for (const appointment of absenceConflict.appointments) {
         const newBarberId = Number(barberReassignments[appointment.id]);
-        await apiRequest("PATCH", `/api/appointments/${appointment.id}`, { barberId: newBarberId });
+        await apiRequest("PATCH", `/api/appointments/${appointment.id}`, { barberId: newBarberId, expectedEditRevision: appointment.editRevision });
       }
 
       setAbsenceConflict(null);
@@ -3023,7 +3004,7 @@ export default function Admin() {
     status: AppointmentStatus,
     options?: { onSuccess?: () => void; paymentMethod?: AppointmentPaymentMethod },
   ) => {
-    if (appointmentMutationRef.current) return;
+    if (appointmentMutationRef.current || selectedAppointment?.id !== appointmentId) return;
 
     const pendingAction: AppointmentMutationPendingAction = {
       appointmentId,
@@ -3034,7 +3015,7 @@ export default function Admin() {
     setPendingAppointmentAction(pendingAction);
 
     updateStatus.mutate(
-      { id: appointmentId, status, expectedStatus: "booked", paymentMethod: options?.paymentMethod },
+      { id: appointmentId, status, expectedEditRevision: selectedAppointment.editRevision, expectedStatus: "booked", paymentMethod: options?.paymentMethod },
       {
         onSuccess: () => {
           toast({ title: "Atualizado", description: `Estado alterado para ${getStatusLabel(status).toLowerCase()}.` });
@@ -3113,6 +3094,8 @@ export default function Admin() {
         body: JSON.stringify({
           ...payload,
           cancelFutureAppointments: options?.cancelFutureAppointments,
+          expectedAppointments: options?.cancelFutureAppointments
+            ? pendingBlacklistAction?.futureAppointments.map(({ id, editRevision }) => ({ id, editRevision })) : undefined,
         }),
       });
       const responseBody = await response.json().catch(() => ({}));
@@ -4192,7 +4175,17 @@ export default function Admin() {
           </DialogContent>
         </Dialog>
 
+        {move && <MoveAppointmentDialog draft={move} barbers={barbers ?? []}
+          service={move.appointment.serviceNameSnapshot || getServiceName(move.appointment.serviceId)}
+          canReassign={canManageTeamAppointments} interval={bookingSlotIntervalMinutes}
+          timeZone={activeLocation?.timezone || "Europe/Lisbon"}
+          onClose={() => setMove(null)}
+          onSaved={() => {
+            setMove(null);
+            toast({ title: "Marcação movida" });
+          }} />}
         <AppointmentDetailsDialog
+          onMove={handleMoveAppointment}
           appointment={selectedAppointmentDetails}
           open={!!selectedAppointmentDetails}
           onOpenChange={(open) => {
@@ -4516,6 +4509,9 @@ export default function Admin() {
               onException={openAgendaExceptionDialog}
               onManualBooking={openManualBookingDialog}
               onCreateAtSlot={openManualBookingAtSlot}
+              canReassign={canManageTeamAppointments}
+              slotInterval={bookingSlotIntervalMinutes}
+              ownBarberId={operationalProfessionalId ?? undefined}
               onMoveAppointment={handleMoveAppointment}
               onSelectAppointment={setSelectedAppointment}
               getStatusLabel={getStatusLabel}
