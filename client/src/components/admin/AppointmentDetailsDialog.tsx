@@ -1876,7 +1876,7 @@ export function AppointmentDetailsDialog({
     <section aria-labelledby="appointment-communication-heading" className="space-y-3" data-testid="appointment-communication-failures">
       <div>
         <h3 id="appointment-communication-heading" className="flex items-center gap-2 text-sm font-bold text-white">
-          <MessageSquareText className="h-4 w-4 text-rose-700" /> Comunicação com a cliente
+          <MessageSquareText className="h-4 w-4 text-muted-foreground" /> Comunicação com a cliente
         </h3>
         {!isBeautyCompletion && <p className="mt-1 text-xs text-gray-400">
           Estado das comunicações e do contacto com a cliente.
@@ -1907,7 +1907,7 @@ export function AppointmentDetailsDialog({
           <article
             key={failure.eventId}
             className={cn(
-              "rounded-2xl border p-4", isBeautyCompletion && "p-3",
+              "rounded-xl border p-3",
               isPending
                 ? "border-rose-300/30 bg-rose-400/10"
                 : resolved ? "border-emerald-300/25 bg-emerald-400/5" : "border-border bg-muted/40",

@@ -1,3 +1,4 @@
+import { avatarSources } from "@/lib/avatar-sources";
 import { revealPublicFocus } from "@/lib/public-focus";
 import { ServiceDuration } from "@/components/ServiceDuration";
 import { professionalBookingHref, serviceBookingHref } from "@/lib/public-booking-link";
@@ -475,7 +476,8 @@ export default function Home() {
                   >
                     <div className="grid flex-1 grid-cols-[38%_minmax(0,1fr)] gap-0 sm:grid-cols-[160px_1fr]">
                       <img
-                        src={getProfessionalAvatar(barber, shopBranding)}
+                        {...avatarSources(getProfessionalAvatar(barber, shopBranding), "home")}
+                      src={getProfessionalAvatar(barber, shopBranding)}
                         alt={businessConfig.vertical === "beauty" && !barber.avatar ? `Identidade visual de ${shopBranding.shortName}` : barber.name}
                         loading="lazy"
                         decoding="async"

@@ -1,3 +1,4 @@
+import { avatarSources } from "@/lib/avatar-sources";
 import { revealPublicFocus } from "@/lib/public-focus";
 import { ServiceDuration, formatServiceDuration } from "@/components/ServiceDuration";
 import { BookingActions } from "@/components/BookingActions";
@@ -1094,6 +1095,7 @@ function LegacyBooking() {
                         >
                           <div className="aspect-[4/3] sm:aspect-[4/5] lg:aspect-[4/3] bg-muted relative overflow-hidden">
                              <img 
+                               {...avatarSources(avatarSrc, "booking")}
                                src={avatarSrc}
                                alt={barber.name} 
                                className={cn(
@@ -1104,6 +1106,7 @@ function LegacyBooking() {
                                  const target = e.target as HTMLImageElement;
                                  if (target.dataset.fallbackApplied !== "true") {
                                    target.dataset.fallbackApplied = "true";
+                                   target.removeAttribute("srcset");
                                    target.src = fallbackAvatarSrc;
                                  }
                                }}

@@ -1,3 +1,4 @@
+import { avatarSources } from "@/lib/avatar-sources";
 import { PublicBookingLoading } from "@/components/PublicBookingLoading";
 import { useEffect } from "react";
 import { ArrowLeft, ChevronRight, Users } from "lucide-react";
@@ -33,7 +34,7 @@ export default function TeamDirectory() {
         return <article key={profile.slug}>
           <Link href={`/equipa/${profile.slug}`} aria-labelledby={`professional-${profile.slug}`}
             className="group block h-full overflow-hidden rounded-2xl border border-border bg-card transition-colors hover:border-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-2 focus-visible:ring-offset-background">
-            <img src={getProfessionalAvatar(profile, branding)} alt={hasProfessionalPhoto ? `Fotografia de ${profile.name}` : `Identidade visual de ${branding.shortName}`}
+            <img {...avatarSources(getProfessionalAvatar(profile, branding), "directory")} src={getProfessionalAvatar(profile, branding)} alt={hasProfessionalPhoto ? `Fotografia de ${profile.name}` : `Identidade visual de ${branding.shortName}`}
               className={`aspect-[4/3] w-full bg-background/50 ${hasProfessionalPhoto ? "object-cover object-top" : "object-contain p-6"}`} />
             <div className="p-4 sm:p-5">
               <h2 id={`professional-${profile.slug}`} className="flex items-start justify-between gap-2 break-words text-xl font-bold text-foreground group-hover:text-primary group-focus-visible:text-primary">

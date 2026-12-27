@@ -1,3 +1,5 @@
+import { ChevronDown } from "lucide-react";
+import { CommunicationSummary } from "./CommunicationSummary";
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -7,14 +9,6 @@ import { notificationLabels, notificationOperationsRoute, type NotificationOpera
 type Props = { appointmentId: number; locationId?: number; canEdit: boolean; smsLink?: string; historyOnly?: boolean };
 type Data = { events: NotificationOperation[]; preference: NotificationPreference };
 type Source = "customer_in_person" | "customer_phone" | "customer_written";
-const statusLabels: Record<string, string> = {
-  pending: "Pendente", accepted: "Aceite pelo fornecedor", sent: "Enviado", delivered: "Entregue",
-  read: "Lido", failed: "Falhou", unknown: "Sem confirmação", temporary: "Sem confirmação",
-  delayed: "Entrega adiada", bounced: "Não entregue", complained: "Entregue · assinalado como spam",
-  attempted: "Tentativa iniciada", contacted: "Contacto registado", skipped: "Não utilizado", suppressed: "Não enviado",
-};
-const channels = { whatsapp: "WhatsApp", sms: "SMS", email: "Email", manual: "Contacto manual" };
-
 export function NotificationOperations({ appointmentId, locationId, canEdit, smsLink, historyOnly = false }: Props) {
   const [openedAt, setOpenedAt] = useState<number | null>(null);
   const open = openedAt !== null;
@@ -45,18 +39,26 @@ export function NotificationOperations({ appointmentId, locationId, canEdit, sms
 
   return <details onToggle={event => {
     if (event.target === event.currentTarget) setOpenedAt(event.currentTarget.open ? Date.now() : null);
-  }} className="min-w-0 rounded-xl border border-border p-3 text-sm text-foreground">
-    <summary className="cursor-pointer font-semibold">{historyOnly ? "Ver comunicações da marcação" : "Histórico de comunicações e preferências"}</summary>
+  }} className="min-w-0 [overflow-wrap:anywhere] rounded-xl border border-border p-3 text-sm text-foreground">
+    <summary className="cursor-pointer rounded py-1 font-semibold focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary">{historyOnly ? "Ver comunicações da marcação" : "Histórico de comunicações e preferências"}</summary>
     {read.isLoading && open && <p className="mt-2">A carregar…</p>}
     {read.isError && <p role="alert" className="mt-2">Não foi possível consultar os dados de comunicação.</p>}
     {preferences && <div className="mt-3 space-y-3">
       {!historyOnly && <section aria-label="Preferências da cliente">
-        <p>WhatsApp · {preferences.whatsappOptIn ? "Autorizado" : "Sem autorização"}{!preferences.phoneEligible && " · Sem telefone válido"}</p>
-        <p>SMS nesta marcação · {preferences.bookingSmsOptIn ?? preferences.smsOptIn ? "Autorizado" : "Sem autorização"}</p>
-        <p>Preferência SMS do contacto · {preferences.smsOptIn === true ? "Autorizado" : preferences.smsOptIn === false ? "Recusado" : "Sem preferência registada"}</p>
-        <p>Email · {preferences.emailEligible ? "Endereço válido" : "Sem endereço válido"}</p>
+        <dl className="divide-y divide-border">
+          {[
+            ["WhatsApp", preferences.whatsappOptIn ? "Autorizado" : "Não autorizado"],
+            ["SMS nesta marcação", preferences.bookingSmsOptIn === true ? "Autorizado" : "Não autorizado"],
+            ["Preferência SMS da cliente", preferences.smsOptIn === true ? "Autorizada" : preferences.smsOptIn === false ? "Recusada" : "Não registada"],
+            ["Email", preferences.emailEligible ? "Disponível" : "Não disponível"],
+          ].map(([label, value]) => <div key={label} className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 py-2">
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="font-medium">{value}</dd>
+          </div>)}
+        </dl>
+        {!preferences.phoneEligible && <p className="text-[13px] text-muted-foreground">Sem número de telemóvel válido.</p>}
         {preferences.silentBooking ? (
-          <p>O cliente optou por não receber notificações WhatsApp/SMS nesta marcação. A preferência geral não foi alterada.</p>
+          <p>A cliente optou por não receber notificações WhatsApp/SMS nesta marcação. A preferência geral não foi alterada.</p>
         ) : preferences.bookingSmsOptIn === false && preferences.smsOptIn !== false && (
           <p>Esta marcação não autoriza SMS, mesmo que o contacto tenha uma preferência geral.</p>
         )}
@@ -68,31 +70,35 @@ export function NotificationOperations({ appointmentId, locationId, canEdit, sms
             <a href={smsLink} data-testid="appointment-open-sms">Abrir SMS no dispositivo</a>
           </Button>
         )}
-        {canEdit && preferences.version && <div className="mt-2 flex flex-wrap items-end gap-2">
-          <label className="grid gap-1">
-            Como é que a cliente indicou a preferência de SMS?
-            <select className="max-w-full rounded border border-border bg-background p-1" value={source}
-              onChange={event => setSource(event.target.value as Source | "")}>
-              <option value="">Selecione uma opção</option>
-              <option value="customer_in_person">Presencial</option>
-              <option value="customer_phone">Por telefone</option>
-              <option value="customer_written">Por escrito</option>
-            </select>
+        {canEdit && preferences.version && <div className="mt-3 grid min-w-0 gap-2 border-t border-border pt-3">
+          <label className="grid min-w-0 gap-1.5 font-medium">
+            Origem da preferência SMS
+            <span className="relative min-w-0">
+              <select className="min-h-11 w-full min-w-0 appearance-none rounded-md border border-border bg-background pl-2 pr-8 text-base font-normal sm:text-sm text-foreground" value={source}
+                onChange={event => setSource(event.target.value as Source | "")}>
+                <option value="">Selecione uma opção</option>
+                <option value="customer_in_person">Presencial</option>
+                <option value="customer_phone">Por telefone</option>
+                <option value="customer_written">Por escrito</option>
+              </select>
+              <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 h-4 w-4 -translate-y-1/2" />
+            </span>
           </label>
-          <Button size="sm" disabled={!source || save.isPending} onClick={() => save.mutate(true)}>Registar autorização SMS</Button>
-          <Button size="sm" variant="outline" disabled={!source || save.isPending} onClick={() => save.mutate(false)}>Registar recusa SMS</Button>
+          <div className="flex min-w-0 flex-wrap gap-2">
+            <Button type="button" className="h-auto min-h-10 flex-[1_1_12rem] whitespace-normal px-2 py-2" size="sm" disabled={!source || save.isPending || read.isError || read.isFetching} onClick={() => save.mutate(true)}>Registar autorização SMS</Button>
+            <Button type="button" className="h-auto min-h-10 flex-[1_1_12rem] whitespace-normal px-2 py-2" size="sm" variant="outline" disabled={!source || save.isPending || read.isError || read.isFetching} onClick={() => save.mutate(false)}>Registar recusa SMS</Button>
+          </div>
         </div>}
         {save.isError && <p role="alert">Não foi possível guardar a preferência. Volte a confirmar a informação.</p>}
         {save.isSuccess && <p role="status">Preferência guardada.</p>}
       </section>}
       {read.data?.events.map(event => (
-        <details key={event.eventId} className="border-t border-border pt-2">
-          <summary className="cursor-pointer">{notificationLabels[event.type]} · {event.type === "appointment_recurring_confirmation" ? `Confirmação da série · Revisão ${event.revision}` : event.current ? "Revisão atual" : `Revisão ${event.revision} · ${date(event.startAt)}`}</summary>
-          {event.reminderScheduledAt && <p className="mt-1">Agendado para {date(event.reminderScheduledAt)}.</p>}{!event.reminderScheduledAt && event.activity.length === 0 && <p className="mt-1">Sem tentativas registadas.</p>}
-          <ul className="mt-1 space-y-1">
-            {event.activity.map((step, index) => <li key={index}>{date(step.at)} · {channels[step.channel]} · {step.omission ?? statusLabels[step.status]}{step.actor ? ` · ${step.actor}` : ""}</li>)}
-          </ul>
-        </details>
+        <section key={event.eventId} className="min-w-0 border-t border-border pt-3">
+          <CommunicationSummary title={notificationLabels[event.type]} steps={event.activity}
+            previous={event.current ? undefined : event.type === "appointment_recurring_confirmation"
+              ? "Revisão " + event.revision : "Revisão " + event.revision + " · " + date(event.startAt)}
+            scheduled={event.current && event.reminderScheduledAt ? { at: event.reminderScheduledAt } : undefined} />
+        </section>
       ))}
     </div>}
   </details>;
