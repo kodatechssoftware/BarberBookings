@@ -1,3 +1,4 @@
+import { avatarSources } from "@/lib/avatar-sources";
 import { revealPublicFocus } from "@/lib/public-focus";
 import { ServiceDuration, formatServiceDuration } from "@/components/ServiceDuration";
 import { BookingActions } from "@/components/BookingActions";
@@ -1145,6 +1146,7 @@ export default function Booking() {
                         >
                           <div className="min-h-24 sm:min-h-0 sm:aspect-[4/5] lg:aspect-[4/3] bg-muted relative overflow-hidden">
                              <img 
+                               {...avatarSources(avatarSrc, "booking")}
                                src={avatarSrc}
                                loading={index < 2 ? "eager" : "lazy"}
                                decoding="async"
@@ -1159,6 +1161,7 @@ export default function Booking() {
                                  if (target.dataset.fallbackApplied !== "true") {
                                    target.dataset.fallbackApplied = "true";
                                    if (fallbackAvatarSrc === shopBranding.logoUrl) target.style.objectFit = "contain";
+                                   target.removeAttribute("srcset");
                                    target.src = fallbackAvatarSrc;
                                  }
                                }}

@@ -29,7 +29,7 @@ import {
   storage,
   type AppointmentExtraInput,
 } from "./storage";
-import { loadBarberAvatar, referencedBarberId } from "./barber-avatars";
+import { loadBarberAvatar, publicAvatarVariant, referencedBarberId } from "./barber-avatars";
 import {
   api,
   serviceCategoryCreateInputSchema,
@@ -3490,11 +3490,17 @@ export async function registerRoutes(
     }
     const currentVersion = barber.version;
     if (!currentVersion) return res.status(404).end();
-    const image = await loadBarberAvatar(barberId, currentVersion, publicVisibility,
+    let image = await loadBarberAvatar(barberId, currentVersion, publicVisibility,
       () => storage.getBarberAvatarData(barberId, currentVersion));
     if (!image) return res.status(404).end();
     const requestedVersion = typeof req.query.v === "string" ? req.query.v : undefined;
     if (publicVisibility && requestedVersion && requestedVersion === currentVersion) {
+      if (req.query.webp !== undefined) {
+        res.vary("Accept");
+        if (req.get("Accept")?.includes("image/webp") && req.accepts("image/webp")) {
+          image = await publicAvatarVariant(barberId, image, req.query.webp);
+        }
+      }
       // The URL is content-addressed. Keep it in this browser only: hidden
       // profiles and authenticated reads must never enter shared caches.
       res.setHeader("Cache-Control", "private, max-age=86400, immutable");

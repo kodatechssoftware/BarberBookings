@@ -1,3 +1,4 @@
+import { CommunicationSummary } from "./CommunicationSummary";
 import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
@@ -5,7 +6,6 @@ import { AlertTriangle } from "lucide-react";
 import {
   appointmentCommunicationRoute,
   appointmentManualWhatsAppRoute,
-  communicationOutcome,
   manualContactMethods,
   type AppointmentManualContactMethod,
   type AppointmentCommunicationContact,
@@ -13,8 +13,6 @@ import {
   type AppointmentManualWhatsAppDraft,
   type AppointmentCommunicationDetails,
   type AppointmentCommunicationKind,
-  type AppointmentEmailStatus,
-  type AppointmentWhatsAppStatus,
 } from "@shared/appointment-communication";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
@@ -34,31 +32,6 @@ function communicationKindTitle(kind: AppointmentCommunicationKind) {
   return `${communicationKindLabels[kind]} da marcação`;
 }
 
-const whatsappLabels: Record<AppointmentWhatsAppStatus, string> = {
-  pending: "Pendente",
-  accepted: "Aceite para envio",
-  sent: "Enviado",
-  delivered: "Entregue",
-  read: "Lido",
-  failed: "Falhou",
-  skipped: "Não enviado",
-  unknown: "Entrega por confirmar",
-};
-
-const emailLabels: Record<AppointmentEmailStatus, string> = {
-  pending: "A aguardar envio",
-  sending: "A enviar",
-  sent: "Aceite pelo fornecedor · entrega por confirmar",
-  delivered: "Entregue",
-  delayed: "Entrega adiada · a aguardar confirmação",
-  bounced: "Não entregue",
-  complained: "Entregue · assinalado como spam",
-  failed: "Falhou",
-  unknown: "Resultado do envio por confirmar",
-  missing: "Não enviado",
-  not_sent: "Não enviado",
-};
-
 const omissionLabels: Record<AppointmentCommunicationOmission, string> = {
   no_phone: "Sem número de telemóvel associado à marcação.",
   invalid_phone: "O número de telemóvel associado não é válido para o envio.",
@@ -72,19 +45,6 @@ const omissionLabels: Record<AppointmentCommunicationOmission, string> = {
 };
 
 type CommunicationDisplay = AppointmentCommunicationDetails["current"][number];
-const activityLabels: Record<NonNullable<CommunicationDisplay["activity"]>["kind"], string> = {
-  registered: "Registo criado",
-  whatsapp_attempted: "Tentativa WhatsApp",
-  whatsapp_accepted: "Aceite para envio",
-  whatsapp_sent: "WhatsApp enviado",
-  whatsapp_delivered: "WhatsApp entregue",
-  whatsapp_read: "WhatsApp lido",
-  whatsapp_failed: "Falha WhatsApp",
-  email_attempted: "Tentativa de email",
-  email_accepted: "Email aceite pelo fornecedor",
-  email_delivered: "Email entregue",
-};
-
 const stepChannels = { whatsapp: "WhatsApp", sms: "SMS", email: "Email", manual: "Contacto manual" };
 const stepLabels: Record<string, string> = {
   pending: "Pendente", attempted: "Tentativa iniciada", accepted: "Aceite para envio", sent: "Enviado",
@@ -98,97 +58,33 @@ function CommunicationTime({ at }: { at: string }) {
   return <time dateTime={at} className="whitespace-nowrap">{format(parseISO(at), "dd/MM/yyyy HH:mm")}</time>;
 }
 
-function ReminderTime({ schedule }: { schedule: NonNullable<CommunicationDisplay["scheduledWhatsApp"]> }) {
-  const { at, timeZone } = schedule;
-  const instant = parseISO(at);
-  const day = new Intl.DateTimeFormat("pt-PT", { day: "2-digit", month: "2-digit", year: "numeric", timeZone }).format(instant);
-  const hour = new Intl.DateTimeFormat("pt-PT", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone })
-    .format(instant).replace(":", "h");
-  return <>Agendado para <time dateTime={at}>{day} às {hour}</time></>;
-}
-
-function CommunicationChannel({ label, status, tone, omission }: {
-  label: string;
-  status: React.ReactNode;
-  tone?: string;
-  omission?: AppointmentCommunicationOmission;
-}) {
-  return (
-    <div>
-      <dt className="mr-2 inline text-gray-300">{label}</dt>
-      <dd className={cn("inline font-medium text-white", tone)}>{status}</dd>
-      {omission && <dd className="text-xs leading-relaxed text-gray-300">{omissionLabels[omission]}</dd>}
-    </div>
-  );
-}
-
 function CommunicationRow({
   kind, whatsapp, email, sms, needsAttention, channelsUnavailable, whatsappOmission, emailOmission, smsOmission, activity, steps, manualContact, scheduledWhatsApp, startTime, revision, children,
 }: CommunicationDisplay & { startTime?: string; children?: React.ReactNode }) {
-  const whatsappUnsent = whatsappOmission !== undefined;
   const delivered = whatsapp === "delivered" || whatsapp === "read" || sms === "delivered"
     || email === "delivered" || email === "complained";
   const showAttention = needsAttention && !manualContact && !channelsUnavailable && !delivered;
-  const smsLabel = sms && {
-    pending: "Pendente", accepted: "Aceite pelo fornecedor", sent: "Enviado",
-    delivered: "Entrega confirmada", failed: "Falhou", unknown: "A aguardar confirmação de entrega",
-    skipped: "Indisponível", suppressed: "Não enviado",
-  }[sms];
-  const waitingForSms = sms && ["pending", "accepted", "sent", "unknown"].includes(sms)
-    && (!email || email === "pending" || email === "not_sent") && !manualContact && !delivered;
-  const sharedOmission = whatsappOmission === emailOmission ? whatsappOmission : undefined;
-  const outcome = manualContact && !delivered ? "Contacto manual efetuado" : scheduledWhatsApp ? "Lembrete agendado"
-    : channelsUnavailable ? "Sem canal de comunicação disponível" : communicationOutcome({ whatsapp, sms, email });
-  const uncertain = waitingForSms || whatsapp === "unknown" || whatsapp === "sent" || whatsapp === "accepted"
-    || email === "sent" || email === "unknown" || email === "delayed";
-  const failed = !manualContact && !delivered && !uncertain && !channelsUnavailable
-    && email !== "pending" && email !== "sending" && whatsapp !== "pending"
-    && (email === "failed" || email === "bounced" || sms === "failed" || (whatsapp === "failed" && !whatsappUnsent));
+  const uncertain = [sms, whatsapp, email].some(state => state && ["unknown", "accepted", "sent", "delayed"].includes(state));
+  const sharedOmission = whatsappOmission && whatsappOmission === emailOmission;
+  const last = activity && activity.kind !== "registered" ? activity.kind.split("_") : undefined;
+  const fallback = last && activity ? [{ channel: last[0] as "whatsapp" | "email", status: last[1], at: activity.at }] : [];
   return (
     <li className="min-w-0 space-y-2 py-3 text-sm first:pt-0 last:pb-0">
-      <h4 className="font-medium leading-snug text-white">{communicationKindTitle(kind)}</h4>
-      <p className={cn("text-sm font-medium", delivered ? "text-emerald-200" : "text-gray-200")}>
-        {failed ? "Envio falhado · sem entrega confirmada" : outcome}
-      </p>
-      {scheduledWhatsApp && <p className="text-xs text-gray-300"><ReminderTime schedule={scheduledWhatsApp} /></p>}
       {startTime && <p className="text-xs text-gray-300">{revision && `Revisão ${revision} · `}<CommunicationTime at={startTime} /></p>}
-      <details className="min-w-0">
-        <summary className="cursor-pointer text-xs text-gray-300">Ver canais e tentativas</summary>
-      <dl className="mt-2 space-y-2 break-words">
-        <CommunicationChannel
-          label="WhatsApp"
-          status={scheduledWhatsApp ? <ReminderTime schedule={scheduledWhatsApp} /> : whatsappUnsent ? "Não enviado" : whatsappLabels[whatsapp]}
-          tone={cn(
-            (whatsapp === "delivered" || whatsapp === "read") && "text-emerald-200",
-            !whatsappUnsent && whatsapp === "failed" && "text-amber-200",
-          )}
-          omission={sharedOmission ? undefined : whatsappOmission}
-        />
-        {!steps?.length && activity?.kind.startsWith("whatsapp_") && (
-          <div className="text-xs text-gray-300">
-            <dt className="sr-only">Atividade WhatsApp</dt>
-            <dd>{activity.kind === "whatsapp_failed" ? "Falha registada em" : activityLabels[activity.kind] + " ·"} <CommunicationTime at={activity.at} /></dd>
-          </div>
-        )}
-        {smsLabel && <CommunicationChannel label="SMS" status={smsOmission ?? smsLabel} />}
-        {waitingForSms ? <CommunicationChannel label="Email" status="A aguardar resultado do SMS" />
-          : sms === "delivered" && (!email || email === "pending" || email === "not_sent")
-          ? <CommunicationChannel label="Email" status="Não foi necessário enviar" />
-          : email && <CommunicationChannel label="Email" status={emailLabels[email]}
-            omission={sharedOmission ? undefined : emailOmission ?? (email === "missing" ? "no_email" : undefined)} />}
-      </dl>
-      {sharedOmission && <p className="text-xs leading-relaxed text-gray-300">{omissionLabels[sharedOmission]}</p>}
-      {!steps?.length && activity && !activity.kind.startsWith("whatsapp_") && (activity.kind !== "registered" || startTime) && (
-        <p className="text-xs text-gray-300">{activityLabels[activity.kind]} · <CommunicationTime at={activity.at} /></p>
-      )}
-        {Boolean(steps?.length) && <ul aria-label="Tentativas e recibos" className="mt-2 space-y-1 text-xs text-gray-300">
-          {steps?.map((step) => <li key={JSON.stringify(step)} className="break-words">
-            <CommunicationTime at={step.at} /> · {stepChannels[step.channel]} · {step.omission ?? stepLabels[step.status]}{step.actor && ` · ${step.actor}`}
-          </li>)}
-        </ul>}
-      </details>
+      <CommunicationSummary title={communicationKindTitle(kind)}
+        states={{ whatsapp: whatsappOmission ? "skipped" : whatsapp, sms, email }}
+        reasons={{
+          whatsapp: whatsappOmission && omissionLabels[whatsappOmission],
+          sms: smsOmission,
+          email: sharedOmission ? null : emailOmission ? omissionLabels[emailOmission] : email === "missing" ? omissionLabels.no_email : null,
+        }}
+        steps={steps?.length ? steps : fallback}
+        manual={Boolean(manualContact)} unavailable={channelsUnavailable}
+        scheduled={scheduledWhatsApp && { ...scheduledWhatsApp, channel: "WhatsApp" }} />
+      {!steps?.length && startTime && activity?.kind === "registered" &&
+        <p className="text-xs text-muted-foreground">Registo criado · <CommunicationTime at={activity.at} /></p>}
       {showAttention && (
-        <p className="flex items-start gap-1.5 pt-1 text-xs text-amber-200">
+        <p className="flex items-start gap-1.5 pt-1 text-xs text-rose-200">
           <AlertTriangle aria-hidden="true" className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>{uncertain
             ? "A entrega ainda pode ser confirmada. Verifique com o cliente antes de repetir a mensagem."
@@ -424,7 +320,7 @@ export function AppointmentCommunicationPanel({
   if (communication.data === null) return null;
 
   return (
-    <section aria-label="Comunicação com o cliente" className="min-w-0 space-y-3 rounded-xl border border-white/10 bg-background/50 p-4">
+    <section aria-label="Comunicação com o cliente" className="min-w-0 space-y-3 rounded-xl border border-white/10 bg-background/50 p-3 sm:p-4">
       <h3 className="text-sm font-semibold text-white">Comunicação com o cliente</h3>
       {communication.isPending ? (
         <p role="status" className="text-sm text-gray-300">A consultar comunicação…</p>
