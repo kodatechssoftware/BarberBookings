@@ -1365,7 +1365,7 @@ function LegacyBooking() {
                   </div>
                 </div>
 
-                <div className="min-w-0 space-y-3">
+                <div className="booking-contact-fields min-w-0 space-y-3">
                   <div className="space-y-2">
                     <Label htmlFor="name">{copy.details.nameLabel}</Label>
                     <div className="relative">

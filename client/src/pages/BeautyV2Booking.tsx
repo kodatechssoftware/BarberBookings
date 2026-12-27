@@ -758,7 +758,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
           icon={<UserRound className="h-5 w-5" />}
         />
         <div className="mt-5 grid items-start gap-4 lg:grid-cols-2 lg:gap-6">
-          <div className="min-w-0 space-y-3">
+          <div className="booking-contact-fields min-w-0 space-y-3">
             <div className="space-y-2">
               <Label htmlFor="request-name" className="text-sm font-semibold text-foreground">{requestCopy.customer.name} <span aria-hidden="true">*</span></Label>
               <Input id="request-name" aria-invalid={contactValidation && Boolean(contactErrors.name)} aria-describedby={contactValidation && contactErrors.name ? "request-name-error" : undefined} className="h-11 border-border bg-background text-foreground shadow-sm" autoComplete="name" maxLength={80} value={name} onChange={(event) => setName(event.target.value)} />
