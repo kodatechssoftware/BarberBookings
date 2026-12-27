@@ -15,12 +15,11 @@ import { ChevronLeft, Check, Calendar as CalendarIcon, Clock, User, Scissors, Lo
 import { motion, AnimatePresence } from "framer-motion";
 import { eachDayOfInterval, endOfMonth, endOfWeek, format, parseISO, startOfMonth, startOfToday, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
-import { Calendar } from "@/components/ui/calendar";
+import { Calendar, InternationalPhoneInput } from "@/components/BookingFields";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { InternationalPhoneInput } from "@/components/InternationalPhoneInput";
 import { calendarTimeInTimeZone, type AvailabilityRow, type ShopAvailabilityRow, canBarberPerformService, dateKeyInTimeZone, findFirstAvailableDate, getAvailableTimeSlots, periodsForShop } from "@/lib/availability";
 import fabioAvatar from "@assets/fabio-baptista-avatar.jpg";
 import { shopBranding } from "@/lib/branding";

@@ -27,7 +27,7 @@ const adminUrl = import.meta.env.VITE_ADMIN_URL || "/admin";
 const shouldPreloadAdminPage = !/^https?:\/\//i.test(adminUrl);
 const mapPreloadRootMargin = "200% 0px";
 
-// Warm only the JavaScript on booking intent. Never fetch availability here.
+// Warm only the entry code. Booking queries start on navigation.
 function warmBookingFlow() {
   const connection = (navigator as Navigator & {
     connection?: { saveData?: boolean; effectiveType?: string };
@@ -43,6 +43,28 @@ function warmWhenIdle() {
   } else {
     warmBookingFlow();
   }
+}
+
+function scheduleBookingPreload() {
+  let cancel: (() => void) | undefined;
+  function schedule() {
+    // Safari may not expose connection quality. Skip background work after a slow document response.
+    const navigation = performance.getEntriesByType("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (navigation && navigation.responseStart - navigation.requestStart > 800) return;
+    if (typeof window.requestIdleCallback === "function") {
+      const id = window.requestIdleCallback(warmBookingFlow);
+      cancel = () => window.cancelIdleCallback(id);
+    } else {
+      const id = window.requestAnimationFrame(warmBookingFlow);
+      cancel = () => window.cancelAnimationFrame(id);
+    }
+  }
+  if (document.readyState === "complete") schedule();
+  else window.addEventListener("load", schedule, { once: true });
+  return () => {
+    window.removeEventListener("load", schedule);
+    cancel?.();
+  };
 }
 
 const bookingIntent = {
@@ -123,6 +145,7 @@ function getBarberAvatar(barber: { name: string; avatar?: string | null }) {
 }
 
 export default function Home() {
+  useEffect(scheduleBookingPreload, []);
   const [activeSection, setActiveSection] = useState("");
   const mapContainerRef = useRef<HTMLDivElement>(null);
   const [mapFrame, setMapFrame] = useState({ key: "", src: "", loaded: false });
