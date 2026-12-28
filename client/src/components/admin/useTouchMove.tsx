@@ -1,3 +1,4 @@
+import { clearMoveFeedback, showMoveFeedback } from "./move-feedback";
 import { toast } from "@/hooks/use-toast";
 import type { createMoveSlots } from "./agenda-move-slots";
 import { useEffect, useRef, useState, type TouchEvent as ReactTouch } from "react";
@@ -30,10 +31,12 @@ export function useTouchMove(interval: number, name: (id: number) => string,
     const date = parseISO(row.startTime);
     const controller = new AbortController();
     let targets: Set<string> | undefined;
+    const day = format(date, "yyyy-MM-dd");
     const origin = date.getHours() * 60 + date.getMinutes();
     let dragging = false, moved = false, positioned = false, frame = 0;
     let left = x, top = y, candidate: number | null = null;
     const timer = window.setTimeout(() => {
+      clearMoveFeedback();
       dragging = true;
       setActive(row);
       void fetchMoveSlots(row, date, [row.barberId], controller.signal).then(result => {
@@ -49,17 +52,17 @@ export function useTouchMove(interval: number, name: (id: number) => string,
       if (!el) return null;
       const rect = el.getBoundingClientRect();
       if (!positioned) {
-        el.scrollTop = origin / interval * rowHeight + grab - Math.min(Math.max(0, y - rect.top), rect.height);
+        el.scrollTop = origin / interval * rowHeight + grab - Math.min(Math.max(0, y - rect.top - el.clientTop), rect.height);
         positioned = true;
       }
-      const offset = top - rect.top;
+      const offset = top - rect.top - el.clientTop;
       if (left < rect.left || left > rect.right || offset < 0 || offset >= rect.height) return null;
-      if (scroll && moved) {
+      if (scroll && moved && Math.abs(top - y) > 8) {
         if (offset < 52) el.scrollTop -= Math.ceil((52 - offset) / 7);
         if (offset > rect.height - 52) el.scrollTop += Math.ceil((offset - rect.height + 52) / 7);
       }
       const value = Math.round((el.scrollTop + offset - grab) / rowHeight) * interval;
-      return targets?.has([format(date, "yyyy-MM-dd"), value, row.barberId].join("/")) ? value : null;
+      return targets?.has([day, value, row.barberId].join("/")) ? value : null;
     }
     function tick() {
       const next = locate(true);
@@ -81,10 +84,12 @@ export function useTouchMove(interval: number, name: (id: number) => string,
       if (last) { left = last.clientX; top = last.clientY; }
       const result = dragging && moved && last?.identifier === identifier ? locate(false) : null;
       const rect = ruler.current?.getBoundingClientRect();
-      const missed = dragging && moved && result === null && rect &&
+      const invalidDrop = dragging && moved && result === null;
+      const missed = invalidDrop && rect &&
         left >= rect.left && left < rect.right && top >= rect.top && top < rect.bottom;
       cancel();
-      if (missed) toast({ title: "Marcação não movida", description: "Escolha uma hora destacada ou use Mover marcação." });
+      if (missed) showMoveFeedback("Marcação não movida", "Escolha uma hora destacada ou use Mover marcação.");
+      else if (invalidDrop) showMoveFeedback("Movimento cancelado");
       if (result !== null && result !== origin) drop(row, date, clock(result));
     }
     function escape(e: KeyboardEvent) { if (e.key === "Escape") cancel(); }
@@ -122,21 +127,21 @@ export function useTouchMove(interval: number, name: (id: number) => string,
   return {
     start, suppressClick: () => Date.now() < ignoreUntil.current,
     overlay: active && createPortal(
-      <div className="fixed inset-0 z-[80] flex touch-none select-none flex-col bg-background p-3 text-center" data-testid="move-ruler">
+      <div className="fixed inset-0 z-[80] flex touch-none select-none overscroll-none flex-col bg-background p-3 text-center" data-testid="move-ruler">
         <div className="py-2">
           <p className="text-sm">{name(active.barberId)} · {format(parseISO(active.startTime), "dd/MM/yyyy")}</p>
-          <p className="text-lg font-bold text-primary">
-            {minute === null ? "Mover marcação" : clock(minute) + "–" + clock(minute + active.durationMinutes)} · {active.durationMinutes} min
+          <p className="text-lg font-bold text-foreground tabular-nums">
+            {minute === null ? (valid === null ? "A verificar horários…" : valid.size ? "Mover marcação" : "Sem vagas neste dia") : clock(minute) + "–" + clock(minute + active.durationMinutes)} · {active.durationMinutes} min
           </p>
         </div>
         <div ref={ruler} className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-card">
           {Array.from({ length: 1440 / interval }, (_, i) =>
             <div key={i} style={{ height: rowHeight }} data-valid-start={valid?.has([format(parseISO(active.startTime), "yyyy-MM-dd"), i * interval, active.barberId].join("/")) || undefined}
-              className="border-b border-white/10 px-4 pt-1 text-left text-sm tabular-nums data-[valid-start=true]:bg-primary/10">{clock(i * interval)}</div>)}
-          {minute !== null && <div className="absolute inset-x-0 rounded-lg border-2 border-primary bg-primary/20"
+              className="border-b border-border/50 border-l-4 border-l-transparent px-3 pt-1 text-left text-sm tabular-nums data-[valid-start=true]:border-l-primary data-[valid-start=true]:bg-primary/15 data-[valid-start=true]:font-semibold">{clock(i * interval)}</div>)}
+          {minute !== null && <div className="pointer-events-none absolute inset-x-0 rounded-lg border-2 border-primary bg-primary/15"
             style={{ top: minute / interval * rowHeight, height: active.durationMinutes / interval * rowHeight }} />}
         </div>
-        <p className="py-4 text-sm">Largue na hora para rever. Largue fora da lista para cancelar.</p>
+        <p className="py-4 text-sm">Largue numa hora destacada para rever ou fora da lista para cancelar.</p>
       </div>, document.body),
   };
 }

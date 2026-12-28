@@ -257,7 +257,7 @@ finishHttpConfiguration();
     const finishWorkers = startupTimings.start("workers");
     if (appointmentNotificationWorkerEnabled) {
       const simulationDependencies = beautyNotificationSimulation
-        ? await createSimulatedNotificationDependencies(pool, beautyNotificationSimulation, defaultDependencies)
+        ? await createSimulatedNotificationDependencies(pool, beautyNotificationSimulation, { ...defaultDependencies, processingEnabled: appointmentNotificationWorkerEnabled })
         : undefined;
       startAppointmentNotificationWorker(undefined, simulationDependencies);
       if (simulationDependencies) log("Beauty notification simulation ready (local adapters only)");

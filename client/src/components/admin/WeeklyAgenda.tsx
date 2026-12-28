@@ -1,3 +1,4 @@
+import { clearMoveFeedback, showMoveFeedback } from "./move-feedback";
 import { toast } from "@/hooks/use-toast";
 import { canDragPlan, createMoveSlots, moveSource, type MoveCalendar } from "./agenda-move-slots";
 import { useTouchMove } from "./useTouchMove";
@@ -882,7 +883,7 @@ export function WeeklyAgenda({
     const grabY = clientY - currentTarget.getBoundingClientRect().top;
     const target = (e: PointerEvent) => {
       const underPointer = document.elementFromPoint(e.clientX, e.clientY);
-      if (!underPointer || !agenda?.contains(underPointer)) return;
+      if (!underPointer?.closest("[data-agenda-time]") || !agenda?.contains(underPointer)) return;
       const y = e.clientY - grabY + slotInterval * weeklyAgendaPixelsPerMinute / 2;
       const element = document.elementFromPoint(e.clientX, y)?.closest<HTMLElement>("[data-move-slot]");
       return element && agenda?.contains(element) ? element.dataset.moveSlot : undefined;
@@ -892,6 +893,7 @@ export function WeeklyAgenda({
       if (!active && Math.hypot(e.clientX - clientX, e.clientY - clientY) < 6) return;
       if (!active) {
         active = true;
+        clearMoveFeedback();
         currentTarget.setPointerCapture(pointerId);
         setDrag(moveSource(row, services));
         const ids = canReassign ? resourceBarbers.map(b => b.id) : [row.barberId];
@@ -909,8 +911,12 @@ export function WeeklyAgenda({
       const key = active && target(e);
       cancel();
       if (!key) {
-        if (active && document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-agenda-time]")) {
-          toast({ title: "Marcação não movida", description: "Escolha um horário destacado para a duração e o profissional selecionados." });
+        if (active) {
+          const slot = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-agenda-time]");
+          if (!slot || !agenda?.contains(slot)) showMoveFeedback("Movimento cancelado", "Largou a marcação fora da grelha.");
+          else if (Math.abs(e.clientY - clientY) > 8 || Math.abs(e.clientX - clientX) > 24) {
+            showMoveFeedback("Marcação não movida", "Escolha um horário destacado para a duração e o profissional selecionados.");
+          }
         }
         return;
       }
@@ -955,7 +961,7 @@ export function WeeklyAgenda({
       "data-move-slot": allowed ? key : undefined,
       ...(drag ? { disabled: !allowed } : {}),
       children: drag && allowed && hover === key ? (
-        <span data-testid="move-ghost" className="pointer-events-none absolute inset-x-0 top-0 z-40 rounded-md border-2 border-primary bg-card/95 px-1 text-xs font-bold text-primary"
+        <span data-testid="move-ghost" className="pointer-events-none absolute inset-x-0 -top-px z-40 rounded-md border-2 border-primary bg-card/95 px-1 text-xs font-bold text-primary"
           style={{ height: drag.durationMinutes * weeklyAgendaPixelsPerMinute }}>
           {formatAgendaMinutes(minutes)}–{formatAgendaMinutes(minutes + drag.durationMinutes)} · {drag.durationMinutes} min
         </span>
@@ -1568,6 +1574,7 @@ export function WeeklyAgenda({
                             return (
                               <button
                                 key={`slot-${key}-${time}`}
+                                data-agenda-time={time}
                                 type="button"
                                 aria-label={`Criar marcação em ${format(day, "dd/MM/yyyy")} às ${time}`}
                                 className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition enabled:hover:bg-primary/10 data-[move-slot]:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"

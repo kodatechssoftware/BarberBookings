@@ -104,7 +104,8 @@ export const defaultDependencies: AppointmentNotificationDependencies = {
   sendReminderEmail: sendAppointmentReminder,
   sendRecurringConfirmationEmail: sendRecurringBookingConfirmation,
   enrollEmailReceipt: (eventId) => enrollAppointmentResendReceipt(pool, eventId),
-  processingEnabled: appointmentNotificationWorkerEnabled,
+  // The real outbox must never claim historical DEV events when credentials are enabled.
+  processingEnabled: appointmentNotificationWorkerEnabled && !isDevelopmentDeployment,
   whatsappEnabled: areWhatsappNotificationsEnabled(),
   recurringWhatsappEnabled: recurringWhatsappNotificationsEnabled,
   remindersEnabled: appointmentRemindersEnabled,
