@@ -1,3 +1,4 @@
+import type { createMoveSlots } from "./agenda-move-slots";
 import { useEffect, useRef, useState, type TouchEvent as ReactTouch } from "react";
 import { createPortal } from "react-dom";
 import { format, parseISO } from "date-fns";
@@ -9,8 +10,9 @@ const rowHeight = 48;
 // The mobile agenda is a list. A temporary time ruler gives it precise drop
 // targets without replacing the element that owns the active touch sequence.
 export function useTouchMove(interval: number, name: (id: number) => string,
-  drop: (row: Row, date: Date, time: string) => void) {
+  drop: (row: Row, date: Date, time: string) => void, fetchMoveSlots: ReturnType<typeof createMoveSlots>) {
   const [active, setActive] = useState<Row | null>(null);
+  const [valid, setValid] = useState<Set<string> | null>(null);
   const [minute, setMinute] = useState<number | null>(null);
   const ruler = useRef<HTMLDivElement>(null);
   const cleanup = useRef<() => void>();
@@ -22,12 +24,19 @@ export function useTouchMove(interval: number, name: (id: number) => string,
     if (event.touches.length !== 1) return;
     const { clientX: x, clientY: y, identifier } = event.touches[0];
     const date = parseISO(row.startTime);
+    const controller = new AbortController();
+    let targets: Set<string> | undefined;
     const origin = date.getHours() * 60 + date.getMinutes();
     let dragging = false, moved = false, positioned = false, frame = 0;
     let left = x, top = y, candidate: number | null = null;
     const timer = window.setTimeout(() => {
       dragging = true;
       setActive(row);
+      void fetchMoveSlots(row, date, [row.barberId], controller.signal).then(result => {
+        if (controller.signal.aborted) return;
+        targets = result;
+        setValid(result);
+      }).catch(() => { if (!controller.signal.aborted) cancel(); });
       frame = requestAnimationFrame(tick);
     }, 420);
 
@@ -46,7 +55,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
         if (offset > rect.height - 52) el.scrollTop += Math.ceil((offset - rect.height + 52) / 7);
       }
       const value = Math.floor((el.scrollTop + offset) / rowHeight) * interval;
-      return value + row.durationMinutes <= 1440 ? value : null;
+      return targets?.has([format(date, "yyyy-MM-dd"), value, row.barberId].join("/")) ? value : null;
     }
     function tick() {
       const next = locate(true);
@@ -72,6 +81,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
     }
     function escape(e: KeyboardEvent) { if (e.key === "Escape") cancel(); }
     function cancel() {
+      controller.abort();
       clearTimeout(timer);
       cancelAnimationFrame(frame);
       document.removeEventListener("touchmove", move);
@@ -84,6 +94,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
       if (dragging) {
         ignoreUntil.current = Date.now() + 450;
         setActive(null);
+        setValid(null);
         setMinute(null);
       }
       cleanup.current = undefined;
@@ -110,7 +121,8 @@ export function useTouchMove(interval: number, name: (id: number) => string,
         </div>
         <div ref={ruler} className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-card">
           {Array.from({ length: 1440 / interval }, (_, i) =>
-            <div key={i} style={{ height: rowHeight }} className="border-b border-white/10 px-4 pt-1 text-left text-sm tabular-nums">{clock(i * interval)}</div>)}
+            <div key={i} style={{ height: rowHeight }} data-valid-start={valid?.has([format(parseISO(active.startTime), "yyyy-MM-dd"), i * interval, active.barberId].join("/")) || undefined}
+              className="border-b border-white/10 px-4 pt-1 text-left text-sm tabular-nums data-[valid-start=true]:bg-primary/10">{clock(i * interval)}</div>)}
           {minute !== null && <div className="absolute inset-x-0 rounded-lg border-2 border-primary bg-primary/20"
             style={{ top: minute / interval * rowHeight, height: active.durationMinutes / interval * rowHeight }} />}
         </div>

@@ -109,7 +109,7 @@ import * as schedule from "@shared/schema";
 import { and, eq, sql } from "drizzle-orm";
 import { specialHoursInput, listSpecialHours, getSpecialHours, createSpecialHours, changeSpecialHours } from "./special-hours";
 import { getCalendarDateBounds } from "./calendar-timezone";
-import { agendaBlockInput, listAgendaBlocks, getAgendaBlock, createAgendaBlock, updateAgendaBlock, removeAgendaBlock, getAgendaBusyPeriods, getShopClosureRows } from "./agenda-blocks";
+import { listHiddenMovePeriods, agendaBlockInput, listAgendaBlocks, getAgendaBlock, createAgendaBlock, updateAgendaBlock, removeAgendaBlock, getAgendaBusyPeriods, getShopClosureRows } from "./agenda-blocks";
 import { startupTimings } from "./startup-timings";
 import {
   performanceTimingsEnabled,
@@ -1178,7 +1178,7 @@ function isLocationSensitiveMutation(req: Request) {
     /^\/shop\/availability$/,
     /^\/appointments$/,
     /^\/appointments\/block$/,
-    /^\/admin\/agenda-blocks(?:\/\d+)?$/,
+    /^\/admin\/agenda-blocks(?:\/(?:\d+|move-busy))?$/,
     /^\/admin\/special-hours(?:\/\d+)?$/,
     /^\/public-booking\/(attempts|confirm)$/,
     /^\/admin\/public-booking\/maintenance$/,
@@ -4715,6 +4715,25 @@ export async function registerRoutes(
     return false;
   }
 
+  // A location's agenda intentionally omits activity in other shops.
+  // Return only anonymous occupied intervals for the requested day and active team.
+  app.post("/api/admin/agenda-blocks/move-busy", requireAuth, async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      const locationId = Number(res.locals.locationId);
+      const input = z.object({ date: z.string().date(), barberIds: z.array(z.number().int().positive()).min(1).max(64) }).safeParse(req.body);
+      if (!input.success) return res.sendStatus(400);
+      const { date, barberIds } = input.data;
+      if (authRuntimeMode === "canonical") {
+        const context = getCanonicalRequestAuthContext(req);
+        if (!context || !barberIds.every(id => hasCanonicalCapability(context, "appointments.manage_team", locationId) ||
+            hasCanonicalOwnCapability(context, "appointments.manage_own", id, locationId))) return res.sendStatus(403);
+      } else if (getAppSession(req).role !== "admin" || !getAppSession(req).adminId) return res.sendStatus(403);
+      const { start, endExclusive } = getCalendarDateBounds(date, requestLocationTimeZone(res));
+      return res.json(await listHiddenMovePeriods(pool, locationId, barberIds, start, endExclusive));
+    } catch (error) { next(error); }
+  });
+
   app.get("/api/admin/agenda-blocks", requireAuth, async (req, res) => {
     const locationId = Number(res.locals.locationId);
     const canonical = getCanonicalRequestAuthContext(req);
@@ -6246,6 +6265,9 @@ export async function registerRoutes(
       const startTimeChanged = hasStartTimePatch
         && newStartTime.getTime() !== new Date(currentApp.startTime).getTime();
       const newBarberId = hasBarberPatch ? Number(barberId) : currentApp.barberId;
+      if (isMove && !currentApp.serviceId && newBarberId !== currentApp.barberId) {
+        return res.status(400).json({ message: "Não existe um serviço associado para validar a mudança de barbeiro." });
+      }
       if (authRuntimeMode === "canonical"
         && hasBarberPatch
         && newBarberId !== currentApp.barberId

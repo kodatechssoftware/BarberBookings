@@ -1,3 +1,4 @@
+import { createMoveSlots, moveSource, type MoveCalendar } from "./agenda-move-slots";
 import { useTouchMove } from "./useTouchMove";
 import { isLegacyAgendaBlock, countOperationalAgendaAppointments as countAgendaAppointments } from "@shared/legacy-agenda-block";
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
@@ -16,6 +17,7 @@ import { shopBranding } from "@/lib/branding";
 import { CommunicationAlertMarker } from "./CommunicationAlerts";
 
 export type WeeklyAgendaAppointment = {
+  locationId?: number;
   editRevision: number;
   id: number;
   barberId: number;
@@ -76,6 +78,9 @@ const weeklyAgendaBottomPadding = 24;
 const weeklyAgendaSlotMinutes = 30;
 
 export type WeeklyAgendaBarber = {
+  locationCount?: number;
+  serviceIds?: number[] | null;
+  isVisible?: boolean | null;
   id: number;
   name: string;
   color?: string | null;
@@ -581,7 +586,7 @@ export function WeeklyAgenda({
   onException,
   onManualBooking,
   onCreateAtSlot,
-  onMoveAppointment,
+  moveCalendar, onMoveAppointment,
   canReassign = false, ownBarberId, slotInterval = 30,
   onSelectAppointment,
   getStatusLabel,
@@ -610,6 +615,7 @@ export function WeeklyAgenda({
   canReassign?: boolean;
   ownBarberId?: number;
   slotInterval?: number;
+  moveCalendar: MoveCalendar;
   onMoveAppointment: (appointment: WeeklyAgendaAppointment, date: Date, time: string, barberId?: number) => void;
   onSelectAppointment: (appointment: WeeklyAgendaAppointment) => void;
   getStatusLabel: (status: string) => string;
@@ -741,6 +747,7 @@ export function WeeklyAgenda({
     [selectedDayAgendaStartMinutes, selectedDayAgendaEndMinutes],
   );
   const [drag, setDrag] = useState<WeeklyAgendaAppointment | null>(null);
+  const [validSlots, setValidSlots] = useState<Set<string> | null>(null);
   const step = drag ? slotInterval : weeklyAgendaSlotMinutes;
   const selectedDayAgendaSlots = useMemo(
     () => createAgendaSlots(selectedDayAgendaStartMinutes, selectedDayAgendaEndMinutes, step),
@@ -748,9 +755,12 @@ export function WeeklyAgenda({
   );
 
   const draggable = (row: WeeklyAgendaAppointment) => Boolean(canManageSchedule &&
+    moveCalendar.working && moveCalendar.shop && moveCalendar.blocksReady &&
+    Number.isInteger(row.editRevision) &&
     (canReassign || ownBarberId === row.barberId) && row.canManage !== false &&
     row.status === "booked" && !isLegacyAgendaBlock(row));
-  const touch = useTouchMove(slotInterval, id => barbersById.get(id)?.name ?? "", onMoveAppointment);
+  const fetchMoveSlots = createMoveSlots(moveCalendar, calendarBlocks, slotInterval, services ?? []);
+  const touch = useTouchMove(slotInterval, id => barbersById.get(id)?.name ?? "", onMoveAppointment, fetchMoveSlots);
   const [hover, setHover] = useState<string | null>(null);
   const stopPointer = useRef<() => void>();
   const ignoreClick = useRef(false);
@@ -759,7 +769,10 @@ export function WeeklyAgenda({
     if (event.button !== 0 || !event.isPrimary) return;
     ignoreClick.current = false;
     if (!draggable(row) || event.pointerType === "touch") return;
+    stopPointer.current?.();
     const { pointerId, clientX, clientY, currentTarget } = event;
+    const controller = new AbortController();
+    let last = event.nativeEvent;
     let active = false;
     const agenda = currentTarget.closest('[data-testid="weekly-agenda"]');
     const target = (e: PointerEvent) => {
@@ -772,8 +785,15 @@ export function WeeklyAgenda({
       if (!active) {
         active = true;
         currentTarget.setPointerCapture(pointerId);
-        setDrag(row);
+        setDrag(moveSource(row, services));
+        const ids = canReassign ? resourceBarbers.map(b => b.id) : [row.barberId];
+        void fetchMoveSlots(row, selectedDay, ids, controller.signal).then(result => {
+          if (controller.signal.aborted) return;
+          setValidSlots(result);
+          requestAnimationFrame(() => { if (!controller.signal.aborted) setHover(target(last) ?? null); });
+        }).catch(() => { if (!controller.signal.aborted) cancel(); });
       }
+      last = e;
       setHover(target(e) ?? null);
     }
     function finish(e: PointerEvent) {
@@ -791,15 +811,18 @@ export function WeeklyAgenda({
     }
     function escape(e: KeyboardEvent) { if (e.key === "Escape") cancel(); }
     function cancel() {
+      controller.abort();
       if (currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);
       window.removeEventListener("pointercancel", cancel);
       window.removeEventListener("keydown", escape);
       window.removeEventListener("blur", cancel);
+      currentTarget.removeEventListener("lostpointercapture", cancel);
       if (active) {
         ignoreClick.current = true;
         setDrag(null);
+        setValidSlots(null);
         setHover(null);
       }
       stopPointer.current = undefined;
@@ -810,12 +833,14 @@ export function WeeklyAgenda({
     window.addEventListener("pointercancel", cancel);
     window.addEventListener("keydown", escape);
     window.addEventListener("blur", cancel);
+    currentTarget.addEventListener("lostpointercapture", cancel);
   }
   function destination(day: Date, minutes: number, barberId?: number) {
     const key = getDateKey(day) + "/" + minutes + "/" + (barberId ?? "");
-    const allowed = !barberId || canReassign || drag?.barberId === barberId;
+    const allowed = Boolean(drag && barberId && validSlots?.has(key));
     return {
-      "data-move-slot": key,
+      "data-move-slot": allowed ? key : undefined,
+      ...(drag ? { disabled: !allowed } : {}),
       children: drag && allowed && hover === key ? (
         <span data-testid="move-ghost" className="pointer-events-none absolute inset-x-0 top-0 z-40 rounded-md border-2 border-primary bg-card/95 px-1 text-xs font-bold text-primary"
           style={{ height: drag.durationMinutes * weeklyAgendaPixelsPerMinute }}>
@@ -846,7 +871,7 @@ export function WeeklyAgenda({
         aria-label={appointmentLabel}
         title={appointmentLabel}
         data-move-row={appointment.id}
-        onTouchStart={event => { if (draggable(appointment)) touch.start(event, appointment); }}
+        onTouchStart={event => { if (draggable(appointment)) touch.start(event, moveSource(appointment, services)); }}
         onContextMenu={event => { if (draggable(appointment)) event.preventDefault(); }}
         style={draggable(appointment) ? { WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" } : undefined}
         onClick={() => { if (!touch.suppressClick()) onSelectAppointment(appointment); }}
@@ -1250,7 +1275,7 @@ export function WeeklyAgenda({
                                       aria-keyshortcuts="ArrowUp ArrowDown Home End"
                                       aria-description="Use as setas para escolher a hora e Enter para criar a marcação."
                                       aria-label={`Criar marcação para ${barber.name} em ${format(selectedDay, "dd/MM/yyyy")} às ${time}`}
-                                      className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:z-30 focus-visible:bg-card focus-visible:-outline-offset-2 focus-visible:after:pl-2 focus-visible:after:text-xs focus-visible:after:text-foreground focus-visible:after:content-[attr(data-agenda-time)]"
+                                      className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition enabled:hover:bg-primary/10 data-[move-slot]:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:z-30 focus-visible:bg-card focus-visible:-outline-offset-2 focus-visible:after:pl-2 focus-visible:after:text-xs focus-visible:after:text-foreground focus-visible:after:content-[attr(data-agenda-time)]"
                                       style={{ top, height, zIndex: drag ? 25 : undefined }}
                                       onClick={() => canCreateManualAppointment && onCreateAtSlot(selectedDay, time, barber.id)}
                                       {...destination(selectedDay, slotMinutes, barber.id)}
@@ -1281,7 +1306,7 @@ export function WeeklyAgenda({
                                       key={appointment.id}
                                       type="button"
                                       draggable={false} data-movable={draggable(appointment)}
-                                      onTouchStart={event => { if (draggable(appointment)) touch.start(event, appointment); }}
+                                      onTouchStart={event => { if (draggable(appointment)) touch.start(event, moveSource(appointment, services)); }}
                                       onContextMenu={event => { if (draggable(appointment)) event.preventDefault(); }}
                                       aria-label={appointmentLabel}
                                       title={appointmentLabel}
@@ -1411,7 +1436,7 @@ export function WeeklyAgenda({
                                 key={`slot-${key}-${time}`}
                                 type="button"
                                 aria-label={`Criar marcação em ${format(day, "dd/MM/yyyy")} às ${time}`}
-                                className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                                className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition enabled:hover:bg-primary/10 data-[move-slot]:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
                                 style={{ top, height, zIndex: drag ? 25 : undefined }}
                                 onClick={() => canCreateManualAppointment && onCreateAtSlot(day, time)}
                                 {...destination(day, slotMinutes)}
@@ -1609,7 +1634,7 @@ export function WeeklyAgenda({
                                 key={appointment.id}
                                 type="button"
                                 draggable={false} data-movable={draggable(appointment)}
-                                      onTouchStart={event => { if (draggable(appointment)) touch.start(event, appointment); }}
+                                      onTouchStart={event => { if (draggable(appointment)) touch.start(event, moveSource(appointment, services)); }}
                                       onContextMenu={event => { if (draggable(appointment)) event.preventDefault(); }}
                                 aria-label={appointmentLabel}
                                 title={appointmentLabel}

@@ -108,3 +108,30 @@ export async function getShopClosureRows(pool: Pool, locationId: number, timeZon
     return dates;
   });
 }
+
+// Only intervals hidden from the normal scoped agenda. Never expose a customer,
+// appointment, request, reason or another location's identity in a drag response.
+export async function listHiddenMovePeriods(pool: Pool, locationId: number, ids: number[], start: Date, end: Date) {
+  const schema = table().split(".")[0];
+  const result = await pool.query(`
+    WITH team AS (
+      SELECT bl.barber_id FROM ${schema}.barber_locations bl
+      JOIN ${schema}.barbers b ON b.id=bl.barber_id AND b.is_visible
+      WHERE bl.location_id=$1 AND bl.is_active AND bl.barber_id=ANY($2::int[])
+    ), occupied AS (
+      SELECT b.barber_id, b.start_time, b.end_time
+      FROM ${table()} b JOIN team t USING (barber_id)
+      WHERE b.location_id<>$1 AND b.end_time>$3 AND b.start_time<$4
+      UNION ALL
+      SELECT a.barber_id, a.start_time, a.start_time+make_interval(mins=>a.duration_minutes)
+      FROM ${schema}.appointments a JOIN team t USING (barber_id)
+      WHERE a.location_id<>$1 AND a.status='booked' AND a.start_time<$4
+        AND a.start_time+make_interval(mins=>a.duration_minutes)>$3
+    )
+    SELECT barber_id AS "barberId",
+      to_char(greatest(start_time,$3), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "startTime",
+      to_char(least(end_time,$4), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS "endTime"
+    FROM occupied
+  `, [locationId, ids, utc(start), utc(end)]);
+  return result.rows;
+}

@@ -1,3 +1,4 @@
+import { moveSource } from "@/components/admin/agenda-move-slots";
 import { MoveAppointmentDialog, type MoveDraft } from "@/components/admin/MoveAppointmentDialog";
 import { confirmDiscard, editedFieldsChanged, useDiscardGuard } from "@/hooks/use-discard-guard";
 import { schedulePopoverClass, ScheduleField } from "@/components/ui/schedule-field";
@@ -2662,7 +2663,7 @@ export default function Admin() {
         (barberId != null && barberId !== appointment.barberId)))) return;
     if (appointment.locationId && activeLocationId && appointment.locationId !== activeLocationId) return;
     setSelectedAppointment(null);
-    setMove({ appointment, date, time, barberId: barberId ?? appointment.barberId });
+    setMove({ appointment: moveSource(appointment, services), date, time, barberId: barberId ?? appointment.barberId });
   };
 
   const handleCreateBarberInvite = async (barber: any) => {
@@ -4510,6 +4511,12 @@ export default function Admin() {
               onManualBooking={openManualBookingDialog}
               onCreateAtSlot={openManualBookingAtSlot}
               canReassign={canManageTeamAppointments}
+              moveCalendar={{
+                locationId: activeLocation?.id, zone: activeLocation?.timezone || "Europe/Lisbon",
+                appointments: agendaAppointmentList, team: activeBarbers,
+                working: allAvailabilityRows, shop: shopAvailabilityRows,
+                blocksReady: !!agendaBlocksQuery.data && !agendaBlocksQuery.isError,
+              }}
               slotInterval={bookingSlotIntervalMinutes}
               ownBarberId={operationalProfessionalId ?? undefined}
               onMoveAppointment={handleMoveAppointment}

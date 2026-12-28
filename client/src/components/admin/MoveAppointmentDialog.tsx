@@ -39,8 +39,8 @@ export function MoveAppointmentDialog({ draft, barbers, service, canReassign, in
   const range = (start: Date) => start.toLocaleDateString("pt-PT", { timeZone }) + " · " +
     clock(start) + "–" + clock(new Date(+start + duration * 60000));
   const name = (id: number) => barbers.find(item => item.id === id)?.name ?? "Profissional indisponível";
-  const choices = barbers.filter(item => (canReassign || item.id === row.barberId) && item.isVisible !== false &&
-    (!row.serviceId || item.serviceIds == null || item.serviceIds.includes(row.serviceId!)));
+  const choices = barbers.filter(item => ((canReassign && row.serviceId != null) || item.id === row.barberId) && item.isVisible !== false &&
+    (!row.serviceId || item.serviceIds?.includes(row.serviceId!)));
   const start = day && time ? calendarTimeInTimeZone(parseISO(day), time, timeZone) : null;
   const unchanged = !!start && +start === +previous && row.barberId === barberId;
   const issue = !start || !Number.isFinite(+start) || clock(start) !== time ? "Escolha uma data e hora válidas."

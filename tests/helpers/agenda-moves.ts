@@ -156,8 +156,9 @@ export async function exerciseAgendaMoves({ page, db, main, other, professional,
     console.log("opening",day);
     await p.goto("/admin",{waitUntil:"domcontentloaded"});
     console.log("DOM ready");
-    await p.getByRole("button",{name:"Semana seguinte"}).click();
-    console.log("changed week");
+    const nextWeek = p.getByRole("button",{name:"Semana seguinte"});
+    await nextWeek.waitFor();
+    if (!await p.getByTestId("weekly-agenda-day-"+day).count()) await nextWeek.click();
     await p.locator('[data-move-row="'+demo.id+'"]').waitFor({state:"attached"});
   }
   async function desktop(page: Page, engine: string) {
@@ -170,13 +171,26 @@ export async function exerciseAgendaMoves({ page, db, main, other, professional,
   await source.scrollIntoViewIfNeeded();
   await dest.scrollIntoViewIfNeeded();
   console.log("drag started");
+  let lookups = 0;
+  page.on("request", r => { if (r.url().endsWith("/move-busy")) lookups++; });
   await source.hover();
   await page.mouse.down();
+  await page.mouse.move((await source.boundingBox())!.x + 10, (await source.boundingBox())!.y + 10);
+  await grid.locator("[data-move-slot]").first().waitFor({state:"attached"});
+  assert.ok(await grid.getByRole("button",{name:/Miguel.*16:30/}).isDisabled());
+  assert.ok(await grid.getByRole("button",{name:/Miguel.*17:00/}).isDisabled());
+  const invalid = grid.getByRole("button",{name:/Miguel.*16:30/});
+  assert.equal(await invalid.getAttribute("data-move-slot"),null);
   await dest.hover();
   await dest.hover({position:{x:35,y:10}});
   await page.getByTestId("move-ghost").waitFor();
+  const height = await page.getByTestId("move-ghost").evaluate(el=>el.getBoundingClientRect().height);
+  const gap = (await grid.getByRole("button",{name:/Miguel.*12:00/}).boundingBox())!.y-(await dest.boundingBox())!.y;
+  assert.ok(Math.abs(height - 1.5 * gap) <= 1);
+  assert.equal(lookups,1,"one lookup for the professional shared between two locations");
   await snap(page,engine+"-desktop-arrastar");
   await page.mouse.up();
+  assert.equal(await grid.locator("[data-move-slot]").count(),0);
   const dialog=page.getByRole("dialog",{name:"Mover marcação"});
   await dialog.getByText(/Envios automáticos suspensos/).waitFor();
   assert.match(await dialog.innerText(),/11:30–12:15/);
@@ -250,6 +264,8 @@ export async function exerciseAgendaMoves({ page, db, main, other, professional,
       console.log("PASS",engine,"edge scroll and touch cancellation");
       await touch("touchStart",y);
       await phone.getByTestId("move-ruler").waitFor();
+      await ruler.locator('[data-valid-start]').first().waitFor({state:"attached"});
+      assert.equal(await ruler.locator('[data-valid-start]').filter({hasText:"12:30"}).count(),0);
       await touch("touchMove",y+95);
       await phone.waitForTimeout(140);
       await snap(phone,engine+"-arrastar");
