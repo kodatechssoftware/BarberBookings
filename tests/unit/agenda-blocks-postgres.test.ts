@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
 import bcrypt from "bcryptjs";
+import { exerciseAgendaMoves } from "../helpers/agenda-moves";
 import { chromium } from "playwright";
 import EmbeddedPostgres from "embedded-postgres";
 import { stopEmbeddedPostgres } from "../../script/embedded-postgres-lifecycle";
@@ -45,6 +46,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
     await pool.query("CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role");
     await pool.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role");
     await runDatabaseBootstrap(pool, { environment });
+    console.log("Local ledger", (await pool.query("SELECT count(*)::int n FROM schema_migrations")).rows[0].n);
     assert.equal((await pool.query("SELECT count(*)::int AS n FROM schema_migrations WHERE name LIKE '%agenda_blocks.sql'")).rows[0].n, 1);
     assert.equal((await pool.query("SELECT has_table_privilege('anon','public.agenda_blocks','SELECT') AS exposed")).rows[0].exposed, false);
 
@@ -127,6 +129,8 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
       await db.query("INSERT INTO beauty_separated_service_offers(location_id,service_id) VALUES($1,$2)", [main, service.id]);
     }
     await db.query("INSERT INTO business_feature_settings(feature_name,location_id,enabled) VALUES('multiServiceAppointments',$1,true) ON CONFLICT (feature_name,location_id) WHERE location_id IS NOT NULL DO UPDATE SET enabled=true", [main]);
+    const previousSecret = process.env.SESSION_SECRET;
+    process.env.SESSION_SECRET = randomUUID();
     const oldDsn = process.env.DATABASE_URL;
     process.env.DATABASE_URL = databaseUrl;
     const engine = await import("../../server/multi-service-appointment-engine");
@@ -144,7 +148,95 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
       assert.equal(plan.segments.length, 2);
       assert.equal((await db.query("SELECT count(*)::int n FROM appointment_occupancy_periods WHERE appointment_id=$1", [plan.appointment.id])).rows[0].n, 2);
       assert.equal((await db.query("SELECT count(*)::int n FROM appointment_occupancy_periods WHERE appointment_id=$1 AND start_time < $2 AND end_time > $3", [plan.appointment.id, gapDay + "T13:00:00", gapDay + "T12:00:00"])).rows[0].n, 0);
+      // A late conflict on the other service must invalidate the whole proposed move.
+      const options = { masterEnabled: true, businessVertical: "beauty" as const, appointmentNotificationsEnabled: true };
+      const replacement = (await db.query("INSERT INTO barbers(name,specialty,is_visible) VALUES('Sofia','Estética',true) RETURNING id")).rows[0].id;
+      await db.query("INSERT INTO barber_locations(barber_id,location_id,is_active) VALUES ($1,$2,true)", [replacement,main]);
+      await db.query("INSERT INTO barber_services(barber_id,service_id,location_id) VALUES($1,$2,$3)", [replacement,services[1].id,main]);
+      const move = { appointmentId: plan.appointment.id, locationId: main, expectedRevision: 0, expectedEditRevision: 0,
+        startTime: new Date(gapDay+"T09:30:00Z"), segmentBarberIds: [professional, replacement],
+        reminderAvailableAt: new Date("2031-02-18T10:00:00Z") };
+      // The available replacement can only perform the second service, even on a direct API write.
+      await assert.rejects(engine.rescheduleMultiServiceAppointmentWithPool(db, {
+        ...move, segmentBarberIds:[replacement,professional],
+      }, options), engine.MultiServiceScopeError);
+      const obstacle = await createAgendaBlock(db, main, interval(professional, gapDay+"T09:30:00Z", gapDay+"T10:00:00Z"));
+      await assert.rejects(engine.rescheduleMultiServiceAppointmentWithPool(db,move,options), engine.MultiServiceConflictError);
+      await removeAgendaBlock(db,main,obstacle.id,obstacle.revision);
+      // Pending approval for the second professional also blocks the first one moving.
+      const requests = await import("../../server/appointment-request-engine");
+      const { listHiddenMovePeriods } = await import("../../server/agenda-blocks");
+      const holdOptions = { ...options, appointmentNotificationsEnabled: false,
+        responseTokenSecret:process.env.SESSION_SECRET, now: () => new Date("2031-02-18T08:00:00Z") };
+      await db.query("INSERT INTO business_feature_settings(feature_name,location_id,enabled) VALUES('appointmentRequests',$1,true) ON CONFLICT (feature_name,location_id) WHERE location_id IS NOT NULL DO UPDATE SET enabled=true",[main]);
+      await db.query("UPDATE locations SET request_hold_minutes=120, appointment_receipts_enabled=true WHERE id=$1",[main]);
+      const hold = await requests.createAppointmentRequestWithPool(db, main, {
+        customerName:"QA reserva", customerPhone:"+351910000040", whatsappOptIn:false, idempotencyKey:randomUUID(),
+        startTime:new Date(gapDay+"T14:30:00Z"), executionMode:"sequential",
+        services:[{serviceId:services[1].id,barberId:replacement}],
+      }, holdOptions);
+      assert.ok(hold.receipt);
+      const hidden = () => listHiddenMovePeriods(db,main,[replacement],new Date(gapDay+"T00:00:00Z"),new Date(gapDay+"T23:59:59Z"));
+      assert.deepEqual(await hidden(),[{barberId:replacement,startTime:gapDay+"T14:30:00.000Z",endTime:gapDay+"T15:00:00.000Z"}]);
+      await assert.rejects(engine.rescheduleMultiServiceAppointmentWithPool(db,move,options), engine.MultiServiceConflictError);
+      await requests.withdrawAppointmentRequestWithPool(db,hold.receipt.token,hold.request.revision,holdOptions);
+      assert.deepEqual(await hidden(),[]);
+      await db.query("UPDATE locations SET request_hold_minutes=NULL, appointment_receipts_enabled=false WHERE id=$1",[main]);
+      console.log("PASS hidden approval hold blocks whole plan until withdrawal");
+      const competing = await Promise.allSettled([1,2].map(() => engine.rescheduleMultiServiceAppointmentWithPool(db,move,options)));
+      const winner = competing.find(result => result.status === "fulfilled");
+      if (!winner || winner.status !== "fulfilled") throw (competing[0] as PromiseRejectedResult).reason;
+      assert.equal(competing.filter(result => result.status === "rejected").length, 1);
+      const moved = winner.value.segments;
+      assert.equal(+moved[1].startTime - +moved[0].startTime, 300 * 60000);
+      assert.deepEqual(moved.map(s => s.barberId), [professional,replacement]);
+      assert.deepEqual(moved.map(s => s.servicePriceCentsSnapshot), [1500,2000]);
+      const changed = await engine.rescheduleMultiServiceAppointmentWithPool(db, {
+        ...move, expectedRevision: 1, expectedEditRevision: 1, segmentBarberIds: [professional,professional],
+      }, options);
+      assert.equal(changed.notificationRevision,2);
+      const events = await db.query("SELECT event_type,event_revision FROM appointment_notification_events WHERE appointment_id=$1 ORDER BY id", [move.appointmentId]);
+      assert.deepEqual(events.rows.map(r => [r.event_type,r.event_revision]), [
+        ["appointment_rescheduled",1],["appointment_reminder_day_before",1],
+        ["appointment_updated",2],["appointment_reminder_day_before",2],
+      ]);
+      console.log("PASS multi-professional separated plan, blocked sibling, stale write, reminder revisions");
+      // Same-start, partial and consecutive retain the original professional of the other service.
+      await db.query("INSERT INTO barber_services(barber_id,service_id,location_id) VALUES($1,$2,$3)", [replacement,services[0].id,main]);
+      await db.query("INSERT INTO business_feature_settings(feature_name,location_id,enabled) VALUES('parallelServiceScheduling',$1,true) ON CONFLICT (feature_name,location_id) WHERE location_id IS NOT NULL DO UPDATE SET enabled=true",[main]);
+      await db.query("UPDATE locations SET partial_service_overlap_enabled=true WHERE id=$1",[main]);
+      await db.query("INSERT INTO parallel_service_compatibilities(location_id,first_service_id,second_service_id,allow_partial_overlap) VALUES($1,$2,$3,true)", [main,services[0].id,services[1].id]);
+      for (const [mode,day] of [["parallel","2031-02-20"],["partial","2031-02-21"],["sequential","2031-02-25"]] as const) {
+        const original = await engine.createMultiServiceAppointmentWithPool(db, {
+          locationId:main, startTime:day+"T10:00:00Z", customerName:"QA "+mode,
+          customerPhone:"+447700900501",cancelToken:randomUUID(),
+          services:services.map((s,i)=>({serviceId:s.id,barberId:i?replacement:professional})),
+          manualCommand:{key:randomUUID(),fingerprint:"a".repeat(64)},
+        },{...options,termsSnapshot:services.map((s,i)=>({
+          serviceId:s.id, serviceName:s.name, barberId:i?replacement:professional, priceCents:s.price,
+          durationMinutes:i?30:60, bufferBeforeMinutes:i?0:15, bufferAfterMinutes:i?15:0,
+          executionStage:mode==="sequential"?i:0,
+          ...(mode==="partial"?{partialOverlap:true as const,startOffsetMinutes:i*45}:{}),
+        }))});
+        const data = {appointmentId:original.appointment.id, locationId:main, expectedRevision:0,expectedEditRevision:0,
+          startTime:new Date(day+"T11:00:00Z"), segmentBarberIds:[replacement,professional]};
+        if(mode!=="sequential") await assert.rejects(engine.rescheduleMultiServiceAppointmentWithPool(db,{
+          ...data,segmentBarberIds:[professional,professional],
+        },options));
+        const result = await engine.rescheduleMultiServiceAppointmentWithPool(db,data,options);
+        assert.equal(result.segments[0].barberId,replacement);
+        assert.equal(result.segments[0].bufferBeforeMinutesSnapshot,15);
+        assert.equal(result.segments[1].bufferAfterMinutesSnapshot,15);
+        assert.equal(+result.segments[1].startTime - +result.segments[0].startTime,
+          (mode==="parallel"?0:mode==="partial"?45:60)*60000);
+        const parent = (await db.query("SELECT barber_id,edit_revision,duration_minutes FROM appointments WHERE id=$1",[data.appointmentId])).rows[0];
+        assert.equal(parent.barber_id,replacement);
+        assert.equal(parent.edit_revision,1);
+        assert.equal(parent.duration_minutes,original.appointment.durationMinutes);
+      }
+      console.log("PASS concurrent, partial and consecutive plans with preparation and cleanup");
     } finally {
+      if (previousSecret === undefined) delete process.env.SESSION_SECRET; else process.env.SESSION_SECRET = previousSecret;
       await appPool.end();
       if (oldDsn === undefined) delete process.env.DATABASE_URL; else process.env.DATABASE_URL = oldDsn;
     }
@@ -198,6 +290,10 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const page = await context.newPage();
         const auth = await page.request.post("/api/admin/login", { data: { username: "qa-agenda", password } });
         assert.ok(auth.ok(), await auth.text());
+        if (process.env.RUN_MOVE_TEST === "true") {
+          await exerciseAgendaMoves({ page, db, main, other, professional, service, base, password });
+          return;
+        }
         await page.goto("/admin");
         const createBlock = page.getByRole("button", { name: "Bloquear período", exact: true });
         await createBlock.waitFor({ state: "visible" });

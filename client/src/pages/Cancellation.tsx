@@ -93,7 +93,7 @@ export default function Cancellation() {
     if (!token) return;
     setCancelError("");
     try {
-      const result = await cancelAppointment.mutateAsync(token);
+      const result = await cancelAppointment.mutateAsync({token, expectedEditRevision: appointment!.editRevision});
       setCancelMessage(result.message || copy.cancellation.successFallback);
       setSuccess(true);
     } catch (error) {

@@ -503,6 +503,31 @@ export function createAppointmentSmsFallback(pool: Pool, provider: SmsProvider, 
     isEnabledFor(locationId: number, createdAt: Date) {
       return policy.enabled === true && policy.locationIds.includes(locationId) && createdAt >= policy.eligibleFrom;
     },
+    async canNotifyMove(id: number, locationId: number, start: Date, type: "appointment_rescheduled" | "appointment_updated") {
+      if (!policy.enabled || !policy.locationIds.includes(locationId) || now() < policy.eligibleFrom ||
+        !(policy.eventTypes ?? appointmentCommunicationEventTypes).includes(type)) return false;
+      const { rows: [row] } = await pool.query<{
+        phone: string; name: string; timezone: string; service: string | null; consent: boolean | null;
+      }>(`SELECT a.customer_phone phone, l.name, l.timezone, coalesce(nullif(a.service_name_snapshot,''),s.name) service,
+        CASE WHEN c.contact_changed_at IS NOT NULL OR c.location_id<>a.location_id OR c.selected_action='silent'
+          THEN false ELSE c.sms_opt_in END AS consent
+        FROM ${table("appointments")} a JOIN ${table("locations")} l ON l.id=a.location_id
+        LEFT JOIN ${table("services")} s ON s.id=a.service_id
+        LEFT JOIN ${table("appointment_channel_consents")} c ON c.appointment_id=a.id
+        WHERE a.id=$1 AND a.location_id=$2 AND EXISTS (
+          SELECT 1 FROM ${table("appointment_sms_submission_control")}
+          WHERE business_key=$3 AND provider=$4 AND NOT paused)`, [id, locationId, policy.businessKey, providerKey]);
+      const recipient = row && normalizePhoneNumber(row.phone);
+      if (!recipient || provider.supportsRecipient?.(recipient) === false) return false;
+      const original = await getAppointmentServiceSchedule(pool, id, "all");
+      const schedule = original.map(s => ({ ...s, startTime: new Date(+start + (+s.startTime - +original[0].startTime)) }));
+      const text = formatAppointmentSms(row.name, type, start, row.timezone, { serviceName: row.service, schedule });
+      if (!text || measureSmsSegments(text).segments !== 1) return false;
+      const { rows: [preference] } = await pool.query<{ opted_in: boolean }>(
+        `SELECT opted_in FROM ${table("appointment_sms_preferences")} WHERE location_id=$1 AND contact_key=$2`,
+        [locationId, smsContactKey(policy, recipient)]);
+      return effectiveSmsConsent(row.consent, preference?.opted_in) === true;
+    },
     setPreference,
     recordReceipt,
     recordCharge,

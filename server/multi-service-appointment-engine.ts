@@ -65,6 +65,8 @@ export type RescheduleMultiServiceAppointmentInput = {
   appointmentId: number;
   locationId: number;
   expectedRevision: number;
+  expectedEditRevision?: number;
+  segmentBarberIds?: number[];
   startTime: Date | string;
   segmentStarts?: Date[];
   requireFutureCurrentStart?: boolean;
@@ -1255,6 +1257,7 @@ export function getMultiServiceAppointmentSegments(appointmentId: number) {
 }
 
 type MultiServiceRescheduleAppointmentRow = {
+  edit_revision: number;
   id: number;
   location_id: number;
   status: string;
@@ -1277,6 +1280,7 @@ async function loadMultiServiceRescheduleContextWithClient(
     appointmentId: number;
     locationId: number;
     expectedRevision?: number;
+    segmentBarberIds?: number[];
     lock?: "share" | "update";
   },
   options: MultiServiceEngineOptions,
@@ -1337,9 +1341,16 @@ async function loadMultiServiceRescheduleContextWithClient(
   const partial = segments.length === 2 && segments[0].executionStage === segments[1].executionStage
     && +segments[0].startTime !== +segments[1].startTime;
   const originalStart = new Date(appointment.start_time).getTime();
-  const snapshots: MultiServiceSegmentTerms[] = segments.map((segment) => ({
+  if (input.segmentBarberIds) {
+    if (input.segmentBarberIds.length !== segments.length) throw new MultiServiceScopeError();
+    const ids = Array.from(new Set(input.segmentBarberIds));
+    const professionals = await client.query(`SELECT id FROM ${table("barbers")}
+      WHERE id=ANY($1::int[]) AND is_visible FOR SHARE`, [ids]);
+    if (professionals.rowCount !== ids.length) throw new MultiServiceScopeError();
+  }
+  const snapshots: MultiServiceSegmentTerms[] = segments.map((segment, index) => ({
     serviceId: segment.serviceId,
-    barberId: segment.barberId,
+    barberId: input.segmentBarberIds?.[index] ?? segment.barberId,
     serviceName: segment.serviceNameSnapshot,
     priceCents: segment.servicePriceCentsSnapshot,
     durationMinutes: segment.durationMinutes,
@@ -1541,7 +1552,7 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
   await client.query("SELECT pg_advisory_xact_lock(-2, $1)", [input.appointmentId]);
   const table = schemaTables();
   const currentResult = await client.query<MultiServiceRescheduleAppointmentRow>(`
-    SELECT id, location_id, status, start_time, reschedule_revision, notification_revision,
+    SELECT edit_revision, id, location_id, status, start_time, reschedule_revision, notification_revision,
       manual_outside_hours, customer_name
     FROM ${table("appointments")}
     WHERE id = $1 AND location_id = $2
@@ -1555,13 +1566,19 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
       404,
     );
   }
+  if (input.expectedEditRevision !== undefined && input.expectedEditRevision !== current.edit_revision) {
+    throw new MultiServiceRescheduleError("MULTI_SERVICE_RESCHEDULE_REVISION_CONFLICT",
+      "A marcação foi alterada entretanto. Atualize os dados antes de continuar.");
+  }
   const currentRevision = Number(current.reschedule_revision);
   const sameStart = new Date(current.start_time).getTime() === requestedStartTime.getTime();
   if (sameStart && [input.expectedRevision, input.expectedRevision + 1].includes(currentRevision)) {
     const segments = await getMultiServiceAppointmentSegmentsWithClient(client, input.appointmentId, table, "FOR SHARE");
     const requestedSegments = input.segmentStarts;
-    if (!requestedSegments || (segments.length === requestedSegments.length
-      && segments.every((segment, index) => segment.startTime.getTime() === requestedSegments[index].getTime()))) {
+    const sameTeam = !input.segmentBarberIds || (input.segmentBarberIds.length === segments.length &&
+      segments.every((segment, i) => segment.barberId === input.segmentBarberIds![i]));
+    if (sameTeam && (!requestedSegments || (segments.length === requestedSegments.length
+      && segments.every((segment, index) => segment.startTime.getTime() === requestedSegments[index].getTime())))) {
       return {
         appointmentId: input.appointmentId,
         previousStartTime: new Date(current.start_time),
@@ -1598,6 +1615,7 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     appointmentId: input.appointmentId,
     locationId: input.locationId,
     expectedRevision: input.expectedRevision,
+    segmentBarberIds: input.segmentBarberIds,
     lock: "update",
   }, options);
   if (input.segmentStarts && !context.snapshots.some((term) => term.startOffsetMinutes !== undefined)) {
@@ -1624,14 +1642,14 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
   await client.query("SET CONSTRAINTS ALL DEFERRED");
   const values: unknown[] = [];
   const plannedRows = plan.segments.map((segment, index) => {
-    values.push(context.segments[index].id, utcTimestamp(segment.startTime));
-    const offset = index * 2;
-    return `($${offset + 1}::int, $${offset + 2}::timestamp)`;
+    values.push(context.segments[index].id, utcTimestamp(segment.startTime), segment.barberId);
+    const offset = index * 3;
+    return `($${offset + 1}::int, $${offset + 2}::timestamp, $${offset + 3}::int)`;
   });
   const updatedSegments = await client.query(`
     UPDATE ${table("appointment_service_segments")} AS segment
-    SET start_time = planned.start_time
-    FROM (VALUES ${plannedRows.join(", ")}) AS planned(id, start_time)
+    SET start_time = planned.start_time, barber_id = planned.barber_id
+    FROM (VALUES ${plannedRows.join(", ")}) AS planned(id, start_time, barber_id)
     WHERE segment.id = planned.id AND segment.appointment_id = $${values.length + 1}
   `, [...values, input.appointmentId]);
   if (updatedSegments.rowCount !== plan.segments.length) {
@@ -1645,7 +1663,7 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
   const nextNotificationRevision = Number(current.notification_revision) + 1;
   const updated = await client.query<MultiServiceRescheduleAppointmentRow>(`
     UPDATE ${table("appointments")}
-    SET start_time = $1,
+    SET start_time = $1, barber_id = $10,
       reschedule_revision = $2,
       notification_revision = $3,
       duration_minutes = CASE WHEN $7 THEN $8::integer ELSE duration_minutes END,
@@ -1663,6 +1681,7 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     snapshots[0].partialOverlap === true,
     plan.durationMinutes,
     plan.bufferAfterMinutesSnapshot,
+    plan.segments[0].barberId,
   ]);
   if (!updated.rows[0]) {
     throw new MultiServiceRescheduleError(
@@ -1673,18 +1692,20 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
 
   let notificationEventId: number | null = null;
   if (options.appointmentNotificationsEnabled) {
+    const change = sameStart && input.segmentBarberIds && !input.segmentStarts ? "updated" : "rescheduled";
     const notification = await client.query<{ id: number }>(`
       INSERT INTO ${table("appointment_notification_events")} (
         appointment_id, event_type, event_revision, event_key, appointment_start_time,
         previous_start_time, new_start_time
-      ) VALUES ($1, 'appointment_rescheduled', $2, $3, $4, $5, $4)
+      ) VALUES ($1, $6, $2, $3, $4, $5, $4)
       RETURNING id
     `, [
       input.appointmentId,
       nextNotificationRevision,
-      `appointment:${input.appointmentId}:rescheduled:${nextNotificationRevision}`,
+      `appointment:${input.appointmentId}:${change}:${nextNotificationRevision}`,
       utcTimestamp(plan.startTime),
       utcTimestamp(new Date(current.start_time)),
+      "appointment_" + change,
     ]);
     notificationEventId = Number(notification.rows[0].id);
     if (input.reminderAvailableAt) {
@@ -1718,6 +1739,8 @@ export async function rescheduleMultiServiceAppointmentInTransaction(
     input.appointmentId,
     `Marcação multi-serviço reagendada: ${current.customer_name}`,
     serializeSafeAuditMetadata({
+      previousBarberIds: context.segments.map(item => item.barberId),
+      newBarberIds: plan.segments.map(item => item.barberId),
       previousStartTime: new Date(current.start_time).toISOString(),
       newStartTime: plan.startTime.toISOString(),
       serviceCount: plan.segments.length,

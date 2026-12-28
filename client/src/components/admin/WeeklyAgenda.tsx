@@ -1,5 +1,7 @@
+import { canDragPlan, createMoveSlots, moveSource, type MoveCalendar } from "./agenda-move-slots";
+import { useTouchMove } from "./useTouchMove";
 import { isLegacyAgendaBlock, countOperationalAgendaAppointments as countAgendaAppointments } from "@shared/legacy-agenda-block";
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import { addDays, format, parseISO, startOfWeek } from "date-fns";
 import { pt } from "date-fns/locale";
 import { AlertTriangle, Ban, ChevronLeft, ChevronRight, Loader2, Plus } from "lucide-react";
@@ -21,6 +23,9 @@ import { getOperationalAppointmentBounds } from "@shared/appointment-occupancy";
 import { isPendingAppointmentCommunicationFailure, type AppointmentCommunicationFailure } from "@shared/appointment-communications";
 
 export type WeeklyAgendaAppointment = {
+  editRevision: number;
+  rescheduleRevision?: number;
+  locationId?: number;
   id: number;
   barberId: number;
   serviceId: number | null;
@@ -98,6 +103,9 @@ const weeklyAgendaBottomPadding = 24;
 const weeklyAgendaSlotMinutes = 30;
 
 export type WeeklyAgendaBarber = {
+  locationCount?: number;
+  serviceIds?: number[] | null;
+  isVisible?: boolean | null;
   id: number;
   name: string;
   color?: string | null;
@@ -272,10 +280,10 @@ function createAgendaHours(startMinutes: number, endMinutes: number) {
   return Array.from({ length: endHour - startHour + 1 }, (_, index) => startHour + index);
 }
 
-function createAgendaSlots(startMinutes: number, endMinutes: number) {
-  const firstSlot = Math.ceil(startMinutes / weeklyAgendaSlotMinutes) * weeklyAgendaSlotMinutes;
-  const slotCount = Math.max(0, Math.floor((endMinutes - firstSlot) / weeklyAgendaSlotMinutes));
-  return Array.from({ length: slotCount }, (_, index) => firstSlot + index * weeklyAgendaSlotMinutes);
+function createAgendaSlots(startMinutes: number, endMinutes: number, step: number) {
+  const firstSlot = Math.ceil(startMinutes / step) * step;
+  const slotCount = Math.max(0, Math.floor((endMinutes - firstSlot) / step));
+  return Array.from({ length: slotCount }, (_, index) => firstSlot + index * step);
 }
 
 function getDayAgendaWindow(appointments: WeeklyAgendaAppointment[]) {
@@ -675,7 +683,7 @@ export function WeeklyAgenda({
   onManualBooking,
   renderSeparatedManualBooking,
   onCreateAtSlot,
-  onMoveAppointment,
+  moveCalendar, onMoveAppointment, canReassign = false, ownBarberId, slotInterval = 30,
   onSelectAppointment,
   getStatusLabel,
 }: {
@@ -700,7 +708,11 @@ export function WeeklyAgenda({
   onManualBooking: (date?: Date) => void;
   renderSeparatedManualBooking?: (date: Date) => ReactNode;
   onCreateAtSlot: (date: Date, time: string, barberId?: number) => void;
-  onMoveAppointment: (appointmentId: number, date: Date, time: string) => void;
+  canReassign?: boolean;
+  ownBarberId?: number;
+  slotInterval?: number;
+  moveCalendar: MoveCalendar;
+  onMoveAppointment: (appointment: WeeklyAgendaAppointment, date: Date, time: string, barberId?: number) => void;
   onSelectAppointment: (appointment: WeeklyAgendaAppointment) => void;
   getStatusLabel: (status: string) => string;
 }) {
@@ -835,27 +847,110 @@ export function WeeklyAgenda({
     () => createAgendaHours(selectedDayAgendaStartMinutes, selectedDayAgendaEndMinutes),
     [selectedDayAgendaStartMinutes, selectedDayAgendaEndMinutes],
   );
+  const [drag, setDrag] = useState<WeeklyAgendaAppointment | null>(null);
+  const [validSlots, setValidSlots] = useState<Set<string> | null>(null);
+  const step = drag ? slotInterval : weeklyAgendaSlotMinutes;
   const selectedDayAgendaSlots = useMemo(
-    () => createAgendaSlots(selectedDayAgendaStartMinutes, selectedDayAgendaEndMinutes),
-    [selectedDayAgendaStartMinutes, selectedDayAgendaEndMinutes],
+    () => createAgendaSlots(selectedDayAgendaStartMinutes, selectedDayAgendaEndMinutes, step),
+    [selectedDayAgendaStartMinutes, selectedDayAgendaEndMinutes, step],
   );
 
-  const handleDragStart = (event: DragEvent, appointment: WeeklyAgendaAppointment) => {
-    if (!canManageSchedule || appointment.canManage === false || appointment.status !== "booked") {
-      event.preventDefault();
-      return;
+  const draggable = (row: WeeklyAgendaAppointment) => Boolean(canManageSchedule &&
+    moveCalendar.working && moveCalendar.shop && moveCalendar.blocksReady &&
+    Number.isInteger(row.editRevision) &&
+    canDragPlan(row, moveCalendar, slotInterval) &&
+    (canReassign || (ownBarberId === row.barberId && !row.serviceSegments?.some(s => s.barberId !== ownBarberId))) && row.canManage !== false &&
+    row.status === "booked" && !isLegacyAgendaBlock(row));
+  const fetchMoveSlots = createMoveSlots(moveCalendar, allCalendarBlocks, slotInterval, services ?? []);
+  const touch = useTouchMove(slotInterval, id => barbersById.get(id)?.name ?? "", onMoveAppointment, fetchMoveSlots);
+  const [hover, setHover] = useState<string | null>(null);
+  const stopPointer = useRef<() => void>();
+  const ignoreClick = useRef(false);
+  useEffect(() => () => stopPointer.current?.(), []);
+  function startPointer(event: ReactPointerEvent<HTMLButtonElement>, row: WeeklyAgendaAppointment) {
+    if (event.button !== 0 || !event.isPrimary) return;
+    ignoreClick.current = false;
+    if (!draggable(row) || event.pointerType === "touch") return;
+    stopPointer.current?.();
+    const { pointerId, clientX, clientY, currentTarget } = event;
+    const controller = new AbortController();
+    let last = event.nativeEvent;
+    let active = false;
+    const agenda = currentTarget.closest('[data-testid="weekly-agenda"]');
+    const target = (e: PointerEvent) => {
+      const element = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-move-slot]");
+      return element && agenda?.contains(element) ? element.dataset.moveSlot : undefined;
+    };
+    function move(e: PointerEvent) {
+      if (e.pointerId !== pointerId) return;
+      if (!active && Math.hypot(e.clientX - clientX, e.clientY - clientY) < 6) return;
+      if (!active) {
+        active = true;
+        currentTarget.setPointerCapture(pointerId);
+        setDrag(moveSource(row, services));
+        const ids = canReassign ? resourceBarbers.map(b => b.id) : [row.barberId];
+        void fetchMoveSlots(row, selectedDay, ids, controller.signal).then(result => {
+          if (controller.signal.aborted) return;
+          setValidSlots(result);
+          requestAnimationFrame(() => { if (!controller.signal.aborted) setHover(target(last) ?? null); });
+        }).catch(() => { if (!controller.signal.aborted) cancel(); });
+      }
+      last = e;
+      setHover(target(e) ?? null);
     }
-    event.dataTransfer.effectAllowed = "move";
-    event.dataTransfer.setData("text/plain", String(appointment.id));
-  };
-
-  const handleSlotDrop = (event: DragEvent, day: Date, time: string) => {
-    event.preventDefault();
-    const appointmentId = Number(event.dataTransfer.getData("text/plain"));
-    if (Number.isFinite(appointmentId) && appointmentId > 0) {
-      onMoveAppointment(appointmentId, day, time);
+    function finish(e: PointerEvent) {
+      if (e.pointerId !== pointerId) return;
+      const key = active && target(e);
+      cancel();
+      if (!key) return;
+      const [date, minutes, id] = key.split("/");
+      const barberId = Number(id) || row.barberId;
+      if (!canReassign && barberId !== row.barberId) return;
+      const time = formatAgendaMinutes(Number(minutes));
+      if (barberId === row.barberId && date === getDateKey(parseISO(row.startTime)) &&
+          time === format(parseISO(row.startTime), "HH:mm")) return;
+      onMoveAppointment(row, parseISO(date), time, barberId);
     }
-  };
+    function escape(e: KeyboardEvent) { if (e.key === "Escape") cancel(); }
+    function cancel() {
+      controller.abort();
+      if (currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId);
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", finish);
+      window.removeEventListener("pointercancel", cancel);
+      window.removeEventListener("keydown", escape);
+      window.removeEventListener("blur", cancel);
+      currentTarget.removeEventListener("lostpointercapture", cancel);
+      if (active) {
+        ignoreClick.current = true;
+        setDrag(null);
+        setValidSlots(null);
+        setHover(null);
+      }
+      stopPointer.current = undefined;
+    }
+    stopPointer.current = cancel;
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", finish);
+    window.addEventListener("pointercancel", cancel);
+    window.addEventListener("keydown", escape);
+    window.addEventListener("blur", cancel);
+    currentTarget.addEventListener("lostpointercapture", cancel);
+  }
+  function destination(day: Date, minutes: number, barberId?: number) {
+    const key = getDateKey(day) + "/" + minutes + "/" + (barberId ?? "");
+    const allowed = Boolean(drag && barberId && validSlots?.has(key));
+    return {
+      "data-move-slot": allowed ? key : undefined,
+      ...(drag ? { disabled: !allowed } : {}),
+      children: drag && allowed && hover === key ? (
+        <span data-testid="move-ghost" className="pointer-events-none absolute inset-x-0 top-0 z-40 rounded-md border-2 border-primary bg-card/95 px-1 text-xs font-bold text-primary"
+          style={{ height: drag.durationMinutes * weeklyAgendaPixelsPerMinute }}>
+          {formatAgendaMinutes(minutes)}–{formatAgendaMinutes(minutes + drag.durationMinutes)} · {drag.durationMinutes} min
+        </span>
+      ) : null,
+    };
+  }
 
   const weekLabel = `${format(visibleWeekStartDate, "dd MMM", { locale: pt })} - ${format(addDays(visibleWeekStartDate, 6), "dd MMM yyyy", { locale: pt })}`;
   const visibleBarbers = (barbers || []).filter((barber) =>
@@ -877,7 +972,11 @@ export function WeeklyAgenda({
         type="button"
         aria-label={appointmentLabel}
         title={appointmentLabel}
-        onClick={() => onSelectAppointment(appointment)}
+        data-move-row={appointment.id}
+        onTouchStart={event => { if (draggable(appointment)) touch.start(event, moveSource(appointment, services)); }}
+        onContextMenu={event => { if (draggable(appointment)) event.preventDefault(); }}
+        style={draggable(appointment) ? { WebkitTouchCallout: "none", WebkitUserSelect: "none", userSelect: "none" } : undefined}
+        onClick={() => { if (!touch.suppressClick()) onSelectAppointment(appointment); }}
         className={cn(
           "grid w-full grid-cols-[64px_minmax(0,1fr)] gap-3 rounded-lg border border-white/10 bg-background/70 p-3 text-left transition hover:bg-white/[0.04] focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
           appointment.status !== "booked" && "opacity-70",
@@ -1038,6 +1137,7 @@ export function WeeklyAgenda({
 
   return (
     <>
+      {touch.overlay}
       <Card className="border-white/10 bg-card text-white" data-testid="weekly-agenda">
         <CardHeader className="gap-2 space-y-0 p-3 sm:p-4">
           <div className="flex flex-col gap-2 xl:flex-row xl:items-center xl:justify-between">
@@ -1281,10 +1381,10 @@ export function WeeklyAgenda({
                                     style={{ top: getAgendaTopPx(hour * 60, selectedDayAgendaStartMinutes) }}
                                   />
                                 ))}
-                                {canCreateManualAppointment && selectedDayAgendaSlots.map((slotMinutes, index) => {
+                                {(canCreateManualAppointment || drag) && selectedDayAgendaSlots.map((slotMinutes, index) => {
                                   const time = formatAgendaMinutes(slotMinutes);
                                   const top = getAgendaTopPx(slotMinutes, selectedDayAgendaStartMinutes);
-                                  const height = getAgendaHeightPx(slotMinutes, slotMinutes + weeklyAgendaSlotMinutes);
+                                  const height = getAgendaHeightPx(slotMinutes, slotMinutes + step);
                                   return (
                                     <button
                                       key={`resource-slot-${barber.id}-${time}`}
@@ -1295,14 +1395,10 @@ export function WeeklyAgenda({
                                       aria-keyshortcuts="ArrowUp ArrowDown Home End"
                                       aria-description="Use as setas para escolher a hora e Enter para criar a marcação."
                                       aria-label={`Criar marcação para ${barber.name} em ${format(selectedDay, "dd/MM/yyyy")} às ${time}`}
-                                      className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:z-30 focus-visible:bg-card focus-visible:-outline-offset-2 focus-visible:after:pl-2 focus-visible:after:text-xs focus-visible:after:text-foreground focus-visible:after:content-[attr(data-agenda-time)]"
-                                      style={{ top, height }}
-                                      onClick={() => onCreateAtSlot(selectedDay, time, barber.id)}
-                                      onDragOver={(event) => {
-                                        event.preventDefault();
-                                        event.dataTransfer.dropEffect = "move";
-                                      }}
-                                      onDrop={(event) => handleSlotDrop(event, selectedDay, time)}
+                                      className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition enabled:hover:bg-primary/10 data-[move-slot]:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary focus-visible:z-30 focus-visible:bg-card focus-visible:-outline-offset-2 focus-visible:after:pl-2 focus-visible:after:text-xs focus-visible:after:text-foreground focus-visible:after:content-[attr(data-agenda-time)]"
+                                      style={{ top, height, zIndex: drag ? 25 : undefined }}
+                                      onClick={() => canCreateManualAppointment && onCreateAtSlot(selectedDay, time, barber.id)}
+                                      {...destination(selectedDay, slotMinutes, barber.id)}
                                     />
                                   );
                                 })}
@@ -1329,13 +1425,15 @@ export function WeeklyAgenda({
                                     <button
                                       key={getWeeklyAppointmentKey(appointment)}
                                       type="button"
-                                      draggable={Boolean(canManageSchedule && appointment.canManage !== false && appointment.status === "booked")}
+                                      draggable={false} data-movable={draggable(appointment)}
+                                      onTouchStart={event => { if (draggable(appointment)) touch.start(event, moveSource(appointment, services)); }}
+                                      onContextMenu={event => { if (draggable(appointment)) event.preventDefault(); }}
                                       aria-label={appointmentLabel}
                                       title={appointmentLabel}
-                                      onDragStart={(event) => handleDragStart(event, appointment)}
-                                      onClick={() => onSelectAppointment(appointment)}
+                                      onPointerDown={event => startPointer(event, appointment)}
+                                      onClick={event => { if (!event.detail || (!ignoreClick.current && !touch.suppressClick())) onSelectAppointment(appointment); }}
                                       className={cn(
-                                        "absolute z-10 overflow-hidden rounded-lg border text-left shadow-sm transition hover:z-20 hover:brightness-110 focus-visible:z-20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
+                                        "absolute z-10 select-none overflow-hidden rounded-lg border text-left shadow-sm transition data-[movable=true]:cursor-grab hover:z-20 hover:brightness-110 focus-visible:z-20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
                                         isTiny ? "px-1.5 py-0.5" : isCompact ? "px-2 py-1" : "px-3 py-2",
                                         appointment.status !== "booked" && "opacity-70",
                                       )}
@@ -1425,7 +1523,7 @@ export function WeeklyAgenda({
                       );
                       const dayTop = getAgendaTopPx(dayWindow.startMinutes, globalAgendaStartMinutes);
                       const dayHeight = getAgendaWindowHeight(dayWindow.startMinutes, dayWindow.endMinutes);
-                      const daySlots = createAgendaSlots(dayWindow.startMinutes, dayWindow.endMinutes);
+                      const daySlots = createAgendaSlots(dayWindow.startMinutes, dayWindow.endMinutes, step);
                       const shouldUseStartSummaries = false;
                       const crowdedGroups: WeeklyAgendaCrowdedGroup[] = [];
                       const standaloneAppointments = dayAppointments;
@@ -1455,20 +1553,16 @@ export function WeeklyAgenda({
                           {daySlots.map((slotMinutes) => {
                             const time = formatAgendaMinutes(slotMinutes);
                             const top = getAgendaTopPx(slotMinutes, globalAgendaStartMinutes);
-                            const height = getAgendaHeightPx(slotMinutes, slotMinutes + weeklyAgendaSlotMinutes);
+                            const height = getAgendaHeightPx(slotMinutes, slotMinutes + step);
                             return (
                               <button
                                 key={`slot-${key}-${time}`}
                                 type="button"
                                 aria-label={`Criar marcação em ${format(day, "dd/MM/yyyy")} às ${time}`}
-                                className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition hover:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
-                                style={{ top, height }}
-                                onClick={() => onCreateAtSlot(day, time)}
-                                onDragOver={(event) => {
-                                  event.preventDefault();
-                                  event.dataTransfer.dropEffect = "move";
-                                }}
-                                onDrop={(event) => handleSlotDrop(event, day, time)}
+                                className="absolute left-0 right-0 z-0 border-t border-transparent text-left transition enabled:hover:bg-primary/10 data-[move-slot]:bg-primary/10 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary"
+                                style={{ top, height, zIndex: drag ? 25 : undefined }}
+                                onClick={() => canCreateManualAppointment && onCreateAtSlot(day, time)}
+                                {...destination(day, slotMinutes)}
                               />
                             );
                           })}
@@ -1662,13 +1756,15 @@ export function WeeklyAgenda({
                               <button
                                 key={getWeeklyAppointmentKey(appointment)}
                                 type="button"
-                                draggable={Boolean(canManageSchedule && appointment.canManage !== false && appointment.status === "booked")}
+                                draggable={false} data-movable={draggable(appointment)}
+                                      onTouchStart={event => { if (draggable(appointment)) touch.start(event, moveSource(appointment, services)); }}
+                                      onContextMenu={event => { if (draggable(appointment)) event.preventDefault(); }}
                                 aria-label={appointmentLabel}
                                 title={appointmentLabel}
-                                onDragStart={(event) => handleDragStart(event, appointment)}
-                                onClick={() => onSelectAppointment(appointment)}
+                                onPointerDown={event => startPointer(event, appointment)}
+                                      onClick={event => { if (!event.detail || (!ignoreClick.current && !touch.suppressClick())) onSelectAppointment(appointment); }}
                                 className={cn(
-                                  "absolute z-10 overflow-hidden rounded-lg border text-left shadow-sm transition hover:z-20 hover:brightness-110 focus-visible:z-20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
+                                  "absolute z-10 select-none overflow-hidden rounded-lg border text-left shadow-sm transition data-[movable=true]:cursor-grab hover:z-20 hover:brightness-110 focus-visible:z-20 focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary",
                                   isCompact
                                     ? "flex items-center gap-1 px-1.5 py-0.5"
                                     : "flex flex-col justify-center gap-0.5 px-1.5 py-1",

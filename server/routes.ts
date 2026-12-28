@@ -23,6 +23,7 @@ import {
   appointmentExtrasNotEditableCode,
   appointmentLocationInactiveCode,
   getShopDateBounds,
+  AppointmentConflictError, type AppointmentWriteGuard,
   isAppointmentConflictError,
   isAppointmentLocationIntegrityError,
   storage,
@@ -93,9 +94,11 @@ import {
   sendBookingCancellationConfirmation,
   sendBookingConfirmation,
 } from "./email";
-import { MetaWhatsAppTestError, sendMetaWhatsAppTestMessage } from "./whatsapp";
+import { normalizePhoneNumber } from "@shared/phone-countries";
+import { defaultDependencies as delivery } from "./appointment-notifications";
+import { getMetaAppointmentTemplateName, MetaWhatsAppTestError, sendMetaWhatsAppTestMessage } from "./whatsapp";
 import {
-  appointmentNotificationEventsEnabled,
+  appointmentNotificationEventsEnabled, appointmentNotificationWorkerEnabled,
   appointmentRemindersEnabled,
   appointmentRequestClientEmailsEnabled,
   appointmentRequestProposalEmailsEnabled,
@@ -136,9 +139,11 @@ import {
   verifyMetaWebhookSignature,
 } from "./meta-webhook";
 import { pool } from "./db";
-import { specialHoursInput, listSpecialHours, getSpecialHours, createSpecialHours, changeSpecialHours } from "./special-hours";
+import { and, eq, sql } from "drizzle-orm";
+import * as schedule from "@shared/schema";
+import { specialHoursTable, specialHoursInput, listSpecialHours, getSpecialHours, createSpecialHours, changeSpecialHours } from "./special-hours";
 import { listPendingReservationPeriods, requestHoldMinutes } from "./appointment-request-reservations";
-import { agendaBlockInput, listAgendaBlocks, getAgendaBlock, createAgendaBlock, updateAgendaBlock, removeAgendaBlock, getAgendaBusyPeriods, getShopClosureRows } from "./agenda-blocks";
+import { listHiddenMovePeriods, agendaBlockInput, listAgendaBlocks, getAgendaBlock, createAgendaBlock, updateAgendaBlock, removeAgendaBlock, getAgendaBusyPeriods, getShopClosureRows } from "./agenda-blocks";
 import {
   AppointmentRequestError,
   approveAppointmentRequestWithPool,
@@ -603,6 +608,7 @@ const blacklistInputSchema = z.object({
     .refine(isValidOptionalEmail, emailValidationMessage),
   reason: z.string().trim().max(500).optional(),
   cancelFutureAppointments: z.boolean().optional(),
+  expectedAppointments: z.array(z.object({id:z.number().int().positive(),editRevision:z.number().int().nonnegative()})).optional(),
 });
 const shopWeekdayFormatter = new Intl.DateTimeFormat("pt-PT", {
   timeZone: SHOP_TIME_ZONE,
@@ -1223,7 +1229,7 @@ async function getBlacklistAppointmentSummaries(appointments: Appointment[]) {
   const serviceNamesById = new Map(services.map((service) => [service.id, service.name]));
 
   return appointments.map((appointment) => ({
-    id: appointment.id,
+    id: appointment.id, editRevision: appointment.editRevision,
     barberId: appointment.barberId,
     barberName: barbersById.get(appointment.barberId)?.name || AGENDA_PUBLIC_COPY.professional.unknownName,
     serviceId: appointment.serviceId,
@@ -1507,9 +1513,9 @@ function isLocationSensitiveMutation(req: Request) {
     /^\/shop\/availability$/,
     /^\/appointments$/,
     /^\/appointments\/block$/,
-    /^\/admin\/agenda-blocks(?:\/\d+)?$/,
+    /^\/admin\/agenda-blocks(?:\/(?:\d+|move-busy))?$/,
     /^\/admin\/special-hours(?:\/\d+)?$/,
-    /^\/appointments\/\d+(?:\/(?:status|complete))?$/,
+    /^\/appointments\/\d+(?:\/(?:status|complete|move-preview))?$/,
     /^\/admin\/customers\/notes$/,
     /^\/admin\/customers\/[^/]+\/notes$/,
   ].some((pattern) => pattern.test(req.path));
@@ -2080,6 +2086,53 @@ async function getBarberWorkingPeriods(barberId: number, weekday: number, locati
     storage.getBarberAvailability(barberId, locationId),
     locationId && dateKey ? listSpecialHours(pool, locationId, dateKey) : [],
   ]);
+  return resolveWorkingPeriods(barberId, weekday, shopAvailability, barberAvailability, specialHours);
+}
+
+function staleAppointment(res: Response) {
+  return res.status(409).json({
+    code: "APPOINTMENT_STALE",
+    message: "A marcação foi alterada entretanto. Atualize os dados e reveja a alteração.",
+  });
+}
+
+// Re-read mutable scheduling inputs under the same locks as the occupancy write.
+function validateDestination(duration: number): NonNullable<AppointmentWriteGuard["validate"]> {
+  return async (tx, target) => {
+    const { barberId, locationId, serviceId } = target;
+    const start = new Date(target.startTime);
+    const buffers = { before: target.bufferBeforeMinutesSnapshot ?? 0, after: target.bufferAfterMinutesSnapshot ?? 0 };
+    const { weekday, dateKey } = getShopDateParts(start);
+    const [barber] = await tx.select({ visible: schedule.barbers.isVisible }).from(schedule.barbers)
+      .where(eq(schedule.barbers.id, barberId)).for("share");
+    if (!barber?.visible || isBeforeNow(start) || crossesShopCalendarDay(start, duration, buffers)) {
+      throw new AppointmentConflictError("O destino deixou de estar disponível.");
+    }
+    const { barberServices: skills, serviceLocations: offers } = schedule;
+    if (serviceId) {
+      const [skill] = await tx.select({ id: skills.serviceId }).from(skills)
+        .innerJoin(offers, and(eq(offers.locationId, skills.locationId), eq(offers.serviceId, skills.serviceId)))
+        .where(and(eq(skills.barberId, barberId), eq(skills.locationId, locationId),
+          eq(skills.serviceId, serviceId), eq(offers.isActive, true))).for("share");
+      if (!skill) throw new AppointmentConflictError("O serviço deixou de estar disponível para este profissional.");
+    }
+    const shop = await tx.select().from(schedule.shopAvailability)
+      .where(eq(schedule.shopAvailability.locationId, locationId)).for("share");
+    const working = await tx.select().from(schedule.barberAvailability)
+      .where(and(eq(schedule.barberAvailability.locationId, locationId),
+        eq(schedule.barberAvailability.barberId, barberId))).for("share");
+    const overrides = await tx.execute(sql`SELECT barber_id AS "barberId", periods
+      FROM ${sql.raw(specialHoursTable())} WHERE active AND location_id=${locationId} AND day=${dateKey}::date FOR SHARE`);
+    const periods = resolveWorkingPeriods(barberId, weekday, shop, working,
+      overrides.rows as Pick<import("@shared/special-hours").SpecialHours, "barberId" | "periods">[]);
+    const error = getScheduleValidationError(start, duration, periods, undefined, buffers);
+    if (error) throw new AppointmentConflictError(error);
+  };
+}
+
+function resolveWorkingPeriods(barberId: number, weekday: number,
+  shopAvailability: schedule.ShopAvailability[], barberAvailability: schedule.BarberAvailability[],
+  specialHours: Pick<import("@shared/special-hours").SpecialHours, "barberId" | "periods">[]) {
   const shopOverride = specialHours.find((row) => row.barberId === null);
   const barberOverride = specialHours.find((row) => row.barberId === barberId);
 
@@ -6562,6 +6615,25 @@ export async function registerRoutes(
     return false;
   }
 
+  // A location's agenda intentionally omits activity in other shops.
+  // Return only anonymous occupied intervals for the requested day and active team.
+  app.post("/api/admin/agenda-blocks/move-busy", requireAuth, async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      const locationId = Number(res.locals.locationId);
+      const input = z.object({ date: z.string().date(), barberIds: z.array(z.number().int().positive()).min(1).max(64) }).safeParse(req.body);
+      if (!input.success) return res.sendStatus(400);
+      const { date, barberIds } = input.data;
+      if (authRuntimeMode === "canonical") {
+        const context = getCanonicalRequestAuthContext(req);
+        if (!context || !barberIds.every(id => hasCanonicalCapability(context, "appointments.manage_team", locationId) ||
+            hasCanonicalOwnCapability(context, "appointments.manage_own", id, locationId))) return res.sendStatus(403);
+      } else if (getAppSession(req).role !== "admin" || !getAppSession(req).adminId) return res.sendStatus(403);
+      const { start, endExclusive } = getCalendarDateBounds(date, requestLocationTimeZone(res));
+      return res.json(await listHiddenMovePeriods(pool, locationId, barberIds, start, endExclusive));
+    } catch (error) { next(error); }
+  });
+
   app.get("/api/admin/agenda-blocks", requireAuth, async (req, res) => {
     const locationId = Number(res.locals.locationId);
     const canonical = getCanonicalRequestAuthContext(req);
@@ -7950,6 +8022,51 @@ export async function registerRoutes(
     }
   });
   
+  app.post("/api/appointments/:id/move-preview", requireAuth, async (req, res, next) => {
+    try {
+      res.set("Cache-Control", "no-store");
+      const locationId = Number(res.locals.locationId);
+      const id = parsePositiveInteger(req.params.id);
+      if (!id) return res.sendStatus(400);
+      const row = await storage.getAppointment(id);
+      if (!row || row.locationId !== locationId) return res.sendStatus(404);
+      const ids = z.array(z.number().int().positive()).min(1).max(64).safeParse(req.body?.segmentBarberIds ?? [req.body?.barberId]);
+      if (!ids.success) return res.sendStatus(400);
+      const barberIds = ids.data;
+      if (authRuntimeMode === "canonical") {
+        if (!enforceCanonicalOwnOrTeamCapability(req, res, {
+          ownCapability: "appointments.manage_own", teamCapability: "appointments.manage_team",
+          ownerProfessionalId: row.barberId, locationId,
+        })) return;
+      } else if (getAppSession(req).role !== "admin" || !getAppSession(req).adminId) return res.sendStatus(403);
+      const segments = await loadAppointmentServiceSegments([id]);
+      if (authRuntimeMode === "canonical" && (barberIds.some(b => b !== row.barberId) ||
+          segments.some(s => s.barberId !== row.barberId)) &&
+          !enforceCanonicalCapability(req, res, "appointments.manage_team", locationId)) return;
+      if (row.status !== "booked" || isLegacyAgendaBlock(row) || req.body?.expectedEditRevision !== row.editRevision) return staleAppointment(res);
+      const start = new Date(req.body.startTime);
+      if (!Number.isFinite(+start)) return res.status(400).json({ message: "Data inválida." });
+      const type = +start === +new Date(row.startTime) ? "appointment_updated" : "appointment_rescheduled";
+      const suspended = !appointmentNotificationEventsEnabled || !appointmentNotificationWorkerEnabled ||
+        (row.whatsappOptIn && !delivery.whatsappEnabled && isDevelopmentDeployment);
+      const wantsWhatsApp = row.whatsappOptIn && delivery.whatsappEnabled && !!normalizePhoneNumber(row.customerPhone);
+      const missingTemplate = wantsWhatsApp && !getMetaAppointmentTemplateName(type);
+      const channel = suspended || (missingTemplate && delivery.smsFallback?.isEnabledFor(locationId, new Date())) ? null
+        : wantsWhatsApp && !missingTemplate ? "WhatsApp"
+        : await delivery.smsFallback?.canNotifyMove(row.id, locationId, start, type) ? "SMS"
+        : process.env.RESEND_API_KEY?.trim() && process.env.RESEND_FROM_EMAIL?.trim() &&
+          z.string().email().safeParse(row.customerEmail?.trim()).success ? "email" : null;
+      const reminder = appointmentRemindersEnabled && !!getAppointmentReminderAvailableAt(start, requestLocationTimeZone(res));
+      return res.json({ channel, suspended, reminder });
+    } catch (error) {
+      if (error instanceof MultiServiceRescheduleError || error instanceof MultiServiceAppointmentValidationError ||
+          error instanceof MultiServiceScopeError || error instanceof MultiServiceFeatureDisabledError) {
+        return res.status(409).json({ message: "Não foi possível validar o plano de serviços. Atualize a agenda." });
+      }
+      next(error);
+    }
+  });
+
   app.patch("/api/appointments/:id", requireAuth, async (req, res) => {
     try {
       if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
@@ -8082,6 +8199,21 @@ export async function registerRoutes(
           return res.status(401).json({ message: "Não autorizado" });
         }
       }
+      if (req.body.expectedEditRevision !== currentApp.editRevision) return staleAppointment(res);
+      const isMove = req.body.intent === "move";
+      const assignments = req.body.segmentBarberIds;
+      if (isMove) {
+        const multi = multiServiceSegments.length > 0;
+        const allowed = ["intent", "expectedEditRevision", "startTime", ...(multi ? ["segmentBarberIds", "expectedRevision"] : ["barberId"])];
+        if (currentApp.status !== "booked" || isLegacyAgendaBlock(currentApp) || !hasStartTimePatch ||
+            Object.keys(req.body).some(key => !allowed.includes(key)) ||
+            (multi ? !z.array(z.number().int().positive()).length(multiServiceSegments.length).safeParse(assignments).success
+              : !z.number().int().positive().safeParse(barberId).success)) {
+          return res.status(400).json({ message: "Destino de marcação inválido." });
+        }
+        if (multi && assignments.some((id: number) => id !== currentApp.barberId) && authRuntimeMode === "canonical"
+          && !enforceCanonicalCapability(req, res, "appointments.manage_team", locationId)) return;
+      } else if (assignments !== undefined) return res.sendStatus(400);
       if (hasStatusPatch && !isKnownAppointmentStatus(status)) {
         return res.status(400).json({ message: "Estado de marcação inválido." });
       }
@@ -8129,7 +8261,7 @@ export async function registerRoutes(
         const result = await rescheduleMultiServiceAppointmentWithPool(pool, {
           appointmentId,
           locationId,
-          expectedRevision,
+          expectedRevision, expectedEditRevision: currentApp.editRevision, segmentBarberIds: assignments,
           startTime: newStartTime,
           segmentStarts: segmentStarts.data,
           reminderAvailableAt: appointmentRemindersEnabled
@@ -8212,7 +8344,11 @@ export async function registerRoutes(
         }
       }
 
-      if (startTimeChanged && isBeforeNow(newStartTime)) {
+      if (isMove && !currentApp.serviceId && newBarberId !== currentApp.barberId) {
+        return res.status(400).json({ message: "Não existe um serviço associado para validar a mudança de profissional." });
+      }
+      if (isMove && !startTimeChanged && newBarberId === currentApp.barberId) return res.json({ reused: true });
+      if ((isMove || startTimeChanged) && isBeforeNow(newStartTime)) {
         return res.status(400).json({ message: "Escolha uma data e hora futuras." });
       }
 
@@ -8336,6 +8472,11 @@ export async function registerRoutes(
           return res.status(400).json({ message: "Selecione um serviço do catálogo ou mantenha o serviço personalizado." });
         }
 
+        if (isMove) {
+          finalDuration = getEffectiveAppointmentDurationMinutes(currentApp, serviceDurations);
+          finalBufferBefore = currentApp.bufferBeforeMinutesSnapshot ?? 0;
+          finalBufferAfter = currentApp.bufferAfterMinutesSnapshot ?? 0;
+        }
         if (crossesShopCalendarDay(newStartTime, finalDuration, { before: finalBufferBefore, after: finalBufferAfter })) {
           return res.status(400).json({ message: "A marcação não pode atravessar a meia-noite." });
         }
@@ -8355,7 +8496,7 @@ export async function registerRoutes(
           return res.status(400).json({ message: "A marcação não pode atravessar a meia-noite." });
         }
 
-        if (isOutsideHours && !currentApp.manualOutsideHours && allowOutsideHours !== true) {
+        if (isOutsideHours && (isMove || (!currentApp.manualOutsideHours && allowOutsideHours !== true))) {
           return res.status(400).json({ message: scheduleError || "A marcação está fora do horário." });
         }
         const shouldPersistCatalogueTerms = requestedServiceMode === "existing"
@@ -8367,7 +8508,8 @@ export async function registerRoutes(
             || isOutsideHours
             || hasServicePricePatch
           );
-        if (requestedServiceMode === "custom" || shouldPersistCatalogueTerms) {
+        if (isMove) updateData.manualOutsideHours = false;
+        else if (requestedServiceMode === "custom" || shouldPersistCatalogueTerms) {
           updateData.serviceId = finalServiceId;
           updateData.serviceNameSnapshot = finalServiceName;
           updateData.servicePriceCentsSnapshot = finalServicePrice;
@@ -8439,7 +8581,7 @@ export async function registerRoutes(
         }));
         const completed = await storage.completeAppointment({
           appointmentId,
-          expectedRevision: currentApp.notificationRevision,
+          expectedRevision: currentApp.notificationRevision, expectedEditRevision: currentApp.editRevision,
           paymentMethod: requestedPaymentMethod,
           extras: finalExtras,
           internalCosts: finalInternalCosts,
@@ -8473,6 +8615,18 @@ export async function registerRoutes(
         const [responseAppointment] = await appointmentResponses(req, locationId, [completed.appointment]);
         return res.json(responseAppointment);
       }
+      const guard: AppointmentWriteGuard = { revision: currentApp.editRevision };
+      if (isMove) guard.validate = validateDestination(getEffectiveAppointmentDurationMinutes(currentApp, serviceDurations));
+      if (isMove) {
+        guard.audit = {
+          ...await getAuditActor(req), locationId, action: "appointment.updated",
+          entityType: "appointment", entityId: appointmentId, summary: "Marcação movida na agenda",
+          metadata: serializeSafeAuditMetadata({
+            previousStartTime: currentApp.startTime, newStartTime,
+            previousBarberId: currentApp.barberId, newBarberId, previousEditRevision: currentApp.editRevision,
+          }),
+        };
+      }
       const updateResult = await storage.updateAppointmentWithNotification(
         appointmentId,
         updateData,
@@ -8487,9 +8641,11 @@ export async function registerRoutes(
               requestLocationTimeZone(res),
             )
           : null,
+        guard,
       );
       const updated = updateResult?.appointment;
-      if (updated) {
+      if (!updated) return staleAppointment(res);
+      if (!isMove) {
         const updatedExtras = hasExtrasPatch
           ? await storage.getAppointmentExtras([appointmentId])
           : [];
@@ -8569,6 +8725,7 @@ export async function registerRoutes(
       if (appointmentId === null) return res.status(400).json({ message: "Marcação inválida." });
       const parsed = z.object({
         expectedRevision: z.number().int().min(0),
+        expectedEditRevision: z.number().int().min(0),
         paymentMethod: z.enum(appointmentPaymentMethods).refine((value) => value !== "pending", {
           message: "Selecione o meio de pagamento.",
         }),
@@ -8625,7 +8782,7 @@ export async function registerRoutes(
       }));
       const result = await storage.completeAppointment({
         appointmentId,
-        expectedRevision: parsed.expectedRevision,
+        expectedRevision: parsed.expectedRevision, expectedEditRevision: parsed.expectedEditRevision,
         paymentMethod: parsed.paymentMethod,
         extras: parsed.extras,
         internalCosts: preservedInternalCosts,
@@ -8731,6 +8888,7 @@ export async function registerRoutes(
         && currentApp.barberId !== Number(appSession.barberId)) {
         return res.status(403).json({ message: "Não autorizado" });
       }
+      if (req.body?.expectedEditRevision !== currentApp.editRevision) return staleAppointment(res);
       if (expectedStatus !== undefined && expectedStatus !== currentApp.status) {
         return res.status(409).json({
           message: "A marcação foi alterada entretanto. Atualize a agenda e tente novamente.",
@@ -8764,7 +8922,7 @@ export async function registerRoutes(
         ]);
         const completed = await storage.completeAppointment({
           appointmentId,
-          expectedRevision: currentApp.notificationRevision,
+          expectedRevision: currentApp.notificationRevision, expectedEditRevision: currentApp.editRevision,
           paymentMethod,
           extras: existingExtras.map((extra) => ({
             extraId: extra.extraDefinitionId,
@@ -8807,7 +8965,7 @@ export async function registerRoutes(
 
       const isCancellation = status === "cancelled" || status === "late_cancelled";
       const cancellationResult = appointmentNotificationEventsEnabled && isCancellation && !legacyBlock
-        ? await storage.cancelAppointment(appointmentId, "booked", status)
+        ? await storage.cancelAppointment(appointmentId, "booked", status, { revision: currentApp.editRevision })
         : null;
       const updated = cancellationResult?.appointment || (
         !appointmentNotificationEventsEnabled || !isCancellation || legacyBlock
@@ -8815,7 +8973,7 @@ export async function registerRoutes(
               appointmentId,
               currentApp.status,
               status,
-              paymentMethod,
+              paymentMethod, { revision: currentApp.editRevision },
             )
           : undefined
       );
@@ -8919,6 +9077,7 @@ export async function registerRoutes(
       })),
       totalPrice: price + sumAppointmentExtras(appointmentExtras),
       manualOutsideHours: appointment.manualOutsideHours,
+      editRevision: appointment.editRevision,
       rescheduleRevision: appointment.rescheduleRevision,
       requiresAssistedReschedule: appointment.manualOutsideHours
         || (serviceSegments.length > 0 && !multiServiceRescheduleSupported),
@@ -9004,6 +9163,7 @@ export async function registerRoutes(
       if (appointment.status !== "booked") {
         return res.status(409).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.unavailable });
       }
+      if (req.body?.expectedEditRevision !== appointment.editRevision) return staleAppointment(res);
       const multiServiceSegments = await loadAppointmentServiceSegments([appointment.id]);
       if (appointment.manualOutsideHours) {
         return res.status(409).json({
@@ -9051,7 +9211,7 @@ export async function registerRoutes(
         const result = await rescheduleMultiServiceAppointmentWithPool(pool, {
           appointmentId: appointment.id,
           locationId: appointment.locationId,
-          expectedRevision,
+          expectedRevision, expectedEditRevision: appointment.editRevision,
           startTime,
           segmentStarts: segmentStarts.data,
           requireFutureCurrentStart: true,
@@ -9077,6 +9237,9 @@ export async function registerRoutes(
         });
       }
 
+      if (+startTime === +new Date(appointment.startTime)) {
+        return res.status(400).json({ message: "Escolha um horário diferente do atual." });
+      }
       const services = await loadLocationServiceCatalogue(appointment.locationId, true);
       const serviceDurations = new Map(services.map((service) => [service.id, service.duration]));
       const duration = getEffectiveAppointmentDurationMinutes(appointment, serviceDurations);
@@ -9136,6 +9299,7 @@ export async function registerRoutes(
         return res.status(409).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.slotReserved });
       }
 
+      const guard = { revision: appointment.editRevision, validate: validateDestination(duration) };
       const result = appointmentNotificationEventsEnabled
         ? await storage.rescheduleAppointment(
             appointment.id,
@@ -9143,12 +9307,12 @@ export async function registerRoutes(
             startTime,
             appointmentRemindersEnabled
               ? getAppointmentReminderAvailableAt(startTime, location.timezone || SHOP_TIME_ZONE)
-              : null,
+              : null, guard,
           )
         : null;
       const updated = appointmentNotificationEventsEnabled
         ? result?.appointment
-        : await storage.updateAppointment(appointment.id, { startTime }, "booked");
+        : await storage.updateAppointment(appointment.id, { startTime }, "booked", undefined, guard);
       if (!updated) {
         return res.status(409).json({ message: PUBLIC_CYCLE_COPY.reschedule.backend.unavailable });
       }
@@ -9188,14 +9352,15 @@ export async function registerRoutes(
       return res.status(409).json({ message: PUBLIC_CYCLE_COPY.cancellation.backend.unavailable });
     }
 
+    if (req.body?.expectedEditRevision !== appointment.editRevision) return staleAppointment(res);
     const lateCancellation = isLateCancellation(appointment.startTime);
     const status = lateCancellation ? "late_cancelled" : "cancelled";
     const cancellationResult = appointmentNotificationEventsEnabled
-      ? await storage.cancelAppointment(appointment.id, "booked", status)
+      ? await storage.cancelAppointment(appointment.id, "booked", status, { revision: appointment.editRevision })
       : null;
     const cancelledAppointment = appointmentNotificationEventsEnabled
       ? cancellationResult?.appointment
-      : await storage.updateAppointmentStatusIfCurrent(appointment.id, "booked", status);
+      : await storage.updateAppointmentStatusIfCurrent(appointment.id, "booked", status, undefined, { revision: appointment.editRevision });
     if (!cancelledAppointment) {
       const latestAppointment = await storage.getAppointment(appointment.id);
       if (latestAppointment?.status === "cancelled" || latestAppointment?.status === "late_cancelled") {
@@ -9597,6 +9762,9 @@ export async function registerRoutes(
           });
         }
 
+        if (input.cancelFutureAppointments && (input.expectedAppointments?.length !== futureAppointments.length ||
+          futureAppointments.some(row => !input.expectedAppointments?.some(item =>
+            item.id === row.id && item.editRevision === row.editRevision)))) return staleAppointment(res);
         const entry = await storage.addToBlacklist({
           locationId,
           phone: input.phone,
@@ -9608,13 +9776,13 @@ export async function registerRoutes(
         if (input.cancelFutureAppointments === true && futureAppointments.length > 0) {
           for (const appointment of futureAppointments) {
             const cancellationResult = appointmentNotificationEventsEnabled
-              ? await storage.cancelAppointment(appointment.id, "booked", "cancelled")
+              ? await storage.cancelAppointment(appointment.id, "booked", "cancelled", { revision: appointment.editRevision })
               : null;
             const updated = cancellationResult?.appointment || (!appointmentNotificationEventsEnabled
               ? await storage.updateAppointment(appointment.id, {
                 ...getStatusPatch("cancelled"),
                 notificationRevision: appointment.notificationRevision + 1,
-              })
+              }, "booked", undefined, { revision: appointment.editRevision })
               : undefined);
             if (updated) cancelledAppointments.push(updated);
           }

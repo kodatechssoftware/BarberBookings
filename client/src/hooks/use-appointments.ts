@@ -28,6 +28,7 @@ export type AppointmentInternalCostSnapshot = {
 };
 
 export type AppointmentRecord = {
+  editRevision: number;
   id: number;
   locationId: number;
   barberId: number;
@@ -94,6 +95,7 @@ export type PublicAppointment = {
 };
 
 export type AppointmentByToken = {
+  editRevision: number;
   id: number;
   locationId: number;
   locationName: string;
@@ -264,11 +266,13 @@ export function useUpdateAppointmentStatus() {
     mutationFn: async ({
       id,
       status,
+      expectedEditRevision,
       expectedStatus,
       paymentMethod,
     }: {
       id: number;
       status: AppointmentStatus;
+      expectedEditRevision: number;
       expectedStatus?: AppointmentStatus;
       paymentMethod?: AppointmentPaymentMethod;
     }) => {
@@ -276,7 +280,7 @@ export function useUpdateAppointmentStatus() {
       const res = await apiFetch(url, {
         method: api.appointments.updateStatus.method,
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status, expectedStatus, paymentMethod }),
+        body: JSON.stringify({ status, expectedStatus, expectedEditRevision, paymentMethod }),
       });
       if (!res.ok) {
         const error = await res.json().catch(() => null);
@@ -308,13 +312,13 @@ export function useCompleteAppointment() {
   return useMutation({
     mutationFn: async ({
       id,
-      expectedRevision,
+      expectedRevision, expectedEditRevision,
       paymentMethod,
       extras,
       internalCosts,
     }: {
       id: number;
-      expectedRevision: number;
+      expectedRevision: number; expectedEditRevision: number;
       paymentMethod: Exclude<AppointmentPaymentMethod, "pending">;
       extras: Array<{ extraId: number; amountCents?: number; quantity?: number }>;
       internalCosts?: Array<{ internalCostId: number; unitCostCents?: number; quantity?: number }>;
@@ -323,7 +327,7 @@ export function useCompleteAppointment() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          expectedRevision,
+          expectedRevision, expectedEditRevision,
           paymentMethod,
           extras,
           ...(internalCosts === undefined ? {} : { internalCosts }),
@@ -423,18 +427,18 @@ export function useRescheduleAppointment() {
     mutationFn: async ({
       token,
       startTime,
-      expectedRevision,
+      expectedRevision, expectedEditRevision,
       segmentStarts,
     }: {
       token: string;
       startTime: Date;
-      expectedRevision?: number;
+      expectedRevision?: number; expectedEditRevision: number;
       segmentStarts?: string[];
     }) => {
       const res = await apiFetch(`/api/appointments/reschedule/${token}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ startTime, expectedRevision, segmentStarts }),
+        body: JSON.stringify({ startTime, expectedRevision, expectedEditRevision, segmentStarts }),
       });
       if (!res.ok) {
         const err = await res.json();
@@ -452,9 +456,9 @@ export function useRescheduleAppointment() {
 export function useCancelAppointment() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (token: string) => {
+    mutationFn: async ({ token, expectedEditRevision }: { token: string; expectedEditRevision: number }) => {
       const url = `/api/appointments/cancel/${token}`;
-      const res = await apiFetch(url, { method: "POST" });
+      const res = await apiFetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ expectedEditRevision }) });
       if (!res.ok) {
         const err = await res.json();
         throw new Error(err.message || "Falha ao cancelar marcação");

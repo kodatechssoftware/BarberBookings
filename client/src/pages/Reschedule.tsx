@@ -102,7 +102,7 @@ export default function Reschedule() {
       setVisibleCalendarMonth(initialDate);
       setSelectedTime(null);
     }
-  }, [appointment?.startTime, publicBookingWindow]);
+  }, [appointment?.startTime, appointment?.editRevision, publicBookingWindow]);
 
   useEffect(() => {
     if (appointment?.status === "booked") {
@@ -205,6 +205,7 @@ export default function Reschedule() {
       await rescheduleAppointment.mutateAsync({
         token,
         startTime,
+        expectedEditRevision: appointment!.editRevision,
         expectedRevision: isMultiServiceAppointment ? appointment?.rescheduleRevision : undefined,
         segmentStarts: selectedSegments ?? undefined,
       });

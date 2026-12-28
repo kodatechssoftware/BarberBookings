@@ -87,6 +87,7 @@ import {
 import type { AppointmentSmsStatus } from "@shared/appointment-sms";
 
 type AdminAppointment = {
+  editRevision: number;
   id: number;
   locationId?: number;
   barberId: number;
@@ -137,6 +138,7 @@ export type AppointmentMutationPendingAction = {
 
 export type AppointmentCompletionPayload = {
   expectedRevision: number;
+  expectedEditRevision: number;
   paymentMethod: Exclude<AppointmentPaymentMethod, "pending">;
   extras: Array<{ extraId: number; amountCents?: number; quantity?: number }>;
   internalCosts?: Array<{ internalCostId: number; unitCostCents?: number; quantity?: number }>;
@@ -271,6 +273,7 @@ function EditAppointmentDialog({
   const [areInternalCostsOpen, setAreInternalCostsOpen] = useState(() => (appointment.internalCosts ?? []).length > 0);
   const [allowOutsideHours, setAllowOutsideHours] = useState(Boolean(appointment.manualOutsideHours));
   const [isSaving, setIsSaving] = useState(false);
+  const editRevision = useRef(appointment.editRevision);
   const isSavingRef = useRef(false);
   const { data: extraDefinitions = [], isLoading: isLoadingExtras } = useExtras({
     enabled: open,
@@ -564,7 +567,7 @@ function EditAppointmentDialog({
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen && isSavingRef.current) return;
-    if (nextOpen) resetForm();
+    if (nextOpen) { editRevision.current = appointment.editRevision; resetForm(); }
     if (nextOpen) setMultiServiceSegmentStarts([]);
     setOpen(nextOpen);
   };
@@ -607,6 +610,7 @@ function EditAppointmentDialog({
         await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
           startTime: newStartTime,
           expectedRevision: appointment.rescheduleRevision,
+          expectedEditRevision: editRevision.current,
           ...(selectedSegments ? { segmentStarts: selectedSegments } : {}),
         }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
         await Promise.all([
@@ -705,6 +709,7 @@ function EditAppointmentDialog({
     setIsSaving(true);
     try {
       await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
+        expectedEditRevision: editRevision.current,
         startTime: newStartTime,
         barberId: parsedBarberId,
         serviceId: parsedServiceId,
@@ -1387,6 +1392,7 @@ export function AppointmentDetailsDialog({
   getStatusLabel,
   getStatusClass,
   onOpenHistory,
+  onMove,
   onStatusChange,
   onComplete,
   onBlockCustomer,
@@ -1419,6 +1425,7 @@ export function AppointmentDetailsDialog({
   getStatusLabel: (status: string) => string;
   getStatusClass: (status: string) => string;
   onOpenHistory: (appointment: AdminAppointment) => void;
+  onMove: (appointment: AdminAppointment) => void;
   onStatusChange: (
     appointmentId: number,
     status: AppointmentStatus,
@@ -1685,6 +1692,7 @@ export function AppointmentDetailsDialog({
 
     onComplete(appointment.id, {
       expectedRevision: appointment.notificationRevision ?? 0,
+      expectedEditRevision: appointment.editRevision,
       paymentMethod: completionPaymentMethod,
       extras,
       internalCosts,
@@ -1838,11 +1846,15 @@ export function AppointmentDetailsDialog({
       locationLogoUrl={locationLogoUrl}
     />
   );
+  const moveAction = booked && canEditAppointment && (
+    <Button type="button" className="min-h-11" disabled={isAppointmentMutationPending}
+      onClick={() => onMove(appointment)}>Mover marcação</Button>
+  );
   const appointmentActions = isBeautyCompletion ? (
     (callAction || historyAction || completeAction || editAction || noShowAction || cancelAction || blockAction) && (
       <div role="group" aria-label="Ações da marcação" className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-white/10 pt-2">
         {canCompleteNow && completeAction}
-        {editAction}
+        {moveAction}{editAction}
         {callAction}
         {!booked && historyAction}
         {booked && (historyAction || completeAction || noShowAction || cancelAction || blockAction) && (
@@ -1864,7 +1876,7 @@ export function AppointmentDetailsDialog({
     )
   ) : (
     <div className="grid grid-cols-2 gap-2 sm:flex sm:flex-wrap">
-      {callAction}{historyAction}{completeAction}{noShowAction}{cancelAction}{blockAction}{editAction}
+      {callAction}{historyAction}{completeAction}{noShowAction}{cancelAction}{blockAction}{moveAction}{editAction}
     </div>
   );
   // An old attempt alone cannot establish consent for a new message.
