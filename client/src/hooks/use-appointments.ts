@@ -1,3 +1,4 @@
+import { applySavedAppointments } from "@/lib/appointment-cache";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, buildUrl } from "@/lib/client-api-contract";
 import type { CreateAppointmentRequest } from "@shared/routes";
@@ -289,19 +290,7 @@ export function useUpdateAppointmentStatus() {
       return await res.json() as AppointmentRecord;
     },
     onSuccess: (updatedAppointment) => {
-      queryClient.setQueriesData<AppointmentRecord[]>(
-        { queryKey: [api.appointments.list.path] },
-        (current) => current?.map((appointment) => appointment.id === updatedAppointment.id
-          ? {
-              ...appointment,
-              ...updatedAppointment,
-              extras: updatedAppointment.extras ?? appointment.extras,
-              internalCosts: updatedAppointment.internalCosts ?? appointment.internalCosts,
-            }
-          : appointment),
-      );
-      // Keep the UI responsive after the PATCH succeeds. The cache already has
-      // the returned status; the authoritative refresh can finish in background.
+      applySavedAppointments(queryClient, [updatedAppointment]);
       void queryClient.invalidateQueries({ queryKey: [api.appointments.list.path] });
     },
   });

@@ -1,3 +1,4 @@
+import { applySavedAppointments } from "@/lib/appointment-cache";
 import { confirmDiscard } from "@/hooks/use-discard-guard";
 import { ScheduleField } from "@/components/ui/schedule-field";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
@@ -607,12 +608,13 @@ function EditAppointmentDialog({
       isSavingRef.current = true;
       setIsSaving(true);
       try {
-        await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
+        const savedResponse = await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
           startTime: newStartTime,
           expectedRevision: appointment.rescheduleRevision,
           expectedEditRevision: editRevision.current,
           ...(selectedSegments ? { segmentStarts: selectedSegments } : {}),
         }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
+        applySavedAppointments(queryClient, [await savedResponse.json()]);
         await Promise.all([
           queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }),
           queryClient.invalidateQueries({ queryKey: ["/api/appointments/public"] }),
@@ -708,7 +710,7 @@ function EditAppointmentDialog({
     isSavingRef.current = true;
     setIsSaving(true);
     try {
-      await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
+      const savedResponse = await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
         expectedEditRevision: editRevision.current,
         startTime: newStartTime,
         barberId: parsedBarberId,
@@ -728,6 +730,7 @@ function EditAppointmentDialog({
           servicePriceCents: priceCents,
         } : {}),
       }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
+      applySavedAppointments(queryClient, [await savedResponse.json()]);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/appointments/public"] }),

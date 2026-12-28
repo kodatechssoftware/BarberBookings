@@ -635,7 +635,7 @@ export function AppointmentRequestsManager({
               <TableCell role="cell" className="col-start-2 row-start-1 p-0 text-right md:px-3 md:py-2 md:text-left">
                 <span className={cn("inline-block max-w-28 rounded-full border px-2 py-0.5 text-center text-xs font-medium md:max-w-none",
                   request.status === "expired" || (request.status === "pending" && request.latestProposalStatus === "expired") ? "border-amber-400/40 text-amber-200" : request.status === "approved" ? "border-emerald-400/30 text-emerald-300" : request.status === "refused" ? "border-red-400/30 text-red-300" : "border-primary/30 text-primary")}>
-                  {request.status === "pending" && request.latestProposalStatus === "expired" ? "Proposta expirada" : statusLabels[request.status]}
+                  {request.status === "pending" && request.latestProposalStatus === "expired" ? "Pedido pendente · proposta expirada" : statusLabels[request.status]}
                 </span>
               </TableCell>
               <TableCell role="cell" className="col-start-2 row-span-2 row-start-2 self-end p-0 text-right md:px-3 md:py-2">

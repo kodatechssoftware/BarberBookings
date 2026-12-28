@@ -127,13 +127,13 @@ export function AdminRequestNotificationBell({
           type="button"
           variant="outline"
           size="icon"
-          className="relative h-9 w-9 border-white/10 bg-card text-white hover:bg-white/10"
+          className="relative h-10 w-10 items-end pb-1.5 border-white/10 bg-card text-white hover:bg-white/10"
           aria-label={unreadCount > 0 ? `${unreadCount} notificações não lidas` : "Notificações"}
           data-testid="admin-notification-bell"
         >
           {unreadCount > 0 ? <BellRing className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
           {unreadCount > 0 && (
-            <span className="absolute -right-2 -top-2 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground ring-2 ring-background">
+            <span className="absolute -right-1 top-0 flex min-h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1 text-[10px] font-bold text-primary-foreground ring-2 ring-background">
               {unreadCount > 99 ? "99+" : unreadCount}
             </span>
           )}

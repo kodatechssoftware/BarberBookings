@@ -1,3 +1,4 @@
+import { toast } from "@/hooks/use-toast";
 import type { createMoveSlots } from "./agenda-move-slots";
 import { useEffect, useRef, useState, type TouchEvent as ReactTouch } from "react";
 import { createPortal } from "react-dom";
@@ -23,6 +24,9 @@ export function useTouchMove(interval: number, name: (id: number) => string,
     cleanup.current?.();
     if (event.touches.length !== 1) return;
     const { clientX: x, clientY: y, identifier } = event.touches[0];
+    const card = event.currentTarget.getBoundingClientRect();
+    const fraction = Math.max(0, Math.min(1, (y - card.top) / Math.max(1, card.height)));
+    const grab = fraction * row.durationMinutes / interval * rowHeight;
     const date = parseISO(row.startTime);
     const controller = new AbortController();
     let targets: Set<string> | undefined;
@@ -36,7 +40,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
         if (controller.signal.aborted) return;
         targets = result;
         setValid(result);
-      }).catch(() => { if (!controller.signal.aborted) cancel(); });
+      }).catch(() => { if (!controller.signal.aborted) { cancel(); toast({ title: "Não foi possível verificar os horários. Tente novamente." }); } });
       frame = requestAnimationFrame(tick);
     }, 420);
 
@@ -45,7 +49,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
       if (!el) return null;
       const rect = el.getBoundingClientRect();
       if (!positioned) {
-        el.scrollTop = Math.round(origin / interval) * rowHeight - Math.min(Math.max(0, y - rect.top), rect.height) + rowHeight / 2;
+        el.scrollTop = origin / interval * rowHeight + grab - Math.min(Math.max(0, y - rect.top), rect.height);
         positioned = true;
       }
       const offset = top - rect.top;
@@ -54,7 +58,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
         if (offset < 52) el.scrollTop -= Math.ceil((52 - offset) / 7);
         if (offset > rect.height - 52) el.scrollTop += Math.ceil((offset - rect.height + 52) / 7);
       }
-      const value = Math.floor((el.scrollTop + offset) / rowHeight) * interval;
+      const value = Math.round((el.scrollTop + offset - grab) / rowHeight) * interval;
       return targets?.has([format(date, "yyyy-MM-dd"), value, row.barberId].join("/")) ? value : null;
     }
     function tick() {
@@ -76,7 +80,11 @@ export function useTouchMove(interval: number, name: (id: number) => string,
       const last = e.changedTouches[0];
       if (last) { left = last.clientX; top = last.clientY; }
       const result = dragging && moved && last?.identifier === identifier ? locate(false) : null;
+      const rect = ruler.current?.getBoundingClientRect();
+      const missed = dragging && moved && result === null && rect &&
+        left >= rect.left && left < rect.right && top >= rect.top && top < rect.bottom;
       cancel();
+      if (missed) toast({ title: "Marcação não movida", description: "Escolha uma hora destacada ou use Mover marcação." });
       if (result !== null && result !== origin) drop(row, date, clock(result));
     }
     function escape(e: KeyboardEvent) { if (e.key === "Escape") cancel(); }
@@ -90,6 +98,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
       document.removeEventListener("touchstart", cancel, true);
       document.removeEventListener("keydown", escape);
       document.removeEventListener("visibilitychange", cancel);
+      window.removeEventListener("pagehide", cancel);
       window.removeEventListener("blur", cancel);
       if (dragging) {
         ignoreUntil.current = Date.now() + 450;
@@ -106,6 +115,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
     document.addEventListener("touchstart", cancel, true);
     document.addEventListener("keydown", escape);
     document.addEventListener("visibilitychange", cancel);
+    window.addEventListener("pagehide", cancel);
     window.addEventListener("blur", cancel);
   }
 

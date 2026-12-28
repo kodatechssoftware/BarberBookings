@@ -1,0 +1,36 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { applySavedAppointments } from "../../client/src/lib/appointment-cache";
+import type { AppointmentRecord } from "../../client/src/hooks/use-appointments";
+
+test("confirmed writes update the selected agenda without leaking across projections or reverting a newer edit", () => {
+  const cache = new QueryClient();
+  const key = (filters = {}) => ["/api/appointments", { locationId: 1, ...filters }];
+  const current = key({ scope: "team", startDate: "2031-02-01", endDate: "2031-02-07" });
+  const barber = key({ barberId: "2" });
+  const day = key({ date: "2031-02-01" });
+  const row = { id: 5, locationId: 1, barberId: 2, editRevision: 1, startTime: "2031-02-01T10:00:00Z", status: "booked" } as AppointmentRecord;
+  const protectedKeys = [key({ scope: "busy" }), key({ locationId: 3 }), key({ appointmentId: 5 })];
+  const restricted = { ...row, canManage: false };
+  for (const k of protectedKeys) cache.setQueryData(k, [restricted]);
+  for (const k of [day, barber, current]) cache.setQueryData(k, [row]);
+  const alerts = key({ scope: "team", attentionOnly: true });
+  cache.setQueryData(alerts, []);
+  const stopAlerts = new QueryObserver(cache, { queryKey: alerts, staleTime: Infinity }).subscribe(() => {});
+  const unwatch = new QueryObserver(cache, { queryKey: current, staleTime: Infinity }).subscribe(() => {});
+  const moved = { ...row, barberId: 4, startTime: "2031-02-02T11:00:00Z", editRevision: 2 };
+  const created = { ...row, id: 6 };
+  applySavedAppointments(cache, [moved, created]);
+  assert.deepEqual(cache.getQueryData(current), [created, moved]);
+  for (const k of [day, barber]) assert.deepEqual(cache.getQueryData(k), []);
+  const cancelled = { ...moved, status: "cancelled" as const, editRevision: 3 };
+  applySavedAppointments(cache, [cancelled]);
+  applySavedAppointments(cache, [moved]);
+  assert.deepEqual(cache.getQueryData(current), [created, cancelled]);
+  for (const k of protectedKeys) assert.deepEqual(cache.getQueryData(k), [restricted]);
+  assert.deepEqual(cache.getQueryData(alerts), []);
+  stopAlerts();
+  unwatch();
+  cache.clear();
+});

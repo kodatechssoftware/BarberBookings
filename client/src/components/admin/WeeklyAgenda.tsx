@@ -1,3 +1,4 @@
+import { toast } from "@/hooks/use-toast";
 import { canDragPlan, createMoveSlots, moveSource, type MoveCalendar } from "./agenda-move-slots";
 import { useTouchMove } from "./useTouchMove";
 import { isLegacyAgendaBlock, countOperationalAgendaAppointments as countAgendaAppointments } from "@shared/legacy-agenda-block";
@@ -877,8 +878,13 @@ export function WeeklyAgenda({
     let last = event.nativeEvent;
     let active = false;
     const agenda = currentTarget.closest('[data-testid="weekly-agenda"]');
+    // Snap the top of the card, not the point where it was grabbed.
+    const grabY = clientY - currentTarget.getBoundingClientRect().top;
     const target = (e: PointerEvent) => {
-      const element = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("[data-move-slot]");
+      const underPointer = document.elementFromPoint(e.clientX, e.clientY);
+      if (!underPointer || !agenda?.contains(underPointer)) return;
+      const y = e.clientY - grabY + slotInterval * weeklyAgendaPixelsPerMinute / 2;
+      const element = document.elementFromPoint(e.clientX, y)?.closest<HTMLElement>("[data-move-slot]");
       return element && agenda?.contains(element) ? element.dataset.moveSlot : undefined;
     };
     function move(e: PointerEvent) {
@@ -893,7 +899,7 @@ export function WeeklyAgenda({
           if (controller.signal.aborted) return;
           setValidSlots(result);
           requestAnimationFrame(() => { if (!controller.signal.aborted) setHover(target(last) ?? null); });
-        }).catch(() => { if (!controller.signal.aborted) cancel(); });
+        }).catch(() => { if (!controller.signal.aborted) { cancel(); toast({ title: "Não foi possível verificar os horários. Tente novamente." }); } });
       }
       last = e;
       setHover(target(e) ?? null);
@@ -902,7 +908,12 @@ export function WeeklyAgenda({
       if (e.pointerId !== pointerId) return;
       const key = active && target(e);
       cancel();
-      if (!key) return;
+      if (!key) {
+        if (active && document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-agenda-time]")) {
+          toast({ title: "Marcação não movida", description: "Escolha um horário destacado para a duração e o profissional selecionados." });
+        }
+        return;
+      }
       const [date, minutes, id] = key.split("/");
       const barberId = Number(id) || row.barberId;
       if (!canReassign && barberId !== row.barberId) return;
@@ -1347,7 +1358,7 @@ export function WeeklyAgenda({
                             {selectedDayAgendaHours.slice(0, -1).map((hour) => (
                               <span
                                 key={hour}
-                                className="absolute right-3 -translate-y-2 text-xs text-gray-400"
+                                className="absolute right-3 -translate-y-2 first:translate-y-0 text-xs text-gray-400"
                                 style={{ top: getAgendaTopPx(hour * 60, selectedDayAgendaStartMinutes) }}
                               >
                                 {String(hour).padStart(2, "0")}:00
@@ -1503,7 +1514,7 @@ export function WeeklyAgenda({
                       {weeklyAgendaHours.slice(0, -1).map((hour) => (
                         <span
                           key={hour}
-                          className="absolute right-3 -translate-y-2 text-xs text-gray-400"
+                          className="absolute right-3 -translate-y-2 first:translate-y-0 text-xs text-gray-400"
                           style={{ top: getAgendaTopPx(hour * 60, globalAgendaStartMinutes) }}
                         >
                           {String(hour).padStart(2, "0")}:00
