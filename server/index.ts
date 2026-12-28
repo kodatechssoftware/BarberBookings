@@ -242,7 +242,7 @@ finishHttpConfiguration();
   }
   const finishWorkers = startupTimings.start("workers");
   const simulationDependencies = beautyNotificationSimulation
-    ? await createSimulatedNotificationDependencies(pool, beautyNotificationSimulation, defaultDependencies)
+    ? await createSimulatedNotificationDependencies(pool, beautyNotificationSimulation, { ...defaultDependencies, processingEnabled: appointmentNotificationWorkerEnabled })
     : undefined;
   if (simulationDependencies) log("Baptista notification simulation ready (local adapters only)");
   const stopNotifications = startAppointmentNotificationWorker(undefined, simulationDependencies, appointmentNotificationWorkerEnabled);

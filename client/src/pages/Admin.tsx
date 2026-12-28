@@ -1,3 +1,4 @@
+import { showMoveFeedback } from "@/components/admin/move-feedback";
 import { applySavedAppointments } from "@/lib/appointment-cache";
 import { moveSource } from "@/components/admin/agenda-move-slots";
 import { MoveAppointmentDialog, type MoveDraft } from "@/components/admin/MoveAppointmentDialog";
@@ -3184,14 +3185,8 @@ export default function Admin() {
     }, { clearForm: true });
   };
 
-  const activeBarberColumns = useMemo(() => {
-    const allBarbers = activeBarbers;
-    if (selectedBarberFilter !== "all") {
-      return allBarbers.filter((barber) => String(barber.id) === selectedBarberFilter);
-    }
-    return allBarbers;
-  }, [activeBarbers, barbers, selectedBarberFilter, user]);
-  const weeklyAgendaBarberOptions = activeBarberColumns;
+  // WeeklyAgenda filters the visible columns. Keep the picker and booking forms complete.
+  const weeklyAgendaBarberOptions = activeBarbers;
 
   const dayAppointmentSummary = useMemo(() => {
     const operational = appointmentList.filter(isOperationalAdminAppointment);
@@ -4188,7 +4183,7 @@ export default function Admin() {
           onClose={() => setMove(null)}
           onSaved={() => {
             setMove(null);
-            toast({ title: "Marcação movida" });
+            showMoveFeedback("Marcação movida");
           }} />}
         <AppointmentDetailsDialog
           onMove={handleMoveAppointment}

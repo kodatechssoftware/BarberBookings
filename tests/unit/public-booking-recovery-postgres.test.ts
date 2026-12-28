@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { fork, spawn, type ChildProcess } from "node:child_process";
 import { once } from "node:events";
 import { createHash, createHmac } from "node:crypto";
-import { cp, mkdtemp, readdir, rm } from "node:fs/promises";
+import { cp, mkdtemp, readFile, readdir, rm } from "node:fs/promises";
 import http from "node:http";
 import net from "node:net";
 import { tmpdir } from "node:os";
@@ -12,7 +12,7 @@ import test from "node:test";
 import EmbeddedPostgres from "embedded-postgres";
 import pg from "pg";
 import { bookingAttemptHeader, bookingRecoveryPaths } from "../../shared/public-booking-recovery";
-import { runSchemaMigrations } from "../../server/migrations";
+import { migrationChecksum, runSchemaMigrations } from "../../server/migrations";
 import { resolvePublicBookingUrl } from "../../client/src/lib/public-booking-link";
 
 const migration = "0037_public_booking_recovery.sql";
@@ -146,7 +146,17 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     const newMigrations = [migration, fenceMigration, emailOutcomeMigration];
     await cp(migrations, previous, { recursive: true, filter: (source) => !newMigrations.includes(path.basename(source)) });
     const originalLedger = await runSchemaMigrations(pool, { environment: env, migrationsDirectory: previous });
-    assert.equal(originalLedger.applied.length, 18);
+    // Exercise the three recovery migrations in isolation against the current DEV baseline.
+    const files = (await readdir(migrations)).filter(name => /^\d{4}_[a-z0-9_]+\.sql$/.test(name)).sort();
+    const expected = await Promise.all(files.map(async name => ({
+      name, checksum: migrationChecksum(await readFile(path.join(migrations, name), "utf8")),
+    })));
+    assert.equal(files.length, 32);
+    // Pin filenames and normalized SQL checksums together through migration 0050.
+    assert.equal(createHash("sha256").update(JSON.stringify(expected)).digest("hex"),
+      "1c9001024b652fedd82df58848094d6d9ed99aa08e254443b2752ca26e09b827");
+    const baseline = files.filter(name => !newMigrations.includes(name));
+    assert.deepEqual(originalLedger.applied, baseline);
     const off = await start("off");
     assert.equal((await fetch(off.base + bookingRecoveryPaths.status)).status, 200);
     await stopChild(off.child);
@@ -155,7 +165,8 @@ test("booking attempts survive dropped responses, concurrent instances and proce
     await pool.query("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role");
     const amended = await runSchemaMigrations(pool, { environment: env });
     assert.deepEqual(amended.applied, newMigrations);
-    assert.equal(amended.alreadyApplied, 18);
+    assert.equal(amended.alreadyApplied, baseline.length);
+    assert.deepEqual((await pool.query("SELECT name, checksum FROM public.schema_migrations ORDER BY name")).rows, expected);
     assert.deepEqual((await runSchemaMigrations(pool, { environment: env })).applied, []);
     const acl = await pool.query(`
       SELECT c.relrowsecurity, r.rolname,
@@ -408,6 +419,12 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         GRANT legacy_booking_grants TO anon, authenticated, service_role;
         GRANT SELECT, INSERT, UPDATE ON appointments TO legacy_booking_grants;
         GRANT SELECT ON public_booking_rollout TO legacy_booking_grants;
+        -- The agenda triggers (0047/0048) run first. Give this disposable test role
+        -- just the access to exercise the booking fence itself (23P01).
+        GRANT SELECT (id, timezone), UPDATE (id) ON locations TO legacy_booking_grants;
+        GRANT SELECT ON agenda_blocks, agenda_special_hours TO legacy_booking_grants;
+        GRANT EXECUTE ON FUNCTION agenda_special_hours_fit(integer, integer, timestamp, timestamp) TO legacy_booking_grants;
+        GRANT EXECUTE ON FUNCTION lock_agenda_block_days(integer, timestamp, timestamp) TO legacy_booking_grants;
       `);
       const untrusted = await pool.connect();
       try {
@@ -496,12 +513,15 @@ test("booking attempts survive dropped responses, concurrent instances and proce
         assert.ok(!legacy.output().includes(input(7).customerEmail));
         assert.deepEqual(await counts(input(7).startTime), existing(0));
       }
-      assert.equal((await fetch(required.base + "/api/appointments/token/" + managementToken)).status, 200);
+      const publicDetail = await fetch(required.base + "/api/appointments/token/" + managementToken);
+      assert.equal(publicDetail.status, 200);
+      const { editRevision: expectedEditRevision } = await publicDetail.json();
+      assert.ok(Number.isInteger(expectedEditRevision));
       assert.equal((await post(required.base, "/api/appointments", { ...input(7), appointmentWrite: "admin" }, {
         ...locationHeaders, "X-Booking-Write": "admin",
       })).status, 428);
       assert.equal((await post(required.base, "/api/appointments/reschedule/" + managementToken, {
-        startTime: input(7).startTime,
+        startTime: input(7).startTime, expectedEditRevision,
       })).status, 503);
       const adminBooking = input(17);
       const manualInput = {
@@ -512,15 +532,17 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       assert.equal((await post(required.base, "/api/appointments/block", manualInput)).status, 401);
       const adminCreated = await post(required.base, "/api/appointments/block", manualInput, adminHeaders);
       assert.equal(adminCreated.status, 201, await adminCreated.clone().text());
-      const { rows: [manual] } = await pool.query("SELECT id, cancel_token FROM appointments WHERE start_time=$1::timestamp",
+      const { rows: [manual] } = await pool.query("SELECT id, cancel_token, edit_revision FROM appointments WHERE start_time=$1::timestamp",
         [adminBooking.startTime.slice(0, -1)]);
       assert.ok(manual);
       const adminEdit = await fetch(required.base + "/api/appointments/" + manual.id, {
         method: "PATCH", headers: { ...adminHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ startTime: input(19).startTime }),
+        body: JSON.stringify({ startTime: input(19).startTime, expectedEditRevision: manual.edit_revision }),
       });
       assert.equal(adminEdit.status, 200, await adminEdit.clone().text());
-      assert.equal(new Date((await adminEdit.json()).startTime).toISOString(), input(19).startTime);
+      const edited = await adminEdit.json();
+      assert.equal(new Date(edited.startTime).toISOString(), input(19).startTime);
+      assert.ok(edited.editRevision > manual.edit_revision);
       const recurring = await post(required.base, "/api/appointments/block", {
         ...manualInput, startTime: input(24).startTime, isRecurring: true, recurringWeeks: 1, recurringMonths: 1,
       }, adminHeaders);
@@ -532,10 +554,11 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       assert.ok(series.appointments > 1);
       assert.equal(series.series, 1);
       assert.equal((await pool.query("SELECT count(*)::int AS count FROM appointment_notification_events WHERE event_type='appointment_recurring_confirmation'")).rows[0].count, 1);
-      assert.equal((await post(required.base, "/api/appointments/cancel/" + managementToken, {})).status, 200);
+      assert.equal((await post(required.base, "/api/appointments/cancel/" + managementToken, { expectedEditRevision })).status, 200);
       const restore = await fetch(required.base + "/api/appointments/" + previousAppointment.id + "/status", {
         method: "PATCH", headers: { ...adminHeaders, "Content-Type": "application/json" },
-        body: JSON.stringify({ status: "booked", expectedStatus: "cancelled" }),
+        body: JSON.stringify({ status: "booked", expectedStatus: "cancelled",
+          expectedEditRevision: (await pool.query("SELECT edit_revision FROM appointments WHERE id=$1", [previousAppointment.id])).rows[0].edit_revision }),
       });
       assert.equal(restore.status, 200, await restore.clone().text());
       const payload = JSON.stringify({ object: "whatsapp_business_account", entry: [{
@@ -564,7 +587,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       assert.equal((await update(rollback.base, { action: "reopen", revision: 1 }, cookie)).status, 200);
       assert.equal((await fetchPolicy(1, rollback.base)).phase, "open");
       const move = await post(rollback.base, "/api/appointments/reschedule/" + manual.cancel_token, {
-        startTime: input(20).startTime,
+        startTime: input(20).startTime, expectedEditRevision: edited.editRevision,
       });
       assert.equal(move.status, 200, await move.clone().text());
       assert.ok((await move.json()).notificationEventId);
@@ -729,7 +752,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
           await processAppointmentNotification(Number(process.env.QA_EVENT_ID), {
             ...defaultDependencies, processingEnabled: true, whatsappEnabled: true,
             sendWhatsApp: async () => ({ outcome: "failed", provider: "meta", templateName: "fake",
-              providerMessageId: null, providerStatus: "TEST_FAILURE", responseStatus: 400, errorCode: "TEST_FAILURE" }),
+              providerMessageId: null, providerStatus: "META_ERROR_131026", responseStatus: 400, errorCode: "META_ERROR_131026" }),
             sendConfirmationEmail: async () => {
               console.log("fake-provider-accepted");
               await wait();
@@ -797,7 +820,13 @@ test("booking attempts survive dropped responses, concurrent instances and proce
       for (const id of bookingIds) {
         const result = await fetch(first.base + "/api/appointments/" + id + "/communication", { headers });
         assert.equal(result.status, 200, await result.clone().text());
-        const [communication] = (await result.json()).current;
+        const [pending] = (await result.json()).current;
+        assert.equal(pending.email, "unknown");
+        assert.equal(pending.needsAttention, false, "still within the reconciliation window");
+        await pool.query("UPDATE appointment_notification_events SET email_attempted_at = now() - interval '11 minutes' WHERE appointment_id = $1 AND email_status = 'unknown'", [id]);
+        const later = await fetch(first.base + "/api/appointments/" + id + "/communication", { headers });
+        assert.equal(later.status, 200);
+        const [communication] = (await later.json()).current;
         const { kind, whatsapp, email, needsAttention } = communication;
         assert.deepEqual({ kind, whatsapp, email, needsAttention }, { kind: "confirmation", whatsapp: "failed", email: "unknown", needsAttention: true });
         assert.ok(communication.eventId > 0);
@@ -863,7 +892,7 @@ test("booking attempts survive dropped responses, concurrent instances and proce
           sendWhatsApp: async () => {
             whatsapp++;
             return { outcome: "failed" as const, provider: "meta" as const, templateName: "local-fake-template",
-              providerMessageId: null, providerStatus: "TEST_FAILURE", responseStatus: 400, errorCode: "TEST_FAILURE" };
+              providerMessageId: null, providerStatus: "META_ERROR_131026", responseStatus: 400, errorCode: "META_ERROR_131026" };
           },
           sendConfirmationEmail: fakeProvider,
         };

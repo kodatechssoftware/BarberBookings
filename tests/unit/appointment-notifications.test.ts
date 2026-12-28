@@ -1502,3 +1502,23 @@ test("silent appointments never submit WhatsApp across changes, cancellation or 
     }
   }
 });
+
+test("enabling the worker and channels in DEV cannot claim historical events via real adapters", () => {
+  execFileSync(process.execPath, ["--import", "tsx", "--input-type=module", "-e", `
+    import assert from "node:assert/strict";
+    import { defaultDependencies as deps, processPendingAppointmentNotifications,
+      processAppointmentNotification } from "./server/appointment-notifications.ts";
+    import { appointmentNotificationWorkerEnabled } from "./server/runtime-environment.ts";
+    assert.equal(appointmentNotificationWorkerEnabled, true);
+    assert.equal(deps.processingEnabled, false);
+    let claims = 0;
+    deps.storage.claimNextAppointmentNotificationEvent = async () => { claims++; };
+    assert.equal(await processPendingAppointmentNotifications(), 0);
+    assert.equal(await processAppointmentNotification(123), "none");
+    assert.equal(claims, 0);
+  `], { env: {
+    ...process.env, APP_ENV: "development", NODE_ENV: "test", USE_MEMORY_STORAGE: "true",
+    NOTIFICATION_OUTBOX_WORKER_ENABLED: "true", WHATSAPP_NOTIFICATIONS_ENABLED: "true",
+    MESSAGING_PROVIDER: "none", RESEND_API_KEY: "", DATABASE_URL: "",
+  } });
+});
