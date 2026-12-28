@@ -1,3 +1,4 @@
+import { applySavedAppointments } from "@/lib/appointment-cache";
 import { moveSource } from "@/components/admin/agenda-move-slots";
 import { MoveAppointmentDialog, type MoveDraft } from "@/components/admin/MoveAppointmentDialog";
 import { confirmDiscard, editedFieldsChanged, useDiscardGuard } from "@/hooks/use-discard-guard";
@@ -2947,7 +2948,8 @@ export default function Admin() {
     try {
       for (const appointment of futureRemovalAppointments) {
         const newBarberId = Number(barberReassignments[appointment.id]);
-        await apiRequest("PATCH", `/api/appointments/${appointment.id}`, { barberId: newBarberId, expectedEditRevision: appointment.editRevision });
+        const response = await apiRequest("PATCH", `/api/appointments/${appointment.id}`, { barberId: newBarberId, expectedEditRevision: appointment.editRevision });
+        applySavedAppointments(queryClient, [await response.json()], activeLocation?.timezone || "Europe/Lisbon");
       }
 
       await removeBarber(barberRemovalCandidate);
@@ -2983,7 +2985,8 @@ export default function Admin() {
     try {
       for (const appointment of absenceConflict.appointments) {
         const newBarberId = Number(barberReassignments[appointment.id]);
-        await apiRequest("PATCH", `/api/appointments/${appointment.id}`, { barberId: newBarberId, expectedEditRevision: appointment.editRevision });
+        const response = await apiRequest("PATCH", `/api/appointments/${appointment.id}`, { barberId: newBarberId, expectedEditRevision: appointment.editRevision });
+        applySavedAppointments(queryClient, [await response.json()], activeLocation?.timezone || "Europe/Lisbon");
       }
 
       setAbsenceConflict(null);
@@ -3582,7 +3585,7 @@ export default function Admin() {
           return;
         }
 
-        await apiRequest("POST", "/api/appointments/block", {
+        const savedResponse = await apiRequest("POST", "/api/appointments/block", {
           barberId: Number(blockData.barberId),
           serviceId: Number(blockData.serviceId),
           serviceMode: "existing",
@@ -3600,6 +3603,7 @@ export default function Admin() {
           paymentMethod: "pending",
           hasSpecialTerms: false,
         }, { headers: locationHeaders(blockLocationId) });
+        applySavedAppointments(queryClient, (await savedResponse.json()).appointments ?? [], activeLocation?.timezone || "Europe/Lisbon");
       } else {
         let datesToBlock = [blockData.date];
         if (blockData.isMultiDay && blockData.endDate > blockData.date) {
@@ -3619,7 +3623,7 @@ export default function Admin() {
           return;
         }
 
-        await apiRequest("POST", "/api/appointments/block", {
+        const savedResponse = await apiRequest("POST", "/api/appointments/block", {
           barberId: Number(blockData.barberId),
           serviceId: blockData.isManualBooking && !usesCustomService
             ? Number(blockData.serviceId)
@@ -3651,6 +3655,7 @@ export default function Admin() {
           } : {}),
           ...(blockData.isManualBooking ? { extras: appointmentExtraInputs } : {}),
         }, { headers: locationHeaders(blockLocationId) });
+        applySavedAppointments(queryClient, (await savedResponse.json()).appointments ?? [], activeLocation?.timezone || "Europe/Lisbon");
       }
       
       toast({ title: "Sucesso", description: "Registo(s) processado(s) com sucesso." });

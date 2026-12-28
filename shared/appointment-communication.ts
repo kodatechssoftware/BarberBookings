@@ -51,6 +51,7 @@ type AppointmentCommunicationDisplay = AppointmentCommunication & {
   smsOmission?: string;
   activity?: AppointmentCommunicationActivity;
   steps?: NotificationOperation["activity"];
+  registeredOnly?: boolean;
   scheduledWhatsApp?: { at: string; timeZone: string };
   manualContact?: Pick<AppointmentManualWhatsAppAudit, "at" | "actor" | "method">;
 };

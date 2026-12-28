@@ -1,3 +1,4 @@
+import { applySavedAppointments } from "@/lib/appointment-cache";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
@@ -62,7 +63,8 @@ export function MoveAppointmentDialog({ draft, barbers, service, canReassign, in
     pending.current = true;
     setSaving(true);
     try {
-      await apiRequest("PATCH", endpoint, { ...payload, intent: "move" }, { headers });
+      const response = await apiRequest("PATCH", endpoint, { ...payload, intent: "move" }, { headers });
+      applySavedAppointments(cache, [await response.json()], timeZone);
       void refresh();
       void cache.invalidateQueries({ queryKey: ["/api/appointments/public"] });
       void cache.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });

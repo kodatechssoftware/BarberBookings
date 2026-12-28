@@ -321,6 +321,7 @@ export function getAppointmentCommunicationDetails(
   now = new Date(),
   manualHistory: readonly AppointmentManualWhatsAppAudit[] = [],
   reminderTimeZone?: string,
+  workerEnabled = true,
 ): AppointmentCommunicationDetails {
   const current = currentCommunication(appointment, events, now);
   const currentIds = new Set(current.map(({ event }) => event.id));
@@ -348,8 +349,19 @@ export function getAppointmentCommunicationDetails(
         && !event.whatsappAttemptedAt && !event.emailAttemptedAt && summary.email === null
         && isAppointmentReminderDeliveryWindow(appointment.startTime, availableAt, reminderTimeZone, availableAt)
         ? { at: availableAt.toISOString(), timeZone: reminderTimeZone } : undefined;
+      // A pending outbox row is created before eligibility checks, even for silent bookings.
+      // Project only the current revision. Never rewrite a provider outcome or the queue.
+      const untouched = summary.whatsapp === "pending" && !summary.sms && !summary.email
+        && !event.processingStartedAt && !event.processingCompletedAt && !event.whatsappAttemptedAt
+        && !event.emailAttemptedAt && !event.errorCode && !scheduledWhatsApp;
+      const omission = !untouched ? undefined
+        : !appointment.customerPhone?.trim() ? "no_phone" as const
+        : appointment.whatsappOptIn === false ? "no_consent" as const
+        : !normalizeSupportedPhone(appointment.customerPhone) ? "invalid_phone" as const : undefined;
       return {
         ...summary,
+        ...(untouched && (!workerEnabled || omission) && { registeredOnly: true }),
+        ...(omission && { whatsappOmission: omission }),
         ...communicationDisplay(appointment, event, summary.whatsapp, summary.email),
         ...(scheduledWhatsApp && { scheduledWhatsApp }),
         ...(manualContact && { needsAttention: false, manualContact: {

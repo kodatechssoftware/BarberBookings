@@ -11,6 +11,7 @@ type Props = {
   scheduled?: { at: string; timeZone?: string; channel?: string };
   manual?: boolean;
   unavailable?: boolean;
+  registeredOnly?: boolean;
   previous?: string;
 };
 const channels = { whatsapp: "WhatsApp", sms: "SMS", email: "Email", manual: "Contacto manual" };
@@ -36,7 +37,7 @@ function Stamp({ at, timeZone }: { at: string; timeZone?: string }) {
 
 // The appointment API is authoritative. Where only the timeline is available,
 // a late acceptance must never replace a delivery, read or terminal failure.
-export function describeCommunication({ states, steps = [], scheduled, manual, unavailable, reasons }: Omit<Props, "title">) {
+export function describeCommunication({ states, steps = [], scheduled, manual, unavailable, registeredOnly, reasons }: Omit<Props, "title">) {
   const ordered = [...steps].sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   const results = (["whatsapp", "sms", "email"] as const).flatMap(channel => {
     const activity = ordered.filter(s => s.channel === channel);
@@ -62,6 +63,7 @@ export function describeCommunication({ states, steps = [], scheduled, manual, u
     : contacted ? ["contacted", "Contacto manual"]
     : plan ? ["pending", "Agendado"]
     : unavailable ? ["skipped", "Sem canal disponível"]
+    : registeredOnly && !waiting ? ["skipped", "Registo interno · sem tentativas de envio"]
     : waiting ? ["pending", uncertain ? "Entrega por confirmar" : "Em processamento"]
     : relevant.some(r => failed.includes(r.status)) ? ["failed", "Não entregue"]
     : ["skipped", results.length ? "Não enviado" : "Sem tentativas registadas"];

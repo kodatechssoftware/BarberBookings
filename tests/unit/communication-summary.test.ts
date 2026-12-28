@@ -62,3 +62,8 @@ test("only the public reason is surfaced for a blocked or unavailable channel", 
     assert.doesNotMatch(JSON.stringify(result), /budget|saldo|crédito|custo|orçamento|BulkGate|€/i);
   }
 });
+
+test("a registered event is not a provider submission", () => {
+  assert.equal(describe({ registeredOnly: true, states: { whatsapp: "skipped" },
+    reasons: { whatsapp: "Sem autorização" } }).outcome, "Registo interno · sem tentativas de envio");
+});

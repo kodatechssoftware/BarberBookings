@@ -301,3 +301,18 @@ test("59 future bookings with 56 recorded channel omissions count only three unr
   assert.deepEqual(alerts.map(({ appointmentId }) => appointmentId), [1, 2, 3]);
   assert.doesNotMatch(JSON.stringify(alerts), /smsReason|errorCode|estimatedCost|budget/i);
 });
+
+test("internal queue entries honour appointment choice and never replace evidence of submission", () => {
+  const view = (opt: boolean, phone: string, worker: boolean, patch: Partial<Event> = {}) =>
+    getAppointmentCommunicationDetails({ ...appointment, customerPhone: phone, whatsappOptIn: opt },
+      [event(patch)], now, [], undefined, worker).current[0];
+  const silent = view(false, "912345678", true);
+  assert.equal(silent.whatsappOmission, "no_consent");
+  assert.equal(silent.registeredOnly, true);
+  assert.equal(silent.needsAttention, false);
+  assert.equal(view(false, "", false).whatsappOmission, "no_phone");
+  assert.equal(view(true, "912345678", false).registeredOnly, true);
+  assert.equal(view(true, "912345678", true).registeredOnly, undefined);
+  assert.equal(view(false, "912345678", false, { whatsappAttemptedAt: now }).registeredOnly, undefined);
+  assert.equal(view(false, "912345678", false, { deliveredAt: now }).whatsapp, "delivered");
+});

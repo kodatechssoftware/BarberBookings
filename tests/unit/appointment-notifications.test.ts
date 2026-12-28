@@ -35,12 +35,12 @@ const failed: MetaTemplateDeliveryResult = { outcome: "failed", provider: "meta"
   providerMessageId: null, providerStatus: "META_ERROR_131026", responseStatus: 400, errorCode: "META_ERROR_131026" };
 const unknown: MetaTemplateDeliveryResult = { ...failed, outcome: "unknown", providerStatus: "META_TIMEOUT", responseStatus: null, errorCode: "META_TIMEOUT" };
 
-async function fixture(optIn = true, email: string | null = "client@example.com", event = true) {
+async function fixture(optIn = true, email: string | null = "client@example.com", event = true, phone = "+351910000000") {
   const storage = new MemoryStorage();
   await storage.createBarber({ name: "Barber", specialty: "Cuts", isVisible: true });
   await storage.createService({ name: "Cut", price: 1500, duration: 30, isVisible: true });
   const appointment = await storage.createAppointment({ locationId: 1, barberId: 1, serviceId: 1, startTime: starts[0],
-    customerName: "Client", customerEmail: email, customerPhone: "+351910000000", whatsappOptIn: optIn,
+    customerName: "Client", customerEmail: email, customerPhone: phone, whatsappOptIn: optIn,
     durationMinutes: 30, cancelToken: token, notificationEventType: event ? "appointment_confirmation" : undefined });
   return { storage, appointment };
 }
@@ -1475,5 +1475,30 @@ test("email fallback after a move identifies a new barber only when changed", as
     };
     assert.equal(await processAppointmentNotification(moved.notificationEvent.id,dependencies),"email");
     assert.equal(sends,1);
+  }
+});
+
+test("silent appointments never submit WhatsApp across changes, cancellation or worker replay", async () => {
+  for (const phone of ["", "+351910000000"]) {
+    for (const email of [null, "client@example.com"]) {
+      for (const action of ["confirm", "time", "professional", "both", "cancel"]) {
+        const { storage, appointment } = await fixture(false, email, action === "confirm", phone);
+        await storage.createBarber({ name: "Second", specialty: "Cuts", isVisible: true });
+        if (action === "cancel") await storage.cancelAppointment(appointment.id, "booked", "cancelled");
+        else if (action !== "confirm") await storage.updateAppointmentWithNotification(appointment.id, {
+          ...(action !== "professional" && { startTime: starts[1] }),
+          ...(action !== "time" && { barberId: 2 }),
+        }, true);
+        const events = await storage.getAppointmentNotificationEvents(appointment.id);
+        assert.equal(events.length, 1, action);
+        const counters = { wa: 0, email: 0 };
+        const dependencies = deps(storage, accepted(), counters);
+        for (let i = 0; i < 2; i++) await processAppointmentNotification(events[0].id, dependencies);
+        assert.deepEqual(counters, { wa: 0, email: email ? 1 : 0 }, action);
+        const saved = await storage.getAppointmentNotificationEvent(events[0].id);
+        assert.equal(saved?.whatsappStatus, "skipped");
+        assert.ok(!saved?.whatsappAttemptedAt);
+      }
+    }
   }
 });

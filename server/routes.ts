@@ -6016,7 +6016,7 @@ export async function registerRoutes(
     const contacted = new Set(history.filter(({ action }) => action === "contacted").map(({ eventId }) => eventId));
     const reminderTimeZone = appointmentRemindersEnabled && appointmentNotificationWorkerEnabled && areWhatsappNotificationsEnabled()
       ? requestLocationTimeZone(res) : undefined;
-    const details = getAppointmentCommunicationDetails(appointment, events, now, history, reminderTimeZone);
+    const details = getAppointmentCommunicationDetails(appointment, events, now, history, reminderTimeZone, appointmentNotificationWorkerEnabled);
     const seriesHistory = timeline.filter(item => item.type === "appointment_recurring_confirmation");
     if (seriesHistory.length) details.seriesHistory = seriesHistory;
     const activityByEvent = new Map(timeline.map(({ eventId, activity }) => [eventId, activity]));

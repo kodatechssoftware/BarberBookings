@@ -59,7 +59,7 @@ function CommunicationTime({ at }: { at: string }) {
 }
 
 function CommunicationRow({
-  kind, whatsapp, email, sms, needsAttention, channelsUnavailable, whatsappOmission, emailOmission, smsOmission, activity, steps, manualContact, scheduledWhatsApp, startTime, revision, children,
+  kind, whatsapp, email, sms, needsAttention, channelsUnavailable, whatsappOmission, emailOmission, smsOmission, activity, steps, manualContact, scheduledWhatsApp, registeredOnly, startTime, revision, children,
 }: CommunicationDisplay & { startTime?: string; children?: React.ReactNode }) {
   const delivered = whatsapp === "delivered" || whatsapp === "read" || sms === "delivered"
     || email === "delivered" || email === "complained";
@@ -71,8 +71,8 @@ function CommunicationRow({
   return (
     <li className="min-w-0 space-y-2 py-3 text-sm first:pt-0 last:pb-0">
       {startTime && <p className="text-xs text-gray-300">{revision && `Revisão ${revision} · `}<CommunicationTime at={startTime} /></p>}
-      <CommunicationSummary title={communicationKindTitle(kind)}
-        states={{ whatsapp: whatsappOmission ? "skipped" : whatsapp, sms, email }}
+      <CommunicationSummary title={communicationKindTitle(kind)} registeredOnly={registeredOnly}
+        states={{ whatsapp: whatsappOmission ? "skipped" : registeredOnly ? null : whatsapp, sms, email }}
         reasons={{
           whatsapp: whatsappOmission && omissionLabels[whatsappOmission],
           sms: smsOmission,
