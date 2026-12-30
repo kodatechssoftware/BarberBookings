@@ -2,7 +2,7 @@ import { clearMoveFeedback, showMoveFeedback } from "./move-feedback";
 import { toast } from "@/hooks/use-toast";
 import type { createMoveSlots } from "./agenda-move-slots";
 import { useEffect, useRef, useState, type TouchEvent as ReactTouch } from "react";
-import { createPortal } from "react-dom";
+import { createPortal, flushSync } from "react-dom";
 import { format, parseISO } from "date-fns";
 import type { WeeklyAgendaAppointment as Row } from "./WeeklyAgenda";
 
@@ -25,9 +25,6 @@ export function useTouchMove(interval: number, name: (id: number) => string,
     cleanup.current?.();
     if (event.touches.length !== 1) return;
     const { clientX: x, clientY: y, identifier } = event.touches[0];
-    const card = event.currentTarget.getBoundingClientRect();
-    const fraction = Math.max(0, Math.min(1, (y - card.top) / Math.max(1, card.height)));
-    const grab = fraction * row.durationMinutes / interval * rowHeight;
     const date = parseISO(row.startTime);
     const controller = new AbortController();
     let targets: Set<string> | undefined;
@@ -47,26 +44,32 @@ export function useTouchMove(interval: number, name: (id: number) => string,
       frame = requestAnimationFrame(tick);
     }, 420);
 
-    function locate(scroll: boolean) {
+    function locate() {
       const el = ruler.current;
       if (!el) return null;
       const rect = el.getBoundingClientRect();
+      const height = el.clientHeight;
       if (!positioned) {
-        el.scrollTop = origin / interval * rowHeight + grab - Math.min(Math.max(0, y - rect.top - el.clientTop), rect.height);
+        el.scrollTop = (Math.floor(origin / interval) + 0.5) * rowHeight - Math.min(Math.max(0, y - rect.top - el.clientTop), height);
         positioned = true;
       }
       const offset = top - rect.top - el.clientTop;
-      if (left < rect.left || left > rect.right || offset < 0 || offset >= rect.height) return null;
-      if (scroll && moved && Math.abs(top - y) > 8) {
+      if (left < rect.left || left >= rect.right || offset < 0 || offset >= height) return null;
+      if (moved && Math.abs(top - y) > 8) {
         if (offset < 52) el.scrollTop -= Math.ceil((52 - offset) / 7);
-        if (offset > rect.height - 52) el.scrollTop += Math.ceil((offset - rect.height + 52) / 7);
+        if (offset > height - 52) el.scrollTop += Math.ceil((offset - height + 52) / 7);
       }
-      const value = Math.round((el.scrollTop + offset - grab) / rowHeight) * interval;
+      // Each row is a start time. Duration only affects eligibility and the ghost height.
+      const value = Math.floor((el.scrollTop + offset) / rowHeight) * interval;
       return targets?.has([day, value, row.barberId].join("/")) ? value : null;
     }
     function tick() {
-      const next = locate(true);
-      if (candidate !== next) { candidate = next; setMinute(next); }
+      const next = locate();
+      if (candidate !== next) {
+        candidate = next;
+        // Commit the preview in the same frame as the scroll, only on changes of row.
+        flushSync(() => setMinute(next));
+      }
       frame = requestAnimationFrame(tick);
     }
     function move(e: TouchEvent) {
@@ -81,12 +84,17 @@ export function useTouchMove(interval: number, name: (id: number) => string,
     function end(e: TouchEvent) {
       if (dragging && e.cancelable) e.preventDefault();
       const last = e.changedTouches[0];
-      if (last) { left = last.clientX; top = last.clientY; }
-      const result = dragging && moved && last?.identifier === identifier ? locate(false) : null;
-      const rect = ruler.current?.getBoundingClientRect();
+      const el = ruler.current;
+      const rect = el?.getBoundingClientRect();
+      const inside = el && rect && last && last.clientX >= rect.left && last.clientX < rect.right &&
+        last.clientY >= rect.top + el.clientTop && last.clientY < rect.top + el.clientTop + el.clientHeight;
+      // Never pick a new time from touchend. Lifting a finger can shift its reported
+      // position slightly. Reject a jump to another row before its preview was painted.
+      const matchesPreview = inside && candidate !== null && (Math.abs(last.clientY - top) <= 8 ||
+        Math.floor((el.scrollTop + last.clientY - rect.top - el.clientTop) / rowHeight) * interval === candidate);
+      const result = dragging && moved && last?.identifier === identifier && matchesPreview ? candidate : null;
       const invalidDrop = dragging && moved && result === null;
-      const missed = invalidDrop && rect &&
-        left >= rect.left && left < rect.right && top >= rect.top && top < rect.bottom;
+      const missed = invalidDrop && inside;
       cancel();
       if (missed) showMoveFeedback("Marcação não movida", "Escolha uma hora destacada ou use Mover marcação.");
       else if (invalidDrop) showMoveFeedback("Movimento cancelado");
@@ -134,7 +142,7 @@ export function useTouchMove(interval: number, name: (id: number) => string,
             {minute === null ? (valid === null ? "A verificar horários…" : valid.size ? "Mover marcação" : "Sem vagas neste dia") : clock(minute) + "–" + clock(minute + active.durationMinutes)} · {active.durationMinutes} min
           </p>
         </div>
-        <div ref={ruler} className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-card">
+        <div ref={ruler} className="relative min-h-0 flex-1 overflow-hidden rounded-xl border bg-card [overflow-anchor:none]">
           {Array.from({ length: 1440 / interval }, (_, i) =>
             <div key={i} style={{ height: rowHeight }} data-valid-start={valid?.has([format(parseISO(active.startTime), "yyyy-MM-dd"), i * interval, active.barberId].join("/")) || undefined}
               className="border-b border-border/50 border-l-4 border-l-transparent px-3 pt-1 text-left text-sm tabular-nums data-[valid-start=true]:border-l-primary data-[valid-start=true]:bg-primary/15 data-[valid-start=true]:font-semibold">{clock(i * interval)}</div>)}

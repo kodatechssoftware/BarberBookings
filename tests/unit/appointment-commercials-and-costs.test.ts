@@ -225,6 +225,6 @@ test("operational appointment routes preserve internal costs without exposing or
   assert.match(routes, /parsed\.internalCosts === undefined \? storage\.getAppointmentInternalCosts/);
   assert.match(routes, /appointmentResponses\(req, locationId/);
   assert.match(details, /canManageInternalCosts && appointmentInternalCosts\.length > 0/);
-  assert.match(details, /canManageInternalCosts \? \{ internalCosts: internalCostsPayload \} : \{\}/);
+  assert.match(details, /!isRecurring && canManageInternalCosts \? \{ extras: extrasPayload, internalCosts: internalCostsPayload \} : \{\}/);
   assert.match(hooks, /internalCosts === undefined \? \{\} : \{ internalCosts \}/);
 });

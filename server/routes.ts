@@ -318,6 +318,7 @@ import {
   toConsultationAppointmentRequest,
   toConsultationProfessional,
   toOperationalAppointment,
+  toAdminOperationalAppointment,
   toOperationalProfessional,
   requireAllGlobalCapabilities,
   requireAnyCapabilityAtLocation,
@@ -3012,7 +3013,7 @@ export async function registerRoutes(
     appointments: T[],
   ) => {
     if (canManageInternalCosts(req, locationId)) return attachAppointmentExtras(appointments);
-    return (await attachCommercialAppointmentExtras(appointments)).map(toOperationalAppointment);
+    return (await attachCommercialAppointmentExtras(appointments)).map(toAdminOperationalAppointment);
   };
   const requireManagementAuth = (req: Request, res: Response, next: NextFunction) => authRuntimeMode === "canonical"
     ? requireAuth(req, res, next)
@@ -6987,7 +6988,7 @@ export async function registerRoutes(
           canManage: canManageCanonicalAppointment(appointment),
         };
         return usesBeautyV2OperationalProfile
-          ? toOperationalAppointment(responseAppointment)
+          ? toAdminOperationalAppointment(responseAppointment)
           : responseAppointment;
       }));
     }
@@ -7019,7 +7020,7 @@ export async function registerRoutes(
       if (canViewCustomer) {
         const responseAppointment = { ...ownAppointmentsById.get(appointment.id)!, canManage };
         return usesBeautyV2OperationalProfile
-          ? toOperationalAppointment(responseAppointment)
+          ? toAdminOperationalAppointment(responseAppointment)
           : responseAppointment;
       }
 

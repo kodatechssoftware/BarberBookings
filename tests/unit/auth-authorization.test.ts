@@ -13,6 +13,7 @@ import {
   toConsultationAppointmentRequest,
   toConsultationProfessional,
   toOperationalAppointment,
+  toAdminOperationalAppointment,
   toOperationalProfessional,
 } from "../../server/auth-authorization";
 import { canUseRuntimeCapability } from "../../client/src/lib/auth-capabilities";
@@ -21,6 +22,25 @@ const locationA = 10;
 const locationB = 20;
 const professionalA = 101;
 const professionalB = 202;
+
+test("agenda and mutation responses preserve the edit revision without widening the public projection", () => {
+  const row = {
+    id: 8, barberId: professionalA, editRevision: 37, notificationRevision: 2, rescheduleRevision: 5,
+    seriesId: "series-qa", servicePriceCentsSnapshot: 1250,
+    cancelToken: "omitted", internalCosts: [{ unitCostCentsSnapshot: 123 }], commissionPercentSnapshot: 3500,
+  };
+  const publicView = toOperationalAppointment(row);
+  const adminView = toAdminOperationalAppointment(row);
+  assert.equal("editRevision" in publicView, false);
+  assert.deepEqual(adminView, { ...publicView, editRevision: 37 });
+  assert.equal(adminView.servicePriceCentsSnapshot, 1250);
+  assert.equal(adminView.seriesId, row.seriesId);
+  assert.equal(adminView.notificationRevision, 2);
+  assert.equal(adminView.rescheduleRevision, 5);
+  for (const field of ["cancelToken", "internalCosts", "commissionPercentSnapshot"]) {
+    assert.equal(field in adminView, false);
+  }
+});
 
 test("operational DTOs expose booking data but fail closed for financial and credential fields", () => {
   const appointment = toOperationalAppointment({

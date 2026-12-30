@@ -2031,7 +2031,7 @@ export default function Admin() {
     setActiveTab("appointment-requests");
     setNotificationRequestId(item.requestId);
   };
-  const { data: allAvailabilityRows } = useBarberAvailability({ enabled: user?.authorized === true, includeSpecialHours: true });
+  const { data: allAvailabilityRows, isError: isAvailabilityError } = useBarberAvailability({ enabled: user?.authorized === true, includeSpecialHours: true });
   const { data: shopAvailabilityRows, isError: isShopAvailabilityError } = useShopAvailability({ includeSpecialHours: true });
   const { data: dashboardData, isLoading: isLoadingDashboard } = useQuery<DashboardData>({
     queryKey: ["/api/admin/dashboard", dashboardDays, dashboardBarberFilter, user?.role, user?.professionalId ?? user?.id, { locationId: activeLocationId }],
@@ -2919,9 +2919,24 @@ export default function Admin() {
       || (!canManageTeamAppointments && (appointment.barberId !== operationalProfessionalId ||
         (barberId != null && barberId !== appointment.barberId)))) return;
     if (appointment.locationId && activeLocationId && appointment.locationId !== activeLocationId) return;
-    setSelectedAppointment(null);
     if (!canManageTeamAppointments && appointment.serviceSegments?.some(s => s.barberId !== operationalProfessionalId)) return;
+    setSelectedAppointment(null);
     setMove({ appointment: moveSource(appointment, services), date, time, barberId: barberId ?? appointment.barberId });
+  };
+
+  const moveFromDetails = (appointment: AdminAppointment) => {
+    const position = selectedAppointment?.multiServiceSegmentPosition;
+    if (position == null) return handleMoveAppointment(appointment);
+    // Keep details and edits on the whole appointment. Only the move destination
+    // belongs to the service selected in the agenda, even after a refresh.
+    const segmentId = selectedAppointment?.serviceSegments?.find(s => s.position === position)?.id;
+    const source = agendaDisplayAppointmentList.find(row => row.id === appointment.id
+      && row.multiServiceSegmentPosition === position && row.serviceSegments?.[position]?.id === segmentId);
+    if (!source || segmentId == null || source.editRevision !== appointment.editRevision) {
+      toast({ title: "Reabra a marcação na Agenda para confirmar o serviço.", variant: "destructive" });
+      return;
+    }
+    handleMoveAppointment(source);
   };
 
   const handleCreateBarberInvite = async (barber: any) => {
@@ -4905,7 +4920,7 @@ export default function Admin() {
             showMoveFeedback("Marcação movida");
           }} />}
         <AppointmentDetailsDialog
-          onMove={handleMoveAppointment}
+          onMove={moveFromDetails}
           appointment={selectedAppointmentDetails}
           open={!!selectedAppointmentDetails}
           onOpenChange={(open) => {
@@ -4913,8 +4928,12 @@ export default function Admin() {
           }}
           barbers={barbers}
           services={services}
-          availabilityRows={(allAvailabilityRows as AvailabilityRow[] | undefined) ?? []}
-          shopAvailabilityRows={(shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? []}
+          availabilityRows={allAvailabilityRows as AvailabilityRow[] | undefined}
+          shopAvailabilityRows={shopAvailabilityRows as ShopAvailabilityRow[] | undefined}
+          canReassign={canManageTeamAppointments}
+          calendarBlocks={agendaActive ? [...(agendaBlocksQuery.data ?? []), ...(pendingReservations.data ?? [])] : []}
+          availabilityFailed={isAvailabilityError || isShopAvailabilityError || isBarbersError || isServicesError
+            || (agendaActive && (agendaBlocksQuery.isError || (canViewAppointmentRequests && pendingReservations.isError)))}
           bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
           toast={toast}
           getBarberName={getBarberName}
@@ -5284,9 +5303,10 @@ export default function Admin() {
               slotInterval={bookingSlotIntervalMinutes}
               ownBarberId={operationalProfessionalId ?? undefined}
               onMoveAppointment={handleMoveAppointment}
-              onSelectAppointment={(appointment) => setSelectedAppointment(
-                agendaAppointmentList.find((candidate) => candidate.id === appointment.id) ?? appointment,
-              )}
+              onSelectAppointment={(appointment) => {
+                const complete = agendaAppointmentList.find((row) => row.id === appointment.id) ?? appointment;
+                setSelectedAppointment({ ...complete, multiServiceSegmentPosition: appointment.multiServiceSegmentPosition });
+              }}
               getStatusLabel={getStatusLabel}
             />
 

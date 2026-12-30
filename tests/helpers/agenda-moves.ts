@@ -194,6 +194,7 @@ export async function exerciseAgendaMoves({ page, db, main, other, professional,
   const dialog=page.getByRole("dialog",{name:"Mover marcação"});
   await dialog.getByText(/Envios automáticos suspensos/).waitFor();
   assert.match(await dialog.innerText(),/11:30–12:15/);
+  assert.match(await dialog.innerText(),/Novo horário e profissional/);
   await snap(page,engine+"-desktop-confirmar");
   await dialog.getByRole("button",{name:"Cancelar",exact:true}).click();
   await dialog.waitFor({state:"hidden"});
@@ -205,7 +206,40 @@ export async function exerciseAgendaMoves({ page, db, main, other, professional,
   await dialog.getByText(/Envios automáticos suspensos/).waitFor();
   await page.keyboard.press("Escape");
   await dialog.waitFor({state:"hidden"});
-  console.log("PASS",engine,"desktop drag, keyboard and cancel");
+  // Either fixture could have won the earlier race for 16:00.
+  const original = (await db.query("SELECT * FROM appointments WHERE id=$1",[extra.id])).rows[0];
+  await grid.getByRole("button",{name:/Luís Costa/}).click();
+  await page.getByRole("button",{name:"Editar",exact:true}).click();
+  const edit = page.getByRole("dialog",{name:"Editar marcação",exact:true});
+  const professionalField = edit.getByRole("combobox",{name:/^Barbeiro$|^Profissional$/i});
+  const save = edit.getByRole("button",{name:"Guardar alterações"});
+  await professionalField.click();
+  await page.getByRole("option",{name:"Miguel",exact:true}).click();
+  await edit.getByLabel("Hora",{exact:true}).click();
+  await page.getByRole("option",{name:/^17[:h]00$/}).click();
+  // Miguel is blocked but Rui is free. Do not silently change the professional.
+  await edit.getByRole("status").filter({hasText:/disponível|disponíveis/i}).first().waitFor();
+  assert.match(await professionalField.innerText(),/Miguel/);
+  assert.equal(await save.isDisabled(),true);
+  await snap(page,engine+"-editor");
+  await professionalField.click();
+  await page.getByRole("option",{name:"Rui",exact:true}).click();
+  assert.equal(await save.isEnabled(),true);
+  if (engine === "webkit") {
+    await edit.getByLabel("Hora",{exact:true}).click();
+    await page.getByRole("option",{name:/^11[:h]30$/}).click();
+    await professionalField.click();
+    await page.getByRole("option",{name:"Miguel",exact:true}).click();
+    await save.click();
+    await edit.waitFor({state:"hidden"});
+  } else await page.keyboard.press("Escape");
+  const edited = (await db.query("SELECT * FROM appointments WHERE id=$1",[extra.id])).rows[0];
+  assert.equal(edited.edit_revision,original.edit_revision + Number(engine==="webkit"));
+  assert.equal(edited.barber_id,engine==="webkit"?second:professional);
+  assert.equal(edited.start_time.toISOString(),engine==="webkit" ? at("11:30") : original.start_time.toISOString());
+  assert.equal(edited.duration_minutes,45);
+  assert.equal(edited.service_price_cents_snapshot,1700);
+  console.log("PASS",engine,"desktop drag, keyboard, professional change, blocked edit and cancel");
   }
   await desktop(page,"chromium");
   for (const engine of ["chromium","webkit"]) {
@@ -262,16 +296,42 @@ export async function exerciseAgendaMoves({ page, db, main, other, professional,
       await ruler.waitFor({state:"detached"});
       assert.equal(await phone.getByRole("dialog").count(),0);
       console.log("PASS",engine,"edge scroll and touch cancellation");
-      await touch("touchStart",y);
+      const afterScroll = (await item.boundingBox())!;
+      await touch("touchStart",afterScroll.y + afterScroll.height * 0.85);
       await phone.getByTestId("move-ruler").waitFor();
       await ruler.locator('[data-valid-start]').first().waitFor({state:"attached"});
       assert.equal(await ruler.locator('[data-valid-start]').filter({hasText:"12:30"}).count(),0);
-      await touch("touchMove",y+95);
-      await phone.waitForTimeout(140);
+      const initialTop = await list.evaluate(el=>el.scrollTop);
+      const requests: string[] = [];
+      const record = (request: import("playwright").Request) => {
+        const path = new URL(request.url()).pathname;
+        if (path.endsWith("/move-busy") || path.endsWith("/move-preview") || request.method()==="PATCH") requests.push(path);
+      };
+      phone.on("request", record);
+      await touch("touchMove",bounds.y+bounds.height-16);
+      await phone.waitForFunction(top=>document.querySelector("[data-testid=move-ruler] .overflow-hidden")!.scrollTop >= top+55, initialTop);
+      // Stop edge scrolling, then target the centre of a visible, valid start row.
+      await touch("touchMove",bounds.y+bounds.height/2);
+      const target = await list.evaluate(el=>{
+        const {top,height}=el.getBoundingClientRect();
+        const rows=Array.from(el.querySelectorAll("[data-valid-start]"),row=>{
+          const box=row.getBoundingClientRect();
+          return {time:row.textContent!, y:box.y+box.height/2, distance:Math.abs(box.y+box.height/2-top-height/2)};
+        });
+        return rows.filter(r=>r.distance<height/2-60).sort((a,b)=>a.distance-b.distance)[0];
+      });
+      assert.ok(target);
+      await touch("touchMove", target.y);
+      await ruler.locator("p").filter({hasText:target.time+"–"}).waitFor();
+      const ghost = (await list.locator(".absolute").boundingBox())!;
+      assert.ok(Math.abs(ghost.y+24-target.y)<=1 && Math.abs(ghost.height-72)<=1);
+      phone.off("request",record);
+      assert.deepEqual(requests,[]);
       await snap(phone,engine+"-arrastar");
-      await touch("touchEnd",y+95);
+      await touch("touchEnd",target.y+2);
       const panel=phone.getByRole("dialog",{name:"Mover marcação"});
       await panel.getByText(/Envios automáticos suspensos/).waitFor();
+      assert.ok((await panel.innerText()).includes(target.time+"–"));
       await snap(phone,engine+"-confirmar");
       assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth));
       if(engine==="webkit") {
@@ -288,4 +348,35 @@ export async function exerciseAgendaMoves({ page, db, main, other, professional,
   console.log("checking final appointment and outbox");
   assert.equal((await db.query("SELECT edit_revision FROM appointments WHERE id=$1",[demo.id])).rows[0].edit_revision,1);
   assert.equal((await db.query("SELECT count(*)::int n FROM appointment_notification_events WHERE appointment_id=$1",[demo.id])).rows[0].n,1);
+  // Selecting the second service keeps its professional and the original appointment ID.
+  const dayAfter = new Date(date);
+  dayAfter.setUTCDate(dayAfter.getUTCDate()+1);
+  const nextKey = dayAfter.toISOString().slice(0,10);
+  const otherService = (await db.query("INSERT INTO services(name,description,price,duration,is_visible) VALUES('Acabamento QA','QA',1200,30,true) RETURNING id")).rows[0].id;
+  await db.query("INSERT INTO service_locations(service_id,location_id,is_active) VALUES($1,$2,true)", [otherService, main]);
+  await db.query("INSERT INTO barber_services(barber_id,service_id,location_id) VALUES($1,$2,$3)", [second, otherService, main]);
+  await db.query("INSERT INTO business_feature_settings(feature_name,location_id,enabled) VALUES('multiServiceAppointments',$1,true) ON CONFLICT (feature_name,location_id) WHERE location_id IS NOT NULL DO UPDATE SET enabled=true",[main]);
+  const {createMultiServiceAppointmentWithPool} = await import("../../server/multi-service-appointment-engine");
+  const pair = await createMultiServiceAppointmentWithPool(db, {
+    locationId:main, startTime:calendarTimeInTimeZone(dayAfter,"09:00","Europe/Lisbon").toISOString(),
+    customerName:"Exemplo Combinado",customerPhone:"+351910000001",customerEmail:null,cancelToken:randomUUID(),
+    services:[{serviceId:service,barberId:professional},{serviceId:otherService,barberId:second}],
+  },{masterEnabled:true,businessVertical:"beauty"});
+  assert.equal(pair.segments.length,2);
+  await open(page);
+  await page.getByTestId("weekly-agenda-day-"+nextKey).click();
+  await page.getByTestId("day-agenda-grid").getByRole("button",{name:/Exemplo Combinado.*Serviço 2 de 2/}).click();
+  await page.getByRole("button",{name:"Mover marcação"}).click();
+  const move = page.getByRole("dialog",{name:"Mover marcação"});
+  assert.match(await move.getByLabel("Profissional de destino").innerText(),/Miguel/);
+  assert.match(await move.innerText(),/Acabamento QA/);
+  const preview = page.waitForRequest(r => r.url().endsWith("/move-preview"));
+  await move.getByLabel("Nova hora",{exact:true}).fill("10:30");
+  const request = await preview;
+  assert.ok(request.url().endsWith("/appointments/"+pair.appointment.id+"/move-preview"));
+  assert.deepEqual(request.postDataJSON().segmentBarberIds,[professional,second]);
+  assert.equal(request.postDataJSON().startTime, calendarTimeInTimeZone(dayAfter,"10:00","Europe/Lisbon").toISOString());
+  await snap(page,"segundo-servico");
+  await move.getByRole("button",{name:"Cancelar",exact:true}).click();
+  console.log("PASS second segment, same parent, original assignments, offset and cancel");
 }

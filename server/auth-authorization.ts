@@ -263,6 +263,11 @@ export function toOperationalAppointment<T extends Record<string, unknown>>(
   };
 }
 
+// Only authenticated agenda and mutation responses need the optimistic edit revision.
+export function toAdminOperationalAppointment<T extends Record<string, unknown>>(appointment: T) {
+  return { ...toOperationalAppointment(appointment), editRevision: appointment.editRevision };
+}
+
 /** Read-only request DTO: no customer contacts, tokens or delivery errors. */
 export function toConsultationAppointmentRequest<T extends Record<string, unknown>>(
   request: T,

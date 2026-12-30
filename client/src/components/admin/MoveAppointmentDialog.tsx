@@ -1,4 +1,5 @@
 import { applySavedAppointments } from "@/lib/appointment-cache";
+import { showMoveFeedback } from "./move-feedback";
 import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { format, parseISO } from "date-fns";
@@ -49,6 +50,11 @@ export function MoveAppointmentDialog({ draft, barbers, service, canReassign, in
   const start = day && time ? calendarTimeInTimeZone(parseISO(day), time, timeZone) : null;
   const first = start && new Date(+start - offset);
   const unchanged = !!start && +start === +previous && row.barberId === barberId;
+  const timeChanged = !!start && Number.isFinite(+start) && +start !== +previous;
+  const professionalChanged = row.barberId !== barberId;
+  const change = timeChanged
+    ? professionalChanged ? "Novo horário e profissional" : "Novo horário"
+    : professionalChanged ? "Novo profissional" : "Destino";
   const issue = !start || !Number.isFinite(+start) || clock(start) !== time ? "Escolha uma data e hora válidas."
     : unchanged ? "Escolha um horário ou profissional diferente."
     : !first || +first <= Date.now() ? "Escolha um horário futuro."
@@ -72,7 +78,13 @@ export function MoveAppointmentDialog({ draft, barbers, service, canReassign, in
     setSaving(true);
     try {
       const response = await apiRequest("PATCH", endpoint, { ...payload, intent: "move" }, { headers });
-      applySavedAppointments(cache, [await response.json()], timeZone);
+      const saved = await response.json();
+      if (saved.unchanged || saved.reused) {
+        onClose();
+        showMoveFeedback("Marcação sem alterações");
+        return;
+      }
+      applySavedAppointments(cache, [saved], timeZone);
       void refresh();
       void cache.invalidateQueries({ queryKey: ["/api/appointments/public"] });
       void cache.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] });
@@ -91,15 +103,16 @@ export function MoveAppointmentDialog({ draft, barbers, service, canReassign, in
         <DialogTitle ref={heading} tabIndex={-1} className="outline-none">Mover marcação</DialogTitle>
         <DialogDescription className="break-words">{row.customerName} · {anchor?.serviceNameSnapshot ?? service} · {duration} min</DialogDescription>
       </DialogHeader>
-      <div className="grid gap-2 text-sm sm:grid-cols-2">
-        <div className="rounded-lg border p-3"><strong>Atual</strong><p>{range(previous)}</p><p>{name(row.barberId)}</p></div>
-        <div className="rounded-lg border border-primary/60 bg-primary/10 p-3" aria-live="polite">
-          <strong className="text-primary">Novo horário</strong>
-          <p>{start && Number.isFinite(+start) ? range(start) : "Por escolher"}</p><p>{name(barberId)}</p>
+      <div className="grid min-w-0 gap-2 text-sm tabular-nums [overflow-wrap:anywhere] sm:grid-cols-2">
+        <div className="rounded-lg border p-2.5"><strong>Marcação atual</strong><p>{range(previous)}</p><p>{name(row.barberId)}</p></div>
+        <div className="rounded-lg border border-primary/60 bg-primary/10 p-2.5" aria-live="polite">
+          <strong className="text-primary">{change}</strong>
+          <p className={timeChanged ? "font-semibold" : undefined}>{start && Number.isFinite(+start) ? range(start) : "Por escolher"}</p>
+          <p className={professionalChanged ? "font-semibold" : undefined}>{name(barberId)}</p>
         </div>
       </div>
       {anchor && <div className="space-y-2 text-sm">
-        <p>Move toda a marcação, mantendo os intervalos. A escolha de profissional aplica-se apenas a {anchor.serviceNameSnapshot}.</p>
+        <p>{timeChanged ? "Todos os serviços mudam de horário, mantendo os intervalos." : "Os horários dos serviços mantêm-se."} A escolha de profissional aplica-se apenas a {anchor.serviceNameSnapshot}.</p>
         {segments.map((s, i) => {
           const before = parseISO(s.startTime);
           const after = start && Number.isFinite(+start) ? new Date(+before + (+start - +previous)) : null;

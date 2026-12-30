@@ -79,6 +79,11 @@ test("multi-service PostgreSQL engine is atomic, concurrent and legacy-compatibl
       "0023_beauty_v2_feature_settings.sql",
       "0024_multi_service_appointment_engine.sql",
       "0026_parallel_service_scheduling.sql",
+      // Availability now accounts for agenda blocks, special hours and live request holds.
+      "0046_agenda_blocks.sql",
+      "0047_agenda_special_hours.sql",
+      "0048_beauty_pending_request_reservations.sql",
+      "0050_appointment_edit_revision.sql",
     ]) {
       await copyFile(path.resolve("migrations", migration), path.join(migrationsDirectory, migration));
     }
