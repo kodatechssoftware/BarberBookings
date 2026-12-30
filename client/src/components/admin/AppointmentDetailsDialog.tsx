@@ -1,6 +1,8 @@
 import { applySavedAppointments } from "@/lib/appointment-cache";
 import { confirmDiscard } from "@/hooks/use-discard-guard";
 import { ScheduleField } from "@/components/ui/schedule-field";
+import type { AgendaBlock } from "@shared/agenda-blocks";
+import { getEffectiveAppointmentDurationMinutes } from "@shared/appointment-service-terms";
 import { isLegacyAgendaBlock } from "@shared/legacy-agenda-block";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { addDays, format, parseISO } from "date-fns";
@@ -36,6 +38,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 import {
+  calendarTimeInTimeZone,
+  dateKeyInTimeZone,
   canBarberPerformService,
   getEffectivePeriodsForBarber,
   timeToMinutes,
@@ -68,6 +72,7 @@ type AdminAppointment = {
   id: number;
   locationId?: number;
   notificationRevision?: number;
+  seriesId?: string | null;
   barberId: number;
   serviceId: number | null;
   startTime: string;
@@ -97,6 +102,7 @@ type ServiceListItem = {
   name: string;
   duration?: number;
   price?: number;
+  isActive?: boolean | null;
   isVisible?: boolean | null;
 };
 
@@ -127,12 +133,20 @@ function appointmentExtraSelections(appointment: AdminAppointment): AppointmentE
     }));
 }
 
+type EditContext = {
+  canReassign: boolean;
+  calendarBlocks?: AgendaBlock[];
+  timeZone: string;
+  availabilityError: boolean;
+};
+
 function EditAppointmentDialog({
   appointment,
   barbers,
   services,
   availabilityRows,
   shopAvailabilityRows,
+  editContext,
   bookingSlotIntervalMinutes,
   toast,
   disabled = false,
@@ -143,17 +157,23 @@ function EditAppointmentDialog({
   services?: ServiceListItem[];
   availabilityRows?: AvailabilityRow[];
   shopAvailabilityRows?: ShopAvailabilityRow[];
+  editContext: EditContext;
   bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
   toast: ReturnType<typeof useToast>["toast"];
   disabled?: boolean;
   locationLogoUrl?: string | null;
 }) {
+  const { canReassign, calendarBlocks, availabilityError, timeZone } = editContext;
+  const isRecurring = Boolean(appointment.seriesId);
   const isCustomAppointment = appointment.serviceId === null
     && appointment.serviceNameSnapshot != null
     && appointment.servicePriceCentsSnapshot != null;
   const [open, setOpen] = useState(false);
-  const [dateValue, setDateValue] = useState(format(parseISO(appointment.startTime), "yyyy-MM-dd"));
-  const [timeValue, setTimeValue] = useState(format(parseISO(appointment.startTime), "HH:mm"));
+  const originalStart = parseISO(appointment.startTime);
+  const originalDate = dateKeyInTimeZone(originalStart, timeZone);
+  const originalTime = originalStart.toLocaleTimeString("pt-PT", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const [dateValue, setDateValue] = useState(originalDate);
+  const [timeValue, setTimeValue] = useState(originalTime);
   const [barberId, setBarberId] = useState(String(appointment.barberId));
   const [serviceId, setServiceId] = useState(
     isCustomAppointment ? "custom" : appointment.serviceId ? String(appointment.serviceId) : "none",
@@ -171,42 +191,46 @@ function EditAppointmentDialog({
   const [isSaving, setIsSaving] = useState(false);
   const isSavingRef = useRef(false);
   const { data: extraDefinitions = [], isLoading: isLoadingExtras } = useExtras({
-    enabled: open,
+    enabled: open && !isRecurring,
     locationId: appointment.locationId,
   });
-  const originalTime = format(parseISO(appointment.startTime), "HH:mm");
   const timeOptions = useMemo(() => createAppointmentTimeOptions({
     currentTime: originalTime,
     intervalMinutes: bookingSlotIntervalMinutes,
   }), [bookingSlotIntervalMinutes, originalTime]);
-  const serviceList = (services || []).filter((service) =>
-    service.isVisible !== false || service.id === appointment.serviceId,
-  );
   const activeBarbers = (barbers || []).filter((barber) =>
-    barber.isVisible !== false || barber.id === appointment.barberId,
+    barber.id === appointment.barberId || (canReassign && barber.isVisible !== false),
   );
+  const serviceList = (services || []).filter((service) => service.id === appointment.serviceId ||
+    (service.isVisible !== false && service.isActive !== false &&
+      activeBarbers.some((barber) => canBarberPerformService(barber, service.id))));
+  const durations = useMemo(() => new Map((services ?? []).map(service => [service.id, service.duration ?? 30])), [services]);
+  const originalDuration = getEffectiveAppointmentDurationMinutes(appointment, durations);
   const selectedService = serviceId === "none" || serviceId === "custom"
     ? null
     : serviceList.find((service) => String(service.id) === serviceId) || null;
   const parsedCustomDuration = Number(customDuration);
   const selectedDuration = serviceId === "custom"
     ? Number.isInteger(parsedCustomDuration) && parsedCustomDuration > 0 ? parsedCustomDuration : 30
-    : selectedService?.duration || appointment.durationMinutes || 30;
+    : selectedService && selectedService.id !== appointment.serviceId ? selectedService.duration || 30 : originalDuration;
   const editDate = parseISO(dateValue);
   const hasEditDate = !Number.isNaN(editDate.getTime());
-  const { data: dayAppointments } = useAppointments({
+  const { data: dayAppointments, isError: dayError } = useAppointments({
     enabled: open && hasEditDate,
     locationId: appointment.locationId,
     startDate: hasEditDate ? format(addDays(editDate, -1), "yyyy-MM-dd") : undefined,
     endDate: hasEditDate ? format(addDays(editDate, 1), "yyyy-MM-dd") : undefined,
   });
-  const requestedStartTime = useMemo(() => new Date(`${dateValue}T${timeValue}`), [dateValue, timeValue]);
+  const requestedStartTime = hasEditDate && timeValue
+    ? calendarTimeInTimeZone(editDate, timeValue, timeZone)
+    : new Date(NaN);
+  const schedulesReady = !!(availabilityRows && shopAvailabilityRows && barbers && services && dayAppointments);
+  const checkingFailed = availabilityError || dayError;
   const availableBarbers = useMemo(() => {
-    if (Number.isNaN(requestedStartTime.getTime())) return [];
+    if (!open || checkingFailed || !schedulesReady || Number.isNaN(requestedStartTime.getTime())) return [];
 
     const requestedEndTime = new Date(requestedStartTime.getTime() + selectedDuration * 60000);
     if (!dayAppointments) return [];
-    const appointmentList = dayAppointments;
 
     return activeBarbers.filter((barber) => {
       if (!canBarberPerformService(barber, selectedService?.id ?? null)) return false;
@@ -214,26 +238,38 @@ function EditAppointmentDialog({
       const startMinutes = timeToMinutes(timeValue);
       const fitsSchedule = getEffectivePeriodsForBarber({
         barberId: barber.id,
-        dayOfWeek: requestedStartTime.getDay(),
+        dayOfWeek: editDate.getDay(),
         dateKey: dateValue,
         shopAvailabilityRows: shopAvailabilityRows ?? [],
         availabilityRows: availabilityRows ?? [],
       }).some((period) => startMinutes >= period.start && startMinutes + selectedDuration <= period.end);
       if (!fitsSchedule && !allowOutsideHours) return false;
 
-      return !appointmentList.some((candidate) => {
+      if (calendarBlocks?.some(block =>
+        (block.barberId == null || block.barberId === barber.id) &&
+        Date.parse(block.startTime) < +requestedEndTime && Date.parse(block.endTime) > +requestedStartTime,
+      )) return false;
+
+      return !dayAppointments.some((candidate) => {
         if (candidate.id === appointment.id) return false;
         if (candidate.barberId !== barber.id) return false;
         if (candidate.status !== "booked") return false;
 
         const candidateStart = parseISO(candidate.startTime);
-        const candidateDuration = candidate.durationMinutes || 30;
+        const candidateDuration = getEffectiveAppointmentDurationMinutes(candidate, durations);
         const candidateEnd = new Date(candidateStart.getTime() + candidateDuration * 60000);
         return requestedStartTime < candidateEnd && requestedEndTime > candidateStart;
       });
     });
   }, [
     activeBarbers,
+    calendarBlocks,
+    checkingFailed,
+    schedulesReady,
+    durations,
+    open,
+    editDate,
+    dateValue,
     allowOutsideHours,
     appointment.id,
     dayAppointments,
@@ -245,17 +281,24 @@ function EditAppointmentDialog({
     timeValue,
   ]);
   const selectedBarber = activeBarbers.find((barber) => String(barber.id) === barberId);
-  const compatibleServices = useMemo(
-    () => serviceList.filter((service) => canBarberPerformService(selectedBarber, service.id)),
-    [selectedBarber, serviceList],
-  );
   const canUseNoService = appointment.serviceId === null && !isCustomAppointment;
-  const hasCompatibleService = serviceId !== "none" || canUseNoService;
+  const hasCompatibleService = serviceId === "custom" ? isCustomAppointment && !isRecurring
+    : serviceId === "none" ? canUseNoService
+    : !!selectedService && selectedService.isActive !== false && canBarberPerformService(selectedBarber, selectedService.id);
+  const barberAvailable = availableBarbers.some(barber => String(barber.id) === barberId);
+  const selectionIssue = checkingFailed ? "Não foi possível verificar a disponibilidade. Tente novamente."
+    : !hasEditDate || !timeValue ? "Escolha a data e a hora."
+    : !schedulesReady ? "A verificar a disponibilidade…"
+    : !hasCompatibleService ? "Escolha um serviço e um barbeiro compatíveis."
+    : !barberAvailable ? availableBarbers.length > 0
+      ? "O barbeiro selecionado não está disponível. Escolha outro barbeiro ou horário."
+      : "Não há barbeiros disponíveis para este serviço e horário. Escolha outra hora ou data."
+    : "";
   const selectedStartMinutes = timeToMinutes(timeValue);
   const selectedFitsSchedule = selectedBarber ? getEffectivePeriodsForBarber({
     barberId: selectedBarber.id,
-    dayOfWeek: requestedStartTime.getDay(),
-        dateKey: dateValue,
+    dayOfWeek: editDate.getDay(),
+    dateKey: dateValue,
     shopAvailabilityRows: shopAvailabilityRows ?? [],
     availabilityRows: availabilityRows ?? [],
   }).some((period) =>
@@ -268,7 +311,7 @@ function EditAppointmentDialog({
     && appointment.servicePriceCentsSnapshot != null
     && selectedService?.price != null
     && appointment.servicePriceCentsSnapshot !== selectedService.price;
-  const showExistingPriceTerms = serviceId !== "custom"
+  const showExistingPriceTerms = !isRecurring && serviceId !== "custom"
     && serviceId !== "none"
     && (selectedIsOutsideHours || hasExistingSpecificPrice);
   const existingExtrasByDefinitionId = useMemo(
@@ -296,6 +339,7 @@ function EditAppointmentDialog({
     ]);
   const proposedServicePriceCents = serviceId === "custom" || showExistingPriceTerms
     ? parseAppointmentPriceInput(priceValue)
+    : hasExistingSpecificPrice ? appointment.servicePriceCentsSnapshot
     : selectedService?.price ?? (serviceId === "none" ? 0 : null);
   const proposedExtrasTotalCents = selectedExtras.reduce((total, selection) => {
     const definition = extraDefinitionsById.get(selection.extraId);
@@ -315,30 +359,11 @@ function EditAppointmentDialog({
     ? "Extras (opcional)"
     : `Extras (${selectedExtrasCount} ${selectedExtrasCount === 1 ? "selecionado" : "selecionados"})`;
 
-  useEffect(() => {
-    if (!open) return;
-    if (availableBarbers.length > 0 && !availableBarbers.some((barber) => String(barber.id) === barberId)) {
-      setBarberId(String(availableBarbers[0].id));
-      return;
-    }
-
-    if (serviceId === "none" || serviceId === "custom") {
-      if (!canUseNoService && compatibleServices.length > 0) {
-        if (serviceId !== "custom") setServiceId(String(compatibleServices[0].id));
-      }
-      return;
-    }
-
-    if (!compatibleServices.some((service) => String(service.id) === serviceId)) {
-      setServiceId(compatibleServices[0] ? String(compatibleServices[0].id) : "none");
-    }
-  }, [availableBarbers, barberId, canUseNoService, compatibleServices, open, serviceId]);
-
   const editRevision = useRef(appointment.editRevision);
   const resetForm = () => {
     editRevision.current = appointment.editRevision;
-    setDateValue(format(parseISO(appointment.startTime), "yyyy-MM-dd"));
-    setTimeValue(format(parseISO(appointment.startTime), "HH:mm"));
+    setDateValue(originalDate);
+    setTimeValue(originalTime);
     setBarberId(String(appointment.barberId));
     setServiceId(isCustomAppointment ? "custom" : appointment.serviceId ? String(appointment.serviceId) : "none");
     setCustomServiceName(appointment.serviceNameSnapshot || "");
@@ -357,17 +382,16 @@ function EditAppointmentDialog({
 
   const handleSave = async () => {
     if (isSavingRef.current) return;
-    const newStartTime = new Date(`${dateValue}T${timeValue}`);
+    const newStartTime = requestedStartTime;
     const parsedBarberId = Number(barberId);
     const parsedServiceId = serviceId === "none" || serviceId === "custom" ? null : Number(serviceId);
     const priceCents = parseAppointmentPriceInput(priceValue);
 
-    if (Number.isNaN(newStartTime.getTime()) || !Number.isFinite(parsedBarberId)) {
+    if (Number.isNaN(newStartTime.getTime()) || !Number.isSafeInteger(parsedBarberId) || parsedBarberId <= 0) {
       toast({ title: "Erro", description: "Verifique a data, hora e barbeiro.", variant: "destructive" });
       return;
     }
 
-    const originalDate = format(parseISO(appointment.startTime), "yyyy-MM-dd");
     const startTimeChanged = dateValue !== originalDate || timeValue !== originalTime;
     if (startTimeChanged && !isClockTimeAligned(timeValue, bookingSlotIntervalMinutes)) {
       toast({
@@ -380,8 +404,8 @@ function EditAppointmentDialog({
       return;
     }
 
-    if (!hasCompatibleService) {
-      toast({ title: "Serviço inválido", description: "Escolha um serviço compatível com o barbeiro.", variant: "destructive" });
+    if (selectionIssue) {
+      toast({ title: "Verifique a seleção", description: selectionIssue, variant: "destructive" });
       return;
     }
     if (serviceId === "custom") {
@@ -430,10 +454,12 @@ function EditAppointmentDialog({
         expectedEditRevision: editRevision.current,
         startTime: newStartTime,
         barberId: parsedBarberId,
-        serviceId: parsedServiceId,
-        serviceMode: serviceId === "custom" ? "custom" : "existing",
+        ...(serviceId === "none" ? {} : {
+          serviceId: parsedServiceId,
+          serviceMode: serviceId === "custom" ? "custom" : "existing",
+        }),
         allowOutsideHours: allowOutsideHours && selectedIsOutsideHours,
-        extras: extrasPayload,
+        ...(isRecurring ? {} : { extras: extrasPayload }),
         ...(serviceId === "custom" ? {
           customServiceName: customServiceName.trim(),
           customDurationMinutes: parsedCustomDuration,
@@ -442,7 +468,7 @@ function EditAppointmentDialog({
           servicePriceCents: priceCents,
         } : {}),
       }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
-      applySavedAppointments(queryClient, [await savedResponse.json()]);
+      applySavedAppointments(queryClient, [await savedResponse.json()], timeZone);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["/api/appointments"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/appointments/public"] }),
@@ -509,14 +535,22 @@ function EditAppointmentDialog({
           </div>
           <div className="space-y-2">
             <Label>Barbeiro</Label>
-            <Select value={barberId} onValueChange={setBarberId}>
-              <SelectTrigger aria-label="Barbeiro" className="bg-background border-white/10 text-white"><SelectValue /></SelectTrigger>
+            <Select value={barberId} onValueChange={setBarberId}
+              disabled={!canReassign || isSaving || checkingFailed || !schedulesReady}>
+              <SelectTrigger aria-label="Barbeiro" className="bg-background border-white/10 text-white">
+                <SelectValue placeholder="Escolher barbeiro" />
+              </SelectTrigger>
               <SelectContent className="bg-card border-white/10 text-white">
+                {!barberAvailable && (
+                  <SelectItem value={barberId} disabled>{selectedBarber?.name ?? "Barbeiro indisponível"}</SelectItem>
+                )}
                 {availableBarbers.map((barber) => <SelectItem key={barber.id} value={String(barber.id)}>{barber.name}</SelectItem>)}
               </SelectContent>
             </Select>
-            {availableBarbers.length === 0 && (
-              <p className="text-xs text-red-300">Nenhum barbeiro disponÃ­vel para esta data, hora e serviÃ§o.</p>
+            {selectionIssue && (
+              <p role="status" className={cn("text-xs", checkingFailed || schedulesReady ? "text-red-300" : "text-gray-300")}>
+                {selectionIssue}
+              </p>
             )}
           </div>
           <div className="space-y-2">
@@ -530,23 +564,24 @@ function EditAppointmentDialog({
                   return;
                 }
                 const service = serviceList.find((candidate) => String(candidate.id) === value);
-                if (service?.price != null) setPriceValue(centsToMoneyInput(service.price));
+                const price = service?.id === appointment.serviceId ? appointment.servicePriceCentsSnapshot ?? service?.price : service?.price;
+                if (price != null) setPriceValue(centsToMoneyInput(price));
               }}
             >
-              <SelectTrigger className="bg-background border-white/10 text-white"><SelectValue /></SelectTrigger>
+              <SelectTrigger aria-label="Serviço" className="bg-background border-white/10 text-white"><SelectValue placeholder="Escolher serviço" /></SelectTrigger>
               <SelectContent className="bg-card border-white/10 text-white">
                 {canUseNoService && <SelectItem value="none">Sem serviço</SelectItem>}
                 {isCustomAppointment && <SelectItem value="custom">{appointment.serviceNameSnapshot || "Serviço personalizado"}</SelectItem>}
-                {compatibleServices.map((service) => (
-                  <SelectItem key={service.id} value={String(service.id)}>
-                    {service.name}{service.duration ? ` · ${service.duration} min` : ""}
-                  </SelectItem>
-                ))}
+                {serviceList.map((service) => {
+                  const duration = service.id === appointment.serviceId ? originalDuration : service.duration;
+                  return (
+                    <SelectItem key={service.id} value={String(service.id)} disabled={service.isActive === false}>
+                      {service.name}{duration ? ` · ${duration} min` : ""}
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
-            {compatibleServices.length === 0 && !canUseNoService && (
-              <p className="text-xs text-red-300">Este barbeiro não tem serviços compatíveis.</p>
-            )}
           </div>
           {serviceId === "custom" && (
             <div className="grid gap-3 rounded-xl border border-amber-400/30 bg-amber-400/10 p-3 sm:grid-cols-2">
@@ -613,7 +648,7 @@ function EditAppointmentDialog({
               </div>
             </div>
           )}
-          <Collapsible
+          {!isRecurring && <Collapsible
             open={isExtrasOpen}
             onOpenChange={setIsExtrasOpen}
             className={cn(
@@ -735,8 +770,8 @@ function EditAppointmentDialog({
                 </div>
               )}
             </CollapsibleContent>
-          </Collapsible>
-          {proposedServicePriceCents !== null && (
+          </Collapsible>}
+          {proposedServicePriceCents != null && (
             <div className="space-y-2 rounded-xl border border-primary/20 bg-primary/5 p-3 text-sm" data-testid="appointment-edit-total">
               <div className="flex justify-between gap-4 text-gray-300">
                 <span>Serviço</span>
@@ -752,7 +787,7 @@ function EditAppointmentDialog({
             data-testid="edit-appointment-save"
             variant="gold"
             className="w-full"
-            disabled={isSaving || !hasCompatibleService || availableBarbers.length === 0}
+            disabled={isSaving || !!selectionIssue}
             onClick={handleSave}
           >
             {isSaving ? "A guardar..." : "Guardar alterações"}
@@ -834,6 +869,7 @@ export function AppointmentDetailsDialog({
   services,
   availabilityRows,
   shopAvailabilityRows,
+  editContext,
   bookingSlotIntervalMinutes,
   toast,
   getBarberName,
@@ -862,6 +898,7 @@ export function AppointmentDetailsDialog({
   services?: ServiceListItem[];
   availabilityRows?: AvailabilityRow[];
   shopAvailabilityRows?: ShopAvailabilityRow[];
+  editContext: EditContext;
   bookingSlotIntervalMinutes: BookingSlotIntervalMinutes;
   toast: ReturnType<typeof useToast>["toast"];
   getBarberName: (id: number) => string;
@@ -1124,6 +1161,7 @@ export function AppointmentDetailsDialog({
                 services={services}
                 availabilityRows={availabilityRows}
                 shopAvailabilityRows={shopAvailabilityRows}
+                editContext={editContext}
                 bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
                 toast={toast}
                 disabled={isAppointmentMutationPending}

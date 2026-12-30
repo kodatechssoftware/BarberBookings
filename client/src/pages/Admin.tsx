@@ -4194,8 +4194,15 @@ export default function Admin() {
           }}
           barbers={barbers}
           services={services}
-          availabilityRows={(allAvailabilityRows as AvailabilityRow[] | undefined) ?? []}
-          shopAvailabilityRows={(shopAvailabilityRows as ShopAvailabilityRow[] | undefined) ?? []}
+          availabilityRows={allAvailabilityRows as AvailabilityRow[] | undefined}
+          shopAvailabilityRows={shopAvailabilityRows as ShopAvailabilityRow[] | undefined}
+          editContext={{
+            canReassign: canManageTeamAppointments,
+            calendarBlocks: agendaBlocksQuery.data,
+            timeZone: activeLocation?.timezone || "Europe/Lisbon",
+            availabilityError: isServicesError || isBarbersError || isBarberAvailabilityError || isShopAvailabilityError
+              || (agendaActive && canViewTeamAgenda && agendaBlocksQuery.isError),
+          }}
           bookingSlotIntervalMinutes={bookingSlotIntervalMinutes}
           toast={toast}
           getBarberName={getBarberName}
