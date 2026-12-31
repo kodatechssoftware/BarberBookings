@@ -18,7 +18,7 @@ import { prepareDevMigrationFixture } from "../helpers/dev-migration-fixture";
 import { createSpecialHours, changeSpecialHours, listSpecialHours } from "../../server/special-hours";
 import { createAgendaBlock, getAgendaBusyPeriods, listAgendaBlocks, removeAgendaBlock, updateAgendaBlock } from "../../server/agenda-blocks";
 
-test("calendar blocks preserve appointments and serialize closure, absence, and concurrent booking", { timeout: 180_000 }, async () => {
+test("calendar blocks preserve appointments and serialize closure, absence, and concurrent booking", { timeout: process.env.AGENDA_GESTURES ? 540_000 : 180_000 }, async () => {
   const temp = await mkdtemp(path.join(tmpdir(), "agenda-blocks-pg-"));
   const listener = net.createServer().listen(0, "127.0.0.1");
   await once(listener, "listening");
@@ -138,7 +138,7 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
       const safeEnv = Object.fromEntries(["PATH","SystemRoot","WINDIR","ComSpec","PATHEXT","TEMP","TMP","USERPROFILE","LOCALAPPDATA"]
         .filter((name) => process.env[name] !== undefined).map((name) => [name, process.env[name]]));
       const app = spawn(process.execPath, ["--import","tsx","server/index.ts"], {
-        env: { ...safeEnv, DATABASE_URL: databaseUrl, DATABASE_SCHEMA: "public", TZ: "UTC", NODE_ENV: "development", APP_ENV: "development",
+        env: { ...safeEnv, ...(process.env.AGENDA_GESTURES ? { BOOKING_SLOT_INTERVAL_MINUTES:"30", DOTENV_CONFIG_PATH:"NUL", NODE_OPTIONS:process.env.NODE_OPTIONS } : {}), DATABASE_URL: databaseUrl, DATABASE_SCHEMA: "public", TZ: "UTC", NODE_ENV: "development", APP_ENV: "development",
           BUSINESS_VERTICAL: "barber", BUSINESS_THEME: "barber-dark", AUTH_RUNTIME_MODE: "canonical",
           MULTI_LOCATION_ENABLED: "true", MAX_LOCATIONS: "2", USE_MEMORY_STORAGE: "false",
           PORT: String(httpPort), PUBLIC_URL: base, PUBLIC_BOOKING_MONTHLY_WINDOW_ENABLED: "false",
@@ -171,6 +171,11 @@ test("calendar blocks preserve appointments and serialize closure, absence, and 
         const page = await context.newPage();
         const auth = await page.request.post("/api/admin/login", { data: { username: "qa-agenda", password } });
         assert.ok(auth.ok(), await auth.text());
+        if (process.env.AGENDA_GESTURES) {
+          const { exerciseGestures } = await import("../helpers/gesture-matrix");
+          await exerciseGestures({ page, db, main, professional, service, base });
+          return;
+        }
         if (process.env.RUN_MOVE_TEST === "true") {
           await exerciseAgendaMoves({ page, db, main, other, professional, service, base, password }).catch(async error => {
             console.log(error.message.slice(0,600),error.stack?.slice(-380));

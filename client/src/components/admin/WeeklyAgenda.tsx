@@ -1,3 +1,5 @@
+import { flushSync } from "react-dom";
+import { agendaScrollParent, edgeDelta, trackDestination, type Point } from "./drag-destination";
 import { clearMoveFeedback, showMoveFeedback } from "./move-feedback";
 import { toast } from "@/hooks/use-toast";
 import { createMoveSlots, moveSource, type MoveCalendar } from "./agenda-move-slots";
@@ -152,7 +154,7 @@ function formatAgendaMinutes(minutesFromDayStart: number) {
 }
 
 export function getWeeklyAppointmentDuration(appointment: WeeklyAgendaAppointment) {
-  return Math.max(15, appointment.durationMinutes || 30);
+  return appointment.durationMinutes > 0 ? appointment.durationMinutes : 30;
 }
 
 export function getWeeklyAppointmentEnd(appointment: WeeklyAgendaAppointment) {
@@ -275,7 +277,8 @@ function getClippedAppointmentMinutes(
 
   return {
     startMinutes: Math.max(startMinutes, getAgendaMinutes(start)),
-    endMinutes: Math.min(endMinutes, getAgendaMinutes(end)),
+    // Minimum clickable card height only. Labels, availability and drag previews use the actual duration.
+    endMinutes: Math.min(endMinutes, Math.max(getAgendaMinutes(end), getAgendaMinutes(start) + 15)),
   };
 }
 
@@ -773,20 +776,32 @@ export function WeeklyAgenda({
     stopPointer.current?.();
     const { pointerId, clientX, clientY, currentTarget } = event;
     const controller = new AbortController();
-    let last = event.nativeEvent;
+    const grid = currentTarget.closest<HTMLElement>('[data-testid="weekly-agenda"]');
+    if (!grid) return;
+    const scroller = agendaScrollParent(grid);
+    let point = { x:clientX, y:clientY };
     let active = false;
-    const agenda = currentTarget.closest('[data-testid="weekly-agenda"]');
-    // Snap the top of the card, not the point where it was grabbed.
-    const grabY = clientY - currentTarget.getBoundingClientRect().top;
-    const target = (e: PointerEvent) => {
-      const underPointer = document.elementFromPoint(e.clientX, e.clientY);
-      if (!underPointer?.closest("[data-agenda-time]") || !agenda?.contains(underPointer)) return;
-      const y = e.clientY - grabY + slotInterval * weeklyAgendaPixelsPerMinute / 2;
-      const element = document.elementFromPoint(e.clientX, y)?.closest<HTMLElement>("[data-move-slot]");
-      return element && agenda?.contains(element) ? element.dataset.moveSlot : undefined;
-    };
+    let ready = false;
+    function slot(p: Point) {
+      const cell = document.elementFromPoint(p.x, p.y)?.closest<HTMLElement>("[data-agenda-time]");
+      return cell && grid?.contains(cell) ? cell : undefined;
+    }
+    const preview = trackDestination<string>(
+      p => slot(p)?.dataset.moveSlot ?? null, setHover, (p, elapsed) => {
+        if (!slot(p)) return false;
+        const viewport = scroller === document.scrollingElement;
+        const bounds = viewport ? null : scroller.getBoundingClientRect();
+        const top = Math.max(0, bounds?.top ?? 0);
+        const bottom = Math.min(window.innerHeight, bounds?.bottom ?? window.innerHeight);
+        const dy = edgeDelta(p.y - top, bottom - top, elapsed);
+        if (!dy) return false;
+        const before = scroller.scrollTop;
+        scroller.scrollTop += dy;
+        return scroller.scrollTop !== before;
+      });
     function move(e: PointerEvent) {
       if (e.pointerId !== pointerId) return;
+      point = { x:e.clientX, y:e.clientY };
       if (!active && Math.hypot(e.clientX - clientX, e.clientY - clientY) < 6) return;
       if (!active) {
         active = true;
@@ -796,24 +811,25 @@ export function WeeklyAgenda({
         const ids = canReassign ? resourceBarbers.map(b => b.id) : [row.barberId];
         void fetchMoveSlots(row, selectedDay, ids, controller.signal).then(result => {
           if (controller.signal.aborted) return;
-          setValidSlots(result);
-          requestAnimationFrame(() => { if (!controller.signal.aborted) setHover(target(last) ?? null); });
+          flushSync(() => setValidSlots(result));
+          ready = true;
+          window.addEventListener("scroll", preview.refresh, true);
+          preview.move(point);
         }).catch(() => { if (!controller.signal.aborted) { cancel(); toast({ title: "Não foi possível verificar os horários. Tente novamente." }); } });
-      }
-      last = e;
-      setHover(target(e) ?? null);
+      } else if (ready) preview.move(point);
     }
     function finish(e: PointerEvent) {
       if (e.pointerId !== pointerId) return;
-      const key = active && target(e);
+      const lift = {x:e.clientX, y:e.clientY};
+      const cell = slot(lift);
+      const key = preview.release(lift);
       cancel();
       if (!key) {
-        if (active) {
-          const slot = document.elementFromPoint(e.clientX, e.clientY)?.closest("[data-agenda-time]");
-          if (!slot || !agenda?.contains(slot)) showMoveFeedback("Movimento cancelado", "Largou a marcação fora da grelha.");
-          else if (Math.abs(e.clientY - clientY) > 8 || Math.abs(e.clientX - clientX) > 24) {
-            showMoveFeedback("Marcação não movida", "Escolha um horário destacado para a duração e o profissional selecionados.");
-          }
+        if (active && !cell) showMoveFeedback("Movimento cancelado", "Largou a marcação fora da grelha.");
+        else if (active && (Math.abs(e.clientY - clientY) > 8 || Math.abs(e.clientX - clientX) > 24)) {
+          showMoveFeedback("Marcação não movida", ready
+            ? "Escolha um horário destacado para a duração e o profissional selecionados."
+            : "A verificação ainda não tinha terminado. Tente novamente.");
         }
         return;
       }
@@ -828,6 +844,8 @@ export function WeeklyAgenda({
     function escape(e: KeyboardEvent) { if (e.key === "Escape") cancel(); }
     function cancel() {
       controller.abort();
+      preview.stop();
+      window.removeEventListener("scroll", preview.refresh, true);
       if (currentTarget.hasPointerCapture(pointerId)) currentTarget.releasePointerCapture(pointerId);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", finish);

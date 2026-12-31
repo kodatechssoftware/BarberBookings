@@ -180,9 +180,14 @@ function EditAppointmentDialog({
   );
   const [customServiceName, setCustomServiceName] = useState(appointment.serviceNameSnapshot || "");
   const [customDuration, setCustomDuration] = useState(String(appointment.durationMinutes || 30));
-  const [priceValue, setPriceValue] = useState(
-    centsToMoneyInput(appointment.servicePriceCentsSnapshot ?? 0),
-  );
+  // Changing the catalogue selection must not erase a partially edited custom price.
+  const [priceDrafts, setPriceDrafts] = useState<Record<string, string>>({});
+  const [saved, setSaved] = useState(false);
+  useEffect(() => {
+    if (!saved) return;
+    const timeout = window.setTimeout(() => setSaved(false), 2800);
+    return () => window.clearTimeout(timeout);
+  }, [saved]);
   const [selectedExtras, setSelectedExtras] = useState<AppointmentExtraSelection[]>(
     () => appointmentExtraSelections(appointment),
   );
@@ -209,6 +214,12 @@ function EditAppointmentDialog({
   const selectedService = serviceId === "none" || serviceId === "custom"
     ? null
     : serviceList.find((service) => String(service.id) === serviceId) || null;
+  const originalPrice = serviceId === "custom" || selectedService?.id === appointment.serviceId
+    ? appointment.servicePriceCentsSnapshot ?? selectedService?.price : selectedService?.price;
+  const priceValue = priceDrafts[serviceId] ?? centsToMoneyInput(originalPrice);
+  const setPriceValue = (update: (current: string) => string) => {
+    setPriceDrafts(drafts => ({ ...drafts, [serviceId]: update(drafts[serviceId] ?? centsToMoneyInput(originalPrice)) }));
+  };
   const parsedCustomDuration = Number(customDuration);
   const selectedDuration = serviceId === "custom"
     ? Number.isInteger(parsedCustomDuration) && parsedCustomDuration > 0 ? parsedCustomDuration : 30
@@ -368,7 +379,8 @@ function EditAppointmentDialog({
     setServiceId(isCustomAppointment ? "custom" : appointment.serviceId ? String(appointment.serviceId) : "none");
     setCustomServiceName(appointment.serviceNameSnapshot || "");
     setCustomDuration(String(appointment.durationMinutes || 30));
-    setPriceValue(centsToMoneyInput(appointment.servicePriceCentsSnapshot ?? 0));
+    setPriceDrafts({});
+    setSaved(false);
     setSelectedExtras(appointmentExtraSelections(appointment));
     setIsExtrasOpen((appointment.extras ?? []).length > 0);
     setAllowOutsideHours(Boolean(appointment.manualOutsideHours));
@@ -422,6 +434,10 @@ function EditAppointmentDialog({
       toast({ title: "Preço inválido", description: "Indique o preço final desta marcação.", variant: "destructive" });
       return;
     }
+    const initialExtras = appointmentExtraSelections(appointment);
+    const extrasChanged = initialExtras.length !== selectedExtras.length || selectedExtras.some((item, index) =>
+      item.extraId !== initialExtras[index]?.extraId ||
+      parseAppointmentPriceInput(item.amountEuros) !== parseAppointmentPriceInput(initialExtras[index].amountEuros));
     const extrasPayload = selectedExtras.map((selection) => {
       const definition = extraDefinitionsById.get(selection.extraId);
       const existing = existingExtrasByDefinitionId.get(selection.extraId);
@@ -452,21 +468,20 @@ function EditAppointmentDialog({
     try {
       const savedResponse = await apiRequest("PATCH", `/api/appointments/${appointment.id}`, {
         expectedEditRevision: editRevision.current,
-        startTime: newStartTime,
-        barberId: parsedBarberId,
-        ...(serviceId === "none" ? {} : {
+        startTime: startTimeChanged ? newStartTime : appointment.startTime,
+        ...(parsedBarberId !== appointment.barberId ? { barberId: parsedBarberId } : {}),
+        ...(parsedServiceId === appointment.serviceId ? {} : {
           serviceId: parsedServiceId,
           serviceMode: serviceId === "custom" ? "custom" : "existing",
         }),
         allowOutsideHours: allowOutsideHours && selectedIsOutsideHours,
-        ...(isRecurring ? {} : { extras: extrasPayload }),
-        ...(serviceId === "custom" ? {
-          customServiceName: customServiceName.trim(),
-          customDurationMinutes: parsedCustomDuration,
-          servicePriceCents: priceCents,
-        } : showExistingPriceTerms ? {
-          servicePriceCents: priceCents,
-        } : {}),
+        ...(!isRecurring && extrasChanged ? { extras: extrasPayload } : {}),
+        ...(serviceId === "custom" && customServiceName.trim() !== appointment.serviceNameSnapshot
+          ? { customServiceName: customServiceName.trim() } : {}),
+        ...(serviceId === "custom" && parsedCustomDuration !== appointment.durationMinutes
+          ? { customDurationMinutes: parsedCustomDuration } : {}),
+        ...((serviceId === "custom" || showExistingPriceTerms) && priceCents !== originalPrice
+          ? { servicePriceCents: priceCents } : {}),
       }, appointment.locationId ? { headers: locationHeaders(appointment.locationId) } : undefined);
       applySavedAppointments(queryClient, [await savedResponse.json()], timeZone);
       await Promise.all([
@@ -474,7 +489,7 @@ function EditAppointmentDialog({
         queryClient.invalidateQueries({ queryKey: ["/api/appointments/public"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/admin/audit-logs"] }),
       ]);
-      toast({ title: "Sucesso", description: "Marcação atualizada." });
+      setSaved(true);
       setOpen(false);
     } catch (err: any) {
       toast({
@@ -490,6 +505,7 @@ function EditAppointmentDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
+      {saved && <p role="status" className="col-span-2 w-full text-sm text-green-300">Marcação guardada.</p>}
       <DialogTrigger asChild>
         <Button data-testid="appointment-action-edit" disabled={disabled} size="sm" variant="gold" className="h-11 text-sm">
           <Pencil className="mr-1 h-3.5 w-3.5" /> Editar
@@ -528,8 +544,8 @@ function EditAppointmentDialog({
           </div>
           <div className="flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-background/50 px-3 py-3">
             <div>
-              <Label htmlFor="edit-outside-hours" className="cursor-pointer text-sm font-medium">Permitir horários fora do horário normal</Label>
-              <p className="text-xs text-gray-500">Ative apenas quando precisar de mover esta marcação para um horário em que o barbeiro normalmente não trabalha.</p>
+              <Label htmlFor="edit-outside-hours" className="cursor-pointer text-sm font-medium">Permitir marcação fora do horário habitual</Label>
+              <p className="text-xs text-gray-500">Ative apenas se o barbeiro puder atender fora do horário habitual.</p>
             </div>
             <Switch id="edit-outside-hours" checked={allowOutsideHours} onCheckedChange={setAllowOutsideHours} />
           </div>
@@ -557,16 +573,7 @@ function EditAppointmentDialog({
             <Label>Serviço</Label>
             <Select
               value={serviceId}
-              onValueChange={(value) => {
-                setServiceId(value);
-                if (value === "custom") {
-                  setPriceValue(centsToMoneyInput(appointment.servicePriceCentsSnapshot ?? 0));
-                  return;
-                }
-                const service = serviceList.find((candidate) => String(candidate.id) === value);
-                const price = service?.id === appointment.serviceId ? appointment.servicePriceCentsSnapshot ?? service?.price : service?.price;
-                if (price != null) setPriceValue(centsToMoneyInput(price));
-              }}
+              onValueChange={setServiceId}
             >
               <SelectTrigger aria-label="Serviço" className="bg-background border-white/10 text-white"><SelectValue placeholder="Escolher serviço" /></SelectTrigger>
               <SelectContent className="bg-card border-white/10 text-white">

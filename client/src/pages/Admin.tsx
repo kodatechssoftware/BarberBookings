@@ -364,7 +364,8 @@ function isOperationalAdminAppointment(appointment: AdminAppointment) {
 
 function getAdminAppointmentEnd(appointment: AdminAppointment) {
   const start = parseISO(appointment.startTime);
-  return new Date(start.getTime() + Math.max(15, appointment.durationMinutes || 30) * 60000);
+  const duration = appointment.durationMinutes > 0 ? appointment.durationMinutes : 30;
+  return new Date(start.getTime() + duration * 60000);
 }
 
 function getAppointmentServicePriceCents(
@@ -509,16 +510,18 @@ type TodaySummary = {
 
 function TodayOverviewPanel({
   summary,
+  pendingMessage,
   getBarberName,
   getServiceName,
   showFinancialSummary = false,
 }: {
   summary: TodaySummary;
+  pendingMessage?: string;
   getBarberName: (id: number) => string;
   getServiceName: (appointment: AdminAppointment) => string;
   showFinancialSummary?: boolean;
 }) {
-  const next = summary.nextAppointment;
+  const next = pendingMessage ? null : summary.nextAppointment;
   const nextStart = next ? parseISO(next.startTime) : null;
   const metrics = [
     { label: "Marcadas hoje", value: String(summary.booked), tone: "text-white" },
@@ -535,7 +538,7 @@ function TodayOverviewPanel({
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
           <div>
             <CardTitle className="text-lg font-bold">Resumo do dia</CardTitle>
-            <p className="mt-1 text-xs text-muted-foreground" data-testid="today-status-breakdown">{summary.completed} {summary.completed === 1 ? "concluída" : "concluídas"} · {summary.cancelled} {summary.cancelled === 1 ? "cancelada" : "canceladas"} · {summary.noShows} {summary.noShows === 1 ? "falta" : "faltas"}</p>
+            <p className="mt-1 text-xs text-muted-foreground" data-testid="today-status-breakdown">{pendingMessage ?? <>{summary.completed} {summary.completed === 1 ? "concluída" : "concluídas"} · {summary.cancelled} {summary.cancelled === 1 ? "cancelada" : "canceladas"} · {summary.noShows} {summary.noShows === 1 ? "falta" : "faltas"}</>}</p>
           </div>
           <p className="text-sm text-gray-400">{format(startOfToday(), "dd 'de' MMMM", { locale: pt })}</p>
         </div>
@@ -555,13 +558,13 @@ function TodayOverviewPanel({
               <p className="mt-1 [overflow-wrap:anywhere] text-xs text-gray-400">{getBarberName(next.barberId)}</p>
             </div>
           ) : (
-            <p className="mt-3 text-sm font-semibold text-gray-400">Sem próximas marcações hoje</p>
+            <p className="mt-3 text-sm font-semibold text-gray-400">{pendingMessage ? "—" : "Sem próximas marcações hoje"}</p>
           )}
         </div>
         {metrics.map((item) => (
           <div key={item.label} className="flex min-w-0 flex-col justify-between rounded-xl border border-white/10 bg-background/60 px-2.5 py-2 md:justify-center md:px-3">
             <p className="text-[11px] uppercase leading-4 tracking-wide text-gray-400 md:text-xs md:tracking-widest [overflow-wrap:anywhere] lg:min-h-0">{item.label}</p>
-            <p className={cn("mt-1 text-lg font-bold tabular-nums [overflow-wrap:anywhere] md:mt-2 md:text-xl", item.tone)}>{item.value}</p>
+            <p className={cn("mt-1 text-lg font-bold tabular-nums [overflow-wrap:anywhere] md:mt-2 md:text-xl", item.tone)}>{pendingMessage ? "—" : item.value}</p>
           </div>
         ))}
       </CardContent>
@@ -1702,14 +1705,19 @@ export default function Admin() {
       : (selectedBarberFilter === "all" ? undefined : selectedBarberFilter),
     refetchInterval: 15000,
   });
-  const { data: weeklyAppointments, isLoading: isLoadingWeeklyAppointments } = useAppointments({
+  const {
+    data: weeklyAppointments, isLoading: isLoadingWeeklyAppointments,
+    isError: weeklyError, dataUpdatedAt: weeklyUpdatedAt,
+  } = useAppointments({
     enabled: user?.authorized === true && agendaActive,
     scope: canViewTeamAgenda ? "team" : undefined,
     startDate: agendaStartDate,
     endDate: agendaEndDate,
     refetchInterval: 15000,
   });
-  const { data: todayAppointmentsOutsideWeek } = useAppointments({
+  const {
+    data: todayAppointmentsOutsideWeek, isError: todayError, dataUpdatedAt: todayUpdatedAt,
+  } = useAppointments({
     enabled: user?.authorized === true && agendaActive && !todayIsInWeek,
     scope: canViewTeamAgenda ? "team" : undefined,
     date: todayDateKey,
@@ -1916,6 +1924,10 @@ export default function Admin() {
     });
   }, [agendaAppointmentList, selectedAgendaStatusFilter, selectedBarberFilter]);
   const appointmentsForToday = todayIsInWeek ? agendaAppointmentList : (todayAppointmentsOutsideWeek ?? []) as AdminAppointment[];
+  const summaryMissing = !(todayIsInWeek ? weeklyAppointments : todayAppointmentsOutsideWeek) || !services || !barbers;
+  const summaryFailed = (todayIsInWeek ? weeklyError : todayError) || isServicesError || isBarbersError;
+  // A refresh can return identical rows after the next appointment has started or ended.
+  const summaryUpdatedAt = todayIsInWeek ? weeklyUpdatedAt : todayUpdatedAt;
   const todaySummary = useMemo<TodaySummary>(() => {
     const now = new Date();
     const todayKey = format(startOfToday(), "yyyy-MM-dd");
@@ -1943,7 +1955,7 @@ export default function Admin() {
         .reduce((total, appointment) => total + getAppointmentServicePriceCents(appointment, services), 0),
       nextAppointment,
     };
-  }, [appointmentsForToday, selectedBarberFilter, services]);
+  }, [appointmentsForToday, selectedBarberFilter, services, summaryUpdatedAt, todayDateKey]);
   const selectedAppointmentDetails = useMemo(() => {
     if (!selectedAppointment) return null;
     const candidates = [...(agendaActive ? agendaAppointmentList : []), ...(activeTab === "appointments" ? appointmentList : []), ...((selectedAppointmentData ?? []) as AdminAppointment[])];
@@ -3653,7 +3665,9 @@ export default function Admin() {
         applySavedAppointments(queryClient, (await savedResponse.json()).appointments ?? [], activeLocation?.timezone || "Europe/Lisbon");
       }
       
-      toast({ title: "Sucesso", description: "Registo(s) processado(s) com sucesso." });
+      toast({ title: blockData.isManualBooking
+        ? blockData.isRecurring ? "Série registada" : "Marcação criada"
+        : "Bloqueio registado", duration: 2200 });
       setIsBlocking(false);
       setBlockData({
         ...blockData,
@@ -3729,7 +3743,7 @@ export default function Admin() {
     } catch (err: any) {
       toast({
         title: "Erro",
-        description: err.message || "Nao foi possivel continuar com a marcacao.",
+        description: err.message || "Não foi possível continuar com a marcação.",
         variant: "destructive",
       });
     } finally {
@@ -4431,6 +4445,9 @@ export default function Admin() {
           <TabsContent value="dashboard" className="space-y-3 outline-none">
             <TodayOverviewPanel
               summary={todaySummary}
+              pendingMessage={summaryMissing
+                ? summaryFailed ? "Não foi possível carregar o resumo." : "A carregar o resumo…"
+                : undefined}
               getBarberName={getBarberName}
               getServiceName={getAppointmentServiceName}
               showFinancialSummary={canViewTeamFinance}
@@ -4495,7 +4512,9 @@ export default function Admin() {
                 ownProfessionalId={canManageOwnHours && operationalProfessionalId ? operationalProfessionalId : undefined}
               />}
             </div>
-            <WeeklyAgenda
+            {weeklyError && !weeklyAppointments ? (
+              <p role="status" className="p-3 text-sm text-red-300">Não foi possível carregar as marcações desta semana.</p>
+            ) : <WeeklyAgenda
               weekStartDate={agendaWeekStart}
               onPreviousWeek={() => setAgendaWeekStart((week) => addDays(week, -7))}
               onNextWeek={() => setAgendaWeekStart((week) => addDays(week, 7))}
@@ -4529,7 +4548,7 @@ export default function Admin() {
               onMoveAppointment={handleMoveAppointment}
               onSelectAppointment={setSelectedAppointment}
               getStatusLabel={getStatusLabel}
-            />
+            />}
 
             {canViewAudit && (
               <AuditLogPanel logs={auditLogs} isLoading={isLoadingAuditLogs || (isLoadingAgenda && !auditLogs)} />

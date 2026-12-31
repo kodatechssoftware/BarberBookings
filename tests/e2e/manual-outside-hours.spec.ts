@@ -922,8 +922,24 @@ test.describe.serial("manual outside-hours appointment terms", () => {
     await expect(priceInput).toHaveValue("30,00");
     await expect(priceInput).toBeVisible();
     await priceInput.fill("31,00");
+    await editDialog.locator("#edit-custom-duration").fill("47");
+    const selector = editDialog.getByRole("combobox", { name: "Serviço" });
+    await selector.click();
+    await page.getByRole("option", { name: new RegExp(service.name) }).click();
+    await expect(editDialog.locator("#edit-custom-duration")).toHaveCount(0);
+    await selector.click();
+    await page.getByRole("option", { name: "Corte ao domicílio" }).click();
+    await expect(priceInput).toHaveValue("31,00");
+    await expect(editDialog.locator("#edit-custom-duration")).toHaveValue("47");
+    const patch = page.waitForRequest(r => r.method() === "PATCH" && new URL(r.url()).pathname === `/api/appointments/${appointment.id}`);
     await editDialog.getByRole("button", { name: "Guardar alterações" }).click();
+    const changes = (await patch).postDataJSON();
+    for (const key of ["barberId", "customServiceName", "extras", "serviceId", "serviceMode"]) {
+      expect(changes).not.toHaveProperty(key);
+    }
     await expect(editDialog).not.toBeVisible();
+    await expect(detailsDialog.getByRole("status").filter({ hasText: "Marcação guardada." })).toBeVisible();
+    await expect(page.locator("li").filter({ hasText: "Marcação atualizada." })).toHaveCount(0);
 
     const updatedResponse = await request.get(
       `/api/appointments?barberId=${barber.id}&date=${dateKey(start)}`,
@@ -932,7 +948,9 @@ test.describe.serial("manual outside-hours appointment terms", () => {
     expect((await updatedResponse.json()).find((item: any) => item.id === appointment.id)).toMatchObject({
       serviceId: null,
       serviceNameSnapshot: "Corte ao domicílio",
-      durationMinutes: 45,
+      startTime: appointment.startTime,
+      barberId: appointment.barberId,
+      durationMinutes: 47,
       servicePriceCentsSnapshot: 3100,
       manualOutsideHours: false,
     });
