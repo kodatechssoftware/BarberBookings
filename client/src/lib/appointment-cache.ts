@@ -15,6 +15,16 @@ export function applySavedAppointments(cache: QueryClient, saved: AppointmentRec
     if (!row?.locationId || !Number.isInteger(row.editRevision) || !Number.isFinite(Date.parse(row.startTime))) continue;
     const matches = (item: AppointmentRecord) => item.id === row.id && item.locationId === row.locationId;
     if (lists.some(([, rows]) => rows?.some(item => matches(item) && item.editRevision > row.editRevision))) continue;
+    // A request keeps its original proposal for audit. Discard only inactive
+    // projections of the saved appointment, never fetch a request during a move.
+    cache.removeQueries({
+      type: "inactive",
+      predicate: ({queryKey, state}) => {
+        if (queryKey[1] !== row.locationId || !["admin-appointment-requests", "admin-appointment-request"].includes(String(queryKey[0]))) return false;
+        const requests = Array.isArray(state.data) ? state.data : [state.data];
+        return requests.some(request => request?.appointmentId === row.id);
+      },
+    });
     const day = calendar.format(new Date(row.startTime));
     for (const [key] of lists) {
       const filter = key[1] as Filter | undefined;

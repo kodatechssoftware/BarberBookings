@@ -263,7 +263,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     : executionMode === "separated" && separatedContext === executionContextKey ? "separated" : "sequential";
   const individualStarts = requestedExecutionMode === "separated" || requestedExecutionMode === "partial";
   const previewEnabled = Boolean(activeLocation && dateKey && selections.length > 0 && completeSelections.length === selections.length);
-  const { data: preview, isFetching: loadingPreview, isError: previewError, refetch: refreshPreview } = useQuery<AvailabilityPreview>({
+  const { data: cachedPreview, isFetching: loadingPreview, isError: previewError, refetch: refreshPreview } = useQuery<AvailabilityPreview>({
     queryKey: ["/api/appointment-requests/availability", dateKey, selectionKey, requestedExecutionMode, { locationId }],
     enabled: previewEnabled,
     refetchInterval: 15_000,
@@ -278,6 +278,9 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
     },
   });
 
+  // Incomplete choices can share the previous availability key. Never reuse
+  // its schedule or allow submission until every service has a professional.
+  const preview = previewEnabled ? cachedPreview : undefined;
   useEffect(() => {
     setExecutionMode("sequential");
     setParallelOption(null);
@@ -299,7 +302,9 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
       if (!preview.partialEligible) setStaggeredStarts(false);
     }
   }, [executionContextKey, preview, requestedExecutionMode]);
-  useEffect(() => { setStartTime(null); setSegmentStarts([]); setFlexibleKey(null); }, [dateKey, selectionKey, locationId, requestedExecutionMode]);
+  useLayoutEffect(() => {
+    setStartTime(null); setSegmentStarts([]); setFlexibleKey(null); setLostSlot(null);
+  }, [dateKey, executionContextKey, requestedExecutionMode]);
   const separatedPreview = preview && individualStarts ? {
     ...preview,
     segments: preview.segments.map((segment) => ({
@@ -400,7 +405,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
       const status = (error as {status?:number})?.status;
       if(!pendingRequest && status && status>=400 && status<500 && code!=="APPOINTMENT_REQUEST_IDEMPOTENCY_CONFLICT") rememberPending(null);
       if (!pendingRequest && (code === "APPOINTMENT_REQUEST_TIME_UNAVAILABLE" || code === "MULTI_SERVICE_APPOINTMENT_CONFLICT")) {
-        setLostSlot(selectedStart); setStartTime(null); setSegmentStarts([]); void refreshPreview();
+        setLostSlot(selectedStart); setStartTime(null); setSegmentStarts([]); setFlexibleKey(null); void refreshPreview();
       }
       toast({
         title: requestCopy.submitErrorTitle,
@@ -562,7 +567,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
             type="button"
             disabled={!canAddService && selections.length > 0}
             onClick={() => addService(service.id)}
-            className="group flex h-full min-w-0 flex-col items-stretch rounded-xl border border-border bg-background p-3 text-left transition hover:border-primary/70 hover:bg-primary/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
+            className="group flex h-full min-w-0 flex-col items-stretch rounded-xl border border-border bg-background p-3 text-left transition hover:border-primary/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-45"
           >
             <span className="flex items-center justify-between gap-2">
               <strong className="min-w-0 text-base leading-tight text-foreground [overflow-wrap:anywhere]">{service.name}</strong>
@@ -700,7 +705,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                   <span className="font-semibold">{formatServiceScheduleClock(plan.startTime, preview.timeZone).replace(":", "h")} · {formatServiceDuration(plan.durationMinutes)}</span>
                   {plan.segments.map((segment,index)=><span key={index} className="block text-xs text-muted-foreground">{segment.serviceName} · {visibleBarbers.find(person=>person.id===segment.barberId)?.name??"Profissional"} · {formatServiceScheduleClock(plan.segmentStarts[index], preview.timeZone).replace(":", "h")}</span>)}
                 </button>)}
-              </div> : <PanelMessage icon={<Clock className="h-5 w-5"/>} title={requestCopy.schedule.emptyTitle} description={preview.searchLimited?"Não foi encontrado um plano neste conjunto de combinações. Experimente escolher uma profissional ou outra data.":requestCopy.schedule.emptyDescription}/>) : separatedPreview ? <SeparatedServiceTimes showPeriod availability={separatedPreview} values={segmentStarts} onChange={setSegmentStarts} disabled={submitting} />
+              </div> : <PanelMessage icon={<Clock className="h-5 w-5"/>} title={requestCopy.schedule.emptyTitle} description={preview.searchLimited?"Não foi encontrado um plano neste conjunto de combinações. Experimente escolher uma profissional ou outra data.":requestCopy.schedule.emptyDescription}/>) : separatedPreview ? <SeparatedServiceTimes showPeriod availability={separatedPreview} values={segmentStarts} onChange={values => { setSegmentStarts(values); setLostSlot(null); }} disabled={submitting} />
                 : preview?.starts.length === 0 ? <PanelMessage
                 icon={<Clock className="h-5 w-5" />}
                 title={requestCopy.schedule.emptyTitle}
@@ -711,7 +716,7 @@ export default function BeautyV2Booking({ features }: { features: BeautyV2Public
                   key={instant}
                   type="button"
                   aria-pressed={isSelected}
-                  onClick={() => setStartTime(instant)}
+                  onClick={() => { setStartTime(instant); setLostSlot(null); }}
                   className={cn(
                     "booking-time-slot rounded-xl border px-2 py-3 text-sm font-bold",
                     isSelected ? "booking-time-slot-selected" : "booking-time-slot-available",

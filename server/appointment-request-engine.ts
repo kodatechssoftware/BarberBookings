@@ -1024,6 +1024,11 @@ function requestPresentationColumns(table: ReturnType<typeof tableFactory>) {
       WHERE segment.appointment_id=a.id), a.service_price_cents_snapshot) AS final_price_cents`;
 }
 
+// Read-time projection only. The existing worker owns the audited transition.
+// An expired proposal without a reservation does not expire its parent request.
+const inboxStatus = `CASE WHEN r.status IN ('pending','proposed') AND r.hold_expires_at <= $3::timestamptz
+  THEN 'expired' ELSE r.status END`;
+
 export async function listAppointmentRequestsWithPool(
   databasePool: Pool,
   locationId: number,
@@ -1036,19 +1041,37 @@ export async function listAppointmentRequestsWithPool(
     await client.query("BEGIN");
     await assertRequestFeature(client, locationId, 1, options, table);
     const result = await client.query<RequestRow>(`
-      SELECT r.*, ${requestPresentationColumns(table)} FROM ${table("appointment_requests")} r
+      SELECT r.*, ${inboxStatus} AS status, ${requestPresentationColumns(table)} FROM ${table("appointment_requests")} r
       LEFT JOIN ${table("appointments")} a ON a.id=r.appointment_id AND a.location_id=r.location_id
-      WHERE r.location_id = $1 AND ($2::text IS NULL OR r.status = $2)
+      WHERE r.location_id = $1 AND ($2::text IS NULL OR (${inboxStatus}) = $2)
       ORDER BY r.created_at DESC, r.id DESC
-    `, [locationId, status ?? null]);
-    const mapped = [];
-    for (const request of result.rows) {
-      mapped.push(mapRequest(
-        request,
-        await loadSegments(client, request.id, table),
-        await loadActiveProposal(client, request.id, table),
-      ));
+    `, [locationId, status ?? null, options.now?.() ?? new Date()]);
+    // One scoped batch per relation, irrespective of how many requests are in the inbox.
+    const segments = new Map<number, SegmentRow[]>();
+    const proposals = new Map<number, ProposalRow>();
+    if (result.rows.length) {
+      const rows = await client.query<SegmentRow>(`
+        SELECT segment.*, professional.name AS barber_name
+        FROM ${table("appointment_request_segments")} segment
+        JOIN ${table("barbers")} professional ON professional.id = segment.barber_id
+        WHERE segment.request_id = ANY($1::int[]) ORDER BY segment.request_id, segment.position
+      `, [result.rows.map(row => row.id)]);
+      for (const segment of rows.rows) {
+        const items = segments.get(segment.request_id) ?? [];
+        items.push(segment);
+        segments.set(segment.request_id, items);
+      }
+      const proposed = result.rows.filter(row => row.status === "proposed");
+      if (proposed.length) {
+        const active = await client.query<ProposalRow>(`
+          SELECT DISTINCT ON (request_id) * FROM ${table("appointment_request_proposals")}
+          WHERE request_id = ANY($1::int[]) AND status='active'
+          ORDER BY request_id, revision DESC
+        `, [proposed.map(row => row.id)]);
+        for (const proposal of active.rows) proposals.set(proposal.request_id, proposal);
+      }
     }
+    const mapped = result.rows.map(row => mapRequest(row, segments.get(row.id), proposals.get(row.id)));
     await client.query("COMMIT");
     return mapped;
   } catch (error) {
@@ -1120,10 +1143,11 @@ export async function getAppointmentRequestWithPool(
       LEFT JOIN ${table("services")} legacy_service ON legacy_service.id = appointment.service_id
       WHERE appointment.id = $1 AND appointment.location_id = $2
     `, [request.appointment_id, locationId])).rows[0] ?? null;
-    const presentation = await client.query<RequestRow>(`SELECT r.*, ${requestPresentationColumns(table)}
+    const presentation = await client.query<RequestRow>(`SELECT r.*, ${inboxStatus} AS status, ${requestPresentationColumns(table)}
       FROM ${table("appointment_requests")} r LEFT JOIN ${table("appointments")} a ON a.id=r.appointment_id AND a.location_id=r.location_id
-      WHERE r.id=$1 AND r.location_id=$2`, [request.id, locationId]);
-    const mappedRequest = mapRequest(presentation.rows[0] ?? request, rows, proposal);
+      WHERE r.id=$1 AND r.location_id=$2`, [request.id, locationId, options.now?.() ?? new Date()]);
+    const current = presentation.rows[0] ?? request;
+    const mappedRequest = mapRequest(current, rows, current.status === "proposed" ? proposal : null);
     const canResendEmail = Boolean(proposal && options.proposalEmailsEnabled && request.customer_email?.trim()
       && new Date(proposal.expires_at) > (options.now?.() ?? new Date())
       && !["pending", "sending", "retry"].includes(proposal.email_status)

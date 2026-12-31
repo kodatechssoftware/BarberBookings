@@ -34,3 +34,22 @@ test("confirmed writes update the selected agenda without leaking across project
   unwatch();
   cache.clear();
 });
+
+test("moving an approved appointment discards only inactive request views linked to its location and id", () => {
+  const cache = new QueryClient();
+  const inbox = ["admin-appointment-requests", 1, "approved"];
+  const detail = ["admin-appointment-request", 1, 42];
+  const unrelated = ["admin-appointment-request", 1, 43];
+  const otherLocation = ["admin-appointment-requests", 2, "approved"];
+  const request = { id: 42, appointmentId: 15, finalStartTime: "2030-01-03T09:00:00Z" };
+  cache.setQueryData(inbox, [request]);
+  cache.setQueryData(detail, request);
+  cache.setQueryData(unrelated, { id: 43, appointmentId: 17 });
+  cache.setQueryData(otherLocation, [request]);
+  applySavedAppointments(cache, [{ id: 15, locationId: 1, startTime: "2030-01-03T13:00:00Z", editRevision: 2 } as AppointmentRecord]);
+  assert.equal(cache.getQueryData(inbox), undefined);
+  assert.equal(cache.getQueryData(detail), undefined);
+  assert.deepEqual(cache.getQueryData(unrelated), { id: 43, appointmentId: 17 });
+  assert.deepEqual(cache.getQueryData(otherLocation), [request]);
+  cache.clear();
+});

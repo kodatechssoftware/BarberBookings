@@ -376,6 +376,8 @@ export function AppointmentRequestsManager({
   const { data: requests = [], isLoading, isError } = useQuery<AppointmentRequest[]>({
     queryKey: ["admin-appointment-requests", locationId, status],
     queryFn: () => requestJson(listUrl, locationId),
+    staleTime: 15_000,
+    refetchOnWindowFocus: true,
     refetchInterval: 15_000,
   });
   const visibleRequests = requests.filter(request => {
@@ -388,6 +390,7 @@ export function AppointmentRequestsManager({
     queryKey: ["admin-appointment-request", locationId, selectedId],
     queryFn: () => requestJson(`/api/admin/appointment-requests/${selectedId}`, locationId),
     enabled: selectedId !== null,
+    staleTime: 10_000,
     refetchInterval: selectedId !== null ? 10_000 : false,
     refetchOnWindowFocus: true,
   });
@@ -666,17 +669,22 @@ export function AppointmentRequestsManager({
               {detail.customerEmail && <p>{detail.customerEmail}</p>}
               <p className="mt-1 text-xs text-gray-400">Recebido {dateTimeInTimeZone(detail.createdAt, timeZone)}</p>
             </div>
-            <div><p className="text-xs text-gray-400">Horário pedido</p><p className="font-semibold">{dateTimeInTimeZone(detail.requestedStartTime, timeZone)}</p><p className="mt-1 text-xs text-gray-400">Estado</p><p>{statusLabels[detail.status]}</p></div>
+            <div>
+              <p className="text-xs text-gray-400">{detail.confirmedAppointment ? "Horário atual da marcação" : "Horário pedido"}</p>
+              <p className="font-semibold">{dateTimeInTimeZone(detail.confirmedAppointment?.startTime ?? detail.requestedStartTime, timeZone)}</p>
+              <p className="mt-1 text-xs text-gray-400">Estado</p>
+              <p>{detail.status === "pending" && detail.latestProposalStatus === "expired" ? "Pedido pendente · proposta expirada" : statusLabels[detail.status]}</p>
+            </div>
           </div>
           {!readOnly && detail.status !== "approved" && (
             <AppointmentReceiptLink key={detail.id} kind="appointment-requests" id={detail.id} locationId={locationId} />
           )}
-          <section aria-labelledby="requested-services-heading" className="space-y-2"><h3 id="requested-services-heading" className="font-semibold">Serviços e horários pedidos</h3>
+          {!detail.confirmedAppointment && <section aria-labelledby="requested-services-heading" className="space-y-2"><h3 id="requested-services-heading" className="font-semibold">Serviços e horários pedidos</h3>
             <AppointmentServiceSchedule timeZone={timeZone} services={detail.segments.map((segment) => ({
               ...segment, name: segment.serviceNameSnapshot, professionalName: segment.barberName,
               priceCents: segment.servicePriceCentsSnapshot,
             }))} />
-          </section>
+          </section>}
           {detail.confirmedAppointment && <section className="space-y-3 rounded-xl border border-emerald-400/25 bg-emerald-400/5 p-4" data-testid="confirmed-appointment-summary">
             <div className="flex items-start gap-3">
               <CheckCircle2 className="mt-0.5 h-5 w-5 shrink-0 text-emerald-300" aria-hidden="true" />
@@ -692,6 +700,13 @@ export function AppointmentRequestsManager({
             <AppointmentServiceSchedule timeZone={timeZone}
               services={detail.confirmedAppointment.segments.map((segment) => ({ ...segment, name: segment.serviceName }))} />
           </section>}
+          {detail.confirmedAppointment && <details className="rounded-xl border border-border p-3">
+            <summary className="cursor-pointer text-sm font-medium">Serviços e horários pedidos originalmente</summary>
+            <AppointmentServiceSchedule timeZone={timeZone} services={detail.segments.map((segment) => ({
+              ...segment, name: segment.serviceNameSnapshot, professionalName: segment.barberName,
+              priceCents: segment.servicePriceCentsSnapshot,
+            }))} />
+          </details>}
           {detail.activeProposal && (() => {
             const { emailStatus, canResendEmail } = detail.activeProposal.communication;
             const email = emailStatus === "disabled" && canResendEmail ? {

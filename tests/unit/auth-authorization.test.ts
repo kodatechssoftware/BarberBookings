@@ -103,6 +103,26 @@ test("consultation request DTO omits customer contacts and secure proposal mater
   });
 });
 
+test("consultation distinguishes a lapsed proposal from an expired hold and sees the approved slot after a move", () => {
+  const pending = toConsultationAppointmentRequest({
+    status: "pending", latestProposalStatus: "expired", holdExpiresAt: "2030-01-02T12:00:00Z",
+  });
+  assert.equal(pending.status, "pending");
+  assert.equal(pending.latestProposalStatus, "expired");
+  assert.equal(pending.holdExpiresAt, "2030-01-02T12:00:00Z");
+  const approved = toConsultationAppointmentRequest({
+    status: "approved", appointmentId: 15, requestedStartTime: "2030-01-03T09:00:00Z",
+    finalStartTime: "2030-01-03T13:00:00Z", finalEndTime: "2030-01-03T13:30:00Z",
+    finalProfessionals: "Ana QA", customerPhone: "910000000", customerEmail: "private@example.test",
+  });
+  assert.equal(approved.requestedStartTime, "2030-01-03T09:00:00Z");
+  assert.equal(approved.finalStartTime, "2030-01-03T13:00:00Z");
+  assert.equal(approved.finalEndTime, "2030-01-03T13:30:00Z");
+  assert.equal(approved.finalProfessionals, "Ana QA");
+  assert.equal("customerEmail" in approved, false);
+  assert.equal("customerPhone" in approved, false);
+});
+
 function context(
   scopes: AccessScope[],
   professionalId: number | null,

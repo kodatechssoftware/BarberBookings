@@ -1990,9 +1990,18 @@ export default function Admin() {
       if (!response.ok) throw new Error("Não foi possível carregar as notificações.");
       return response.json();
     },
+    staleTime: 12_000,
     refetchInterval: 12_000,
     refetchOnWindowFocus: true,
   });
+  // Reuse the existing notification feed. Never schedule an extra background request.
+  const inboxSignal = requestNotificationFeed && notificationLocationId
+    ? [notificationLocationId, requestNotificationFeed.pendingDecisionCount, requestNotificationFeed.items[0]?.id].join(":")
+    : null;
+  useEffect(() => {
+    if (!inboxSignal) return;
+    queryClient.removeQueries({queryKey: ["admin-appointment-requests", notificationLocationId], type: "inactive"});
+  }, [inboxSignal, notificationLocationId]);
   const activeBookingLocations = useMemo(
     () => availableLocations.filter((location) => location.isActive),
     [availableLocations],

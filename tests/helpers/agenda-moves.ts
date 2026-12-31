@@ -379,4 +379,34 @@ export async function exerciseAgendaMoves({ page, db, main, other, professional,
   await snap(page,"segundo-servico");
   await move.getByRole("button",{name:"Cancelar",exact:true}).click();
   console.log("PASS second segment, same parent, original assignments, offset and cancel");
+  // Drag the second service, keeping the visible time distinct from the parent start.
+  await move.waitFor({state:"hidden"});
+  const grid = page.getByTestId("day-agenda-grid");
+  const card = grid.getByRole("button",{name:/Exemplo Combinado.*Serviço 2 de 2/});
+  await card.evaluate(el=>el.scrollIntoView({block:"center"}));
+  const box=(await card.boundingBox())!;
+  await page.mouse.move(box.x+18, box.y+box.height-3);
+  await page.mouse.down();
+  await page.mouse.move(box.x+31, box.y+box.height-3);
+  const target=grid.getByRole("button",{name:/Miguel.*10:30/});
+  await grid.locator("[data-move-slot]").first().waitFor({state:"attached"});
+  assert.equal(await target.getAttribute("data-move-slot"),nextKey+"/630/"+second);
+  await target.hover({position:{x:25,y:10}});
+  const ghost=page.getByTestId("move-ghost");
+  assert.match(await ghost.innerText(),/10:30–11:00/);
+  await snap(page,"segundo-arrastar");
+  await page.mouse.up();
+  await move.getByText(/Envios automáticos suspensos/).waitFor();
+  assert.equal(await move.getByLabel("Nova hora",{exact:true}).inputValue(),"10:30");
+  await snap(page,"segundo-confirmar");
+  const saved=page.waitForRequest(r=>r.method()==="PATCH" && r.url().endsWith("/appointments/"+pair.appointment.id));
+  await move.getByRole("button",{name:"Confirmar alteração"}).click();
+  const body=(await saved).postDataJSON();
+  assert.deepEqual(body.segmentBarberIds,[professional,second]);
+  assert.equal(body.startTime,request.postDataJSON().startTime);
+  await move.waitFor({state:"hidden"});
+  const segments=(await db.query("SELECT barber_id, start_time FROM appointment_service_segments WHERE appointment_id=$1 ORDER BY position",[pair.appointment.id])).rows;
+  assert.deepEqual(segments.map(r=>r.barber_id),[professional,second]);
+  assert.deepEqual(segments.map(r=>r.start_time.toISOString()),["10:00","10:30"].map(t=>calendarTimeInTimeZone(dayAfter,t,"Europe/Lisbon").toISOString()));
+  console.log("PASS dragged segment 2, 10:30 preview / confirmation / storage, original team, start of plan 10:00");
 }

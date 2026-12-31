@@ -31,12 +31,20 @@ function availableStarts(availability: SeparatedServiceAvailability, values: rea
   }
   const service = availability.segments[index];
   if (values.slice(0, index).filter(Boolean).length !== index) return [];
-  return (availability.segmentStarts?.[index] ?? []).filter((start) => values.slice(0, index).every((selected, position) => {
+  // Separated plans need at least one real gap. Earlier services may be
+  // adjacent as long as a gap already exists or can still be introduced.
+  const previousStarts = values.slice(0, index);
+  const needsGap = index > 0 && index === availability.segments.length - 1
+    && !previousStarts.some((value, i) => i > 0
+      && Date.parse(value) > Date.parse(previousStarts[i - 1]) + availability.segments[i - 1].durationMinutes * 60_000);
+  return (availability.segmentStarts?.[index] ?? []).filter((start) => previousStarts.every((selected, position) => {
     const previous = availability.segments[position];
     const buffer = previous.barberId === service.barberId
       ? (previous.bufferAfterMinutes ?? 0) + (service.bufferBeforeMinutes ?? 0)
       : 0;
-    return Date.parse(start) >= Date.parse(selected) + (previous.durationMinutes + buffer) * 60_000;
+    const end = Date.parse(selected) + previous.durationMinutes * 60_000;
+    return Date.parse(start) >= end + buffer * 60_000
+      && (!needsGap || position !== index - 1 || Date.parse(start) > end);
   }));
 }
 

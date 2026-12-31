@@ -2696,6 +2696,24 @@ test("appointment request workflow is scoped, idempotent, atomic and concurrency
       }finally{expiredClient.release();}
       assert.equal((await adminNotifications.getAdminNotificationFeed(db,1,1,20,holdOptions.now())).pendingDecisionCount,pendingBeforeExpiry-1);
       assert.equal((await db.query("SELECT status FROM appointment_requests WHERE id=$1",[stale.request.id])).rows[0].status,"pending");
+      // The inbox and decisions must agree with the counter before the expiration worker wakes.
+      let reads = 0;
+      const counted = {connect: async () => {
+        const c = await db.connect();
+        return {
+          query: (sql:string, params?:unknown[]) => {reads++;return c.query(sql,params);},
+          release: () => c.release(),
+        };
+      }} as unknown as pg.Pool;
+      const total = await engine.listAppointmentRequestsWithPool(counted,1,undefined,holdOptions);
+      console.log("Admin list", total.length, "requests,", reads, "SQL incl. feature validation and transaction");
+      assert.ok(reads <= 6, "a list refresh must not fetch each request separately");
+      const inbox = await engine.listAppointmentRequestsWithPool(db,1,"pending",holdOptions);
+      assert.equal(inbox.some(r => r.id === stale.request.id), false, "expired hold must leave the pending inbox immediately");
+      const expiredInbox = await engine.listAppointmentRequestsWithPool(db,1,"expired",holdOptions);
+      assert.equal(expiredInbox.find(r => r.id === stale.request.id)?.status, "expired");
+      assert.equal((await engine.getAppointmentRequestWithPool(db,stale.request.id,1,holdOptions))?.status,"expired");
+      assert.equal((await db.query("SELECT status FROM appointment_requests WHERE id=$1",[stale.request.id])).rows[0].status,"pending");
       const afterExpiry=await multiServiceEngine.createMultiServiceAppointmentWithPool(db,{
         locationId:1,startTime:at(9),customerName:"QA after expiry",customerPhone:"+351910000098",cancelToken:randomUUID(),services:original.services,
       },{...holdOptions,minimumSegments:1});
